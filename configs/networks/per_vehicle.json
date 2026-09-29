@@ -1,7 +1,10 @@
 {
   "schema_version": 1,
   "name": "per_vehicle",
-  "buses": {"vehicle": {"type": "can", "bitrate": 500000}},
+  "buses": {
+    "vcan": {"type": "can", "bitrate": 500000},
+    "mcan": {"type": "can", "bitrate": 500000}
+  },
   "boards": [
     "../boards/dashboard.json",
     "../boards/main_module.json",
@@ -9,5 +12,6 @@
     "../boards/a_box.json",
     "../boards/front_driveline.json",
     "../boards/rear_driveline.json"
-  ]
+  ],
+  "stimuli": []
 }
