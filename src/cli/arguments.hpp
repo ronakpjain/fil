@@ -1,0 +1,59 @@
+#pragma once
+
+#include "fil/common/error.hpp"
+#include "fil/devices/can_bus.hpp"
+
+#include <cstddef>
+#include <cstdint>
+#include <optional>
+#include <span>
+#include <string>
+#include <string_view>
+
+namespace fil::cli::detail {
+
+std::optional<std::string_view> nextOptionValue(
+    const std::span<const std::string_view> args,
+    std::size_t& index
+);
+
+/**
+ * @brief Parses a simulated-time limit into nanoseconds.
+ *
+ * A bare number is seconds; `ms`, `us`, `s`, and `m` suffixes select the unit.
+ * Zero means unlimited. The value is independent of the emulated clock.
+ *
+ * @param option Option name used in diagnostics.
+ * @param text User-supplied value.
+ * @return Nanoseconds, or an invalid-argument error.
+ */
+Result<std::uint64_t> parseDurationNs(
+    const std::string_view option,
+    const std::string_view text
+);
+
+struct PendingCanInjection {
+    std::string bus;
+    std::uint64_t at_ms{0};
+    devices::CanFrame frame;
+};
+
+struct PendingAdcInjection {
+    std::string board;
+    std::string instance;
+    std::uint8_t channel{0};
+    std::uint16_t value{0};
+};
+
+struct PendingGpioInjection {
+    std::string board;
+    std::string port;
+    std::uint8_t pin{0};
+    std::optional<bool> level; ///< nullopt releases the externally driven pin.
+};
+
+Result<PendingCanInjection> parseCanInjection(std::string_view text);
+Result<PendingAdcInjection> parseAdcInjection(std::string_view text);
+Result<PendingGpioInjection> parseGpioInjection(std::string_view text);
+
+} // namespace fil::cli::detail
