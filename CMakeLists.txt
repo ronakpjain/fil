@@ -279,6 +279,7 @@ add_library(fil_core STATIC
     src/cli/run_board.cpp
     src/cli/run_network.cpp
     src/cli/run_report.cpp
+    src/cli/serve_protocol.cpp
     src/common/error.cpp
     src/common/format.cpp
     src/config/config.cpp
