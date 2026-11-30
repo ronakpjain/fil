@@ -33,6 +33,20 @@ CAN delivery and stimulus output-window checks, single- and multi-board scheduli
 loop observation for spin detection. Firmware fixtures exercise reset, `.data` copying, `.bss` clearing,
 hard-float startup, SysTick scheduling, and deterministic breakpoint boundaries.
 
+Run a focused subset during development, then run the full suite:
+
+```bash
+ctest --test-dir build -N
+ctest --test-dir build -R '^fil\.cli_' --output-on-failure
+ctest --test-dir build -R 'World|EventLoop' --output-on-failure
+```
+
+`tests/unit/network_protocol_test.cpp` covers frame encoding and incremental
+parsing. `fil.cli_smoke` launches the executable with committed fixtures and
+checks board and network dispatch, CLI diagnostics, JSONL trace output, and the
+byte-exact `serve` handshake and shutdown. It does not start a GDB listener or
+contact physical hardware.
+
 ## Sanitizers
 
 Use the isolated Debug ASan+UBSan build and test targets:
@@ -75,7 +89,10 @@ On macOS, prefix the LLVM tools with `xcrun`. Coverage percentages are diagnosti
 not a release gate; prioritize deterministic behavior and boundary cases over tests
 that only execute lines.
 
-Known coverage residual: after the native backend was removed, unit tests execute every reachable statement text in the reversible micro-JIT block path except two statements that are unreachable through the public caller. Some sites of that path (`CortexM4::tryStepJitBlockImpl` and `CortexM4::executeTrustedReversibleJitBlock`) run only in the firmware acceptance runs, not in unit tests, and about ten last-instruction bookkeeping sites never run in those runs. Check changes to these sites against the firmware acceptance outputs.
+The hermetic suite is not a substitute for running representative firmware:
+changes to native or reversible CPU execution may only exercise some paths in
+the external acceptance runs. Compare stop reasons, traces, and timing against
+a known-good build when changing those paths.
 
 ## Physical hardware comparison
 
@@ -96,19 +113,25 @@ make test-per BUILD_DIR=build-per \
   PER_FIRMWARE_DIR=/absolute/path/to/firmware/output
 ```
 
-This configures/builds first, then runs CTest's `per` label. CMake registers tests
-only for firmware files that exist; the full network test requires all
-configured non-test board images. `CTEST_ARGS='-LE long'` skips the longer integration case.
+This configures/builds first, then runs CTest's `per` label. Optional tests are
+registered in `tests/cmake/register_per_tests.cmake` when
+`FIL_PER_FIRMWARE_DIR` is set. Generated configurations go in `per-smoke-configs/`
+in the build tree, leaving the checked-in configurations untouched. Tests are
+registered only for firmware files that exist; the full network test requires
+all configured non-test board images. `CTEST_ARGS='-LE long'` skips the longer
+integration case.
 
 CMake adds ELF inspection, strict-MMIO board smoke runs, a one-second MCU-test
 image run, and the CAN network test when the required files exist. Stimulus `expect` entries can assert firmware-originated CAN output within inclusive simulated-time windows. The network
 test verifies firmware-originated transmit and receive records in a generated JSONL
 trace. Use `-L per -LE long` for the short subset.
 
-When Python 3.9+ and `arm-none-eabi-objdump` are available,
-`fil.per.audit_instructions` also compares disassembly boundaries, raw encodings,
-widths, and decoder support for every recognized instruction. Its JSON report records
-input hashes and tool versions so results remain tied to exact artifacts.
+To register `fil.per.audit_instructions`, configure with
+`-DFIL_ENABLE_PER_INSTRUCTION_AUDIT=ON` and all seven board images available. It
+requires Bash, `jq`, and `arm-none-eabi-objdump`. The audit compares disassembly
+boundaries, raw encodings, instruction widths, and decoder support. Its JSON
+report records input hashes and tool versions so results remain tied to exact
+artifacts.
 
 ## Regenerating firmware fixtures
 

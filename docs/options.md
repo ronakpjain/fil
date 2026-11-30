@@ -6,12 +6,13 @@ and `make help`.
 
 ## Defaults
 
-JIT is automatic. Run, watch, and serve
-have unlimited simulated time and instruction budgets by default. A board config's
-nonzero `run.default_duration_ms` and `run.max_instructions` override those
-unlimited defaults; network configs use unlimited defaults. `debug` sessions
-are always unlimited and ignore those configured run defaults. Network commands use
-independent board slices with a **1000 ns cross-board synchronization window**.
+JIT is automatic. `run`, `watch`, and `serve` have unlimited simulated time and
+instruction budgets by default. Only `run` on a board config uses the board's
+nonzero `run.default_duration_ms` and `run.max_instructions` as defaults. `watch`
+and `serve` use their network defaults even when given a single board config.
+`debug` sessions are unlimited and also ignore those configured run defaults.
+Network commands use independent board slices with a **100,000 ns (100 µs)
+cross-board synchronization window** by default.
 This is a bounded-skew communication model, not exact cross-board instruction
 ordering. ADC, timers, DMA and interrupts still execute locally at full fidelity.
 Instruction tracing, spin detection and the alternative loop scheduler retain
@@ -23,6 +24,15 @@ and their sample, DMA, and interrupt effects.
 
 For VS Code, see [cortex-debug integration](vscode.md): `fil debug` works as an
 external GDB server (`"servertype": "external"`).
+
+## Output and exit status
+
+`inspect-*`, `disasm-window`, `run`, and `watch` write results to stdout and
+report command errors on stderr. `serve` reserves stdout for protocol frames.
+Exit codes are `0` for success, `2` for an invalid command or option, `3` for a
+configuration failure, and `4` for input-loading or execution failures; `70` is
+reserved for internal errors. A nonzero exit may still have a run report or
+partial trace, so scripts should check the exit code before using the results.
 
 ## Run a board or network
 

@@ -129,3 +129,14 @@ runtime error; a final `END` cannot be guaranteed on a broken output stream.
 For event names and the meaning of trace fields, see [Tracing](tracing.md). For
 the interactive text syntax and live-monitor behavior, see
 [Live network monitoring](watch_network.md).
+
+## Implementation boundaries
+
+`src/cli/network_protocol.cpp` reads and writes the fixed header. The live loop in
+`src/cli/live_network.cpp` appends bytes to the frame decoder, drains complete
+requests in order, and checks for a partial frame at EOF.
+`src/cli/serve_protocol.cpp` owns message payloads and applies decoded requests to
+`World`; it does not advance simulation time. A device call can emit a trace
+synchronously, so the request handler checks for a trace write failure before it
+attempts the reply. A successful `STOP` reply returns control to the live loop,
+which ends the session and writes `END`.
