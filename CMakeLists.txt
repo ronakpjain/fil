@@ -268,8 +268,17 @@ function(fil_set_project_options target)
 endfunction()
 
 add_library(fil_core STATIC
+    src/cli/arguments.cpp
     src/cli/cli.cpp
+    src/cli/compare_stlink.cpp
+    src/cli/debug.cpp
+    src/cli/inspect.cpp
+    src/cli/live_network.cpp
     src/cli/network_protocol.cpp
+    src/cli/network_setup.cpp
+    src/cli/run_board.cpp
+    src/cli/run_network.cpp
+    src/cli/run_report.cpp
     src/common/error.cpp
     src/common/format.cpp
     src/config/config.cpp
