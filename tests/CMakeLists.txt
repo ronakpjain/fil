@@ -78,3 +78,12 @@ add_test(NAME fil.cli_help COMMAND fil --help)
 set_tests_properties(fil.cli_help PROPERTIES
     PASS_REGULAR_EXPRESSION "deterministic STM32G4 firmware emulator"
 )
+
+add_test(NAME fil.cli_smoke
+    COMMAND ${CMAKE_COMMAND}
+        "-DFIL_EXECUTABLE=$<TARGET_FILE:fil>"
+        "-DFIL_EMULATOR=${CMAKE_CROSSCOMPILING_EMULATOR}"
+        "-DFIXTURES=${CMAKE_CURRENT_SOURCE_DIR}/fixtures"
+        "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/cli_smoke"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/cli_smoke.cmake"
+)

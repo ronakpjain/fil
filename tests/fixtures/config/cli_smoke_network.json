@@ -1,0 +1,6 @@
+{
+  "schema_version": 1,
+  "name": "cli_smoke",
+  "buses": {},
+  "boards": ["hardware_compare_board.json"]
+}
