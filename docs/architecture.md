@@ -5,25 +5,6 @@ inputs. Behavior comes from ELF contents, configuration, architectural state, an
 modeled register accesses. The emulator does not dispatch on application symbols,
 task names, or source paths.
 
-## Architecture diagrams
-
-Open the [editable architecture atlas](diagrams/fil-architecture.drawio.png) in
-draw.io to pan and zoom around one large canvas containing twelve detailed
-sections in a three-column layout. The PNG previews the complete canvas, with
-editable, uncompressed draw.io XML embedded inside it.
-
-| Section | Focus |
-| --- | --- |
-| 1–4 | System overview, board internals, deterministic networking, performance overview |
-| 5 | Configuration, ELF loading, memory materialization and reset validation |
-| 6 | Address resolution, access permissions, MMIO dispatch and mutation tracking |
-| 7 | Instruction cache, fetch/decode, specialized handlers and retirement |
-| 8 | Pending exception selection, stack frames, nesting and EXC_RETURN |
-| 9 | JIT compilation and dispatch |
-| 10 | Network time frontiers, lane ordering, admission limits and observation barriers |
-| 11 | Reversible RAM capsules, period certificates, rollback and materialization cuts |
-| 12 | ADC conversion events, DMA transfers, interrupts and FDCAN delivery |
-
 ## Components
 
 ```text
@@ -47,7 +28,42 @@ World
 ```
 
 The CLI adapts command-line input to library APIs. Lower layers return typed results
-and structured faults; they do not print output or choose process exit codes.
+and structured faults; the command handler decides what to report and which exit
+code to return.
+
+## Source layout
+
+| Path | Responsibility |
+| --- | --- |
+| `include/fil/` | Library interfaces; directory names mirror implementation areas in `src/`. |
+| `src/config/`, `src/elf/` | Validate configuration and load ELF segments, symbols, and metadata. |
+| `src/sim/` | `Board` wires a CPU, memory, and devices. `World` owns shared time, inter-board buses, and network scheduling. `EventLoop`, stimuli, and traces live here. |
+| `src/cpu/`, `src/cortexm/` | Thumb decode and execution, JIT backends, Cortex-M system registers, and exception entry/return. |
+| `src/mem/`, `src/stm32g4/`, `src/devices/` | Address resolution and MMIO routing, STM32G4 register models, and external devices such as the virtual CAN bus. |
+| `src/debug/`, `src/hardware/` | Emulated GDB/telnet targets and physical ST-Link comparisons, respectively. |
+| `tests/`, `tools/` | Host tests and synthetic firmware fixtures; tooling for fixture generation, benchmarks, and firmware audits. |
+
+### Command flow
+
+`src/main.cpp` passes arguments and output streams to `fil::cli::run` in
+`src/cli/cli.cpp`, which owns help and dispatch. The handlers declared in the
+private `src/cli/commands.hpp` choose options, call the simulation or inspection
+APIs, and translate results into CLI exit codes.
+
+| File in `src/cli/` | Owns |
+| --- | --- |
+| `inspect.cpp` | `inspect-config`, `inspect-elf`, and `disasm-window`; no simulated execution. |
+| `run_board.cpp`, `run_network.cpp` | Batch execution of a single `Board` or a `World`. `run_report.cpp` formats shared report fields; network-specific expectations are reported by `run_network.cpp`. |
+| `live_network.cpp` | Shared `watch`/`serve` session: load a world, advance it in slices, poll stdin, pace wall time, and route trace records. Handles the human-readable `watch` controls. |
+| `network_protocol.cpp`, `serve_protocol.cpp` | Fixed wire framing and incremental decoding in the first; payload encoding, request validation, and device calls in the second. Neither drives the run loop. |
+| `debug.cpp`, `compare_stlink.cpp` | Adapt CLI arguments to the emulated debug server or the physical-hardware comparison API. |
+| `arguments.cpp`, `network_setup.cpp` | Common duration/text-control parsing, one-board network wrapping, stimulus scheduling, and expectation trace selection. |
+
+`run` tries board and network config types before choosing a handler. If neither
+loads, board-option diagnostics still take precedence over the config error.
+`watch` and `serve` instead wrap a valid board config in a `World`, so they use
+network scheduling and live-run limits even for one board. See [CLI options](options.md)
+for flag defaults and [the wire protocol](serve_network.md) for byte-level behavior.
 
 ## Loading and memory
 
@@ -122,12 +138,18 @@ Loop-batch proofs additionally pin the clock and flash generation, so a clock
 or LATENCY change fails a stale batch closed. Same-time callbacks execute in
 insertion order and have a bounded callback count.
 
-`World` gives every board an independent virtual CPU timeline. Boards ready at the
-same timestamp start in configuration order, and the event loop advances to the
-earliest instruction completion or callback. The instruction quantum limits
-same-time fairness; it does not serialize board time. All boards share one trace
-recorder and event loop, so dispatch, CAN delivery, and equal-time events are
-reproducible without wall-clock input.
+`World` gives every board an independent virtual CPU timeline. In the exact
+scheduler (`--cross-board-window-ns 0`), boards ready at the same timestamp
+start in configuration order and the event loop advances to the earliest
+instruction completion or callback. The instruction quantum bounds same-time
+work; it does not serialize board time.
+
+The default network scheduler allows bounded skew: boards run ahead locally
+to a rendezvous, where shared effects are synchronized. Shared callbacks retain
+their logical timestamps, but remote boards can observe their effects later
+than in exact mode. Use exact mode as the reference when comparing
+instruction-level timing across boards. Both modes share the same event loop,
+trace recorder, and virtual CAN buses.
 
 ### Event ownership and worker slices
 

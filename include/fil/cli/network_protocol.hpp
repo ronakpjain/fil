@@ -66,7 +66,7 @@ private:
     Phase phase_{Phase::header};
 };
 
-/** @brief Writes one complete v1 frame and flushes the stream. */
+/** @brief Writes one complete frame using protocol_version and flushes the stream. */
 [[nodiscard]] Result<void> writeFrame(std::ostream& output, const Frame& frame);
 
 } // namespace fil::cli::network_protocol
