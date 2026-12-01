@@ -360,6 +360,7 @@ if(FIL_BUILD_GUI)
     add_executable(fil-gui
         src/gui/main.cpp
         src/gui/annotations.cpp
+        src/gui/can_decoders.cpp
         src/gui/connection.cpp
         src/gui/monitor.cpp
         src/gui/preferences.cpp

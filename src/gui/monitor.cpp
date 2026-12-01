@@ -103,7 +103,7 @@ void MonitorHistory::observe(std::uint64_t now, std::string_view source, std::st
         if (frames.size() == 96U) frames.pop_front();
         frames.push_back({type == "can_tx", field("fd") == "true", now,
                           std::string(field("id")), std::string(field("length")),
-                          hexData(field("data")), std::string(source)});
+                          hexData(field("data")), std::string(source), sim::parseCanTraceFrame(fields)});
     }
 }
 
