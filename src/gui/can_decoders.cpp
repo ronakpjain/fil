@@ -93,15 +93,19 @@ const std::filesystem::path& CanDecoders::path(const std::string& bus) const {
 }
 
 bool CanDecoders::loaded(const std::string& bus) const {
+    return database(bus) != nullptr;
+}
+
+const devices::Dbc* CanDecoders::database(const std::string& bus) const {
     const auto found = entries_.find(bus);
-    return found != entries_.end() && found->second.database.has_value();
+    return found != entries_.end() && found->second.database ? &*found->second.database : nullptr;
 }
 
 std::optional<devices::DecodedCanMessage> CanDecoders::decode(
     const std::string& bus, const CanTraffic& frame) const {
-    const auto found = entries_.find(bus);
-    if (found == entries_.end() || !found->second.database || !frame.payload) return std::nullopt;
-    return found->second.database->decode(frame.payload->id, frame.payload->extended, frame.payload->data);
+    const auto* decoder = database(bus);
+    if (decoder == nullptr || !frame.payload) return std::nullopt;
+    return decoder->decode(frame.payload->id, frame.payload->extended, frame.payload->data);
 }
 
 } // namespace fil::gui

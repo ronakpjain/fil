@@ -73,8 +73,9 @@ bool PaneLayout::shows(PaneKind kind) const {
     return std::ranges::any_of(order, [kind](const Pane& pane) { return pane.kind == kind && pane.visible; });
 }
 
-void MonitorHistory::observe(std::uint64_t now, std::string_view source, std::string_view type,
-                             const TraceFields& fields) {
+const CanTraffic* MonitorHistory::observe(std::uint64_t now, std::uint64_t sequence,
+                                         std::string_view source, std::string_view type,
+                                         const TraceFields& fields) {
     const auto field = [&](std::string_view key) -> std::string_view {
         const auto match = std::ranges::find(fields, key, &TraceFields::value_type::first);
         return match == fields.end() ? std::string_view{} : match->second;
@@ -82,13 +83,13 @@ void MonitorHistory::observe(std::uint64_t now, std::string_view source, std::st
     if (type == "adc_sample") {
         const auto channel = number(field("channel"));
         const auto value = number(field("value"));
-        if (!channel || *channel >= 20U || !value || *value > 4095U) return;
+        if (!channel || *channel >= 20U || !value || *value > 4095U) return nullptr;
         const auto key = std::pair{std::string(source), static_cast<std::size_t>(*channel)};
-        if (adc_.size() >= 4096U && !adc_.contains(key)) return;
+        if (adc_.size() >= 4096U && !adc_.contains(key)) return nullptr;
         auto& samples = adc_[key];
         const AdcPoint point{now, static_cast<std::uint16_t>(*value)};
         constexpr std::uint64_t bucket_ns = 20'000'000U;
-        if (!samples.empty() && now < samples.back().time_ns) return;
+        if (!samples.empty() && now < samples.back().time_ns) return nullptr;
         if (!samples.empty() && now / bucket_ns == samples.back().time_ns / bucket_ns) {
             samples.back() = point;
         } else {
@@ -97,14 +98,16 @@ void MonitorHistory::observe(std::uint64_t now, std::string_view source, std::st
         }
     } else if (type == "can_tx" || type == "can_rx") {
         const auto bus = std::string(field("bus"));
-        if (bus.empty() || field("id").empty()) return;
-        if (can_.size() >= 256U && !can_.contains(bus)) return;
+        if (bus.empty() || field("id").empty()) return nullptr;
+        if (can_.size() >= 256U && !can_.contains(bus)) return nullptr;
         auto& frames = can_[bus];
-        if (frames.size() == 96U) frames.pop_front();
-        frames.push_back({type == "can_tx", field("fd") == "true", now,
+        if (frames.size() == 512U) frames.pop_front();
+        frames.push_back({type == "can_tx", field("fd") == "true", now, sequence,
                           std::string(field("id")), std::string(field("length")),
                           hexData(field("data")), std::string(source), sim::parseCanTraceFrame(fields)});
+        return &frames.back();
     }
+    return nullptr;
 }
 
 const std::deque<AdcPoint>& MonitorHistory::adc(const std::string& source, std::size_t channel) const {

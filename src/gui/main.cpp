@@ -1,5 +1,6 @@
 #include "annotations.hpp"
 #include "can_decoders.hpp"
+#include "can_log.hpp"
 #include "connection.hpp"
 #include "monitor.hpp"
 
@@ -222,7 +223,7 @@ void textEntry(int x, int y, int width, int field, int& focus, std::string& valu
             if (IsKeyPressed(KEY_V)) {
                 if (const char* clipboard = GetClipboardText(); clipboard != nullptr) {
                     const std::string_view pasted(clipboard);
-                    if (pasted.size() <= limit - value.size()
+                    if (value.size() <= limit && pasted.size() <= limit - value.size()
                         && pasted.find_first_of("\r\n\t") == std::string_view::npos) {
                         value.append(pasted);
                     }
@@ -463,7 +464,7 @@ private:
                 if (monitor_event) monitor_fields.emplace_back(key, value);
             }
             if (monitor_event) {
-                history_.observe(event.time_ns, event.source, event.type, monitor_fields);
+                history_.observe(event.time_ns, event.sequence, event.source, event.type, monitor_fields);
                 if (event.type == "adc_sample" && !adc_chosen_ && !boards_.empty()
                     && event.source == boards_[board_] + "." + adcName() && event.annotation) {
                     const auto channel = fil::config::parseUnsigned((*event.annotation)[2]);
@@ -978,35 +979,63 @@ private:
     void drawCanPane(int x, int y, int width, int height, bool inspector = false) {
         if (inspector) panel(x, y, width, height);
         paneHeader(x, y, width, inspector ? "CAN bus monitor" : "CAN", peach);
-        const std::string bus = buses_.empty() ? "" : buses_[bus_];
         choices(x + width - 159, y + 4, 145,
-                buses_.empty() ? "No bus" : bus, bus_, buses_.size());
-        const auto& traffic = history_.can(bus);
-        const bool has_decoder = decoders_.loaded(bus);
+                buses_.empty() ? "No bus" : buses_[bus_], bus_, buses_.size());
+        const std::string bus = buses_.empty() ? "" : buses_[bus_];
+        const auto& live = history_.can(bus);
+        const auto* decoder = decoders_.database(bus);
         const int inspector_height = inspector ? 207 : 0;
-        const int head = y + 43;
+        const int head = y + (inspector ? 79 : 43);
         const int row_height = 21;
-        const int rows = (height - 87 - inspector_height) / row_height;
+        const int footer = y + height - 34 - inspector_height;
+        const int first_row = head + 19;
+        const int rows = std::max(0, (footer - first_row - 3) / row_height);
         const bool show_length = width >= 430;
-        const int id_end = show_length ? 145 : 129;
-        const int data_x = x + (show_length ? 192 : 135);
+        const int id_x = x + (inspector ? 144 : 54);
+        const int length_x = id_x + 91;
+        const int data_x = show_length ? length_x + 47 : id_x + 81;
+        const auto mouse = GetMousePosition();
+        std::vector<const fil::gui::CanTraffic*> filtered;
+        int scroll_rows = 0;
+        if (inspector) {
+            filtered = drawCanLogToolbar(bus, decoder, live, x, y + 41, width,
+                rect(x + 12, first_row, width - 24, rows * row_height), rows);
+            scroll_rows = static_cast<int>(can_scroll_);
+        }
+        const auto count = inspector ? filtered.size() : live.size();
+
         text("DIR", x + 17, head, 11, overlay, true);
-        text("ID", x + 54, head, 11, overlay, true);
-        if (show_length) text("BYTES", x + 145, head, 11, overlay, true);
-        text(has_decoder ? "MESSAGE / DATA" : "DATA", data_x, head, 11, overlay, true);
-        if (traffic.empty()) text("Waiting for bus traffic", x + 14, head + 32, 13, muted);
-        for (int row = 0; row < rows && static_cast<std::size_t>(row) < traffic.size(); ++row) {
-            const auto& frame = traffic[traffic.size() - 1U - static_cast<std::size_t>(row)];
-            const int line = head + 19 + row * row_height;
+        if (inspector) text("TIME (ms)", x + 55, head, 11, overlay, true);
+        text("ID", id_x, head, 11, overlay, true);
+        if (show_length) text("BYTES", length_x, head, 11, overlay, true);
+        text(decoder ? "MESSAGE / DATA" : "DATA", data_x, head, 11, overlay, true);
+        DrawLine(x + 12, first_row - 4, x + width - 12, first_row - 4, surface);
+        if (count == 0U) {
+            const bool empty = inspector && held_can_log_ ? held_can_log_->empty() : live.empty();
+            text(empty ? "No frames received" : "No matching frames", x + 14, head + 32, 13, muted);
+        }
+        for (int row = 0; row < rows && static_cast<std::size_t>(row + scroll_rows) < count; ++row) {
+            const auto index = count - 1U - static_cast<std::size_t>(row + scroll_rows);
+            const auto& frame = inspector ? *filtered[index] : live[index];
+            const int line = first_row + row * row_height;
             const auto bounds = rect(x + 12, line, width - 24, row_height - 1);
-            const bool hover = CheckCollisionPointRec(GetMousePosition(), bounds);
-            DrawRectangleRec(bounds, hover ? surface : row % 2 == 0 ? crust : base);
+            const bool hover = CheckCollisionPointRec(mouse, bounds);
+            const bool selected = inspected_can_ && inspected_can_->first == bus
+                && inspected_can_->second.sequence == frame.sequence;
+            DrawRectangleRec(bounds, hover || selected ? surface : row % 2 == 0 ? crust : base);
+            if (selected) DrawRectangle(x + 12, line, 2, row_height - 1, peach);
             const auto direction_color = frame.transmit ? peach : teal;
             DrawRectangle(x + 15, line + 3, 25, 15, Fade(direction_color, 0.15F));
             text(frame.transmit ? "TX" : "RX", x + 20, line + 4, 12, direction_color, true);
-            clippedText(frame.id, x + 54, line + 5, id_end - 56,
+            if (inspector) {
+                const auto micros = frame.time_ns / 1000U;
+                const auto fractional = std::to_string(1000U + micros % 1000U).substr(1);
+                clippedText(std::to_string(micros / 1000U) + "." + fractional,
+                            x + 55, line + 5, id_x - x - 63, 12, muted);
+            }
+            clippedText(frame.id, id_x, line + 5, (show_length ? length_x : data_x) - id_x - 6,
                         12, foreground, true);
-            if (show_length) text(frame.length, x + 145, line + 5, 12, frame.fd ? lavender : muted);
+            if (show_length) text(frame.length, length_x, line + 5, 12, frame.fd ? lavender : muted);
             const auto decoded = decoders_.decode(bus, frame);
             std::string data = frame.data.empty() ? "—" : frame.data;
             if (decoded) {
@@ -1024,15 +1053,68 @@ private:
                 workspace_ = Workspace::can;
             }
         }
-        const int footer = y + height - 34 - inspector_height;
-        text("Select a frame to inspect", x + 14, footer + 10, 11, overlay);
+        if (inspector) {
+            const auto total = held_can_log_ ? held_can_log_->size() : live.size();
+            const auto summary = std::to_string(count) + " / " + std::to_string(total)
+                + (held_can_log_ ? " frames  ·  Held" : " frames  ·  Live");
+            text(summary, x + 14, footer + 10, 11, held_can_log_ ? peach : muted);
+        } else {
+            text("Select a frame to inspect", x + 14, footer + 10, 11, overlay);
+        }
         if (button(x + width - 109, footer, 95, "DBC…", !buses_.empty(),
-                   has_decoder ? peach : muted, ButtonStyle::quiet)) {
+                   decoder ? peach : muted, ButtonStyle::quiet)) {
             workspace_ = Workspace::dbc;
             dbc_bus_.reset();
             input_focus_ = 0;
         }
         if (inspector) drawCanInspector(bus, x + 14, footer + 44, width - 28);
+    }
+
+    std::vector<const fil::gui::CanTraffic*> drawCanLogToolbar(
+        const std::string& bus, const fil::devices::Dbc* decoder,
+        const std::deque<fil::gui::CanTraffic>& live, int x, int y, int width,
+        Rectangle table, int visible_rows) {
+        if (can_log_bus_ != bus) {
+            can_log_bus_ = bus;
+            held_can_log_.reset();
+            can_scroll_ = 0.0F;
+        }
+        constexpr std::array names{"All", "TX", "RX"};
+        for (std::size_t index = 0; index < names.size(); ++index) {
+            const auto direction = static_cast<fil::gui::CanDirection>(index);
+            if (button(x + 12 + static_cast<int>(index) * 44, y, 40, names[index], true, muted,
+                       can_direction_ == direction ? ButtonStyle::selected : ButtonStyle::quiet)) {
+                can_direction_ = direction;
+                can_scroll_ = 0.0F;
+            }
+        }
+        const auto previous_query = can_query_;
+        textEntry(x + 151, y, width - 345, 6, input_focus_, can_query_, 128U, "Filter ID, message or source");
+        if (can_query_ != previous_query) can_scroll_ = 0.0F;
+
+        const float wheel = CheckCollisionPointRec(GetMousePosition(), table) ? GetMouseWheelMove() : 0.0F;
+        const bool toggle_hold = button(x + width - 182, y, 74, held_can_log_ ? "Resume" : "Hold",
+                                        held_can_log_ || !live.empty(), peach);
+        if (toggle_hold && held_can_log_) {
+            held_can_log_.reset();
+            can_scroll_ = 0.0F;
+        }
+        auto matching = fil::gui::filterCanLog(held_can_log_ ? *held_can_log_ : live,
+                                              can_direction_, can_query_, decoder);
+        if (!held_can_log_ && ((toggle_hold && !live.empty())
+            || (wheel < 0.0F && matching.size() > static_cast<std::size_t>(visible_rows)))) {
+            held_can_log_ = live;
+            matching = fil::gui::filterCanLog(*held_can_log_, can_direction_, can_query_, decoder);
+        }
+        can_scroll_ = std::clamp(can_scroll_ - wheel * 3.0F, 0.0F,
+            static_cast<float>(std::max(0, static_cast<int>(matching.size()) - visible_rows)));
+        if (button(x + width - 102, y, 90, "Copy CSV", !matching.empty(), muted)) {
+            const auto csv = fil::gui::canLogCsv(bus, matching, decoder);
+            SetClipboardText(csv.c_str());
+            status_ = "Copied " + std::to_string(matching.size()) + " CAN frames as CSV";
+            failed_ = false;
+        }
+        return matching;
     }
 
     void drawCanInspector(const std::string& bus, int x, int y, int width) {
@@ -1206,6 +1288,11 @@ private:
     std::optional<std::size_t> dbc_bus_;
     std::string dbc_path_;
     std::optional<std::pair<std::string, fil::gui::CanTraffic>> inspected_can_;
+    std::optional<std::deque<fil::gui::CanTraffic>> held_can_log_;
+    std::string can_log_bus_;
+    std::string can_query_;
+    fil::gui::CanDirection can_direction_{fil::gui::CanDirection::all};
+    float can_scroll_{0.0F};
     int signal_scroll_{0};
     std::uint32_t gpio_request_{0U};
     GpioTarget gpio_target_{};
