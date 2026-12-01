@@ -72,6 +72,11 @@ void GpioPeripheral::setOutputCallback(OutputCallback callback) {
     output_callback_ = std::move(callback);
 }
 
+GpioPortState GpioPeripheral::pinState() const noexcept {
+    return {registerValue(moder), static_cast<std::uint16_t>(inputValue()),
+            static_cast<std::uint16_t>(registerValue(odr)), external_input_mask_};
+}
+
 void GpioPeripheral::setEdgeCallback(EdgeCallback callback) {
     edge_callback_ = std::move(callback);
 }

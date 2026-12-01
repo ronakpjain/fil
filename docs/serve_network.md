@@ -74,6 +74,7 @@ reply.
 | `0x03` | `GPIO_SET` | board string; GPIO port string; `u8 pin`; `u8 action` |
 | `0x04` | `STOP` | Empty |
 | `0x05` | `DESCRIBE` | Empty |
+| `0x06` | `GPIO_READ` | board string; GPIO port string |
 
 `CAN_INJECT` flag bit 0 selects an extended identifier, bit 1 selects CAN-FD,
 and bit 2 enables bit-rate switching; all other bits must be zero. Standard IDs
@@ -99,6 +100,9 @@ drive. `STOP` acknowledges and then ends the session, equivalent to `quit` in
 `DESCRIBE` lets a client discover board and bus names without the server's
 configuration files. Its successful response is `TARGETS` instead of `REPLY`.
 Earlier version 2 servers return the unsupported-message status for this request.
+`GPIO_READ` samples one port at a slice boundary without performing firmware
+MMIO. Success produces `GPIO_STATE` rather than `REPLY`; earlier version 2
+servers report unsupported message.
 
 ## Server frames
 
@@ -109,6 +113,7 @@ Earlier version 2 servers return the unsupported-message status for this request
 | `0x82` | `TRACE` | `0` | `u64 time_ns`; `u64 sequence`; source string; type string; `u16 field_count`; ordered key/value string pairs |
 | `0x83` | `END` | `0` | `u64 final_time_ns`; `u8 reason`; `u8 process_exit_code`; diagnostic string |
 | `0x84` | `TARGETS` | Matching request ID | `u32 board_count`; board-name strings; `u32 can_bus_count`; CAN bus-name strings |
+| `0x85` | `GPIO_STATE` | Matching request ID | `u64 time_ns`; `u32 MODER`; `u16 effective input levels`; `u16 output latch`; `u16 external drive mask` |
 
 Reply status values are `0` success, `1` invalid request/payload, `2` unknown bus,
 board, or peripheral, `3` unsupported message kind, and `4` queue full. For a
