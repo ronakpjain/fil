@@ -48,8 +48,9 @@ over the connection. Restart `fil serve` for another session.
 - **ADC pane:** See the latest raw conversion and a plot of the last three
   simulated seconds for the selected channel. If you haven't chosen a channel,
   the pane follows the first sampled channel on the selected ADC.
-- **CAN pane:** Select a bus to see recent TX and RX frames with IDs and
-  hexadecimal data. Click a row to copy the full frame summary.
+- **CAN pane:** Select a bus to see recent TX and RX frames. A matching DBC
+  shows the message name and a signal preview. Click a row to inspect the raw
+  payload and decoded signals in the **CAN** tab, where **Copy** copies both.
 - **ADC:** Select a board, ADC instance, and channel. Set a raw count from
   0 to 4095 with the slider and step buttons, then select **Apply ADC input**.
   The value is an input for future firmware conversions.
@@ -72,6 +73,20 @@ peripheral, and pin or channel. They're stored on the client at
   firmware's output data register.
 - **Stop session:** Ask the simulator to finish and report its end reason. Closing
   the window disconnects the TCP client.
+
+## Configure CAN decoding
+
+Open **CAN → DBC…**, choose a bus, and drop a DBC file or paste its path and
+select **Load**. **Remove** switches back to raw-only frames. A failed load
+leaves the previous decoder in place. The console remembers the path per
+network and bus and loads it again on startup. For the bundled node, use
+`examples/sensor_node/sensor_node.dbc` on the `sensors` bus.
+
+The shared decoder supports standard and extended IDs, Intel and Motorola
+integer signals, signed fields, scaling, offsets, units, `VAL_` labels, and
+single-selector multiplexing. Floating-point signals and extended multiplexing
+are unsupported and reported at load time. Short or unknown frames remain raw.
+[`fil watch --dbc BUS=FILE`](watch_network.md) uses the same definitions.
 
 ## Launch both processes with `ronq`
 

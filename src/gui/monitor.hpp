@@ -1,5 +1,7 @@
 #pragma once
 
+#include "fil/sim/trace.hpp"
+
 #include <array>
 #include <cstdint>
 #include <deque>
@@ -40,9 +42,10 @@ struct CanTraffic {
     std::string length;
     std::string data;
     std::string source;
+    std::optional<sim::CanTraceFrame> payload;
 };
 
-using TraceFields = std::vector<std::pair<std::string, std::string>>;
+using TraceFields = std::vector<sim::TraceField>;
 
 class MonitorHistory {
 public:
