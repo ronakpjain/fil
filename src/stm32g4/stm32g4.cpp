@@ -511,6 +511,14 @@ void Stm32G4::setAdcDiagnosticsEnabled(const bool enabled) {
     dma2_.setTransferHistoryEnabled(enabled);
 }
 
+void Stm32G4::disableDiagnosticHistory() {
+    setAdcDiagnosticsEnabled(false);
+    for (auto& device : gpio_) device->setRetainTransitions(false);
+    for (auto& device : usart_) device->setRetainTxLog(false);
+    for (auto& device : timers_) device->setRetainUpdates(false);
+    for (auto& device : spi_) device->setRetainTransferLog(false);
+}
+
 void Stm32G4::setAdcDecimation(const std::uint32_t factor) {
     for (auto& device : adc_) device->setDecimation(factor);
 }

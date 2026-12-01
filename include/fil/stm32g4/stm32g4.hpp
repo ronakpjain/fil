@@ -61,6 +61,9 @@ public:
     /** @brief Enables or disables retained per-conversion ADC sample history on every ADC. */
     void setAdcDiagnosticsEnabled(bool enabled);
 
+    /** @brief Stops collecting passive peripheral histories for a streaming session. */
+    void disableDiagnosticHistory();
+
     /**
      * @brief Sets the continuous-scan decimation factor on every ADC.
      *

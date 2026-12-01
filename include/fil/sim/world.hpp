@@ -135,6 +135,9 @@ public:
     /** @brief Enables shared tracing and optionally keeps in-memory ADC sample history. */
     void setDiagnosticsEnabled(bool enabled, bool retain_adc_history = true);
 
+    /** @brief Enables tracing without accumulating records or passive peripheral histories. */
+    void enableStreamingDiagnostics();
+
     /** @brief Finds a board by its configuration name. */
     [[nodiscard]] Board* board(std::string_view name) noexcept;
     [[nodiscard]] const Board* board(std::string_view name) const noexcept;

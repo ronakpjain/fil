@@ -140,7 +140,7 @@ void GpioPeripheral::applyOutput(const std::uint32_t new_output) {
         if ((changed_odr & mask) != 0U) {
             const bool high = (next_odr & mask) != 0U;
             const GpioTransition transition{currentTime(), pin, high};
-            transitions_.push_back(transition);
+            if (retain_transitions_) transitions_.push_back(transition);
             if (tracePasses("gpio_output")) traceEvent("gpio_output", {
                 {"pin", std::to_string(pin)},
                 {"value", high ? "1" : "0"},

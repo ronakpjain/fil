@@ -1633,6 +1633,14 @@ void World::setDiagnosticsEnabled(const bool enabled, const bool retain_adc_hist
     }
 }
 
+void World::enableStreamingDiagnostics() {
+    trace_.setEnabled(true);
+    trace_.setRetainRecords(false);
+    for (auto& entry : boards_) {
+        entry->board->peripherals().disableDiagnosticHistory();
+    }
+}
+
 Board* World::board(const std::string_view name) noexcept {
     for (auto& entry : boards_) {
         if (entry->name == name) return entry->board.get();
