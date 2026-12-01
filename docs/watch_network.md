@@ -7,6 +7,18 @@ use [`run`](options.md#run-a-board-or-network) with `--trace` when a persistent,
 byte-reproducible JSONL artifact is required. For interprocess control with
 binary traces over stdio or TCP, use [`serve`](serve_network.md).
 
+To decode bus frames, pass `--dbc BUS=FILE` once per bus. For example:
+
+```bash
+./build/fil watch configs/boards/sensor_node.json --duration 1s \
+  --dbc sensors=examples/sensor_node/sensor_node.dbc
+```
+
+Matching CAN trace lines retain their raw fields and append the message name
+and signal values. Use `--live-filter can_tx --live-filter can_rx` to see both
+directions. Unmatched or truncated frames still appear as raw trace lines.
+The [console](gui.md#configure-can-decoding) uses the same decoder.
+
 ## Start a monitor
 
 `watch` paces simulation time to wall-clock time: after each slice it

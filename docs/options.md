@@ -110,6 +110,7 @@ The default transport is `stdio`.
 | --- | --- |
 | `--refresh-ms N` / `--refresh-us N` | Simulated time per slice in milliseconds or microseconds; default 100 µs, must be nonzero. |
 | `--live-filter TYPE` / `--trace-type TYPE` | Repeatable event filter; default `can_tx`. The first explicit filter replaces the default. |
+| `--dbc BUS=FILE` | Watch only. Load one DBC per named CAN bus and append decoded signals to matching trace lines. |
 | `--no-wall-pacing` | Run slices back-to-back instead of pacing to real time; live I/O stays active. |
 
 Watch stdin accepts CAN frames, ADC/GPIO changes, and `quit`/`exit`.
