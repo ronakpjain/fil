@@ -33,10 +33,11 @@ For a run that needs no external firmware, try the committed test fixture:
 The optional [raylib console](docs/gui.md) connects to `fil serve` over TCP.
 Arrange the live GPIO pin grid, ADC plot, and CAN traffic panes from the Layout
 tab. Change inputs, inject CAN frames, or inspect the full event trace.
+Load a DBC per bus to see decoded CAN signals in the console or in `fil watch`.
 After building the console, run `ronq gui` to launch it with the bundled
 [STM32G4 sensor firmware](examples/sensor_node/README.md).
 
-![Peripheral console showing the live GPIO pin grid, ADC waveform, and CAN traffic from the bundled sensor node](docs/images/peripheral-console.webp)
+![Peripheral console showing the live GPIO pin grid, ADC waveform, and DBC-decoded CAN traffic from the bundled sensor node](docs/images/peripheral-console.webp)
 
 ## Documentation
 
