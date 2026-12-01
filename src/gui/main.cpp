@@ -1,5 +1,6 @@
 #include "annotations.hpp"
 #include "connection.hpp"
+#include "monitor.hpp"
 
 #include "fil/config/config.hpp"
 #include "fil/devices/can_bus.hpp"
@@ -25,6 +26,8 @@ using fil::cli::network_protocol::Frame;
 using fil::cli::network_protocol::MessageKind;
 using fil::gui::Connection;
 using fil::gui::AnnotationKey;
+using fil::gui::PaneKind;
+using fil::gui::PaneLayout;
 
 // Catppuccin Mocha.
 constexpr Color base{30, 30, 46, 255};
@@ -236,6 +239,23 @@ struct LabelEditor {
     std::string draft;
 };
 
+struct GpioTarget {
+    std::size_t board;
+    std::size_t port;
+    bool operator==(const GpioTarget&) const = default;
+};
+
+struct GpioSnapshot {
+    GpioTarget target;
+    std::uint32_t modes;
+    std::uint16_t levels;
+    std::uint16_t outputs;
+    std::uint16_t external;
+};
+
+enum class Workspace { monitor, trace, layout };
+constexpr std::array pane_titles{"GPIO", "ADC", "CAN"};
+
 class Dashboard {
 public:
     explicit Dashboard(Connection& connection) : connection_(connection) {}
@@ -243,6 +263,7 @@ public:
     void update() {
         if (closed_) return;
         try {
+            pollGpio();
             const bool connected = connection_.update([this](const Frame& frame) { receive(frame); });
             if (!connected && !closed_) {
                 closed_ = true;
@@ -291,7 +312,7 @@ public:
         }
         if (can_tab_) drawCan();
         else drawInputs();
-        drawEvents(width, height);
+        drawWorkspace(width, height);
         DrawRectangle(0, height - 39, width, 39, crust);
         DrawRectangle(0, height - 39, width, 1, surface);
         DrawCircle(23, height - 19, 3, failed_ ? red : teal);
@@ -301,14 +322,40 @@ public:
 private:
     bool active() const { return hello_ && !closed_ && !stopping_; }
 
+    std::uint32_t nextRequestId() {
+        do { ++request_id_; }
+        while (request_id_ == 0U || request_id_ == gpio_request_ || outstanding_.contains(request_id_));
+        return request_id_;
+    }
+
+    std::string portName() const { return std::string("GPIO") + "ABCDEFG"[port_]; }
+    std::string adcName() const { return "ADC" + std::to_string(adc_ + 1U); }
+
+    void pollGpio() {
+        const auto target = GpioTarget{board_, port_};
+        const auto now = GetTime();
+        if (!active() || boards_.empty() || gpio_unavailable_ || gpio_request_ != 0U
+            || workspace_ != Workspace::monitor || !layout_.shows(PaneKind::gpio)
+            || (gpio_snapshot_ && gpio_snapshot_->target == target && now < next_gpio_poll_)) return;
+
+        std::vector<std::uint8_t> payload;
+        appendText(payload, boards_[board_]);
+        appendText(payload, portName());
+        const auto id = nextRequestId();
+        connection_.send(Frame{MessageKind::gpio_read, id, std::move(payload)});
+        gpio_request_ = id;
+        gpio_target_ = target;
+        next_gpio_poll_ = now + 0.25;
+    }
+
     bool request(MessageKind kind, std::string label, std::vector<std::uint8_t> payload = {}) {
         try {
             if (outstanding_.size() >= 64U) throw std::runtime_error("Waiting for server replies");
-            do { ++request_id_; } while (request_id_ == 0U || outstanding_.contains(request_id_));
-            connection_.send(Frame{kind, request_id_, std::move(payload)});
+            const auto id = nextRequestId();
+            connection_.send(Frame{kind, id, std::move(payload)});
             status_ = label + " sent; waiting for server";
             failed_ = false;
-            outstanding_.emplace(request_id_, std::move(label));
+            outstanding_.emplace(id, std::move(label));
             return true;
         } catch (const std::exception& error) {
             status_ = error.what();
@@ -346,6 +393,11 @@ private:
             const auto result = payload.number(2);
             const auto when = payload.number(8);
             const auto message = payload.text();
+            if (frame.request_id == gpio_request_ && gpio_request_ != 0U) {
+                gpio_request_ = 0U;
+                gpio_unavailable_ = true;
+                break;
+            }
             const auto request = outstanding_.find(frame.request_id);
             if (request == outstanding_.end()) throw std::runtime_error("Unexpected REPLY");
             failed_ = result != 0U;
@@ -357,8 +409,24 @@ private:
             outstanding_.erase(request);
             break;
         }
+        case MessageKind::gpio_state:
+            if (gpio_request_ == 0U || frame.request_id != gpio_request_) {
+                throw std::runtime_error("Unexpected GPIO_STATE");
+            }
+            static_cast<void>(payload.number(8)); // Applied simulated time.
+            gpio_snapshot_ = GpioSnapshot{
+                gpio_target_, static_cast<std::uint32_t>(payload.number(4)),
+                static_cast<std::uint16_t>(payload.number(2)),
+                static_cast<std::uint16_t>(payload.number(2)),
+                static_cast<std::uint16_t>(payload.number(2))
+            };
+            gpio_request_ = 0U;
+            break;
         case MessageKind::trace: {
             Event event{payload.number(8), payload.number(8), payload.text(), payload.text(), {}, {}};
+            fil::gui::TraceFields monitor_fields;
+            const bool monitor_event = event.type == "adc_sample" || event.type == "can_tx"
+                || event.type == "can_rx";
             const auto count = payload.number(2);
             for (std::uint64_t index = 0; index < count; ++index) {
                 const auto key = payload.text();
@@ -369,6 +437,18 @@ private:
                 }
                 if (!event.fields.empty()) event.fields += "  ";
                 event.fields += key + "=" + value;
+                if (monitor_event) monitor_fields.emplace_back(key, value);
+            }
+            if (monitor_event) {
+                history_.observe(event.time_ns, event.source, event.type, monitor_fields);
+                if (event.type == "adc_sample" && !adc_chosen_ && !boards_.empty()
+                    && event.source == boards_[board_] + "." + adcName() && event.annotation) {
+                    const auto channel = fil::config::parseUnsigned((*event.annotation)[2]);
+                    if (channel && channel.value() < 20U) {
+                        channel_ = static_cast<std::size_t>(channel.value());
+                        adc_chosen_ = true;
+                    }
+                }
             }
             if (events_.size() == 512U) events_.pop_front();
             if (scroll_ >= 1.0F && matchesFilter(event)) scroll_ += 1.0F;
@@ -406,9 +486,12 @@ private:
         DrawRectangle(x, 235, width, 1, surface);
         text("Analog input", x, 251, 17, foreground, true);
         text("ADC", x + width - textWidth("ADC", 13, true), 253, 13, teal, true);
-        const std::string adc = "ADC" + std::to_string(adc_ + 1);
+        const std::string adc = adcName();
+        const auto previous_adc = adc_;
+        const auto previous_channel = channel_;
         choices(x, 285, 151, adc, adc_, 5);
         choices(x + 161, 285, 153, "Ch " + std::to_string(channel_), channel_, 20);
+        if (adc_ != previous_adc || channel_ != previous_channel) adc_chosen_ = true;
         const Rectangle slider = rect(x, 358, width, 39);
         const auto mouse = GetMousePosition();
         if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && CheckCollisionPointRec(mouse, slider)) {
@@ -447,7 +530,7 @@ private:
         DrawRectangle(x, 506, width, 1, surface);
         text("Digital input", x, 523, 17, foreground, true);
         text("GPIO", x + width - textWidth("GPIO", 13, true), 525, 13, teal, true);
-        const std::string port = std::string("GPIO") + "ABCDEFG"[port_];
+        const std::string port = portName();
         choices(x, 556, 151, port, port_, 7);
         choices(x + 161, 556, 153, "Pin " + std::to_string(pin_), pin_, 16);
         constexpr std::array actions{"Low", "High", "Release"};
@@ -462,6 +545,7 @@ private:
             appendNumber(payload, action, 1);
             request(MessageKind::gpio_set, port + " pin " + std::to_string(pin_)
                 + " " + actions[action], std::move(payload));
+            next_gpio_poll_ = 0.0;
         }
         if (have_board) {
             drawAnnotation(x, 646, 4, gpio_label_, boards_[board_] + "." + port, pin_);
@@ -561,11 +645,256 @@ private:
         }
     }
 
+    void drawWorkspace(int width, int height) {
+        constexpr int x = trace_left + 18;
+        constexpr std::array tabs{"Dashboard", "Trace", "Layout"};
+        for (std::size_t index = 0; index < tabs.size(); ++index) {
+            const auto workspace = static_cast<Workspace>(index);
+            if (button(x + static_cast<int>(index) * 108, 98, 102, tabs[index], true, lavender,
+                       workspace_ == workspace ? ButtonStyle::selected : ButtonStyle::quiet)) {
+                workspace_ = workspace;
+            }
+        }
+        const int available = width - x - 36;
+        if (workspace_ == Workspace::trace) drawEvents(width, height);
+        else if (workspace_ == Workspace::layout) drawLayout(x, available);
+        else drawMonitor(x, available, height);
+    }
+
+    void saveLayout() {
+        try {
+            layout_.save();
+            status_ = "Pane layout saved";
+            failed_ = false;
+        } catch (const std::exception& error) {
+            status_ = error.what();
+            failed_ = true;
+        }
+    }
+
+    void drawLayout(int x, int width) {
+        text("Workspace layout", x, 160, 20, foreground, true);
+        text("Choose which panes to show and set their order.", x, 192, 14, muted);
+        if (button(x, 225, 111, "Grid", true, teal,
+                   layout_.stacked ? ButtonStyle::quiet : ButtonStyle::selected)) {
+            layout_.stacked = false;
+            saveLayout();
+        }
+        if (button(x + 119, 225, 111, "Stacked", true, teal,
+                   layout_.stacked ? ButtonStyle::selected : ButtonStyle::quiet)) {
+            layout_.stacked = true;
+            saveLayout();
+        }
+        if (button(x + width - 87, 225, 87, "Reset", true, muted, ButtonStyle::quiet)) {
+            layout_ = {};
+            saveLayout();
+        }
+
+        for (std::size_t index = 0; index < layout_.order.size(); ++index) {
+            auto& entry = layout_.order[index];
+            const int y = 278 + static_cast<int>(index) * 52;
+            DrawRectangleRounded(rect(x, y, width, 46), 0.22F, 6, base);
+            text(pane_titles[static_cast<std::size_t>(entry.kind)], x + 14, y + 13, 17, foreground, true);
+            if (button(x + width - 191, y + 6, 87, entry.visible ? "Shown" : "Hidden", true,
+                       entry.visible ? green : muted)) {
+                entry.visible = !entry.visible;
+                saveLayout();
+            }
+            const bool move_up = button(x + width - 93, y + 6, 37, "↑", index > 0U);
+            const bool move_down = button(x + width - 48, y + 6, 37, "↓", index + 1U < layout_.order.size());
+            if (move_up || move_down) {
+                std::swap(entry, layout_.order[move_up ? index - 1U : index + 1U]);
+                saveLayout();
+                break;
+            }
+        }
+    }
+
+    void drawMonitor(int x, int width, int height) {
+        std::array<PaneKind, 3> visible{};
+        int count = 0;
+        for (const auto& pane : layout_.order) {
+            if (pane.visible) visible[static_cast<std::size_t>(count++)] = pane.kind;
+        }
+        if (count == 0) {
+            text("No panes shown", x + 14, 174, 18, foreground, true);
+            text("Open Layout to show GPIO, ADC, or CAN.", x + 14, 207, 14, muted);
+            return;
+        }
+
+        constexpr int top = 148;
+        constexpr int gap = 12;
+        const int usable = height - 73 - top;
+        const bool stacked = layout_.stacked || count == 1;
+        for (int index = 0; index < count; ++index) {
+            int left = x;
+            int y = top;
+            int pane_width = width;
+            int pane_height = usable;
+            if (stacked) {
+                pane_height = (usable - (count - 1) * gap) / count;
+                y += index * (pane_height + gap);
+            } else {
+                const bool full = count == 3 && index == 2;
+                const int column = full ? 0 : index;
+                pane_width = full ? width : (width - gap) / 2;
+                pane_height = count == 3 ? (usable - gap) / 2 : usable;
+                left += column * (pane_width + gap);
+                if (full) y += pane_height + gap;
+            }
+            DrawRectangleRounded(rect(left, y, pane_width, pane_height), 0.12F, 7, base);
+            switch (visible[static_cast<std::size_t>(index)]) {
+            case PaneKind::gpio: drawGpioPane(left, y, pane_width, pane_height); break;
+            case PaneKind::adc: drawAdcPane(left, y, pane_width, pane_height); break;
+            case PaneKind::can: drawCanPane(left, y, pane_width, pane_height); break;
+            }
+        }
+    }
+
+    void drawGpioPane(int x, int y, int width, int height) {
+        const auto port = portName();
+        text("GPIO", x + 14, y + 11, 17, teal, true);
+        choices(x + width - 137, y + 5, 124, port, port_, 7);
+        const auto snapshot = gpio_snapshot_ && gpio_snapshot_->target == GpioTarget{board_, port_}
+            ? &*gpio_snapshot_ : nullptr;
+        const int columns = width >= 400 ? 8 : 4;
+        const int rows = 16 / columns;
+        const int tile_width = (width - 28 - (columns - 1) * 5) / columns;
+        const int tile_height = std::min(33, (height - 85 - (rows - 1) * 4) / rows);
+        for (std::size_t pin = 0; pin < 16; ++pin) {
+            const auto bit = 1U << pin;
+            const bool high = snapshot && (snapshot->levels & bit) != 0U;
+            const bool external = snapshot && (snapshot->external & bit) != 0U;
+            const int tile_x = x + 14 + (static_cast<int>(pin) % columns) * (tile_width + 5);
+            const int tile_y = y + 43 + (static_cast<int>(pin) / columns) * (tile_height + 4);
+            const auto bounds = rect(tile_x, tile_y, tile_width, tile_height);
+            const bool hover = CheckCollisionPointRec(GetMousePosition(), bounds);
+            if (hover && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
+                pin_ = pin;
+                can_tab_ = false;
+                input_focus_ = 0;
+            }
+            const Color fill = hover ? hover_surface : high ? Fade(teal, 0.20F) : crust;
+            DrawRectangleRounded(bounds, 0.25F, 6, fill);
+            if (pin_ == pin) DrawRectangleRoundedLinesEx(bounds, 0.25F, 6, 1.0F, lavender);
+            if (snapshot) DrawCircle(tile_x + 9, tile_y + tile_height / 2, 3.0F, high ? teal : overlay);
+            else DrawCircleLines(tile_x + 9, tile_y + tile_height / 2, 3.0F, overlay);
+            const std::string name = std::string{'P', port.back()} + std::to_string(pin);
+            text(name, tile_x + 16, tile_y + (tile_height - 12) / 2, 12, snapshot ? foreground : overlay);
+            if (external) DrawRectangle(tile_x + tile_width - 8, tile_y + 5, 3, 3, peach);
+        }
+        std::string details = gpio_unavailable_ ? "GPIO snapshots unavailable on this server"
+                                               : "Waiting for port state";
+        if (snapshot) {
+            constexpr std::array modes{"Input", "Output", "Alternate", "Analog"};
+            const auto bit = 1U << pin_;
+            const auto mode = (snapshot->modes >> (pin_ * 2U)) & 3U;
+            details = std::string(modes[mode]) + ((snapshot->levels & bit) ? " · High" : " · Low");
+            if ((snapshot->external & bit) != 0U) details += " · Driven";
+            if (mode == 1U || mode == 2U) details += (snapshot->outputs & bit) ? " · Latch 1" : " · Latch 0";
+        }
+        clippedText(details, x + 14, y + height - 33, width - 28, 12, muted);
+        if (!boards_.empty()) {
+            const auto label = annotations_.get({network_name_, boards_[board_] + "." + port, std::to_string(pin_)});
+            if (!label.empty()) clippedText(label, x + 14, y + height - 17, width - 28, 11, mauve);
+        }
+    }
+
+    void drawAdcPane(int x, int y, int width, int height) {
+        text("ADC", x + 14, y + 11, 16, lavender, true);
+        const auto previous_adc = adc_;
+        const auto previous_channel = channel_;
+        const int instance_width = width < 300 ? 112 : 124;
+        const int channel_width = width < 300 ? 90 : 106;
+        const int channel_x = x + width - 13 - channel_width;
+        choices(channel_x - instance_width - 7, y + 5, instance_width, adcName(), adc_, 5);
+        choices(channel_x, y + 5, channel_width, std::to_string(channel_), channel_, 20);
+        if (adc_ != previous_adc || channel_ != previous_channel) adc_chosen_ = true;
+        const auto source = boards_.empty() ? std::string{} : boards_[board_] + "." + adcName();
+        const auto& samples = history_.adc(source, channel_);
+        const auto label = annotations_.get({network_name_, source, std::to_string(channel_)});
+        clippedText(label.empty() ? "Channel " + std::to_string(channel_) : label,
+                    x + 14, y + 46, width - 130, 13, label.empty() ? muted : mauve);
+        const auto reading = samples.empty() ? std::string("—") : std::to_string(samples.back().value);
+        text(reading, x + width - 14 - textWidth(reading, 21, true), y + 40, 21, lavender, true);
+        const int left = x + 52;
+        const int right = x + width - 16;
+        const int top = y + 73;
+        const int bottom = y + height - 30;
+        DrawRectangle(left, top, right - left, bottom - top, crust);
+        for (int line = 0; line < 3; ++line) {
+            const int level_y = top + (bottom - top) * line / 2;
+            constexpr std::array marks{"4095", "2048", "0"};
+            text(marks[static_cast<std::size_t>(line)], x + 12, level_y - 5, 11, overlay);
+            DrawLine(left, level_y, right, level_y, surface);
+        }
+        if (samples.empty()) {
+            text("Waiting for samples", left + 10, top + (bottom - top - 12) / 2, 12, muted);
+        } else {
+            constexpr std::uint64_t span = 3'000'000'000U;
+            const auto end = samples.back().time_ns;
+            std::optional<Vector2> previous;
+            for (const auto& point : samples) {
+                const auto age = end - point.time_ns;
+                if (age > span) continue;
+                const auto fraction = 1.0F - static_cast<float>(age) / static_cast<float>(span);
+                const Vector2 current{
+                    static_cast<float>(left) + static_cast<float>(right - left) * fraction,
+                    static_cast<float>(bottom) - static_cast<float>(bottom - top) * point.value / 4095.0F
+                };
+                if (previous) DrawLineEx(*previous, current, 2.0F, lavender);
+                previous = current;
+            }
+            if (previous) DrawCircleV(*previous, 3.0F, lavender);
+        }
+        text("Last 3 s of simulation", left, bottom + 10, 11, muted);
+    }
+
+    void drawCanPane(int x, int y, int width, int height) {
+        text("CAN", x + 14, y + 11, 17, peach, true);
+        const std::string bus = buses_.empty() ? "" : buses_[bus_];
+        choices(x + width - 159, y + 5, 145,
+                buses_.empty() ? "No bus" : bus, bus_, buses_.size());
+        const auto& traffic = history_.can(bus);
+        const int head = y + 43;
+        const int row_height = 24;
+        const int rows = (height - 87) / row_height;
+        const int data_x = x + (width >= 430 ? 164 : 117);
+        text("DIR", x + 17, head, 11, overlay, true);
+        text("ID", x + 54, head, 11, overlay, true);
+        if (width >= 430) text("BYTES", x + 125, head, 11, overlay, true);
+        text("DATA", data_x, head, 11, overlay, true);
+        if (traffic.empty()) text("Waiting for bus traffic", x + 14, head + 32, 13, muted);
+        for (int row = 0; row < rows && static_cast<std::size_t>(row) < traffic.size(); ++row) {
+            const auto& frame = traffic[traffic.size() - 1U - static_cast<std::size_t>(row)];
+            const int line = head + 19 + row * row_height;
+            const auto bounds = rect(x + 12, line, width - 24, row_height - 1);
+            const bool hover = CheckCollisionPointRec(GetMousePosition(), bounds);
+            DrawRectangleRec(bounds, hover ? surface : row % 2 == 0 ? crust : base);
+            const auto direction_color = frame.transmit ? peach : teal;
+            DrawRectangleRounded(rect(x + 15, line + 3, 26, 17), 0.35F, 5, Fade(direction_color, 0.15F));
+            text(frame.transmit ? "TX" : "RX", x + 20, line + 5, 12, direction_color, true);
+            clippedText(frame.id, x + 54, line + 5, (width >= 430 ? 125 : 115) - 56,
+                        12, foreground, true);
+            if (width >= 430) text(frame.length, x + 125, line + 5, 12, frame.fd ? lavender : muted);
+            clippedText(frame.data.empty() ? "—" : frame.data, data_x, line + 5,
+                        x + width - data_x - 15, 12, foreground);
+            if (hover && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
+                const auto summary = timeLabel(frame.time_ns) + "  " + frame.source + "  "
+                    + (frame.transmit ? "TX" : "RX") + "  " + frame.id
+                    + (frame.fd ? "  FD  " : "  ") + frame.data;
+                SetClipboardText(summary.c_str());
+                status_ = "Copied CAN frame " + frame.id;
+                failed_ = false;
+            }
+        }
+        text("Click a frame to copy", x + 14, y + height - 18, 11, overlay);
+    }
+
     void drawEvents(int width, int height) {
         constexpr int x = trace_left + 18;
         const int right = width - 36;
-        text("Live trace", x, 104, 17, lavender, true);
-        if (button(right - 91, 96, 91, " Clear", !events_.empty(), muted, ButtonStyle::quiet)) {
+        if (button(right - 91, 142, 91, " Clear", !events_.empty(), muted, ButtonStyle::quiet)) {
             events_.clear();
             selected_.reset();
             scroll_ = 0;
@@ -573,15 +902,15 @@ private:
 
         constexpr std::array filters{"All", "ADC", "GPIO", "CAN"};
         for (std::size_t index = 0; index < filters.size(); ++index) {
-            if (button(x + static_cast<int>(index) * 67, 134, 63, filters[index], true, lavender,
+            if (button(x + static_cast<int>(index) * 67, 142, 63, filters[index], true, lavender,
                        index == filter_ ? ButtonStyle::selected : ButtonStyle::quiet)) {
                 filter_ = index;
                 scroll_ = 0;
             }
         }
 
-        constexpr int header_y = 184;
-        constexpr int first_y = 215;
+        constexpr int header_y = 189;
+        constexpr int first_y = 220;
         constexpr int row_height = 29;
         const int details_y = height - 145;
         const int rows = (details_y - first_y - 10) / row_height;
@@ -672,6 +1001,7 @@ private:
     bool closed_{false};
     bool failed_{false};
     bool dragging_{false};
+    bool adc_chosen_{false};
     bool can_tab_{false};
     bool brs_{false};
     std::string network_{"Waiting for simulator"};
@@ -684,6 +1014,14 @@ private:
     std::vector<std::string> buses_;
     std::deque<Event> events_;
     std::optional<Event> selected_;
+    Workspace workspace_{Workspace::monitor};
+    PaneLayout layout_{PaneLayout::load()};
+    fil::gui::MonitorHistory history_;
+    std::uint32_t gpio_request_{0U};
+    GpioTarget gpio_target_{};
+    std::optional<GpioSnapshot> gpio_snapshot_;
+    double next_gpio_poll_{0.0};
+    bool gpio_unavailable_{false};
     std::size_t board_{0};
     std::size_t adc_{0};
     std::size_t channel_{0};
@@ -721,7 +1059,7 @@ int main(int argc, char** argv) {
         Connection connection(argc > 1 ? argv[1] : "127.0.0.1", service.c_str());
         Dashboard dashboard(connection);
         SetConfigFlags(FLAG_WINDOW_RESIZABLE | FLAG_VSYNC_HINT | FLAG_WINDOW_HIGHDPI);
-        InitWindow(1240, 782, "fil - Peripheral Console");
+        InitWindow(1240, 818, "fil - Peripheral Console");
         if (!IsWindowReady()) return 4;
         regular_font = loadUiFont("HackNerdFont-Regular.ttf");
         bold_font = loadUiFont("HackNerdFont-Bold.ttf");
