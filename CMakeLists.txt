@@ -356,7 +356,7 @@ fil_set_project_options(fil)
 
 if(FIL_BUILD_GUI)
     find_package(raylib 5.5 CONFIG REQUIRED)
-    add_executable(fil-gui src/gui/main.cpp src/gui/connection.cpp)
+    add_executable(fil-gui src/gui/main.cpp src/gui/annotations.cpp src/gui/connection.cpp)
     target_include_directories(fil-gui PRIVATE src)
     target_link_libraries(fil-gui PRIVATE fil_core raylib)
     if(APPLE)

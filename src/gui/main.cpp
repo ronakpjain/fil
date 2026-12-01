@@ -1,3 +1,4 @@
+#include "annotations.hpp"
 #include "connection.hpp"
 
 #include "fil/config/config.hpp"
@@ -12,6 +13,7 @@
 #include <deque>
 #include <iostream>
 #include <map>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -22,6 +24,7 @@ namespace {
 using fil::cli::network_protocol::Frame;
 using fil::cli::network_protocol::MessageKind;
 using fil::gui::Connection;
+using fil::gui::AnnotationKey;
 
 constexpr Color background{16, 23, 36, 255};
 constexpr Color panel{27, 38, 55, 255};
@@ -161,6 +164,12 @@ void textEntry(int x, int y, int width, int field, int& focus, std::string& valu
 struct Event {
     std::string type;
     std::string line;
+    std::optional<AnnotationKey> annotation;
+};
+
+struct LabelEditor {
+    AnnotationKey key;
+    std::string draft;
 };
 
 class Dashboard {
@@ -197,7 +206,7 @@ public:
         DrawRectangle(366, 80, width - 386, height - 126, panel);
         if (button(36, 96, 143, "ADC / GPIO", can_tab_)) {
             can_tab_ = false;
-            can_focus_ = 0;
+            input_focus_ = 0;
         }
         if (button(189, 96, 143, "CAN", !can_tab_)) can_tab_ = true;
         if (can_tab_) drawCan();
@@ -232,10 +241,10 @@ private:
         switch (frame.kind) {
         case MessageKind::hello: {
             if (hello_ || frame.request_id != 0U) throw std::runtime_error("Unexpected HELLO");
-            const auto name = payload.text();
+            network_name_ = payload.text();
             const auto boards = payload.number(4);
             const auto buses = payload.number(4);
-            network_ = name + "  |  " + std::to_string(boards) + " boards  /  "
+            network_ = network_name_ + "  |  " + std::to_string(boards) + " boards  /  "
                 + std::to_string(buses) + " CAN buses";
             hello_ = true;
             if (request(MessageKind::describe, "Discover targets")) describe_id_ = request_id_;
@@ -272,15 +281,20 @@ private:
             const auto source = payload.text();
             auto type = payload.text();
             auto line = timeLabel(when) + "  " + source + "  " + type;
+            std::optional<AnnotationKey> annotation;
             const auto count = payload.number(2);
             for (std::uint64_t index = 0; index < count; ++index) {
                 const auto key = payload.text();
                 const auto value = payload.text();
+                if ((type == "adc_sample" && key == "channel")
+                    || ((type == "gpio_input" || type == "gpio_output") && key == "pin")) {
+                    annotation = AnnotationKey{network_name_, source, value};
+                }
                 line += "  " + key + "=" + value;
             }
             if (events_.size() == 512U) events_.pop_front();
             if (line.size() > 512U) line.resize(512U);
-            events_.push_back(Event{std::move(type), std::move(line)});
+            events_.push_back(Event{std::move(type), std::move(line), std::move(annotation)});
             break;
         }
         case MessageKind::end: {
@@ -340,13 +354,17 @@ private:
                 + " = " + std::to_string(adc_value_), std::move(payload));
         }
 
-        text("GPIO  /  EXTERNAL DRIVE", x, 417, 16, accent);
+        if (have_board) {
+            drawAnnotation(x, 405, 3, adc_label_, boards_[board_] + "." + adc, channel_);
+        }
+
+        text("GPIO  /  EXTERNAL DRIVE", x, 459, 16, accent);
         const std::string port = std::string("GPIO") + "ABCDEFG"[port_];
-        choices(x, 439, width, port, port_, 7);
-        choices(x, 477, width, "Pin " + std::to_string(pin_), pin_, 16);
+        choices(x, 481, width, port, port_, 7);
+        choices(x, 519, width, "Pin " + std::to_string(pin_), pin_, 16);
         constexpr std::array actions{"Low", "High", "Release"};
         for (std::uint32_t action = 0; action < actions.size(); ++action) {
-            if (!button(x + static_cast<int>(action) * 101, 520, 96, actions[action],
+            if (!button(x + static_cast<int>(action) * 101, 561, 96, actions[action],
                         active() && have_board)) continue;
             std::vector<std::uint8_t> payload;
             appendText(payload, boards_[board_]);
@@ -355,6 +373,31 @@ private:
             appendNumber(payload, action, 1);
             request(MessageKind::gpio_set, port + " pin " + std::to_string(pin_)
                 + " " + actions[action], std::move(payload));
+        }
+        if (have_board) {
+            drawAnnotation(x, 603, 4, gpio_label_, boards_[board_] + "." + port, pin_);
+        }
+    }
+
+    void drawAnnotation(int x, int y, int field, LabelEditor& editor, const std::string& source,
+                        std::size_t index) {
+        AnnotationKey key{network_name_, source, std::to_string(index)};
+        if (editor.key != key) {
+            editor.draft = annotations_.get(key);
+            editor.key = std::move(key);
+            if (input_focus_ == field) input_focus_ = 0;
+        }
+        textEntry(x, y, 238, field, input_focus_, editor.draft, 120U, "Add a label");
+        if (button(x + 244, y, 54, "Save") || (input_focus_ == field && IsKeyPressed(KEY_ENTER))) {
+            try {
+                annotations_.set(editor.key, editor.draft);
+                status_ = editor.draft.empty() ? "Label cleared" : "Label saved: " + editor.draft;
+                failed_ = false;
+                input_focus_ = 0;
+            } catch (const std::exception& error) {
+                status_ = error.what();
+                failed_ = true;
+            }
         }
     }
 
@@ -372,9 +415,9 @@ private:
             brs_ = !brs_;
         }
         text("IDENTIFIER (HEX)", x, 328, 15, accent);
-        textEntry(x, 350, width, 1, can_focus_, can_id_, 32U, "123");
+        textEntry(x, 350, width, 1, input_focus_, can_id_, 32U, "123");
         text("DATA BYTES (HEX)", x, 397, 15, accent);
-        textEntry(x, 419, width, 2, can_focus_, can_data_, 512U, "DE AD BE EF (or leave empty)");
+        textEntry(x, 419, width, 2, input_focus_, can_data_, 512U, "DE AD BE EF (or leave empty)");
         if (button(x, 474, width, "Inject CAN frame", active() && !buses_.empty())) {
             injectCan();
         }
@@ -454,7 +497,11 @@ private:
             if (!matches(*next)) continue;
             --position;
             if (position < 0) break;
-            if (position < rows) text(next->line, x, 128 + position * 23, 15, RAYWHITE);
+            if (position < rows) {
+                const auto label = next->annotation ? annotations_.get(*next->annotation) : "";
+                text(label.empty() ? next->line : label + "  |  " + next->line,
+                     x, 128 + position * 23, 15, RAYWHITE);
+            }
         }
         if (count == 0) text("Waiting for matching trace events", x, 128, 16, muted);
         EndScissorMode();
@@ -470,6 +517,7 @@ private:
     bool can_tab_{false};
     bool brs_{false};
     std::string network_{"Waiting for simulator"};
+    std::string network_name_;
     std::string status_{"Connected to TCP endpoint; waiting for HELLO"};
     std::uint32_t request_id_{0};
     std::uint32_t describe_id_{0};
@@ -487,7 +535,10 @@ private:
     std::size_t format_{0};
     std::string can_id_{"123"};
     std::string can_data_;
-    int can_focus_{0};
+    int input_focus_{0};
+    fil::gui::Annotations annotations_;
+    LabelEditor adc_label_;
+    LabelEditor gpio_label_;
     std::size_t filter_{0};
     int scroll_{0};
 };
@@ -511,9 +562,9 @@ int main(int argc, char** argv) {
         Connection connection(argc > 1 ? argv[1] : "127.0.0.1", service.c_str());
         Dashboard dashboard(connection);
         SetConfigFlags(FLAG_WINDOW_RESIZABLE | FLAG_VSYNC_HINT);
-        InitWindow(1120, 730, "fil - Peripheral Console");
+        InitWindow(1120, 760, "fil - Peripheral Console");
         if (!IsWindowReady()) return 4;
-        SetWindowMinSize(840, 614);
+        SetWindowMinSize(840, 706);
         SetTargetFPS(60);
         while (!WindowShouldClose()) {
             dashboard.update();
