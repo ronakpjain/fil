@@ -18,7 +18,7 @@ make test
 ./build/fil run configs/networks/per_vehicle.json --duration 1s --quantum 1024 --strict-mmio
 ```
 
-The checked-in board/network configurations reference external firmware images.
+The PER board/network configurations reference external firmware images.
 `make benchmark` instead generates synthetic fixtures and requires no external
 firmware. Run `make help` for build, sanitizer, PGO, and CLI shortcuts.
 See [CLI options](docs/options.md) for commands, controls, and defaults.
@@ -28,9 +28,15 @@ For a run that needs no external firmware, try the committed test fixture:
 ./build/fil run tests/fixtures/config/hardware_compare_board.json --duration 1us
 ```
 
-For a desktop interface, build the optional [raylib peripheral console](docs/gui.md).
-It connects to `fil serve` over TCP to drive ADC and GPIO inputs, inject CAN
-frames, and watch live traces.
+## Peripheral console
+
+The optional [raylib console](docs/gui.md) connects to `fil serve` over TCP.
+Arrange the live GPIO pin grid, ADC plot, and CAN traffic panes from the Layout
+tab. Change inputs, inject CAN frames, or inspect the full event trace.
+After building the console, run `ronq gui` to launch it with the bundled
+[STM32G4 sensor firmware](examples/sensor_node/README.md).
+
+![Peripheral console showing the live GPIO pin grid, ADC waveform, and CAN traffic from the bundled sensor node](docs/images/peripheral-console.webp)
 
 ## Documentation
 
