@@ -3,7 +3,7 @@
 #include "fil/common/format.hpp"
 #include "fil/config/config.hpp"
 #include "fil/cpu/cortex_m4.hpp"
-#include "../net/tcp_listener.hpp"
+#include "net/tcp_listener.hpp"
 #include "fil/mem/memory_bus.hpp"
 #include "fil/sim/board.hpp"
 #include "fil/stm32g4/stm32g4.hpp"

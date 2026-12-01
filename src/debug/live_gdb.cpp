@@ -5,7 +5,7 @@
 #include "fil/sim/board.hpp"
 #include "memory_map.hpp"
 #include "registers.hpp"
-#include "../net/tcp_listener.hpp"
+#include "net/tcp_listener.hpp"
 #include "rsp.hpp"
 
 #include <algorithm>

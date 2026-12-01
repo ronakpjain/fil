@@ -336,7 +336,7 @@ add_library(fil_core STATIC
 )
 find_package(Threads REQUIRED)
 target_link_libraries(fil_core PUBLIC Threads::Threads)
-target_include_directories(fil_core PUBLIC include)
+target_include_directories(fil_core PUBLIC include PRIVATE src)
 fil_set_project_options(fil_core)
 
 target_compile_definitions(fil_core PUBLIC FIL_ENABLE_MICRO_JIT=$<BOOL:${FIL_ENABLE_MICRO_JIT}>)
