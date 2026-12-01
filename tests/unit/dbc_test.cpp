@@ -22,6 +22,11 @@ TEST(DbcTest, DecodesSensorTelemetryAndValueLabels) {
     EXPECT_EQ(decoded->signals[1].value, "2048 count");
     EXPECT_EQ(decoded->signals[2].value, "Enabled");
     EXPECT_EQ(decoded->signals[3].value, "Active");
+    EXPECT_EQ(decoded->signals[0].unit, "count");
+    EXPECT_DOUBLE_EQ(decoded->signals[0].physical_value, 3000);
+    EXPECT_DOUBLE_EQ(decoded->signals[2].physical_value, 1);
+    EXPECT_EQ(database.messageName(0x320U, false, bytes.size()), "SensorStatus");
+    EXPECT_TRUE(database.messageName(0x320U, false, 5).empty());
     EXPECT_FALSE(database.decode(0x320U, true, bytes));
     EXPECT_FALSE(database.decode(0x320U, false, std::span(bytes).first(5)));
 }
@@ -35,11 +40,14 @@ BO_ 2147483939 Multiplexed: 4 ECU
  SG_ Counter m3 : 24|8@1+ (2,-1) [0|255] "" ECU
 )dbc");
     const auto database = Dbc::load(path);
-    const auto temperature = database.decode(0x123U, true, std::array<std::uint8_t, 4>{2, 0x0f, 0xf6, 8});
+    const std::array<std::uint8_t, 4> temperature_frame{2, 0x0f, 0xf6, 8};
+    const auto temperature = database.decode(0x123U, true, temperature_frame);
     ASSERT_TRUE(temperature);
     ASSERT_EQ(temperature->signals.size(), 2U);
     EXPECT_EQ(temperature->signals[1].name, "Temperature");
     EXPECT_EQ(temperature->signals[1].value, "5 C");
+    EXPECT_EQ(database.physicalValue(0x123U, true, temperature_frame, "Temperature"), 5.0);
+    EXPECT_FALSE(database.physicalValue(0x123U, true, temperature_frame, "Counter"));
     const auto counter = database.decode(0x123U, true, std::array<std::uint8_t, 4>{3, 0, 0, 8});
     ASSERT_TRUE(counter);
     ASSERT_EQ(counter->signals.size(), 2U);
