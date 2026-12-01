@@ -761,6 +761,7 @@ TEST(WorldTest, ServeNetworkUsesBinaryStdioFramesForControlsAndTraces) {
     missing_bus_payload.insert(missing_bus_payload.end(), {0U, 0U});
     appendFrame({fil::cli::network_protocol::MessageKind::can_inject, 4U,
                  std::move(missing_bus_payload)});
+    appendFrame({fil::cli::network_protocol::MessageKind::describe, 6U, {}});
     appendFrame({fil::cli::network_protocol::MessageKind::stop, 5U, {}});
 
     ScopedStdinPipe stdin_pipe;
@@ -789,11 +790,11 @@ TEST(WorldTest, ServeNetworkUsesBinaryStdioFramesForControlsAndTraces) {
         frames.push_back(std::move(*next.value()));
     }
     ASSERT_TRUE(decoder.finish());
-    ASSERT_EQ(frames.size(), 7U);
+    ASSERT_EQ(frames.size(), 8U);
     EXPECT_EQ(frames[0].kind, fil::cli::network_protocol::MessageKind::hello);
     // Queue acceptance is acknowledged synchronously; no wire/RX trace exists
     // until the event loop advances the queued transmission.
-    for (std::size_t index = 0U; index < 5U; ++index) {
+    for (std::size_t index = 0U; index < 4U; ++index) {
         EXPECT_EQ(frames[index + 1U].kind, fil::cli::network_protocol::MessageKind::reply);
         EXPECT_EQ(frames[index + 1U].request_id, index + 1U);
     }
@@ -805,8 +806,19 @@ TEST(WorldTest, ServeNetworkUsesBinaryStdioFramesForControlsAndTraces) {
     EXPECT_EQ(replyStatus(frames[2]), 0U);
     EXPECT_EQ(replyStatus(frames[3]), 0U);
     EXPECT_EQ(replyStatus(frames[4]), 2U);
-    EXPECT_EQ(replyStatus(frames[5]), 0U);
-    EXPECT_EQ(frames[6].kind, fil::cli::network_protocol::MessageKind::end);
+    EXPECT_EQ(frames[5].kind, fil::cli::network_protocol::MessageKind::targets);
+    EXPECT_EQ(frames[5].request_id, 6U);
+    std::vector<std::uint8_t> targets;
+    appendU32(targets, 1U);
+    appendString(targets, "serve");
+    appendU32(targets, 1U);
+    appendString(targets, "vehicle");
+    EXPECT_EQ(frames[5].payload, targets);
+    EXPECT_EQ(frames[6].kind, fil::cli::network_protocol::MessageKind::reply);
+    EXPECT_EQ(frames[6].request_id, 5U);
+    ASSERT_GE(frames[6].payload.size(), 2U);
+    EXPECT_EQ(replyStatus(frames[6]), 0U);
+    EXPECT_EQ(frames[7].kind, fil::cli::network_protocol::MessageKind::end);
 }
 
 TEST(WorldTest, ServeNetworkReportsTimedCanQueueFullStatus) {
