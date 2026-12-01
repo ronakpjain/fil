@@ -3,7 +3,7 @@
 #include "fil/common/format.hpp"
 #include "fil/config/config.hpp"
 #include "fil/cpu/cortex_m4.hpp"
-#include "tcp_listener.hpp"
+#include "../net/tcp_listener.hpp"
 #include "fil/mem/memory_bus.hpp"
 #include "fil/sim/board.hpp"
 #include "fil/stm32g4/stm32g4.hpp"
@@ -298,7 +298,7 @@ std::string toCrlf(const std::string_view text) {
 /** @brief Telnet monitor endpoint over one non-blocking listener. */
 class TcpMonitorEndpoint final : public MonitorEndpoint {
 public:
-    TcpMonitorEndpoint(sim::Board& board, detail::TcpListener listener)
+    TcpMonitorEndpoint(sim::Board& board, net::TcpListener listener)
         : board_(board), listener_(std::move(listener)) {}
 
     void service(const bool running) override {
@@ -343,11 +343,11 @@ private:
         for (;;) {
             const int descriptor = ::accept(listener_.descriptor(), nullptr, nullptr);
             if (descriptor < 0) return;
-            if (!detail::setNonBlocking(descriptor)) {
+            if (!net::setNonBlocking(descriptor)) {
                 static_cast<void>(::close(descriptor));
                 continue;
             }
-            detail::setNoSigPipe(descriptor);
+            net::setNoSigPipe(descriptor);
             Client client;
             client.descriptor = descriptor;
             queueText(client, "fil monitor\r\n> ");
@@ -506,7 +506,7 @@ private:
         while (!client.outbox.empty()) {
             const auto sent = ::send(
                 client.descriptor, client.outbox.data(), client.outbox.size(),
-                detail::socketSendFlags()
+                net::socketSendFlags()
             );
             if (sent > 0) {
                 client.outbox.erase(0U, static_cast<std::size_t>(sent));
@@ -520,7 +520,7 @@ private:
     }
 
     sim::Board& board_;
-    detail::TcpListener listener_;
+    net::TcpListener listener_;
     std::vector<Client> clients_;
 };
 
@@ -613,7 +613,7 @@ Result<std::unique_ptr<MonitorEndpoint>> createTcpMonitorEndpoint(
     const std::uint16_t port,
     std::uint16_t& bound_port
 ) {
-    auto listener = detail::openTcpListener(bind_address, port, bound_port);
+    auto listener = net::openTcpListener(bind_address, port, bound_port);
     if (!listener) return listener.error();
     return std::unique_ptr<MonitorEndpoint>(
         std::make_unique<TcpMonitorEndpoint>(board, std::move(listener.value()))

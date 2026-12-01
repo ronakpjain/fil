@@ -3,7 +3,7 @@
 #include "arguments.hpp"
 #include "network_setup.hpp"
 #include "serve_protocol.hpp"
-#include "../debug/tcp_listener.hpp"
+#include "../net/tcp_listener.hpp"
 
 #include "fil/cli/network_protocol.hpp"
 #include "fil/common/error.hpp"
@@ -50,7 +50,7 @@ struct ServeEndpoint {
 
 Result<int> acceptServeClient(const ServeEndpoint& endpoint, std::ostream& err) {
     std::uint16_t bound_port = 0U;
-    auto listener = debug::detail::openTcpListener(endpoint.address, endpoint.port, bound_port);
+    auto listener = net::openTcpListener(endpoint.address, endpoint.port, bound_port);
     if (!listener) return listener.error();
     err << "fil: serve listening on [" << endpoint.address << "]:" << bound_port << '\n'
         << std::flush;
@@ -63,7 +63,8 @@ Result<int> acceptServeClient(const ServeEndpoint& endpoint, std::ostream& err) 
         }
         const int client = ::accept(pending.fd, nullptr, nullptr);
         if (client >= 0) {
-            if (debug::detail::setBlocking(client)) {
+            if (net::setBlocking(client)) {
+                net::setNoSigPipe(client);
                 const int enabled = 1;
                 static_cast<void>(::setsockopt(client, IPPROTO_TCP, TCP_NODELAY,
                                                &enabled, sizeof(enabled)));
@@ -80,7 +81,8 @@ Result<int> acceptServeClient(const ServeEndpoint& endpoint, std::ostream& err) 
 
 class ServeSocketOutput final : public std::streambuf {
 public:
-    explicit ServeSocketOutput(const int descriptor) : socket_(descriptor) {}
+    explicit ServeSocketOutput(const int descriptor) : descriptor_(descriptor) {}
+    ~ServeSocketOutput() override { static_cast<void>(::close(descriptor_)); }
 
 private:
     std::streamsize xsputn(const char* text, const std::streamsize size) override {
@@ -90,12 +92,12 @@ private:
     }
 
     int sync() override {
-        const bool written = socket_.write(frame_);
+        const bool written = net::writeSocket(descriptor_, frame_);
         frame_.clear();
         return written ? 0 : -1;
     }
 
-    debug::detail::SocketTransport socket_;
+    int descriptor_;
     std::string frame_;
 };
 

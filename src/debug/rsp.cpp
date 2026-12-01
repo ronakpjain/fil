@@ -1,10 +1,61 @@
 #include "rsp.hpp"
 
+#include "../net/tcp_listener.hpp"
+
+#include <cerrno>
+#include <poll.h>
+#include <unistd.h>
+
 #include <algorithm>
 #include <bit>
 #include <limits>
 
 namespace fil::debug::detail {
+
+SocketTransport::SocketTransport(const int descriptor) : descriptor_(descriptor) {
+    net::setNoSigPipe(descriptor);
+}
+
+SocketTransport::~SocketTransport() {
+    if (descriptor_ >= 0) static_cast<void>(::close(descriptor_));
+}
+
+std::optional<std::uint8_t> SocketTransport::readByte() {
+    std::uint8_t byte = 0U;
+    for (;;) {
+        const auto received = ::recv(descriptor_, &byte, 1U, 0);
+        if (received == 1) return byte;
+        if (received == 0) return std::nullopt;
+        if (errno == EINTR) continue;
+        if (errno == EAGAIN || errno == EWOULDBLOCK) {
+            pollfd pending{descriptor_, POLLIN, 0};
+            if (::poll(&pending, 1, 1000) > 0) continue;
+        }
+        return std::nullopt;
+    }
+}
+
+bool SocketTransport::inputPending() {
+    pollfd pending{descriptor_, POLLIN, 0};
+    const int ready = ::poll(&pending, 1, 0);
+    return ready > 0
+        && (pending.revents & (POLLIN | POLLHUP | POLLERR | POLLNVAL)) != 0;
+}
+
+TransportWait SocketTransport::waitForInput(const std::chrono::milliseconds timeout) {
+    pollfd pending{descriptor_, POLLIN, 0};
+    const int ready = ::poll(&pending, 1, static_cast<int>(timeout.count()));
+    if (ready == 0) return TransportWait::timeout;
+    if (ready < 0) {
+        return errno == EINTR ? TransportWait::timeout : TransportWait::closed;
+    }
+    if ((pending.revents & POLLIN) != 0) return TransportWait::ready;
+    return TransportWait::closed;
+}
+
+bool SocketTransport::write(const std::string_view bytes) {
+    return net::writeSocket(descriptor_, bytes);
+}
 
 constexpr std::size_t maximum_packet_bytes = 64U * 1024U;
 

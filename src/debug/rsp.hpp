@@ -14,6 +14,23 @@
 
 namespace fil::debug::detail {
 
+/** @brief RSP byte transport owning one accepted TCP connection. */
+class SocketTransport final : public RspTransport {
+public:
+    explicit SocketTransport(int descriptor);
+    ~SocketTransport() override;
+    SocketTransport(const SocketTransport&) = delete;
+    SocketTransport& operator=(const SocketTransport&) = delete;
+
+    [[nodiscard]] std::optional<std::uint8_t> readByte() override;
+    [[nodiscard]] bool inputPending() override;
+    [[nodiscard]] TransportWait waitForInput(std::chrono::milliseconds timeout) override;
+    [[nodiscard]] bool write(std::string_view bytes) override;
+
+private:
+    int descriptor_;
+};
+
 inline constexpr char hex_digits[] = "0123456789abcdef";
 
 /** @brief Value of one hexadecimal digit, or -1 when the character is not one. */
