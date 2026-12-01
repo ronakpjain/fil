@@ -1,17 +1,20 @@
 #include "connection.hpp"
 
 #include "fil/config/config.hpp"
+#include "fil/devices/can_bus.hpp"
 
 #include <raylib.h>
 
 #include <algorithm>
 #include <array>
+#include <charconv>
 #include <cstdint>
 #include <deque>
 #include <iostream>
 #include <map>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace {
@@ -106,6 +109,55 @@ void choices(int x, int y, int width, const std::string& label, std::size_t& ind
     if (button(x + width - 34, y, 34, ">", count > 1U)) index = (index + 1U) % count;
 }
 
+void textEntry(int x, int y, int width, int field, int& focus, std::string& value,
+               std::size_t limit, const char* placeholder) {
+    const Rectangle bounds{static_cast<float>(x), static_cast<float>(y),
+                           static_cast<float>(width), 32.0F};
+    if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
+        if (CheckCollisionPointRec(GetMousePosition(), bounds)) focus = field;
+        else if (focus == field) focus = 0;
+    }
+    if (focus == field) {
+        for (int character = GetCharPressed(); character > 0; character = GetCharPressed()) {
+            if (character < 32 || character == 127) continue;
+            int size = 0;
+            const char* utf8 = CodepointToUTF8(character, &size);
+            if (value.size() + static_cast<std::size_t>(size) <= limit) {
+                value.append(utf8, static_cast<std::size_t>(size));
+            }
+        }
+        if ((IsKeyPressed(KEY_BACKSPACE) || IsKeyPressedRepeat(KEY_BACKSPACE)) && !value.empty()) {
+            auto start = value.size() - 1U;
+            while (start > 0U && (static_cast<unsigned char>(value[start]) & 0xc0U) == 0x80U) --start;
+            value.resize(start);
+        }
+        if (IsKeyDown(KEY_LEFT_CONTROL) || IsKeyDown(KEY_RIGHT_CONTROL)
+            || IsKeyDown(KEY_LEFT_SUPER) || IsKeyDown(KEY_RIGHT_SUPER)) {
+            if (IsKeyPressed(KEY_A)) value.clear();
+            if (IsKeyPressed(KEY_V)) {
+                if (const char* clipboard = GetClipboardText(); clipboard != nullptr) {
+                    const std::string_view pasted(clipboard);
+                    if (pasted.size() <= limit - value.size()
+                        && pasted.find_first_of("\r\n\t") == std::string_view::npos) {
+                        value.append(pasted);
+                    }
+                }
+            }
+        }
+    }
+    DrawRectangleRec(bounds, background);
+    if (focus == field) DrawRectangleLinesEx(bounds, 1.0F, accent);
+    const std::string label = value.empty() && focus != field ? placeholder : value;
+    const int offset = std::max(0, MeasureText(label.c_str(), 16) - (width - 22));
+    BeginScissorMode(x + 8, y, width - 16, 32);
+    text(label, x + 8 - offset, y + 8, 16, label == value ? RAYWHITE : muted);
+    if (focus == field) {
+        const int caret = x + 9 - offset + MeasureText(label.c_str(), 16);
+        DrawLine(caret, y + 7, caret, y + 25, accent);
+    }
+    EndScissorMode();
+}
+
 struct Event {
     std::string type;
     std::string line;
@@ -143,7 +195,13 @@ public:
         }
         DrawRectangle(20, 80, 330, height - 126, panel);
         DrawRectangle(366, 80, width - 386, height - 126, panel);
-        drawInputs();
+        if (button(36, 96, 143, "ADC / GPIO", can_tab_)) {
+            can_tab_ = false;
+            can_focus_ = 0;
+        }
+        if (button(189, 96, 143, "CAN", !can_tab_)) can_tab_ = true;
+        if (can_tab_) drawCan();
+        else drawInputs();
         drawEvents(width, height);
         BeginScissorMode(20, height - 37, width - 40, 30);
         text(status_, 20, height - 30, 16, failed_ ? warning : accent);
@@ -250,14 +308,14 @@ private:
         constexpr int width = 298;
         const bool have_board = !boards_.empty();
         const std::string board = have_board ? boards_[board_] : "No board discovered";
-        text("BOARD", x, 96, 15, accent);
-        choices(x, 119, width, board, board_, boards_.size());
+        text("BOARD", x, 144, 15, accent);
+        choices(x, 166, width, board, board_, boards_.size());
 
-        text("ADC  /  SET RAW INPUT", x, 172, 16, accent);
+        text("ADC  /  SET RAW INPUT", x, 214, 16, accent);
         const std::string adc = "ADC" + std::to_string(adc_ + 1);
-        choices(x, 197, width, adc, adc_, 5);
-        choices(x, 235, width, "Channel " + std::to_string(channel_), channel_, 20);
-        const Rectangle slider{static_cast<float>(x), 283.0F, 298.0F, 28.0F};
+        choices(x, 239, width, adc, adc_, 5);
+        choices(x, 277, width, "Channel " + std::to_string(channel_), channel_, 20);
+        const Rectangle slider{static_cast<float>(x), 325.0F, 298.0F, 28.0F};
         const auto mouse = GetMousePosition();
         if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && CheckCollisionPointRec(mouse, slider)) {
             dragging_ = true;
@@ -268,11 +326,11 @@ private:
             adc_value_ = static_cast<std::size_t>(fraction * 4095.0F + 0.5F);
         }
         DrawRectangleRec(slider, background);
-        DrawRectangle(x, 283, static_cast<int>(adc_value_ * 298U / 4095U), 28, Color{39, 116, 111, 255});
-        text("Raw count: " + std::to_string(adc_value_) + " / 4095", x + 8, 290, 15, RAYWHITE);
-        if (button(x, 321, 45, "-1", adc_value_ > 0U)) --adc_value_;
-        if (button(x + 51, 321, 45, "+1", adc_value_ < 4095U)) ++adc_value_;
-        if (button(x + 102, 321, 196, "Apply ADC input", active() && have_board)) {
+        DrawRectangle(x, 325, static_cast<int>(adc_value_ * 298U / 4095U), 28, Color{39, 116, 111, 255});
+        text("Raw count: " + std::to_string(adc_value_) + " / 4095", x + 8, 332, 15, RAYWHITE);
+        if (button(x, 363, 45, "-1", adc_value_ > 0U)) --adc_value_;
+        if (button(x + 51, 363, 45, "+1", adc_value_ < 4095U)) ++adc_value_;
+        if (button(x + 102, 363, 196, "Apply ADC input", active() && have_board)) {
             std::vector<std::uint8_t> payload;
             appendText(payload, boards_[board_]);
             appendText(payload, adc);
@@ -282,13 +340,13 @@ private:
                 + " = " + std::to_string(adc_value_), std::move(payload));
         }
 
-        text("GPIO  /  EXTERNAL DRIVE", x, 381, 16, accent);
+        text("GPIO  /  EXTERNAL DRIVE", x, 417, 16, accent);
         const std::string port = std::string("GPIO") + "ABCDEFG"[port_];
-        choices(x, 406, width, port, port_, 7);
-        choices(x, 444, width, "Pin " + std::to_string(pin_), pin_, 16);
+        choices(x, 439, width, port, port_, 7);
+        choices(x, 477, width, "Pin " + std::to_string(pin_), pin_, 16);
         constexpr std::array actions{"Low", "High", "Release"};
         for (std::uint32_t action = 0; action < actions.size(); ++action) {
-            if (!button(x + static_cast<int>(action) * 101, 487, 96, actions[action],
+            if (!button(x + static_cast<int>(action) * 101, 520, 96, actions[action],
                         active() && have_board)) continue;
             std::vector<std::uint8_t> payload;
             appendText(payload, boards_[board_]);
@@ -297,6 +355,74 @@ private:
             appendNumber(payload, action, 1);
             request(MessageKind::gpio_set, port + " pin " + std::to_string(pin_)
                 + " " + actions[action], std::move(payload));
+        }
+    }
+
+    void drawCan() {
+        constexpr int x = 36;
+        constexpr int width = 298;
+        text("VIRTUAL CAN BUS", x, 144, 15, accent);
+        choices(x, 166, width, buses_.empty() ? "No bus configured" : buses_[bus_], bus_, buses_.size());
+        constexpr std::array formats{"Classic / 11-bit", "Classic / 29-bit",
+                                     "CAN FD / 11-bit", "CAN FD / 29-bit"};
+        text("FRAME FORMAT", x, 216, 15, accent);
+        choices(x, 238, width, formats[format_], format_, formats.size());
+        if (button(x, 276, width, brs_ && format_ >= 2U ? "Bit-rate switching: on"
+                                                       : "Bit-rate switching: off", format_ >= 2U)) {
+            brs_ = !brs_;
+        }
+        text("IDENTIFIER (HEX)", x, 328, 15, accent);
+        textEntry(x, 350, width, 1, can_focus_, can_id_, 32U, "123");
+        text("DATA BYTES (HEX)", x, 397, 15, accent);
+        textEntry(x, 419, width, 2, can_focus_, can_data_, 512U, "DE AD BE EF (or leave empty)");
+        if (button(x, 474, width, "Inject CAN frame", active() && !buses_.empty())) {
+            injectCan();
+        }
+    }
+
+    void injectCan() {
+        try {
+            using namespace fil::devices;
+            CanFrame frame;
+            auto id = std::string_view(can_id_);
+            if (id.starts_with("0x") || id.starts_with("0X")) id.remove_prefix(2);
+            const auto parsed = std::from_chars(id.data(), id.data() + id.size(), frame.id, 16);
+            if (parsed.ec != std::errc{} || parsed.ptr != id.data() + id.size()) {
+                throw std::runtime_error("Enter a hexadecimal CAN identifier");
+            }
+            auto bytes = can_data_;
+            std::erase(bytes, ' ');
+            const std::size_t length = bytes.size() / 2U;
+            const auto dlc = lengthToDlc(length);
+            if (bytes.size() % 2U != 0U || !dlc || dlcToLength(*dlc) != length) {
+                throw std::runtime_error("Enter 0-8, 12, 16, 20, 24, 32, 48, or 64 two-digit bytes");
+            }
+            for (std::size_t index = 0; index < length; ++index) {
+                const char* start = bytes.data() + index * 2U;
+                const auto byte = std::from_chars(start, start + 2, frame.data[index], 16);
+                if (byte.ec != std::errc{} || byte.ptr != start + 2) {
+                    throw std::runtime_error("CAN data must contain hexadecimal bytes");
+                }
+            }
+            frame.dlc = *dlc;
+            frame.extended = format_ % 2U != 0U;
+            frame.fd = format_ >= 2U;
+            frame.brs = frame.fd && brs_;
+            const auto valid = validate(frame);
+            if (!valid) throw std::runtime_error(valid.error().message);
+
+            std::vector<std::uint8_t> payload;
+            appendText(payload, buses_[bus_]);
+            appendNumber(payload, frame.id, 4);
+            appendNumber(payload, (frame.extended ? 1U : 0U) | (frame.fd ? 2U : 0U)
+                | (frame.brs ? 4U : 0U), 1);
+            appendNumber(payload, static_cast<std::uint32_t>(length), 1);
+            payload.insert(payload.end(), frame.data.begin(),
+                           frame.data.begin() + static_cast<std::ptrdiff_t>(length));
+            request(MessageKind::can_inject, "CAN 0x" + std::string(id), std::move(payload));
+        } catch (const std::exception& error) {
+            status_ = error.what();
+            failed_ = true;
         }
     }
 
@@ -341,6 +467,8 @@ private:
     bool closed_{false};
     bool failed_{false};
     bool dragging_{false};
+    bool can_tab_{false};
+    bool brs_{false};
     std::string network_{"Waiting for simulator"};
     std::string status_{"Connected to TCP endpoint; waiting for HELLO"};
     std::uint32_t request_id_{0};
@@ -355,6 +483,11 @@ private:
     std::size_t adc_value_{0};
     std::size_t port_{0};
     std::size_t pin_{0};
+    std::size_t bus_{0};
+    std::size_t format_{0};
+    std::string can_id_{"123"};
+    std::string can_data_;
+    int can_focus_{0};
     std::size_t filter_{0};
     int scroll_{0};
 };
@@ -380,7 +513,7 @@ int main(int argc, char** argv) {
         SetConfigFlags(FLAG_WINDOW_RESIZABLE | FLAG_VSYNC_HINT);
         InitWindow(1120, 730, "fil - Peripheral Console");
         if (!IsWindowReady()) return 4;
-        SetWindowMinSize(840, 610);
+        SetWindowMinSize(840, 614);
         SetTargetFPS(60);
         while (!WindowShouldClose()) {
             dashboard.update();
