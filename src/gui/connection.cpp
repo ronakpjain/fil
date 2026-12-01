@@ -4,10 +4,12 @@
 
 #include <array>
 #include <cerrno>
+#include <chrono>
 #include <cstring>
 #include <memory>
 #include <sstream>
 #include <stdexcept>
+#include <thread>
 #include <utility>
 #include <netdb.h>
 #include <netinet/in.h>
@@ -16,6 +18,28 @@
 #include <unistd.h>
 
 namespace fil::gui {
+namespace {
+
+using Clock = std::chrono::steady_clock;
+
+int connectSocket(int fd, const addrinfo& address, Clock::time_point deadline) {
+    if (!net::setNonBlocking(fd)) return errno;
+    if (::connect(fd, address.ai_addr, address.ai_addrlen) == 0) return 0;
+    if (errno != EINPROGRESS && errno != EINTR) return errno;
+
+    pollfd connection{fd, POLLOUT, 0};
+    const auto remaining = std::chrono::ceil<std::chrono::milliseconds>(deadline - Clock::now());
+    if (remaining.count() <= 0) return ETIMEDOUT;
+    const int ready = ::poll(&connection, 1, static_cast<int>(remaining.count()));
+    if (ready <= 0) return ready == 0 ? ETIMEDOUT : errno;
+
+    int error = 0;
+    socklen_t size = sizeof(error);
+    if (::getsockopt(fd, SOL_SOCKET, SO_ERROR, &error, &size) < 0) return errno;
+    return error;
+}
+
+} // namespace
 
 Connection::Connection(const char* host, const char* port) {
     addrinfo hints{};
@@ -27,37 +51,30 @@ Connection::Connection(const char* host, const char* port) {
     const std::unique_ptr<addrinfo, decltype(&::freeaddrinfo)> guard(addresses, ::freeaddrinfo);
 
     std::string failure = "no usable address";
-    for (const auto* address = addresses; address != nullptr; address = address->ai_next) {
-        const int fd = ::socket(address->ai_family, address->ai_socktype, address->ai_protocol);
-        if (fd < 0) {
-            failure = std::strerror(errno);
-            continue;
-        }
-        int error = 0;
-        if (!net::setNonBlocking(fd)) {
-            error = errno;
-        } else if (::connect(fd, address->ai_addr, address->ai_addrlen) < 0) {
-            error = errno;
-            if (error == EINPROGRESS || error == EINTR) {
-                pollfd connection{fd, POLLOUT, 0};
-                const int ready = ::poll(&connection, 1, 3000);
-                if (ready > 0) {
-                    socklen_t size = sizeof(error);
-                    if (::getsockopt(fd, SOL_SOCKET, SO_ERROR, &error, &size) < 0) error = errno;
-                } else {
-                    error = ready == 0 ? ETIMEDOUT : errno;
-                }
+    const auto deadline = Clock::now() + std::chrono::seconds(3);
+    for (;;) {
+        bool refused = false;
+        for (const auto* address = addresses; address != nullptr; address = address->ai_next) {
+            const int fd = ::socket(address->ai_family, address->ai_socktype, address->ai_protocol);
+            if (fd < 0) {
+                failure = std::strerror(errno);
+                continue;
             }
+            const int error = connectSocket(fd, *address, deadline);
+            if (error == 0) {
+                net::setNoSigPipe(fd);
+                const int enabled = 1;
+                static_cast<void>(::setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &enabled, sizeof(enabled)));
+                descriptor_ = fd;
+                return;
+            }
+            failure = std::strerror(error);
+            refused |= error == ECONNREFUSED;
+            static_cast<void>(::close(fd));
         }
-        if (error == 0) {
-            net::setNoSigPipe(fd);
-            const int enabled = 1;
-            static_cast<void>(::setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &enabled, sizeof(enabled)));
-            descriptor_ = fd;
-            return;
-        }
-        failure = std::strerror(error);
-        static_cast<void>(::close(fd));
+        // Launchers can start the client while fil is still loading firmware.
+        if (!refused || Clock::now() >= deadline) break;
+        std::this_thread::sleep_for(std::chrono::milliseconds(40));
     }
     throw std::runtime_error(std::string("connect to ") + host + ':' + port + ": " + failure);
 }

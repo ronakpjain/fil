@@ -28,6 +28,7 @@ is reported on stderr after config and firmware load. The simulation waits for
 one connection, then runs one session and exits. Standard input and output are
 unused in TCP mode. The connection is unencrypted and unauthenticated; anyone
 who can connect can observe and control the simulation.
+The [raylib peripheral console](gui.md) is a desktop client for this transport.
 
 The service sends a `HELLO` frame after loading the network, then streams selected
 trace records and replies to client requests. Trace filtering follows

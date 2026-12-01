@@ -28,6 +28,10 @@ For a run that needs no external firmware, try the committed test fixture:
 ./build/fil run tests/fixtures/config/hardware_compare_board.json --duration 1us
 ```
 
+For a desktop interface, build the optional [raylib peripheral console](docs/gui.md).
+It connects to `fil serve` over TCP to drive ADC and GPIO inputs, inject CAN
+frames, and watch live traces.
+
 ## Documentation
 
 | Topic | Reference |
@@ -35,7 +39,7 @@ For a run that needs no external firmware, try the committed test fixture:
 | Source layout, command flow, CPU and scheduler boundaries | [Architecture](docs/architecture.md) |
 | Commands, inputs, and output | [CLI options](docs/options.md), [Configuration](docs/configuration.md), [Traces](docs/tracing.md) |
 | Firmware loading and modeled hardware | [ELF loading](docs/elf_loading.md), [Memory system](docs/memory_system.md), [Thumb coverage](docs/thumb_instruction_coverage.md), [Peripheral reference](docs/peripheral/index.md) |
-| Live control and debugging | [Watch](docs/watch_network.md), [Serve protocol](docs/serve_network.md), [GDB options](docs/options.md), [VS Code](docs/vscode.md) |
+| Live control and debugging | [Peripheral console](docs/gui.md), [Watch](docs/watch_network.md), [Serve protocol](docs/serve_network.md), [GDB options](docs/options.md), [VS Code](docs/vscode.md) |
 | Verification and performance | [Testing](docs/testing.md), [Hardware comparison](docs/hardware_comparison.md), [Timing model](docs/real_timing_audit.md), [Performance](docs/performance.md) |
 
 With Doxygen installed, `make docs` builds the HTML reference in `docs/html/`.
