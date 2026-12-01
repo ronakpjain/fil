@@ -9,7 +9,7 @@
 #include "memory_map.hpp"
 #include "registers.hpp"
 #include "rsp.hpp"
-#include "../net/tcp_listener.hpp"
+#include "net/tcp_listener.hpp"
 
 #include <algorithm>
 #include <bit>

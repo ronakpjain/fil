@@ -3,7 +3,7 @@
 #include "arguments.hpp"
 #include "network_setup.hpp"
 #include "serve_protocol.hpp"
-#include "../net/tcp_listener.hpp"
+#include "net/tcp_listener.hpp"
 
 #include "fil/cli/network_protocol.hpp"
 #include "fil/common/error.hpp"
