@@ -354,6 +354,26 @@ ProtocolRequestOutcome handleProtocolRequest(
         } else {
             stop_after_reply = true;
         }
+    } else if (request.kind == network_protocol::MessageKind::describe) {
+        if (!payload.finished()) {
+            status = ProtocolReplyStatus::invalid_request;
+            message = "DESCRIBE payload must be empty";
+        } else {
+            BinaryPayloadWriter targets;
+            targets.u32(static_cast<std::uint32_t>(world.boardCount()));
+            for (const auto name : world.boardNames()) targets.string(name);
+            targets.u32(static_cast<std::uint32_t>(world.canBusCount()));
+            for (const auto& bus : world.config().buses) targets.string(bus.name);
+            if (targets.valid()) {
+                return !trace_output_failed && writeProtocolFrame(
+                    out, network_protocol::MessageKind::targets, request.request_id,
+                    std::move(targets))
+                    ? ProtocolRequestOutcome::continue_session
+                    : ProtocolRequestOutcome::output_failed;
+            }
+            status = ProtocolReplyStatus::invalid_request;
+            message = "target list cannot fit in one frame";
+        }
     } else {
         status = ProtocolReplyStatus::unsupported_message;
         message = "unsupported client message kind";

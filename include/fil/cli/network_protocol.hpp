@@ -1,7 +1,7 @@
 #pragma once
 
 /** @file network_protocol.hpp
- *  @brief Framing primitives for the serve stdio protocol.
+ *  @brief Framing primitives for the serve stream protocol.
  */
 
 #include "fil/common/result.hpp"
@@ -26,10 +26,12 @@ enum class MessageKind : std::uint8_t {
     adc_set = 0x02U,
     gpio_set = 0x03U,
     stop = 0x04U,
+    describe = 0x05U,
     hello = 0x80U,
     reply = 0x81U,
     trace = 0x82U,
     end = 0x83U,
+    targets = 0x84U,
 };
 
 /** @brief One decoded protocol frame. Unknown message kinds are preserved. */

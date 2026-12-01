@@ -72,6 +72,7 @@ reply.
 | `0x02` | `ADC_SET` | board string; ADC instance string; `u8 channel`; `u16 value` |
 | `0x03` | `GPIO_SET` | board string; GPIO port string; `u8 pin`; `u8 action` |
 | `0x04` | `STOP` | Empty |
+| `0x05` | `DESCRIBE` | Empty |
 
 `CAN_INJECT` flag bit 0 selects an extended identifier, bit 1 selects CAN-FD,
 and bit 2 enables bit-rate switching; all other bits must be zero. Standard IDs
@@ -94,6 +95,10 @@ and other multibyte values shown in wire order):
 drive. `STOP` acknowledges and then ends the session, equivalent to `quit` in
 `watch`.
 
+`DESCRIBE` lets a client discover board and bus names without the server's
+configuration files. Its successful response is `TARGETS` instead of `REPLY`.
+Earlier version 2 servers return the unsupported-message status for this request.
+
 ## Server frames
 
 | Kind | Name | Request ID | Payload |
@@ -102,6 +107,7 @@ drive. `STOP` acknowledges and then ends the session, equivalent to `quit` in
 | `0x81` | `REPLY` | Matching request ID | `u16 status`; `u64 applied_time_ns`; diagnostic string |
 | `0x82` | `TRACE` | `0` | `u64 time_ns`; `u64 sequence`; source string; type string; `u16 field_count`; ordered key/value string pairs |
 | `0x83` | `END` | `0` | `u64 final_time_ns`; `u8 reason`; `u8 process_exit_code`; diagnostic string |
+| `0x84` | `TARGETS` | Matching request ID | `u32 board_count`; board-name strings; `u32 can_bus_count`; CAN bus-name strings |
 
 Reply status values are `0` success, `1` invalid request/payload, `2` unknown bus,
 board, or peripheral, `3` unsupported message kind, and `4` queue full. For a
