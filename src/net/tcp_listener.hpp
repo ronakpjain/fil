@@ -1,19 +1,16 @@
 #pragma once
 
 /** @file tcp_listener.hpp
- *  @brief Internal listening-socket helper shared by the debug endpoints.
+ *  @brief Internal TCP listening and socket I/O helpers.
  */
 
 #include "fil/common/result.hpp"
-#include "fil/debug/gdb_server.hpp"
-
-#include <chrono>
 #include <cstdint>
-#include <optional>
 #include <string>
 #include <string_view>
+#include <sys/socket.h>
 
-namespace fil::debug::detail {
+namespace fil::net {
 
 /** @brief Movable owner of one non-blocking listening TCP socket. */
 class TcpListener {
@@ -68,25 +65,7 @@ void setNoSigPipe(int descriptor) noexcept;
 #endif
 }
 
-/** @brief Blocking TCP byte transport owned by one accepted connection. */
-class SocketTransport final : public RspTransport {
-public:
-    explicit SocketTransport(int descriptor);
-    ~SocketTransport() override;
-    SocketTransport(const SocketTransport&) = delete;
-    SocketTransport& operator=(const SocketTransport&) = delete;
+/** @brief Writes all bytes to a blocking TCP socket, retrying interrupted sends. */
+[[nodiscard]] bool writeSocket(int descriptor, std::string_view bytes);
 
-    /** @brief Reads the next byte, blocking; empty signals orderly end of input. */
-    [[nodiscard]] std::optional<std::uint8_t> readByte() override;
-    /** @brief Reports whether unread peer input is ready without consuming it. */
-    [[nodiscard]] bool inputPending() override;
-    /** @brief Blocks until input is readable, the timeout elapses, or the peer closes. */
-    [[nodiscard]] TransportWait waitForInput(std::chrono::milliseconds timeout) override;
-    /** @brief Writes one complete frame. @return False on transport failure. */
-    [[nodiscard]] bool write(std::string_view bytes) override;
-
-private:
-    int descriptor_{-1};
-};
-
-} // namespace fil::debug::detail
+} // namespace fil::net

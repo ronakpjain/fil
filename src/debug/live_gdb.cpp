@@ -5,8 +5,8 @@
 #include "fil/sim/board.hpp"
 #include "memory_map.hpp"
 #include "registers.hpp"
+#include "../net/tcp_listener.hpp"
 #include "rsp.hpp"
-#include "tcp_listener.hpp"
 
 #include <algorithm>
 #include <cstdint>
@@ -175,8 +175,8 @@ bool LiveGdbSession::Implementation::handleMemoryRead(
 
 namespace {
 
-using detail::setNoSigPipe;
-using detail::setNonBlocking;
+using net::setNoSigPipe;
+using net::setNonBlocking;
 using detail::SocketTransport;
 
 /** @brief Accepts and serves read-only GDB clients on a borrowed listener. */

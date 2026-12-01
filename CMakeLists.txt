@@ -304,7 +304,6 @@ add_library(fil_core STATIC
     src/debug/monitor.cpp
     src/debug/registers.cpp
     src/debug/rsp.cpp
-    src/debug/tcp_listener.cpp
     src/devices/can_bus.cpp
     src/elf/elf_loader.cpp
     src/hardware/comparison.cpp
@@ -312,6 +311,7 @@ add_library(fil_core STATIC
     src/mem/mcu_map.cpp
     src/mem/memory_bus.cpp
     src/mem/mmio_router.cpp
+    src/net/tcp_listener.cpp
     src/sim/event_loop.cpp
     src/sim/lane_horizon.cpp
     src/sim/board.cpp

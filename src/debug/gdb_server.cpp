@@ -9,7 +9,7 @@
 #include "memory_map.hpp"
 #include "registers.hpp"
 #include "rsp.hpp"
-#include "tcp_listener.hpp"
+#include "../net/tcp_listener.hpp"
 
 #include <algorithm>
 #include <bit>
@@ -766,7 +766,7 @@ Result<GdbSessionEnd> serveGdb(
     std::ostream& out
 ) {
     std::uint16_t gdb_port = options.port;
-    auto listener = detail::openTcpListener(options.bind_address, options.port, gdb_port);
+    auto listener = net::openTcpListener(options.bind_address, options.port, gdb_port);
     if (!listener) return listener.error();
     out << "fil debug: board=" << board.config().name
         << " GDB on " << options.bind_address << ':' << gdb_port << '\n' << std::flush;
@@ -809,7 +809,7 @@ Result<GdbSessionEnd> serveGdb(
                 std::nullopt
             };
         }
-        static_cast<void>(detail::setBlocking(client));
+        static_cast<void>(net::setBlocking(client));
         out << "fil debug: GDB connected" << '\n' << std::flush;
 
         // Live watch (cortex-debug) opens a second read-only connection on
