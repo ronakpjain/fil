@@ -61,8 +61,9 @@ over the connection. Restart `fil serve` for another session.
   10-second window, each with its own scale and units. The plot backfills recent
   frames, then tracks that bus, source, and direction live. Plots are per
   session; changing a bus's decoder clears its plots.
-- **ADC:** Select a board, ADC instance, and channel. Set a raw count from
-  0 to 4095 with the slider and step buttons, then select **Apply ADC input**.
+- **ADC:** Select a board, ADC instance, and channel. Type a raw count from
+  0 to 4095, or use the slider and step buttons. Press Enter in the count
+  field or select **Apply ADC input**.
   The value is an input for future firmware conversions.
 - **GPIO:** Select a board, port, and pin. **Low** and **High** drive the external
   input; **Release** removes the external drive.
