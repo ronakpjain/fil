@@ -3,6 +3,7 @@
 #include "can_log.hpp"
 #include "connection.hpp"
 #include "monitor.hpp"
+#include "signal_plot.hpp"
 
 #include "fil/config/config.hpp"
 #include "fil/devices/can_bus.hpp"
@@ -16,6 +17,7 @@
 #include <cstdint>
 #include <deque>
 #include <iostream>
+#include <limits>
 #include <map>
 #include <optional>
 #include <stdexcept>
@@ -163,8 +165,8 @@ void clippedText(const std::string& value, int x, int y, int width, int size, Co
 enum class ButtonStyle { normal, quiet, selected, primary };
 
 bool button(int x, int y, int width, const std::string& label, bool enabled = true,
-            Color ink = foreground, ButtonStyle style = ButtonStyle::normal) {
-    const Rectangle bounds = rect(x, y, width, 28);
+            Color ink = foreground, ButtonStyle style = ButtonStyle::normal, int height = 28) {
+    const Rectangle bounds = rect(x, y, width, height);
     const bool hover = enabled && CheckCollisionPointRec(GetMousePosition(), bounds);
     Color fill = hover ? surface : mantle;
     if (style == ButtonStyle::quiet && !hover) fill = BLANK;
@@ -178,7 +180,7 @@ bool button(int x, int y, int width, const std::string& label, bool enabled = tr
     }
     const Color label_color = !enabled ? overlay : style == ButtonStyle::selected ? peach : ink;
     const int padding = std::max(4, (width - textWidth(label, 13, true)) / 2);
-    clippedText(label, x + padding, y + 7, width - padding - 3, 13, label_color, true);
+    clippedText(label, x + padding, y + (height - 14) / 2, width - padding - 3, 13, label_color, true);
     return hover && IsMouseButtonPressed(MOUSE_BUTTON_LEFT);
 }
 
@@ -245,6 +247,92 @@ void textEntry(int x, int y, int width, int field, int& focus, std::string& valu
     EndScissorMode();
 }
 
+std::string plotNumber(double value, int precision = 6) {
+    std::array<char, 32> buffer{};
+    const auto formatted = std::to_chars(buffer.data(), buffer.data() + buffer.size(),
+                                        value, std::chars_format::general, precision);
+    return formatted.ec == std::errc{} ? std::string(buffer.data(), formatted.ptr) : "—";
+}
+
+struct PlotScale {
+    double minimum;
+    double maximum;
+};
+
+PlotScale autoScale(std::span<const fil::gui::PlotPoint> points) {
+    if (points.empty()) return {0.0, 1.0};
+    const auto [low, high] = std::ranges::minmax_element(points, {}, &fil::gui::PlotPoint::value);
+    if (low->value != high->value) return {low->value, high->value};
+    const double margin = std::max(1.0, std::abs(low->value) * 0.05);
+    constexpr auto maximum = std::numeric_limits<double>::max();
+    return {std::max(-maximum, low->value - margin), std::min(maximum, high->value + margin)};
+}
+
+void drawPlot(int left, int top, int width, int height, std::span<const fil::gui::PlotPoint> points,
+              PlotScale scale, std::uint64_t end, unsigned seconds, Color color,
+              const std::string& unit, std::optional<float> cursor = {}) {
+    const int right = left + width;
+    const int bottom = top + height;
+    const auto bounds = rect(left, top, width, height);
+    DrawRectangleRec(bounds, mantle);
+    const int divisions = height < 110 ? 4 : 8;
+    for (int line = 0; line <= divisions; ++line) {
+        const int level_y = top + height * line / divisions;
+        const bool major = line % 2 == 0;
+        if (major) {
+            const double value = std::lerp(scale.maximum, scale.minimum,
+                                           static_cast<double>(line) / divisions);
+            const auto label = plotNumber(value, 4);
+            const int label_width = std::min(48, textWidth(label, 11));
+            clippedText(label, left - 5 - label_width, level_y - 5, label_width, 11, muted);
+        }
+        DrawLine(left, level_y, right, level_y, major ? surface : Fade(surface, 0.54F));
+    }
+    for (int tick = 0; tick <= 12; ++tick) {
+        const int tick_x = left + width * tick / 12;
+        DrawLine(tick_x, top, tick_x, bottom, tick % 4 == 0 ? surface : Fade(surface, 0.54F));
+    }
+
+    const auto mouse = GetMousePosition();
+    if (!cursor && CheckCollisionPointRec(mouse, bounds)) {
+        cursor = std::clamp((mouse.x - bounds.x) / bounds.width, 0.0F, 1.0F);
+    }
+    const auto span = static_cast<std::uint64_t>(seconds) * 1'000'000'000U;
+    const float cursor_x = bounds.x + bounds.width * cursor.value_or(1.0F);
+    std::optional<Vector2> previous;
+    std::optional<Vector2> nearest_position;
+    const fil::gui::PlotPoint* nearest = nullptr;
+    float distance = bounds.width + 1.0F;
+    const double range = scale.maximum - scale.minimum;
+    for (const auto& point : points) {
+        if (point.time_ns > end || end - point.time_ns > span) continue;
+        const auto fraction = 1.0F - static_cast<float>(end - point.time_ns) / static_cast<float>(span);
+        const auto normalized = std::isfinite(range) ? (point.value - scale.minimum) / range
+            : (point.value / 2.0 - scale.minimum / 2.0) / (scale.maximum / 2.0 - scale.minimum / 2.0);
+        const Vector2 current{
+            bounds.x + bounds.width * fraction,
+            static_cast<float>(bottom) - bounds.height * static_cast<float>(normalized)
+        };
+        if (const auto delta = std::abs(cursor_x - current.x); cursor && delta < distance) {
+            distance = delta;
+            nearest = &point;
+            nearest_position = current;
+        }
+        if (previous) DrawLineEx(*previous, current, 1.6F, color);
+        previous = current;
+    }
+
+    if (cursor) DrawLineV({cursor_x, static_cast<float>(top)}, {cursor_x, static_cast<float>(bottom)}, peach);
+    if (nearest_position) DrawCircleV(*nearest_position, 3.0F, peach);
+    else if (previous) DrawCircleV(*previous, 2.7F, color);
+    if (!previous) text("No samples in this window", left + 7, top + 9, 12, muted);
+
+    const auto readout = nearest != nullptr
+        ? timeLabel(nearest->time_ns) + "  ·  " + plotNumber(nearest->value) + (unit.empty() ? "" : " " + unit)
+        : "Last " + std::to_string(seconds) + " s" + (unit.empty() ? "" : "  ·  " + unit);
+    clippedText(readout, left, bottom + 8, width, 11, muted);
+}
+
 struct Event {
     std::uint64_t time_ns;
     std::uint64_t sequence;
@@ -273,7 +361,7 @@ struct GpioSnapshot {
     std::uint16_t external;
 };
 
-enum class Workspace { monitor, trace, can, layout, dbc };
+enum class Workspace { monitor, trace, can, signals, layout, dbc };
 constexpr std::array pane_titles{"GPIO", "ADC", "CAN"};
 
 class Dashboard {
@@ -334,7 +422,10 @@ public:
         drawWorkspace(width, height);
         panel(4, height - 34, width - 8, 30, base);
         DrawCircle(17, height - 19, 3, failed_ ? red : teal);
-        clippedText(status_, 29, height - 26, width - 44, 13, failed_ ? red : foreground);
+        const auto clock = hello_ ? "Sim " + timeLabel(latest_time_ns_) : std::string{};
+        const int clock_x = width - 17 - textWidth(clock, 13);
+        clippedText(status_, 29, height - 26, clock_x - 45, 13, failed_ ? red : foreground);
+        text(clock, clock_x, height - 26, 13, muted);
     }
 
 private:
@@ -416,6 +507,7 @@ private:
         case MessageKind::reply: {
             const auto result = payload.number(2);
             const auto when = payload.number(8);
+            latest_time_ns_ = std::max(latest_time_ns_, when);
             const auto message = payload.text();
             if (frame.request_id == gpio_request_ && gpio_request_ != 0U) {
                 gpio_request_ = 0U;
@@ -437,7 +529,7 @@ private:
             if (gpio_request_ == 0U || frame.request_id != gpio_request_) {
                 throw std::runtime_error("Unexpected GPIO_STATE");
             }
-            static_cast<void>(payload.number(8)); // Applied simulated time.
+            latest_time_ns_ = std::max(latest_time_ns_, payload.number(8));
             gpio_snapshot_ = GpioSnapshot{
                 gpio_target_, static_cast<std::uint32_t>(payload.number(4)),
                 static_cast<std::uint16_t>(payload.number(2)),
@@ -448,6 +540,7 @@ private:
             break;
         case MessageKind::trace: {
             Event event{payload.number(8), payload.number(8), payload.text(), payload.text(), {}, {}};
+            latest_time_ns_ = std::max(latest_time_ns_, event.time_ns);
             fil::gui::TraceFields monitor_fields;
             const bool monitor_event = event.type == "adc_sample" || event.type == "can_tx"
                 || event.type == "can_rx";
@@ -464,7 +557,13 @@ private:
                 if (monitor_event) monitor_fields.emplace_back(key, value);
             }
             if (monitor_event) {
-                history_.observe(event.time_ns, event.sequence, event.source, event.type, monitor_fields);
+                if (const auto* logged = history_.observe(
+                        event.time_ns, event.sequence, event.source, event.type, monitor_fields);
+                    logged != nullptr && !signal_plots_.empty()) {
+                    if (const auto* decoder = decoders_.database(logged->bus)) {
+                        for (auto& plot : signal_plots_) plot.observe(*logged, *decoder);
+                    }
+                }
                 if (event.type == "adc_sample" && !adc_chosen_ && !boards_.empty()
                     && event.source == boards_[board_] + "." + adcName() && event.annotation) {
                     const auto channel = fil::config::parseUnsigned((*event.annotation)[2]);
@@ -483,6 +582,7 @@ private:
             constexpr std::array reasons{"Stopped by client", "Input closed", "Duration reached",
                                          "All boards stopped", "Runtime failure"};
             const auto when = payload.number(8);
+            latest_time_ns_ = std::max(latest_time_ns_, when);
             const auto reason = payload.number(1);
             const auto code = payload.number(1);
             const auto message = payload.text();
@@ -692,7 +792,7 @@ private:
 
     void drawWorkspace(int width, int height) {
         constexpr int x = trace_left + 8;
-        constexpr std::array tabs{"Dashboard", "Trace", "CAN", "Layout"};
+        constexpr std::array tabs{"Dashboard", "Trace", "CAN", "Signals", "Layout"};
         for (std::size_t index = 0; index < tabs.size(); ++index) {
             const auto workspace = static_cast<Workspace>(index);
             if (button(x + static_cast<int>(index) * 97, 55, 91, tabs[index], true, foreground,
@@ -708,12 +808,14 @@ private:
         else if (workspace_ == Workspace::layout) drawLayout(x, available);
         else if (workspace_ == Workspace::dbc) drawDecoderSettings(x, available);
         else if (workspace_ == Workspace::can) drawCanPane(x, 96, available, height - 147, true);
+        else if (workspace_ == Workspace::signals) drawSignals(x, 96, available, height - 147);
         else drawMonitor(x, available, height);
     }
 
     void configureDecoder(const std::string& bus, const std::string& file) {
         try {
             decoders_.configure(bus, file);
+            std::erase_if(signal_plots_, [&](const fil::gui::CanSignalPlot& plot) { return plot.key.bus == bus; });
             dbc_path_ = decoders_.path(bus).string();
             status_ = file.empty() ? "Showing raw CAN frames on " + bus : "Loaded DBC for " + bus;
             failed_ = false;
@@ -928,52 +1030,13 @@ private:
         const int right = x + width - 16;
         const int top = y + 67;
         const int bottom = y + height - 29;
-        DrawRectangle(left, top, right - left, bottom - top, mantle);
-        for (int line = 0; line <= 8; ++line) {
-            const int level_y = top + (bottom - top) * line / 8;
-            if (line % 2 == 0) {
-                constexpr std::array marks{"4095", "3072", "2048", "1024", "0"};
-                text(marks[static_cast<std::size_t>(line / 2)], x + 12, level_y - 5, 11, muted);
-            }
-            DrawLine(left, level_y, right, level_y, line % 2 == 0 ? surface : Fade(surface, 0.54F));
+        std::vector<fil::gui::PlotPoint> points;
+        points.reserve(samples.size());
+        for (const auto& sample : samples) {
+            points.push_back({sample.time_ns, static_cast<double>(sample.value), 0U});
         }
-        for (int tick = 0; tick <= 12; ++tick) {
-            const int tick_x = left + (right - left) * tick / 12;
-            DrawLine(tick_x, top, tick_x, bottom, tick % 4 == 0 ? surface : Fade(surface, 0.54F));
-        }
-        std::string readout{"Raw count  ·  last 3 s"};
-        const auto mouse = GetMousePosition();
-        if (samples.empty()) {
-            text("Waiting for samples", left + 10, top + (bottom - top - 12) / 2, 12, muted);
-        } else {
-            constexpr std::uint64_t span = 3'000'000'000U;
-            const auto end = samples.back().time_ns;
-            std::optional<Vector2> previous;
-            std::optional<Vector2> cursor;
-            float nearest = static_cast<float>(right - left + 1);
-            const bool hovering = CheckCollisionPointRec(mouse, rect(left, top, right - left, bottom - top));
-            for (const auto& point : samples) {
-                const auto age = end - point.time_ns;
-                if (age > span) continue;
-                const auto fraction = 1.0F - static_cast<float>(age) / static_cast<float>(span);
-                const Vector2 current{
-                    static_cast<float>(left) + static_cast<float>(right - left) * fraction,
-                    static_cast<float>(bottom) - static_cast<float>(bottom - top) * point.value / 4095.0F
-                };
-                if (previous) DrawLineEx(*previous, current, 2.0F, lavender);
-                previous = current;
-                if (hovering && std::abs(mouse.x - current.x) < nearest) {
-                    nearest = std::abs(mouse.x - current.x);
-                    cursor = current;
-                    readout = timeLabel(point.time_ns) + "  ·  " + std::to_string(point.value) + " count";
-                }
-            }
-            if (cursor) {
-                DrawLineV({cursor->x, static_cast<float>(top)}, {cursor->x, static_cast<float>(bottom)}, peach);
-                DrawCircleV(*cursor, 3.0F, peach);
-            } else if (previous) DrawCircleV(*previous, 3.0F, lavender);
-        }
-        clippedText(readout, left, bottom + 10, right - left, 11, muted);
+        const auto end = samples.empty() ? latest_time_ns_ : samples.back().time_ns;
+        drawPlot(left, top, right - left, bottom - top, points, {0.0, 4095.0}, end, 3, lavender, "count");
     }
 
     void drawCanPane(int x, int y, int width, int height, bool inspector = false) {
@@ -1153,8 +1216,98 @@ private:
             const int detail_y = y + 54 + row * 19;
             if (row % 2 == 0) DrawRectangle(x, detail_y - 2, width, 19, base);
             clippedText(signal.name, x + 4, detail_y, width / 2 - 8, 13, foreground);
-            clippedText(signal.value, x + width / 2, detail_y, width / 2 - 4, 13, lavender);
+            clippedText(signal.value, x + width / 2, detail_y, width / 2 - 68, 13, lavender);
+            if (button(x + width - 56, detail_y - 2, 56, "Plot", std::isfinite(signal.physical_value),
+                       lavender, ButtonStyle::quiet, 18)) {
+                pinSignal(frame, *decoded, signal);
+            }
         }
+    }
+
+    void pinSignal(const fil::gui::CanTraffic& frame, const fil::devices::DecodedCanMessage& message,
+                   const fil::devices::DecodedSignal& signal) {
+        const auto* database = decoders_.database(frame.bus);
+        if (database == nullptr || !frame.payload) return;
+        fil::gui::CanSignalKey key{
+            frame.bus, frame.source, frame.payload->id, frame.payload->extended, frame.transmit, signal.name
+        };
+        if (std::ranges::find(signal_plots_, key, &fil::gui::CanSignalPlot::key) != signal_plots_.end()) {
+            workspace_ = Workspace::signals;
+            return;
+        }
+        if (signal_plots_.size() == 4U) {
+            status_ = "Remove a plot in Signals before pinning another";
+            failed_ = true;
+            return;
+        }
+        auto& plot = signal_plots_.emplace_back(
+            fil::gui::CanSignalPlot{std::move(key), message.name, signal.unit, {}});
+        for (const auto& previous : history_.can(frame.bus)) plot.observe(previous, *database);
+        if (plot.history.latest() == nullptr) plot.observe(frame, *database);
+        input_focus_ = 0;
+        workspace_ = Workspace::signals;
+        status_ = "Plotted " + message.name + "." + signal.name;
+        failed_ = false;
+    }
+
+    void drawSignals(int x, int y, int width, int height) {
+        panel(x, y, width, height);
+        paneHeader(x, y, width, "CAN signals", lavender);
+        constexpr std::array<unsigned, 3> ranges{1, 3, 10};
+        for (std::size_t index = 0; index < ranges.size(); ++index) {
+            const auto seconds = ranges[index];
+            if (button(x + width - 171 + static_cast<int>(index) * 54, y + 4, 50,
+                       std::to_string(seconds) + " s", true, lavender,
+                       signal_span_ == seconds ? ButtonStyle::selected : ButtonStyle::quiet)) {
+                signal_span_ = seconds;
+            }
+        }
+        if (signal_plots_.empty()) {
+            text("No signals plotted", x + 15, y + 54, 15, foreground, true);
+            text("Select a CAN frame, then click Plot beside a decoded signal.", x + 15, y + 80, 13, muted);
+            if (button(x + 15, y + 106, 124, "Open CAN", true, peach)) workspace_ = Workspace::can;
+            return;
+        }
+
+        const auto span = static_cast<std::uint64_t>(signal_span_) * 1'000'000'000U;
+        const auto start = latest_time_ns_ > span ? latest_time_ns_ - span : 0U;
+        const auto count = static_cast<int>(signal_plots_.size());
+        const int slot_height = (height - 48) / count;
+        const int left = x + 63;
+        const int chart_width = width - 79;
+        const auto mouse = GetMousePosition();
+        std::optional<float> cursor;
+        std::optional<std::size_t> remove;
+        for (int index = 0; index < count; ++index) {
+            const int top = y + 38 + slot_height * index;
+            const auto plot_area = rect(left, top + 34, chart_width, slot_height - 62);
+            if (CheckCollisionPointRec(mouse, plot_area)) {
+                cursor = (mouse.x - plot_area.x) / plot_area.width;
+                break;
+            }
+        }
+        constexpr std::array colors{lavender, teal, peach, mauve};
+        for (int index = 0; index < count; ++index) {
+            const auto slot = static_cast<std::size_t>(index);
+            const auto& plot = signal_plots_[slot];
+            const auto color = colors[slot];
+            const int top = y + 38 + slot_height * index;
+            if (slot != 0U) DrawLine(x + 10, top - 1, x + width - 10, top - 1, surface);
+            DrawRectangle(x + 15, top + 14, 10, 2, color);
+            const auto title = plot.message + "." + plot.key.signal + "  ·  " + plot.key.source
+                + (plot.key.transmit ? " TX" : " RX");
+            clippedText(title, x + 32, top + 8, width - 204, 13, foreground, true);
+            const auto* current = plot.history.latest();
+            const auto value = current == nullptr ? std::string("—") : plotNumber(current->value)
+                + (plot.unit.empty() ? "" : " " + plot.unit);
+            clippedText(value, std::max(x + width - 161, x + width - 45 - textWidth(value, 13)),
+                        top + 8, std::min(116, textWidth(value, 13) + 2), 13, color);
+            if (button(x + width - 37, top + 1, 26, "×", true, muted, ButtonStyle::quiet)) remove = slot;
+            const auto points = plot.history.slice(start, latest_time_ns_);
+            drawPlot(left, top + 34, chart_width, slot_height - 62, points, autoScale(points),
+                     latest_time_ns_, signal_span_, color, plot.unit, cursor);
+        }
+        if (remove) signal_plots_.erase(signal_plots_.begin() + static_cast<std::ptrdiff_t>(*remove));
     }
 
     void drawEvents(int width, int height) {
@@ -1294,6 +1447,9 @@ private:
     fil::gui::CanDirection can_direction_{fil::gui::CanDirection::all};
     float can_scroll_{0.0F};
     int signal_scroll_{0};
+    std::vector<fil::gui::CanSignalPlot> signal_plots_;
+    unsigned signal_span_{3U};
+    std::uint64_t latest_time_ns_{0U};
     std::uint32_t gpio_request_{0U};
     GpioTarget gpio_target_{};
     std::optional<GpioSnapshot> gpio_snapshot_;

@@ -45,6 +45,7 @@ struct CanTraffic {
     std::string data;
     std::string source;
     std::optional<sim::CanTraceFrame> payload;
+    std::string bus;
 };
 
 using TraceFields = std::vector<sim::TraceField>;
