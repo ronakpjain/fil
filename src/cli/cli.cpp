@@ -71,6 +71,7 @@ void printHelp(std::ostream& out) {
         << "  --duration D --refresh-ms N --refresh-us N --instruction-budget N --quantum N\n"
         << "  --adc-decimation N (keep 1 of N continuous ADC scans)\n"
         << "  --trace-type TYPE (alias: --live-filter; repeatable) --strict-mmio --trace-instr --detect-spin\n"
+        << "  --dbc BUS=FILE (repeatable; add decoded CAN signals to the live trace)\n"
         << "  --control-stdin\n"
         << "  --no-wall-pacing (watch runs slices back-to-back instead of real time)\n"
         << "  watch also stops early when all boards reach terminal CPU boundaries\n"

@@ -9,6 +9,7 @@
 #include "fil/common/error.hpp"
 #include "fil/config/config.hpp"
 #include "fil/devices/can_bus.hpp"
+#include "fil/devices/dbc.hpp"
 #include "fil/sim/board.hpp"
 #include "fil/sim/stimulus.hpp"
 #include "fil/sim/trace.hpp"
@@ -26,6 +27,7 @@
 #include <iomanip>
 #include <iostream>
 #include <limits>
+#include <map>
 #include <optional>
 #include <streambuf>
 #include <string>
@@ -104,12 +106,30 @@ private:
     std::string frame_;
 };
 
-void printLiveTraceRecord(std::ostream& out, const sim::TraceRecord& record) {
+using BusDecoders = std::map<std::string, devices::Dbc, std::less<>>;
+
+void printLiveTraceRecord(std::ostream& out, const sim::TraceRecord& record,
+                          const BusDecoders& decoders) {
     out << '[' << std::fixed << std::setprecision(3)
         << static_cast<double>(record.time_ns) / 1'000'000.0
         << " ms] " << record.source << ' ' << record.type;
     for (const auto& [key, value] : record.fields) {
         out << ' ' << key << '=' << value;
+    }
+    if (!decoders.empty() && (record.type == "can_tx" || record.type == "can_rx")) {
+        const auto bus = std::ranges::find(record.fields, "bus", &sim::TraceField::first);
+        if (bus != record.fields.end()) {
+            if (const auto decoder = decoders.find(bus->second); decoder != decoders.end()) {
+                if (const auto frame = sim::parseCanTraceFrame(record.fields)) {
+                    if (const auto decoded = decoder->second.decode(frame->id, frame->extended, frame->data)) {
+                        out << "  |  " << decoded->name;
+                        for (const auto& signal : decoded->signals) {
+                            out << ' ' << signal.name << '=' << std::quoted(signal.value);
+                        }
+                    }
+                }
+            }
+        }
     }
     out << '\n' << std::flush;
 }
@@ -142,6 +162,7 @@ ExitCode networkMonitorCommand(
     bool wall_pacing = true;
     bool custom_live_filters = false;
     std::vector<std::string> live_filters{"can_tx"};
+    std::map<std::string, std::string, std::less<>> dbc_paths;
 
     for (std::size_t index = 2U; index < args.size(); ++index) {
         const std::string_view option = args[index];
@@ -203,6 +224,17 @@ ExitCode networkMonitorCommand(
                 custom_live_filters = true;
             }
             live_filters.emplace_back(*value);
+        } else if (option == "--dbc" && !binary_protocol) {
+            const auto value = nextOptionValue(args, index);
+            const auto separator = value ? value->find('=') : std::string_view::npos;
+            if (separator == std::string_view::npos || separator == 0U || separator + 1U == value->size()) {
+                err << "fil: --dbc requires BUS=FILE\n";
+                return ExitCode::usage_error;
+            }
+            if (!dbc_paths.try_emplace(std::string(value->substr(0, separator)), value->substr(separator + 1U)).second) {
+                err << "fil: duplicate --dbc for bus " << value->substr(0, separator) << '\n';
+                return ExitCode::usage_error;
+            }
         } else if (option == "--strict-mmio") strict_mmio = true;
         else if (option == "--lenient-mmio") strict_mmio = false;
         else if (option == "--no-wall-pacing") wall_pacing = false;
@@ -223,6 +255,20 @@ ExitCode networkMonitorCommand(
     if (!network_config) {
         err << "fil: " << formatError(network_config.error()) << '\n';
         return ExitCode::config_error;
+    }
+    BusDecoders decoders;
+    for (const auto& [bus, path] : dbc_paths) {
+        if (std::ranges::find(network_config.value().buses, bus, &config::CanBusConfig::name)
+            == network_config.value().buses.end()) {
+            err << "fil: --dbc names an unknown CAN bus: " << bus << '\n';
+            return ExitCode::config_error;
+        }
+        try {
+            decoders.emplace(bus, devices::Dbc::load(path));
+        } catch (const std::exception& error) {
+            err << "fil: --dbc " << bus << ": " << error.what() << '\n';
+            return ExitCode::config_error;
+        }
     }
     auto world = sim::World::load(network_config.value(), strict_mmio);
     if (!world) {
@@ -269,12 +315,12 @@ ExitCode networkMonitorCommand(
     }
     world.value()->trace().setTypeAllowlist(std::move(recorded_types));
     bool protocol_output_failed = false;
-    world.value()->trace().setObserver([&out, &live_filters, &expectation_evaluator,
+    world.value()->trace().setObserver([&out, &live_filters, &expectation_evaluator, &decoders,
                                          binary_protocol, &protocol_output_failed](
                                             const sim::TraceRecord& record) {
         if (std::find(live_filters.begin(), live_filters.end(), record.type) != live_filters.end()) {
             if (binary_protocol) protocol_output_failed |= !writeProtocolTrace(out, record);
-            else printLiveTraceRecord(out, record);
+            else printLiveTraceRecord(out, record, decoders);
         }
         expectation_evaluator.observe(record);
     });
