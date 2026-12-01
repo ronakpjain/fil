@@ -132,8 +132,8 @@ public:
     [[nodiscard]] std::size_t boardCount() const noexcept { return boards_.size(); }
     [[nodiscard]] std::size_t canBusCount() const noexcept { return buses_.size(); }
 
-    /** @brief Enables/disables shared trace history and passive ADC diagnostics. */
-    void setDiagnosticsEnabled(bool enabled);
+    /** @brief Enables shared tracing and optionally keeps in-memory ADC sample history. */
+    void setDiagnosticsEnabled(bool enabled, bool retain_adc_history = true);
 
     /** @brief Finds a board by its configuration name. */
     [[nodiscard]] Board* board(std::string_view name) noexcept;

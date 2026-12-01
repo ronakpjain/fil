@@ -1626,10 +1626,10 @@ Result<WorldRunResult> World::run(const WorldRunOptions& requested_options) {
     return output;
 }
 
-void World::setDiagnosticsEnabled(const bool enabled) {
+void World::setDiagnosticsEnabled(const bool enabled, const bool retain_adc_history) {
     trace_.setEnabled(enabled);
     for (auto& entry : boards_) {
-        entry->board->peripherals().setAdcDiagnosticsEnabled(enabled);
+        entry->board->peripherals().setAdcDiagnosticsEnabled(enabled && retain_adc_history);
     }
 }
 

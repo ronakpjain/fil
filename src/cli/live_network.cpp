@@ -61,6 +61,9 @@ Result<int> acceptServeClient(const ServeEndpoint& endpoint, std::ostream& err) 
             if (errno == EINTR) continue;
             break;
         }
+        if ((pending.revents & POLLIN) == 0) {
+            return Error{ErrorCategory::io, "TCP listener is no longer readable", std::nullopt};
+        }
         const int client = ::accept(pending.fd, nullptr, nullptr);
         if (client >= 0) {
             if (net::setBlocking(client)) {
@@ -250,7 +253,7 @@ ExitCode networkMonitorCommand(
     std::ostream socket_stream(socket_output ? &*socket_output : nullptr);
     std::ostream& out = endpoint != nullptr ? socket_stream : default_out;
 
-    world.value()->setDiagnosticsEnabled(true);
+    world.value()->setDiagnosticsEnabled(true, !binary_protocol);
     world.value()->trace().setRetainRecords(!binary_protocol);
     sim::ExpectationEvaluator expectation_evaluator(world.value()->trace(), expectations);
     ScopedTraceObserverReset observer_reset(world.value()->trace());
