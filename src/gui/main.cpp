@@ -32,6 +32,7 @@ constexpr Color mantle{24, 24, 37, 255};
 constexpr Color crust{17, 17, 27, 255};
 constexpr Color surface{49, 50, 68, 255};
 constexpr Color hover_surface{69, 71, 90, 255};
+constexpr Color overlay{127, 132, 156, 255};
 constexpr Color foreground{205, 214, 244, 255};
 constexpr Color muted{166, 173, 200, 255};
 constexpr Color lavender{180, 190, 254, 255};
@@ -39,6 +40,9 @@ constexpr Color mauve{203, 166, 247, 255};
 constexpr Color teal{148, 226, 213, 255};
 constexpr Color green{166, 227, 161, 255};
 constexpr Color red{243, 139, 168, 255};
+constexpr Color peach{250, 179, 135, 255};
+constexpr int rail_width = 350;
+constexpr int trace_left = 384;
 
 Font regular_font;
 Font bold_font;
@@ -112,7 +116,7 @@ void appendText(std::vector<std::uint8_t>& payload, const std::string& value) {
 }
 
 std::string timeLabel(std::uint64_t ns) {
-    return std::to_string(ns / 1000U) + " us";
+    return std::to_string(ns / 1000U) + " µs";
 }
 
 void text(const std::string& value, int x, int y, int size, Color color, bool strong = false) {
@@ -125,29 +129,53 @@ int textWidth(const std::string& value, int size, bool strong = false) {
                                          value.c_str(), static_cast<float>(size), 0.0F).x);
 }
 
-bool button(int x, int y, int width, const std::string& label, bool enabled = true,
-            Color ink = foreground) {
-    const Rectangle bounds{static_cast<float>(x), static_cast<float>(y),
-                           static_cast<float>(width), 32.0F};
-    const bool hover = enabled && CheckCollisionPointRec(GetMousePosition(), bounds);
-    DrawRectangleRounded(bounds, 0.30F, 6, hover ? hover_surface : surface);
-    BeginScissorMode(x + 5, y, width - 10, 32);
-    text(label, x + 10, y + 7, 16, enabled ? ink : muted, true);
+Rectangle rect(int x, int y, int width, int height) {
+    return {static_cast<float>(x), static_cast<float>(y),
+            static_cast<float>(width), static_cast<float>(height)};
+}
+
+void clippedText(const std::string& value, int x, int y, int width, int size, Color color,
+                 bool strong = false) {
+    BeginScissorMode(x, y, width, size + 4);
+    text(value, x, y, size, color, strong);
     EndScissorMode();
+}
+
+enum class ButtonStyle { normal, quiet, selected, primary };
+
+bool button(int x, int y, int width, const std::string& label, bool enabled = true,
+            Color ink = foreground, ButtonStyle style = ButtonStyle::normal) {
+    const Rectangle bounds = rect(x, y, width, 34);
+    const bool hover = enabled && CheckCollisionPointRec(GetMousePosition(), bounds);
+    Color fill = hover ? hover_surface : surface;
+    if (style == ButtonStyle::quiet && !hover) fill = BLANK;
+    if (style == ButtonStyle::primary && enabled) fill = hover ? foreground : ink;
+    if (style == ButtonStyle::selected) fill = hover_surface;
+    DrawRectangleRounded(bounds, 0.28F, 6, fill);
+    const Color label_color = !enabled ? overlay : style == ButtonStyle::primary ? crust : ink;
+    const int padding = std::max(5, (width - textWidth(label, 15, true)) / 2);
+    clippedText(label, x + padding, y + 9, width - padding - 4, 15, label_color, true);
+    if (style == ButtonStyle::selected) DrawRectangle(x + 9, y + 32, width - 18, 2, ink);
     return hover && IsMouseButtonPressed(MOUSE_BUTTON_LEFT);
 }
 
 void choices(int x, int y, int width, const std::string& label, std::size_t& index,
              std::size_t count) {
-    if (button(x, y, 34, "<", count > 1U)) index = (index + count - 1U) % count;
-    button(x + 38, y, width - 76, label, false);
-    if (button(x + width - 34, y, 34, ">", count > 1U)) index = (index + 1U) % count;
+    DrawRectangleRounded(rect(x, y, width, 34), 0.28F, 6, crust);
+    if (button(x, y, 32, "‹", count > 1U, lavender, ButtonStyle::quiet)) {
+        index = (index + count - 1U) % count;
+    }
+    const int label_x = std::max(36, (width - textWidth(label, 15)) / 2);
+    clippedText(label, x + label_x, y + 9, width - label_x - 34, 15,
+                count == 0U ? overlay : foreground);
+    if (button(x + width - 32, y, 32, "›", count > 1U, lavender, ButtonStyle::quiet)) {
+        index = (index + 1U) % count;
+    }
 }
 
 void textEntry(int x, int y, int width, int field, int& focus, std::string& value,
                std::size_t limit, const char* placeholder) {
-    const Rectangle bounds{static_cast<float>(x), static_cast<float>(y),
-                           static_cast<float>(width), 32.0F};
+    const Rectangle bounds = rect(x, y, width, 34);
     if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
         if (CheckCollisionPointRec(GetMousePosition(), bounds)) focus = field;
         else if (focus == field) focus = 0;
@@ -183,11 +211,11 @@ void textEntry(int x, int y, int width, int field, int& focus, std::string& valu
     DrawRectangleRounded(bounds, 0.30F, 6, crust);
     if (focus == field) DrawRectangleLinesEx(bounds, 1.0F, lavender);
     const std::string label = value.empty() && focus != field ? placeholder : value;
-    const int text_width = textWidth(label, 16);
+    const int text_width = textWidth(label, 15);
     const int offset = std::max(0, text_width - (width - 22));
-    BeginScissorMode(x + 8, y, width - 16, 32);
-    text(label, x + 8 - offset, y + 8, 16, label == value ? foreground : muted);
-    if (focus == field) {
+    BeginScissorMode(x + 8, y, width - 16, 34);
+    text(label, x + 8 - offset, y + 9, 15, label == value ? foreground : overlay);
+    if (focus == field && static_cast<int>(GetTime() * 2.0) % 2 == 0) {
         const int caret = x + 9 - offset + text_width;
         DrawLine(caret, y + 7, caret, y + 25, lavender);
     }
@@ -195,8 +223,11 @@ void textEntry(int x, int y, int width, int field, int& focus, std::string& valu
 }
 
 struct Event {
+    std::uint64_t time_ns;
+    std::uint64_t sequence;
+    std::string source;
     std::string type;
-    std::string line;
+    std::string fields;
     std::optional<AnnotationKey> annotation;
 };
 
@@ -230,28 +261,41 @@ public:
         const int width = GetScreenWidth();
         const int height = GetScreenHeight();
         ClearBackground(base);
-        DrawRectangle(0, 0, width, 68, crust);
-        DrawRectangle(0, 67, width, 1, surface);
-        text("fil  /  Peripheral Console", 20, 16, 26, mauve);
-        text(network_, 22, 49, 16, muted);
-        if (button(width - 134, 19, 114, "Stop session", active(), red)) {
+        DrawRectangle(0, 0, width, 72, crust);
+        DrawRectangle(0, 71, width, 1, surface);
+        DrawRectangleRounded(rect(20, 17, 40, 39), 0.24F, 6, surface);
+        text("", 32, 25, 22, mauve);
+        text("fil / Peripheral Console", 76, 15, 21, foreground, true);
+        clippedText(network_, 76, 43, width - 338, 13, muted);
+        const std::string state = closed_ ? "ENDED" : stopping_ ? "STOPPING" : hello_ ? "LIVE" : "CONNECTING";
+        const Color state_color = closed_ ? overlay : stopping_ || !hello_ ? peach : green;
+        const int state_x = width - 164 - textWidth(state, 13, true);
+        DrawCircle(state_x - 10, 36, 4, state_color);
+        text(state, state_x, 29, 13, state_color, true);
+        if (button(width - 140, 19, 120, "  Stop", active(), red, ButtonStyle::quiet)) {
             stopping_ = request(MessageKind::stop, "Stop");
         }
-        DrawRectangleRounded({20, 80, 330, static_cast<float>(height - 126)}, 0.06F, 6, mantle);
-        DrawRectangleRounded({366, 80, static_cast<float>(width - 386),
-                              static_cast<float>(height - 126)}, 0.04F, 6, mantle);
-        if (button(36, 96, 143, "ADC / GPIO", can_tab_)) {
+        DrawRectangleRounded(rect(18, 89, rail_width, height - 144), 0.05F, 6, mantle);
+        DrawRectangleRounded(rect(trace_left, 89, width - trace_left - 18, height - 144),
+                             0.035F, 6, mantle);
+        text("  Inputs", 36, 104, 17, lavender, true);
+        if (button(36, 134, 155, "ADC / GPIO", true, teal,
+                   can_tab_ ? ButtonStyle::quiet : ButtonStyle::selected)) {
             can_tab_ = false;
             input_focus_ = 0;
         }
-        if (button(189, 96, 143, "CAN", !can_tab_)) can_tab_ = true;
-        DrawRectangle(can_tab_ ? 199 : 46, 124, 123, 2, mauve);
+        if (button(195, 134, 155, "CAN", true, teal,
+                   can_tab_ ? ButtonStyle::selected : ButtonStyle::quiet)) {
+            can_tab_ = true;
+            input_focus_ = 0;
+        }
         if (can_tab_) drawCan();
         else drawInputs();
         drawEvents(width, height);
-        BeginScissorMode(20, height - 37, width - 40, 30);
-        text(status_, 20, height - 30, 16, failed_ ? red : green);
-        EndScissorMode();
+        DrawRectangle(0, height - 39, width, 39, crust);
+        DrawRectangle(0, height - 39, width, 1, surface);
+        DrawCircle(23, height - 19, 3, failed_ ? red : teal);
+        clippedText(status_, 36, height - 26, width - 55, 14, failed_ ? red : foreground);
     }
 
 private:
@@ -281,8 +325,9 @@ private:
             network_name_ = payload.text();
             const auto boards = payload.number(4);
             const auto buses = payload.number(4);
-            network_ = network_name_ + "  |  " + std::to_string(boards) + " boards  /  "
-                + std::to_string(buses) + " CAN buses";
+            network_ = network_name_ + "  ·  " + std::to_string(boards)
+                + (boards == 1U ? " board  ·  " : " boards  ·  ") + std::to_string(buses)
+                + (buses == 1U ? " CAN bus" : " CAN buses");
             hello_ = true;
             if (request(MessageKind::describe, "Discover targets")) describe_id_ = request_id_;
             break;
@@ -313,25 +358,21 @@ private:
             break;
         }
         case MessageKind::trace: {
-            const auto when = payload.number(8);
-            static_cast<void>(payload.number(8)); // sequence
-            const auto source = payload.text();
-            auto type = payload.text();
-            auto line = timeLabel(when) + "  " + source + "  " + type;
-            std::optional<AnnotationKey> annotation;
+            Event event{payload.number(8), payload.number(8), payload.text(), payload.text(), {}, {}};
             const auto count = payload.number(2);
             for (std::uint64_t index = 0; index < count; ++index) {
                 const auto key = payload.text();
                 const auto value = payload.text();
-                if ((type == "adc_sample" && key == "channel")
-                    || ((type == "gpio_input" || type == "gpio_output") && key == "pin")) {
-                    annotation = AnnotationKey{network_name_, source, value};
+                if ((event.type == "adc_sample" && key == "channel")
+                    || ((event.type == "gpio_input" || event.type == "gpio_output") && key == "pin")) {
+                    event.annotation = AnnotationKey{network_name_, event.source, value};
                 }
-                line += "  " + key + "=" + value;
+                if (!event.fields.empty()) event.fields += "  ";
+                event.fields += key + "=" + value;
             }
             if (events_.size() == 512U) events_.pop_front();
-            if (line.size() > 512U) line.resize(512U);
-            events_.push_back(Event{std::move(type), std::move(line), std::move(annotation)});
+            if (scroll_ >= 1.0F && matchesFilter(event)) scroll_ += 1.0F;
+            events_.push_back(std::move(event));
             break;
         }
         case MessageKind::end: {
@@ -356,32 +397,40 @@ private:
 
     void drawInputs() {
         constexpr int x = 36;
-        constexpr int width = 298;
+        constexpr int width = 314;
         const bool have_board = !boards_.empty();
         const std::string board = have_board ? boards_[board_] : "No board discovered";
-        text("BOARD", x, 144, 15, lavender);
-        choices(x, 166, width, board, board_, boards_.size());
+        text("Board", x, 195, 14, muted);
+        choices(x + 64, 186, width - 64, board, board_, boards_.size());
 
-        text("ADC  /  SET RAW INPUT", x, 214, 16, teal);
+        DrawRectangle(x, 235, width, 1, surface);
+        text("Analog input", x, 251, 17, foreground, true);
+        text("ADC", x + width - textWidth("ADC", 13, true), 253, 13, teal, true);
         const std::string adc = "ADC" + std::to_string(adc_ + 1);
-        choices(x, 239, width, adc, adc_, 5);
-        choices(x, 277, width, "Channel " + std::to_string(channel_), channel_, 20);
-        const Rectangle slider{static_cast<float>(x), 325.0F, 298.0F, 28.0F};
+        choices(x, 285, 151, adc, adc_, 5);
+        choices(x + 161, 285, 153, "Ch " + std::to_string(channel_), channel_, 20);
+        const Rectangle slider = rect(x, 358, width, 39);
         const auto mouse = GetMousePosition();
         if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && CheckCollisionPointRec(mouse, slider)) {
             dragging_ = true;
         }
         if (IsMouseButtonUp(MOUSE_BUTTON_LEFT)) dragging_ = false;
         if (dragging_) {
-            const float fraction = std::clamp((mouse.x - slider.x) / slider.width, 0.0F, 1.0F);
+            const float fraction = std::clamp((mouse.x - slider.x - 8.0F) / (slider.width - 16.0F),
+                                              0.0F, 1.0F);
             adc_value_ = static_cast<std::size_t>(fraction * 4095.0F + 0.5F);
         }
-        DrawRectangleRounded(slider, 0.30F, 6, crust);
-        DrawRectangle(x + 1, 351, static_cast<int>(adc_value_ * 296U / 4095U), 2, teal);
-        text("Raw count: " + std::to_string(adc_value_) + " / 4095", x + 8, 332, 15, foreground);
-        if (button(x, 363, 45, "-1", adc_value_ > 0U)) --adc_value_;
-        if (button(x + 51, 363, 45, "+1", adc_value_ < 4095U)) ++adc_value_;
-        if (button(x + 102, 363, 196, "Apply ADC input", active() && have_board, teal)) {
+        const std::string value = std::to_string(adc_value_) + " / 4095";
+        text("Raw count", x, 338, 14, muted);
+        text(value, x + width - textWidth(value, 14, true), 338, 14, teal, true);
+        const int fill = static_cast<int>(adc_value_ * static_cast<std::size_t>(width - 16) / 4095U);
+        DrawRectangleRounded(rect(x, 374, width, 6), 1.0F, 8, surface);
+        if (fill > 0) DrawRectangle(x + 8, 374, fill, 6, teal);
+        DrawCircle(x + 8 + fill, 377, dragging_ ? 9.0F : 7.0F, teal);
+        if (button(x, 402, 46, "-1", adc_value_ > 0U)) --adc_value_;
+        if (button(x + 54, 402, 46, "+1", adc_value_ < 4095U)) ++adc_value_;
+        if (button(x + 110, 402, 204, "Apply ADC input", active() && have_board, teal,
+                   ButtonStyle::primary)) {
             std::vector<std::uint8_t> payload;
             appendText(payload, boards_[board_]);
             appendText(payload, adc);
@@ -392,17 +441,20 @@ private:
         }
 
         if (have_board) {
-            drawAnnotation(x, 405, 3, adc_label_, boards_[board_] + "." + adc, channel_);
+            drawAnnotation(x, 450, 3, adc_label_, boards_[board_] + "." + adc, channel_);
         }
 
-        text("GPIO  /  EXTERNAL DRIVE", x, 459, 16, teal);
+        DrawRectangle(x, 506, width, 1, surface);
+        text("Digital input", x, 523, 17, foreground, true);
+        text("GPIO", x + width - textWidth("GPIO", 13, true), 525, 13, teal, true);
         const std::string port = std::string("GPIO") + "ABCDEFG"[port_];
-        choices(x, 481, width, port, port_, 7);
-        choices(x, 519, width, "Pin " + std::to_string(pin_), pin_, 16);
+        choices(x, 556, 151, port, port_, 7);
+        choices(x + 161, 556, 153, "Pin " + std::to_string(pin_), pin_, 16);
         constexpr std::array actions{"Low", "High", "Release"};
+        constexpr std::array colors{lavender, green, muted};
         for (std::uint32_t action = 0; action < actions.size(); ++action) {
-            if (!button(x + static_cast<int>(action) * 101, 561, 96, actions[action],
-                        active() && have_board, teal)) continue;
+            if (!button(x + static_cast<int>(action) * 108, 600, 98, actions[action],
+                        active() && have_board, colors[action])) continue;
             std::vector<std::uint8_t> payload;
             appendText(payload, boards_[board_]);
             appendText(payload, port);
@@ -412,7 +464,7 @@ private:
                 + " " + actions[action], std::move(payload));
         }
         if (have_board) {
-            drawAnnotation(x, 603, 4, gpio_label_, boards_[board_] + "." + port, pin_);
+            drawAnnotation(x, 646, 4, gpio_label_, boards_[board_] + "." + port, pin_);
         }
     }
 
@@ -424,8 +476,9 @@ private:
             editor.key = std::move(key);
             if (input_focus_ == field) input_focus_ = 0;
         }
-        textEntry(x, y, 238, field, input_focus_, editor.draft, 120U, "Add a label");
-        if (button(x + 244, y, 54, "Save") || (input_focus_ == field && IsKeyPressed(KEY_ENTER))) {
+        textEntry(x, y, 249, field, input_focus_, editor.draft, 120U, "Add a label");
+        if (button(x + 257, y, 57, "Save", true, mauve, ButtonStyle::quiet)
+            || (input_focus_ == field && IsKeyPressed(KEY_ENTER))) {
             try {
                 annotations_.set(editor.key, editor.draft);
                 status_ = editor.draft.empty() ? "Label cleared" : "Label saved: " + editor.draft;
@@ -440,22 +493,24 @@ private:
 
     void drawCan() {
         constexpr int x = 36;
-        constexpr int width = 298;
-        text("VIRTUAL CAN BUS", x, 144, 15, lavender);
-        choices(x, 166, width, buses_.empty() ? "No bus configured" : buses_[bus_], bus_, buses_.size());
+        constexpr int width = 314;
+        text("Virtual CAN bus", x, 191, 14, muted);
+        choices(x, 214, width, buses_.empty() ? "No bus configured" : buses_[bus_], bus_, buses_.size());
+        DrawRectangle(x, 266, width, 1, surface);
         constexpr std::array formats{"Classic / 11-bit", "Classic / 29-bit",
                                      "CAN FD / 11-bit", "CAN FD / 29-bit"};
-        text("FRAME FORMAT", x, 216, 15, teal);
-        choices(x, 238, width, formats[format_], format_, formats.size());
-        if (button(x, 276, width, brs_ && format_ >= 2U ? "Bit-rate switching: on"
-                                                       : "Bit-rate switching: off", format_ >= 2U)) {
+        text("Frame format", x, 283, 14, muted);
+        choices(x, 306, width, formats[format_], format_, formats.size());
+        if (button(x, 348, width, brs_ && format_ >= 2U ? "Bit-rate switching: on"
+                                                        : "Bit-rate switching: off", format_ >= 2U)) {
             brs_ = !brs_;
         }
-        text("IDENTIFIER (HEX)", x, 328, 15, teal);
-        textEntry(x, 350, width, 1, input_focus_, can_id_, 32U, "123");
-        text("DATA BYTES (HEX)", x, 397, 15, teal);
-        textEntry(x, 419, width, 2, input_focus_, can_data_, 512U, "DE AD BE EF (or leave empty)");
-        if (button(x, 474, width, "Inject CAN frame", active() && !buses_.empty(), teal)) {
+        text("Identifier · hex", x, 406, 14, muted);
+        textEntry(x, 429, width, 1, input_focus_, can_id_, 32U, "123");
+        text("Data bytes · hex", x, 487, 14, muted);
+        textEntry(x, 510, width, 2, input_focus_, can_data_, 512U, "DE AD BE EF");
+        if (button(x, 570, width, "Inject CAN frame", active() && !buses_.empty(), teal,
+                   ButtonStyle::primary)) {
             injectCan();
         }
     }
@@ -507,42 +562,108 @@ private:
     }
 
     void drawEvents(int width, int height) {
-        constexpr int x = 382;
-        text("LIVE TRACE", x, 96, 16, lavender);
-        constexpr std::array filters{"All", "ADC", "GPIO", "CAN"};
-        if (button(width - 196, 89, 101, filters[filter_])) {
-            filter_ = (filter_ + 1U) % filters.size();
-            scroll_ = 0;
-        }
-        if (button(width - 89, 89, 56, "Clear")) {
+        constexpr int x = trace_left + 18;
+        const int right = width - 36;
+        text("Live trace", x, 104, 17, lavender, true);
+        if (button(right - 91, 96, 91, " Clear", !events_.empty(), muted, ButtonStyle::quiet)) {
             events_.clear();
+            selected_.reset();
             scroll_ = 0;
         }
-        const auto matches = [this](const Event& event) {
-            constexpr std::array prefixes{"", "adc_", "gpio_", "can_"};
-            return event.type.starts_with(prefixes[filter_]);
-        };
-        const auto count = static_cast<int>(std::ranges::count_if(events_, matches));
-        const int rows = (height - 208) / 23;
-        if (GetMouseX() >= 366 && GetMouseY() >= 128) {
-            scroll_ += static_cast<int>(GetMouseWheelMove());
+
+        constexpr std::array filters{"All", "ADC", "GPIO", "CAN"};
+        for (std::size_t index = 0; index < filters.size(); ++index) {
+            if (button(x + static_cast<int>(index) * 67, 134, 63, filters[index], true, lavender,
+                       index == filter_ ? ButtonStyle::selected : ButtonStyle::quiet)) {
+                filter_ = index;
+                scroll_ = 0;
+            }
         }
-        scroll_ = std::clamp(scroll_, 0, std::max(0, count - rows));
-        BeginScissorMode(x, 125, width - x - 34, rows * 23);
-        int position = count - std::max(0, count - rows - scroll_);
+
+        constexpr int header_y = 184;
+        constexpr int first_y = 215;
+        constexpr int row_height = 29;
+        const int details_y = height - 145;
+        const int rows = (details_y - first_y - 10) / row_height;
+        const int source_x = x + 110;
+        const int type_x = source_x + std::clamp((right - x) * 26 / 100, 135, 237);
+        const int fields_x = type_x + 147;
+        DrawRectangle(x, header_y, right - x, 29, surface);
+        text("TIME (µs)", x + 10, header_y + 8, 12, muted, true);
+        text("SOURCE", source_x, header_y + 8, 12, muted, true);
+        text("EVENT", type_x, header_y + 8, 12, muted, true);
+        text("DETAILS", fields_x, header_y + 8, 12, muted, true);
+
+        const auto count = static_cast<int>(std::ranges::count_if(
+            events_, [this](const Event& event) { return matchesFilter(event); }));
+        const auto mouse = GetMousePosition();
+        if (CheckCollisionPointRec(mouse, rect(x, first_y, right - x, details_y - first_y))) {
+            scroll_ += GetMouseWheelMove() * 2.0F;
+        }
+        scroll_ = std::clamp(scroll_, 0.0F, static_cast<float>(std::max(0, count - rows)));
+        const int scroll_rows = static_cast<int>(scroll_);
+        int position = std::min(count, rows + scroll_rows);
         for (auto next = events_.rbegin(); next != events_.rend(); ++next) {
-            if (!matches(*next)) continue;
+            if (!matchesFilter(*next)) continue;
             --position;
             if (position < 0) break;
             if (position < rows) {
-                const auto label = next->annotation ? annotations_.get(*next->annotation) : "";
-                text(label.empty() ? next->line : label + "  |  " + next->line,
-                     x, 128 + position * 23, 15, label.empty() ? foreground : mauve);
+                const int y = first_y + position * row_height;
+                const auto bounds = rect(x, y, right - x, row_height - 1);
+                const bool hovered = CheckCollisionPointRec(mouse, bounds);
+                if (hovered && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) selected_ = *next;
+                const bool selected = selected_ && selected_->sequence == next->sequence;
+                DrawRectangleRec(bounds, hovered || selected ? surface : position % 2 == 0 ? base : mantle);
+                if (selected) DrawRectangle(x, y, 2, row_height - 1, mauve);
+
+                const auto label = eventLabel(*next);
+                const Color category = next->type.starts_with("gpio_") ? teal
+                    : next->type.starts_with("adc_") ? lavender
+                    : next->type.starts_with("can_") ? peach : muted;
+                clippedText(std::to_string(next->time_ns / 1000U), x + 10, y + 7,
+                            source_x - x - 16, 13, muted);
+                clippedText(next->source, source_x, y + 7, type_x - source_x - 12, 13, foreground);
+                clippedText(next->type, type_x, y + 7, fields_x - type_x - 10, 13, category, true);
+                clippedText(label.empty() ? next->fields : label + " · " + next->fields,
+                            fields_x, y + 7, right - fields_x - 8, 13, label.empty() ? muted : mauve);
             }
         }
-        if (count == 0) text("Waiting for matching trace events", x, 128, 16, muted);
-        EndScissorMode();
-        text("Recent 512 events  /  scroll to review", x, height - 72, 14, muted);
+        if (count == 0) {
+            const std::string headline = events_.empty() ? "No trace events yet" : "No matching events";
+            const std::string hint = events_.empty() ? "Events appear here as the simulator emits them."
+                                                    : "Choose another filter to see recent events.";
+            const int center = (x + right) / 2;
+            const int middle = (first_y + details_y) / 2;
+            text(headline, center - textWidth(headline, 17, true) / 2, middle - 16, 17, foreground, true);
+            text(hint, center - textWidth(hint, 13) / 2, middle + 13, 13, overlay);
+        }
+
+        DrawRectangle(x, details_y, right - x, 1, surface);
+        if (selected_) {
+            const auto label = eventLabel(*selected_);
+            const auto title = selected_->source + " · " + selected_->type + " · "
+                + timeLabel(selected_->time_ns) + (label.empty() ? "" : " · " + label);
+            clippedText(title, x + 10, details_y + 13, right - x - 98, 14, mauve, true);
+            clippedText(selected_->fields, x + 10, details_y + 40, right - x - 20, 13, foreground);
+            if (button(right - 74, details_y + 5, 74, "Copy", true, muted, ButtonStyle::quiet)) {
+                SetClipboardText((title + "\n" + selected_->fields).c_str());
+            }
+        } else {
+            text("Select an event to inspect its payload", x + 10, details_y + 17, 13, overlay);
+        }
+        text(std::to_string(count) + " / " + std::to_string(events_.size()) + " events",
+             x + 10, height - 80, 12, muted);
+        const std::string follow = scroll_rows == 0 ? "Following latest" : "Scroll down to follow";
+        text(follow, right - textWidth(follow, 12) - 8, height - 80, 12, scroll_rows == 0 ? teal : peach);
+    }
+
+    bool matchesFilter(const Event& event) const {
+        constexpr std::array prefixes{"", "adc_", "gpio_", "can_"};
+        return event.type.starts_with(prefixes[filter_]);
+    }
+
+    std::string eventLabel(const Event& event) const {
+        return event.annotation ? annotations_.get(*event.annotation) : "";
     }
 
     Connection& connection_;
@@ -562,6 +683,7 @@ private:
     std::vector<std::string> boards_;
     std::vector<std::string> buses_;
     std::deque<Event> events_;
+    std::optional<Event> selected_;
     std::size_t board_{0};
     std::size_t adc_{0};
     std::size_t channel_{0};
@@ -577,7 +699,7 @@ private:
     LabelEditor adc_label_;
     LabelEditor gpio_label_;
     std::size_t filter_{0};
-    int scroll_{0};
+    float scroll_{0.0F};
 };
 
 } // namespace
@@ -599,11 +721,11 @@ int main(int argc, char** argv) {
         Connection connection(argc > 1 ? argv[1] : "127.0.0.1", service.c_str());
         Dashboard dashboard(connection);
         SetConfigFlags(FLAG_WINDOW_RESIZABLE | FLAG_VSYNC_HINT | FLAG_WINDOW_HIGHDPI);
-        InitWindow(1120, 760, "fil - Peripheral Console");
+        InitWindow(1240, 782, "fil - Peripheral Console");
         if (!IsWindowReady()) return 4;
         regular_font = loadUiFont("HackNerdFont-Regular.ttf");
         bold_font = loadUiFont("HackNerdFont-Bold.ttf");
-        SetWindowMinSize(840, 706);
+        SetWindowMinSize(980, 746);
         SetTargetFPS(60);
         while (!WindowShouldClose()) {
             dashboard.update();

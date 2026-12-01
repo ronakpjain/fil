@@ -1,7 +1,7 @@
 # Peripheral console
 
 `fil-gui` is an optional raylib desktop client for [`fil serve`](serve_network.md).
-It uses the Catppuccin Mocha palette.
+It uses the Catppuccin Mocha palette and bundled Hack Nerd Font.
 
 ## Build and connect
 
@@ -53,8 +53,8 @@ peripheral, and pin or channel. They're stored on the client at
   indicate delivery or receiver acknowledgment. CAN FD requires a bus configured
   for immediate delivery. The fixture above has no CAN buses; use a board or
   network with a virtual CAN bus to try injection.
-- **Live trace:** Use the filter button to cycle through All, ADC, GPIO, and CAN.
-  Scroll within the pane to review the most recent 512 events. Trace types must
+- **Live trace:** Choose All, ADC, GPIO, or CAN. Select a row to inspect it or
+  copy its details. Scroll within the pane to review the most recent 512 events. Trace types must
   be enabled on the server; only `can_tx` is enabled by default. ADC samples
   appear when firmware converts, and GPIO output events report changes to the
   firmware's output data register.
