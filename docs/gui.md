@@ -80,7 +80,10 @@ Open **CAN → DBC…**, choose a bus, and drop a DBC file or paste its path and
 select **Load**. **Remove** switches back to raw-only frames. A failed load
 leaves the previous decoder in place. The console remembers the path per
 network and bus and loads it again on startup. For the bundled node, use
-`examples/sensor_node/sensor_node.dbc` on the `sensors` bus.
+`examples/sensor_node/sensor_node.dbc` on the `sensors` bus. `ronq gui` loads it
+automatically when launching the bundled config. For a direct launch, pass
+`fil-gui --dbc BUS=FILE` for each default decoder. A saved decoder or a saved
+raw-only selection takes precedence.
 
 The shared decoder supports standard and extended IDs, Intel and Motorola
 integer signals, signed fields, scaling, offsets, units, `VAL_` labels, and
