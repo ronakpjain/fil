@@ -306,6 +306,7 @@ add_library(fil_core STATIC
     src/debug/registers.cpp
     src/debug/rsp.cpp
     src/devices/can_bus.cpp
+    src/devices/dbc.cpp
     src/elf/elf_loader.cpp
     src/hardware/comparison.cpp
     src/mem/address.cpp

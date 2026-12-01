@@ -9,6 +9,7 @@ add_executable(fil_tests
     unit/can_end_to_end_test.cpp
     unit/config_test.cpp
     unit/cortexm_test.cpp
+    unit/dbc_test.cpp
     unit/cpu_step_test.cpp
     unit/decoder_test.cpp
     unit/deferred_prefix_test.cpp

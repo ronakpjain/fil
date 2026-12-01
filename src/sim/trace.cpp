@@ -1,12 +1,47 @@
 #include "fil/sim/trace.hpp"
 
+#include "fil/devices/can_bus.hpp"
+
 #include <algorithm>
+#include <charconv>
 #include <cstdint>
 #include <ostream>
 #include <sstream>
 #include <utility>
 
 namespace fil::sim {
+
+std::optional<CanTraceFrame> parseCanTraceFrame(const std::span<const TraceField> fields) {
+    const auto field = [&](std::string_view key) -> std::string_view {
+        const auto match = std::ranges::find(fields, key, &TraceField::first);
+        return match == fields.end() ? std::string_view{} : match->second;
+    };
+    auto id = field("id");
+    const auto dlc = field("dlc");
+    const auto data = field("data");
+    if (!id.starts_with("0x") || id.size() < 3U || dlc.empty()) return std::nullopt;
+    id.remove_prefix(2);
+    CanTraceFrame frame;
+    frame.extended = field("extended") == "true";
+    frame.fd = field("fd") == "true";
+    frame.brs = field("brs") == "true";
+    const auto identifier = std::from_chars(id.data(), id.data() + id.size(), frame.id, 16);
+    const auto length = std::from_chars(dlc.data(), dlc.data() + dlc.size(), frame.dlc);
+    if (identifier.ec != std::errc{} || identifier.ptr != id.data() + id.size()
+        || frame.id > (frame.extended ? 0x1fffffffU : 0x7ffU)
+        || length.ec != std::errc{} || length.ptr != dlc.data() + dlc.size()
+        || frame.dlc > (frame.fd ? 15U : 8U)
+        || data.size() != devices::dlcToLength(frame.dlc) * 2U) return std::nullopt;
+    frame.data.reserve(data.size() / 2U);
+    for (std::size_t index = 0; index < data.size(); index += 2U) {
+        const char* start = data.data() + index;
+        std::uint8_t byte = 0;
+        const auto parsed = std::from_chars(start, start + 2, byte, 16);
+        if (parsed.ec != std::errc{} || parsed.ptr != start + 2) return std::nullopt;
+        frame.data.push_back(byte);
+    }
+    return frame;
+}
 namespace {
 
 void writeEscaped(std::ostream& output, const std::string_view text) {

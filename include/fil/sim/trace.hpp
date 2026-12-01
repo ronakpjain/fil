@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <functional>
 #include <iosfwd>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -38,6 +39,9 @@ struct CanTraceFrame {
     std::uint8_t dlc{0}; ///< Encoded CAN data-length code, not decoded byte count.
     std::vector<std::uint8_t> data;
 };
+
+/** @brief Parses the CAN frame fields emitted with bus-facing CAN traces. */
+[[nodiscard]] std::optional<CanTraceFrame> parseCanTraceFrame(std::span<const TraceField> fields);
 
 /** @brief Collects trace records in insertion order and serializes stable JSONL. */
 class TraceRecorder {
