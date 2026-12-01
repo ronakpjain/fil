@@ -6,6 +6,7 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace fil::devices {
@@ -13,6 +14,8 @@ namespace fil::devices {
 struct DecodedSignal {
     std::string name;
     std::string value;
+    double physical_value{};
+    std::string unit;
 };
 
 struct DecodedCanMessage {
@@ -27,6 +30,13 @@ public:
     [[nodiscard]] static Dbc load(const std::filesystem::path& path);
     [[nodiscard]] std::optional<DecodedCanMessage> decode(
         std::uint32_t id, bool extended, std::span<const std::uint8_t> bytes) const;
+    /** @brief Name of a matching, complete message; empty for an unknown or short frame. */
+    [[nodiscard]] std::string_view messageName(
+        std::uint32_t id, bool extended, std::size_t payload_size) const;
+    /** @brief Scaled value of one active signal, including signals that have a choice label. */
+    [[nodiscard]] std::optional<double> physicalValue(
+        std::uint32_t id, bool extended, std::span<const std::uint8_t> bytes,
+        std::string_view signal_name) const;
 
 private:
     struct Signal {
@@ -41,15 +51,21 @@ private:
         std::map<std::string, std::string> choices;
 
         [[nodiscard]] std::uint64_t extract(std::span<const std::uint8_t> bytes) const;
-        [[nodiscard]] std::string format(std::uint64_t raw) const;
+        [[nodiscard]] std::int64_t signedRaw(std::uint64_t raw) const;
+        [[nodiscard]] double physical(std::uint64_t raw) const;
+        [[nodiscard]] DecodedSignal decode(std::uint64_t raw) const;
     };
 
     struct Message {
         std::string name;
         unsigned length;
         std::vector<Signal> signals;
+
+        [[nodiscard]] std::uint64_t multiplex(std::span<const std::uint8_t> bytes) const;
     };
 
+    [[nodiscard]] const Message* findMessage(
+        std::uint32_t id, bool extended, std::size_t payload_size) const;
     std::map<std::uint32_t, Message> messages_;
 };
 

@@ -197,39 +197,71 @@ std::uint64_t Dbc::Signal::extract(std::span<const std::uint8_t> bytes) const {
     return raw;
 }
 
-std::string Dbc::Signal::format(std::uint64_t raw) const {
-    std::uint64_t extended = raw;
-    if (signed_value && bits.size() < 64U && (raw >> (bits.size() - 1U)) != 0U) {
-        extended |= ~std::uint64_t{0} << bits.size();
+std::int64_t Dbc::Signal::signedRaw(std::uint64_t raw) const {
+    if (bits.size() < 64U && (raw >> (bits.size() - 1U)) != 0U) {
+        raw |= ~std::uint64_t{0} << bits.size();
     }
-    const auto signed_raw = std::bit_cast<std::int64_t>(extended);
-    const auto raw_text = signed_value ? std::to_string(signed_raw) : std::to_string(raw);
-    if (const auto choice = choices.find(raw_text); choice != choices.end()) return choice->second;
+    return std::bit_cast<std::int64_t>(raw);
+}
 
-    auto value = raw_text;
+double Dbc::Signal::physical(std::uint64_t raw) const {
+    const auto number = signed_value ? static_cast<double>(signedRaw(raw)) : static_cast<double>(raw);
+    return std::fma(number, factor, offset);
+}
+
+DecodedSignal Dbc::Signal::decode(std::uint64_t raw) const {
+    DecodedSignal result{name, signed_value ? std::to_string(signedRaw(raw)) : std::to_string(raw),
+                         physical(raw), unit};
+    if (const auto choice = choices.find(result.value); choice != choices.end()) {
+        result.value = choice->second;
+        return result;
+    }
     if (factor != 1.0 || offset != 0.0) {
-        const auto number = signed_value ? static_cast<double>(signed_raw) : static_cast<double>(raw);
         std::ostringstream formatted;
         formatted.imbue(std::locale::classic());
-        formatted << std::setprecision(9) << std::fma(number, factor, offset);
-        value = formatted.str();
+        formatted << std::setprecision(9) << result.physical_value;
+        result.value = formatted.str();
     }
-    if (!unit.empty()) value += " " + unit;
-    return value;
+    if (!unit.empty()) result.value += " " + unit;
+    return result;
+}
+
+std::uint64_t Dbc::Message::multiplex(std::span<const std::uint8_t> bytes) const {
+    const auto selector = std::ranges::find_if(signals, &Signal::selector);
+    return selector == signals.end() ? 0U : selector->extract(bytes);
+}
+
+const Dbc::Message* Dbc::findMessage(std::uint32_t id, bool extended, std::size_t payload_size) const {
+    if (id > (extended ? 0x1fffffffU : 0x7ffU)) return nullptr;
+    const auto found = messages_.find(id | (extended ? extended_flag : 0U));
+    return found != messages_.end() && payload_size >= found->second.length ? &found->second : nullptr;
+}
+
+std::string_view Dbc::messageName(std::uint32_t id, bool extended, std::size_t payload_size) const {
+    const auto* message = findMessage(id, extended, payload_size);
+    return message != nullptr ? std::string_view(message->name) : std::string_view{};
+}
+
+std::optional<double> Dbc::physicalValue(
+    std::uint32_t id, bool extended, std::span<const std::uint8_t> bytes,
+    std::string_view signal_name) const {
+    const auto* message = findMessage(id, extended, bytes.size());
+    if (message == nullptr) return std::nullopt;
+    const auto signal = std::ranges::find(message->signals, signal_name, &Signal::name);
+    if (signal == message->signals.end()) return std::nullopt;
+    if (signal->multiplex_value && *signal->multiplex_value != message->multiplex(bytes)) return std::nullopt;
+    return signal->physical(signal->extract(bytes));
 }
 
 std::optional<DecodedCanMessage> Dbc::decode(
     std::uint32_t id, bool extended, std::span<const std::uint8_t> bytes) const {
-    if (id > (extended ? 0x1fffffffU : 0x7ffU)) return std::nullopt;
-    const auto found = messages_.find(id | (extended ? extended_flag : 0U));
-    if (found == messages_.end() || bytes.size() < found->second.length) return std::nullopt;
-    const auto& message = found->second;
-    DecodedCanMessage decoded{message.name, {}};
-    const auto selector = std::ranges::find_if(message.signals, &Signal::selector);
-    const auto multiplex = selector == message.signals.end() ? 0U : selector->extract(bytes);
-    for (const auto& signal : message.signals) {
+    const auto* message = findMessage(id, extended, bytes.size());
+    if (message == nullptr) return std::nullopt;
+    DecodedCanMessage decoded{message->name, {}};
+    const auto multiplex = message->multiplex(bytes);
+    for (const auto& signal : message->signals) {
         if (signal.multiplex_value && *signal.multiplex_value != multiplex) continue;
-        decoded.signals.push_back({signal.name, signal.format(signal.extract(bytes))});
+        decoded.signals.push_back(signal.decode(signal.extract(bytes)));
     }
     return decoded;
 }
