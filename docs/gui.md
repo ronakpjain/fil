@@ -56,6 +56,11 @@ over the connection. Restart `fil serve` for another session.
   keeps running. Scrolling into older frames also holds the log; **Resume**
   returns to live traffic. **Copy CSV** copies all matching rows, oldest first,
   with nanosecond timestamps, payloads, and decoded values when available.
+- **Signals tab:** Select a frame in **CAN** and click **Plot** beside a decoded
+  signal. Up to four signals share a simulated-time cursor and a 1-, 3-, or
+  10-second window, each with its own scale and units. The plot backfills recent
+  frames, then tracks that bus, source, and direction live. Plots are per
+  session; changing a bus's decoder clears its plots.
 - **ADC:** Select a board, ADC instance, and channel. Set a raw count from
   0 to 4095 with the slider and step buttons, then select **Apply ADC input**.
   The value is an input for future firmware conversions.
@@ -64,7 +69,7 @@ over the connection. Restart `fil serve` for another session.
 - **Labels:** Type an annotation under the selected ADC channel or GPIO pin and
   select **Save** or press Enter. Save an empty field to remove a label. Labels
   appear on matching trace events and are remembered by network name, board,
-peripheral, and pin or channel. They're stored on the client at
+  peripheral, and pin or channel. They're stored on the client at
   `$XDG_CONFIG_HOME/fil/annotations` or `~/.config/fil/annotations`.
 - **CAN:** Select a virtual bus, frame format, and hexadecimal ID. Enter
   hexadecimal data bytes with or without spaces (or leave the data field empty).

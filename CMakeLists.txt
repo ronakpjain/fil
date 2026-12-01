@@ -365,6 +365,7 @@ if(FIL_BUILD_GUI)
         src/gui/connection.cpp
         src/gui/monitor.cpp
         src/gui/preferences.cpp
+        src/gui/signal_plot.cpp
     )
     add_custom_command(TARGET fil-gui POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E copy_directory

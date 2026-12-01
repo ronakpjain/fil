@@ -12,7 +12,7 @@ using fil::gui::CanTraffic;
 CanTraffic sensorFrame(bool tx, std::uint32_t id, const char* id_text) {
     return {tx, false, 123456, 7, id_text, "6", "B8 0B 00 08 01 01",
             "sensors/sensor_node.FDCAN1",
-            fil::sim::CanTraceFrame{id, false, false, false, 6, {0xb8, 0x0b, 0, 0x08, 1, 1}}};
+            fil::sim::CanTraceFrame{id, false, false, false, 6, {0xb8, 0x0b, 0, 0x08, 1, 1}}, "sensors"};
 }
 
 const auto fixture = std::filesystem::path(FIL_SOURCE_DIR) / "examples/sensor_node/sensor_node.dbc";

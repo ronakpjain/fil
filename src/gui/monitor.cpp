@@ -104,7 +104,7 @@ const CanTraffic* MonitorHistory::observe(std::uint64_t now, std::uint64_t seque
         if (frames.size() == 512U) frames.pop_front();
         frames.push_back({type == "can_tx", field("fd") == "true", now, sequence,
                           std::string(field("id")), std::string(field("length")),
-                          hexData(field("data")), std::string(source), sim::parseCanTraceFrame(fields)});
+                          hexData(field("data")), std::string(source), sim::parseCanTraceFrame(fields), bus});
         return &frames.back();
     }
     return nullptr;
