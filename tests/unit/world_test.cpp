@@ -16,6 +16,7 @@
 #include <fstream>
 #include <iostream>
 #include <iterator>
+#include <optional>
 #include <sstream>
 #include <unistd.h>
 #include <string>
@@ -189,6 +190,42 @@ TEST(WorldTest, DebugHeldCpuDoesNotStopPeersOrSharedEvents) {
     EXPECT_EQ(result.value().boards[0].result.instructions, 0U);
     EXPECT_GE(world.value()->eventLoop().now(), 1'000'000U);
     EXPECT_EQ(received, 1U);
+}
+
+TEST(WorldTest, StreamsPeripheralDiagnosticsWithoutRetainingCopies) {
+    TempWorldConfigs files;
+    std::vector<std::string> observed;
+    std::optional<std::uint8_t> sent;
+    auto world = fil::sim::World::load(files.network({files.writeBoard("board.json", "streaming")}));
+    ASSERT_TRUE(world);
+    auto* board = world.value()->board("streaming");
+    ASSERT_NE(board, nullptr);
+    auto* gpio = board->peripherals().gpio("GPIOA");
+    auto* usart = board->peripherals().usart("USART1");
+    auto* spi = board->peripherals().spi("SPI1");
+    ASSERT_NE(gpio, nullptr);
+    ASSERT_NE(usart, nullptr);
+    ASSERT_NE(spi, nullptr);
+    const auto startup_records = world.value()->trace().records().size();
+    world.value()->trace().setObserver([&](const auto& record) { observed.push_back(record.type); });
+    usart->setTxCallback([&](auto byte, auto) { sent = byte; });
+    spi->setEcho(true);
+    world.value()->enableStreamingDiagnostics();
+
+    ASSERT_TRUE(board->memory().write32(0x48000018U, 1U)); // GPIOA BSRR
+    ASSERT_TRUE(board->memory().write8(0x40013828U, 0x5aU)); // USART1 TDR
+    ASSERT_TRUE(board->memory().write16(0x4001300cU, 0x1234U)); // SPI1 DR
+    ASSERT_TRUE(board->memory().write32(0x40000014U, 1U)); // TIM2 EGR
+    EXPECT_TRUE(gpio->output(0));
+    EXPECT_EQ(sent, 0x5aU);
+    const auto received = board->memory().read16(0x4001300cU);
+    ASSERT_TRUE(received);
+    EXPECT_EQ(received.value(), 0x1234U);
+    EXPECT_EQ(observed, (std::vector<std::string>{"gpio_output", "uart_tx", "spi_transfer", "timer_update"}));
+    EXPECT_TRUE(gpio->transitions().empty());
+    EXPECT_TRUE(usart->txLog().empty());
+    EXPECT_TRUE(spi->transferLog().empty());
+    EXPECT_EQ(world.value()->trace().records().size(), startup_records);
 }
 
 TEST(WorldTest, DebugStepAndBreakpointOnlyControlSelectedCpu) {

@@ -299,8 +299,7 @@ ExitCode networkMonitorCommand(
     std::ostream socket_stream(socket_output ? &*socket_output : nullptr);
     std::ostream& out = endpoint != nullptr ? socket_stream : default_out;
 
-    world.value()->setDiagnosticsEnabled(true, !binary_protocol);
-    world.value()->trace().setRetainRecords(!binary_protocol);
+    world.value()->enableStreamingDiagnostics();
     sim::ExpectationEvaluator expectation_evaluator(world.value()->trace(), expectations);
     ScopedTraceObserverReset observer_reset(world.value()->trace());
     std::vector<std::string> recorded_types = live_filters;

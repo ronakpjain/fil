@@ -463,6 +463,7 @@ public:
     void setOutputCallback(OutputCallback callback);
     /** @brief Observes every pin level change (external inputs and outputs) for EXTI edge detection. */
     void setEdgeCallback(EdgeCallback callback);
+    void setRetainTransitions(bool retain) noexcept { retain_transitions_ = retain; }
     [[nodiscard]] const std::vector<GpioTransition>& transitions() const noexcept { return transitions_; }
     void clearTransitions() noexcept { transitions_.clear(); }
 
@@ -487,6 +488,7 @@ private:
     std::uint16_t external_input_value_{0};
     OutputCallback output_callback_;
     EdgeCallback edge_callback_;
+    bool retain_transitions_{true};
     std::vector<GpioTransition> transitions_;
 };
 
@@ -521,6 +523,7 @@ public:
     [[nodiscard]] bool dmaRxEnabled() const noexcept { return (peekRegister(0x08) & (1U << 6U)) != 0U; }
     [[nodiscard]] bool hasRxData() const noexcept { return !rx_queue_.empty(); }
     void setIdleGap(sim::SimTimeNs idle_gap_ns) noexcept { idle_gap_ns_ = idle_gap_ns; }
+    void setRetainTxLog(bool retain) noexcept { retain_tx_log_ = retain; }
     [[nodiscard]] const std::vector<UsartTxByte>& txLog() const noexcept { return tx_log_; }
     void clearTxLog() noexcept { tx_log_.clear(); }
 
@@ -554,6 +557,7 @@ private:
 
     std::deque<std::uint8_t> rx_queue_;
     std::vector<UsartTxByte> tx_log_;
+    bool retain_tx_log_{true};
     TxCallback tx_callback_;
     RxProvider rx_provider_;
     InterruptCallback interrupt_callback_;
@@ -587,6 +591,7 @@ public:
     [[nodiscard]] std::uint64_t inputClockHz() const noexcept { return input_clock_hz_; }
     void setInterruptCallback(InterruptCallback callback);
     void setUpdateCallback(UpdateCallback callback);
+    void setRetainUpdates(bool retain) noexcept { retain_updates_ = retain; }
     [[nodiscard]] const std::vector<TimerUpdate>& updates() const noexcept { return updates_; }
 
 protected:
@@ -624,6 +629,7 @@ private:
     sim::ScheduledEvent update_event_;
     InterruptCallback interrupt_callback_;
     UpdateCallback update_callback_;
+    bool retain_updates_{true};
     std::vector<TimerUpdate> updates_;
 };
 
@@ -840,6 +846,7 @@ public:
     void setEcho(bool enabled) noexcept { echo_ = enabled; }
     void setDmaSuppress(bool suppress) noexcept { dma_suppress_ = suppress; }
     [[nodiscard]] bool hasRxData() const noexcept { return !receive_bytes_.empty(); }
+    void setRetainTransferLog(bool retain) noexcept { retain_transfer_log_ = retain; }
     [[nodiscard]] const std::vector<SpiTransfer>& transferLog() const noexcept { return transfers_; }
     void clearTransferLog() noexcept { transfers_.clear(); }
 
@@ -868,6 +875,7 @@ private:
     DmaRequestCallback dma_request_callback_;
     bool echo_{false};
     bool dma_suppress_{false};
+    bool retain_transfer_log_{true};
     std::vector<SpiTransfer> transfers_;
 };
 

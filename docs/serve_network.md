@@ -151,6 +151,8 @@ Frames are flushed as they are written. A slow consumer applies pipe or TCP
 backpressure and may slow simulation wall-clock progress; the service does
 not queue or drop trace frames. A failed output write ends the session with a
 runtime error; a final `END` cannot be guaranteed on a broken transport.
+`serve` and `watch` stream diagnostics without retaining duplicate trace or
+peripheral histories in the simulator.
 
 For event names and the meaning of trace fields, see [Tracing](tracing.md). For
 the interactive text syntax and live-monitor behavior, see
