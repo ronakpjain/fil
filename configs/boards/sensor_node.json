@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "name": "sensor_node",
+  "mcu": "../mcus/stm32g474retx.json",
+  "elf": "../../examples/sensor_node/sensor_node.elf",
+  "gpio": {
+    "PA1": {"mode": "input", "value": true}
+  },
+  "adc": {
+    "ADC1": {
+      "channels": {
+        "1": {"type": "sine", "min": 500, "max": 3600, "period_ms": 4000}
+      }
+    }
+  },
+  "can": {
+    "FDCAN1": {"bus": "sensors"}
+  }
+}
