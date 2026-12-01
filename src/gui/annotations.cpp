@@ -1,6 +1,6 @@
 #include "annotations.hpp"
+#include "preferences.hpp"
 
-#include <cstdlib>
 #include <fstream>
 #include <iomanip>
 #include <stdexcept>
@@ -17,20 +17,13 @@ struct FileDescriptor {
     ~FileDescriptor() { if (value >= 0) static_cast<void>(::close(value)); }
 };
 
-std::filesystem::path annotationPath() {
-    if (const char* config = std::getenv("XDG_CONFIG_HOME");
-        config != nullptr && std::filesystem::path(config).is_absolute()) {
-        return std::filesystem::path(config) / "fil" / "annotations";
-    }
-    if (const char* home = std::getenv("HOME"); home != nullptr && *home != '\0') {
-        return std::filesystem::path(home) / ".config" / "fil" / "annotations";
-    }
-    return {};
-}
-
 } // namespace
 
-Annotations::Annotations() : path_(annotationPath()), labels_(read()) {}
+Annotations::Annotations() {
+    const auto directory = preferenceDirectory();
+    if (!directory.empty()) path_ = directory / "annotations";
+    labels_ = read();
+}
 
 Annotations::Labels Annotations::read() const {
     Labels result;
@@ -69,23 +62,12 @@ void Annotations::set(const AnnotationKey& key, const std::string& label) {
     if (label.empty()) updated.erase(key);
     else updated.insert_or_assign(key, label);
 
-    auto temporary = path_.string() + ".XXXXXX";
-    const FileDescriptor file{::mkstemp(temporary.data())};
-    if (file.value < 0) throw std::runtime_error("Cannot create " + path_.string());
-    try {
-        std::ofstream output(temporary);
+    replacePreferenceFile(path_, [&](std::ostream& output) {
         for (const auto& [parts, value] : updated) {
             for (const auto& part : parts) output << std::quoted(part) << ' ';
             output << std::quoted(value) << '\n';
         }
-        output.close();
-        if (!output) throw std::runtime_error("Cannot write " + path_.string());
-        std::filesystem::rename(temporary, path_);
-    } catch (...) {
-        std::error_code ignored;
-        std::filesystem::remove(temporary, ignored);
-        throw;
-    }
+    });
     labels_ = std::move(updated);
 }
 

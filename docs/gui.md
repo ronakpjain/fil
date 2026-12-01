@@ -37,6 +37,19 @@ over the connection. Restart `fil serve` for another session.
 
 ## Controls
 
+- **Dashboard:** See live GPIO, ADC, and CAN panes alongside the input controls.
+  Use **Layout** to show, hide, or reorder panes and switch between grid and
+  stacked layouts. The choices are restored next time you open the console.
+- **GPIO pane:** Select a port to see its 16 pins. A lit LED means the effective
+  pin level is high; a small marker means it is externally driven. Click a pin
+  to select it for the GPIO controls and inspect its mode and latch. Port state
+  is sampled about four times a second; use **Trace** for transitions between
+  samples.
+- **ADC pane:** See the latest raw conversion and a plot of the last three
+  simulated seconds for the selected channel. If you haven't chosen a channel,
+  the pane follows the first sampled channel on the selected ADC.
+- **CAN pane:** Select a bus to see recent TX and RX frames with IDs and
+  hexadecimal data. Click a row to copy the full frame summary.
 - **ADC:** Select a board, ADC instance, and channel. Set a raw count from
   0 to 4095 with the slider and step buttons, then select **Apply ADC input**.
   The value is an input for future firmware conversions.
@@ -52,7 +65,7 @@ peripheral, and pin or channel. They're stored on the client at
   An accepted injection means the virtual bus accepted the frame; it does not
   indicate delivery or receiver acknowledgment. CAN FD requires a bus configured
   for immediate delivery.
-- **Live trace:** Choose All, ADC, GPIO, or CAN. Select a row to inspect it or
+- **Trace tab:** Choose All, ADC, GPIO, or CAN. Select a row to inspect it or
   copy its details. Scroll within the pane to review the most recent 512 events. Trace types must
   be enabled on the server; only `can_tx` is enabled by default. ADC samples
   appear when firmware converts, and GPIO output events report changes to the

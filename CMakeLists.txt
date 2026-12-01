@@ -356,7 +356,13 @@ fil_set_project_options(fil)
 
 if(FIL_BUILD_GUI)
     find_package(raylib 5.5 CONFIG REQUIRED)
-    add_executable(fil-gui src/gui/main.cpp src/gui/annotations.cpp src/gui/connection.cpp)
+    add_executable(fil-gui
+        src/gui/main.cpp
+        src/gui/annotations.cpp
+        src/gui/connection.cpp
+        src/gui/monitor.cpp
+        src/gui/preferences.cpp
+    )
     add_custom_command(TARGET fil-gui POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E copy_directory
             "${CMAKE_CURRENT_SOURCE_DIR}/src/gui/fonts" "$<TARGET_FILE_DIR:fil-gui>/fil-gui-fonts"
