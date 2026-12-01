@@ -1,13 +1,13 @@
 # Binary network service
 
 `fil serve NETWORK` serves a live network to another process over standard
-input and standard output; a board config is accepted as a one-board network.
-Stdio is the only transport; `--transport` is rejected. Version 2 adds an
+input and output or TCP; a board config is accepted as a one-board network.
+Version 2 adds an
 explicit queue-full reply status; clients must reject unsupported versions
 rather than interpreting it as another status. It is the binary counterpart to
 human-facing [`watch`](watch_network.md): both run the same paced, sliced network
 monitor and support CAN, ADC, GPIO, and stop controls, but `serve` emits
-only protocol frames on stdout. Diagnostics and rejected-request explanations go
+only protocol frames on the selected transport. Diagnostics and rejected-request explanations go
 to stderr. `run` remains the deterministic batch command with its
 human-readable summary and optional JSONL trace file.
 
@@ -15,6 +15,19 @@ human-readable summary and optional JSONL trace file.
 ./build/fil serve configs/networks/per_vehicle.json \
   --refresh-ms 1 --live-filter can_tx
 ```
+
+Stdio is the default (`--transport stdio`). For TCP:
+
+```bash
+./build/fil serve configs/networks/per_vehicle.json --transport tcp
+```
+
+TCP listens on `127.0.0.1:5555` by default. Use `--bind ADDR` and `--port PORT`
+to change the endpoint; port `0` selects an available port. The actual endpoint
+is reported on stderr after config and firmware load. The simulation waits for
+one connection, then runs one session and exits. Standard input and output are
+unused in TCP mode. The connection is unencrypted and unauthenticated; anyone
+who can connect can observe and control the simulation.
 
 The service sends a `HELLO` frame after loading the network, then streams selected
 trace records and replies to client requests. Trace filtering follows
@@ -116,15 +129,16 @@ fatal protocol errors. The service reports the error on stderr, closes the strea
 and does not attempt to resynchronize. Unknown message kinds and malformed
 request payloads receive a failed `REPLY` when the frame boundary is valid.
 
-Clean EOF at a frame boundary stops an unlimited service and emits `END`. If a
+Clean EOF (including TCP write-side shutdown) at a frame boundary stops an
+unlimited service and emits `END`. If a
 finite `--duration` is set, clean EOF does not stop the network; it runs until
 the duration limit or until all boards stop. A duration of `0` means unlimited,
 matching `watch`. Partial frames at EOF are errors, not clean EOF.
 
-Frames are flushed as they are written. A slow stdout consumer applies normal
-pipe backpressure and may slow simulation wall-clock progress; the service does
-not queue or drop trace frames. If stdout is closed, the service exits with a
-runtime error; a final `END` cannot be guaranteed on a broken output stream.
+Frames are flushed as they are written. A slow consumer applies pipe or TCP
+backpressure and may slow simulation wall-clock progress; the service does
+not queue or drop trace frames. A failed output write ends the session with a
+runtime error; a final `END` cannot be guaranteed on a broken transport.
 
 For event names and the meaning of trace fields, see [Tracing](tracing.md). For
 the interactive text syntax and live-monitor behavior, see

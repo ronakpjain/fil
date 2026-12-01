@@ -40,9 +40,7 @@ partial trace, so scripts should check the exit code before using the results.
 | --- | --- |
 | `fil run <config.json>` | Detects a board or network config and runs it to completion by default. |
 | `fil watch <config.json>` | Live monitor for a network config; a board config is accepted as a one-board network. |
-| `fil serve <config.json>` | Binary stdio service for a network config; a board config is accepted as a one-board network. |
-
-`serve` supports stdio only; it does not take a transport option.
+| `fil serve <config.json>` | Binary stdio or TCP service; a board config is accepted as a one-board network. |
 
 Run prints an indented human-readable report: the first line names the board or
 network, summary fields are aligned underneath it, and each network board appears
@@ -103,8 +101,10 @@ Both accept `--duration`, `--instruction-budget`, `--quantum`, MMIO controls,
 `--parallel-lanes`, `--no-parallel-lanes`, and `--adc-decimation` from above.
 Duration and instruction budget default to unlimited; `0` also means unlimited.
 For watch and serve, the instruction budget applies per board per run slice.
-Neither accepts `--trace FILE`. Stdio is the only serve transport; `--transport`
-is rejected.
+Neither accepts `--trace FILE`. `serve --transport tcp` waits for one client
+before starting the simulation. TCP options are `--bind ADDR` (default
+`127.0.0.1`) and `--port N` (default `5555`; `0` selects an ephemeral port).
+The default transport is `stdio`.
 
 | Option | Purpose / default |
 | --- | --- |

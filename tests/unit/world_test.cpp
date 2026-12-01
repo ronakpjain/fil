@@ -653,13 +653,13 @@ TEST(WorldTest, NetworkMonitorRejectsZeroMicrosecondSlices) {
     EXPECT_TRUE(out.str().empty());
 }
 
-TEST(WorldTest, ServeRejectsTheObsoleteTransportFlag) {
-    const std::string_view args[]{"serve", "network.json", "--transport", "stdio"};
+TEST(WorldTest, ServeRejectsUnknownTransport) {
+    const std::string_view args[]{"serve", "network.json", "--transport", "udp"};
     std::ostringstream out;
     std::ostringstream err;
     EXPECT_EQ(fil::cli::run(args, out, err), fil::cli::ExitCode::usage_error);
     EXPECT_TRUE(out.str().empty());
-    EXPECT_NE(err.str().find("stdio transport"), std::string::npos);
+    EXPECT_NE(err.str().find("stdio or tcp"), std::string::npos);
 }
 
 TEST(WorldTest, ServeNetworkRejectsBinaryOutputToATerminalBeforeLoadingNetwork) {
