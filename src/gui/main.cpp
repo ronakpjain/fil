@@ -40,6 +40,23 @@ constexpr Color teal{148, 226, 213, 255};
 constexpr Color green{166, 227, 161, 255};
 constexpr Color red{243, 139, 168, 255};
 
+Font regular_font;
+Font bold_font;
+
+Font loadUiFont(const char* filename) {
+    std::vector<int> codepoints{0xf011, 0xf120, 0xf12d, 0xf1de};
+    // Latin, Greek, Cyrillic, and UI punctuation (including arrows and units).
+    for (const auto& [first, last] : std::array{
+             std::pair{32, 591}, std::pair{0x0370, 0x052f}, std::pair{0x2000, 0x2070},
+             std::pair{0x2190, 0x2199}}) {
+        for (int point = first; point <= last; ++point) codepoints.push_back(point);
+    }
+    const auto path = std::string(GetApplicationDirectory()) + "fil-gui-fonts/" + filename;
+    const Font font = LoadFontEx(path.c_str(), 48, codepoints.data(), static_cast<int>(codepoints.size()));
+    SetTextureFilter(font.texture, TEXTURE_FILTER_BILINEAR);
+    return font;
+}
+
 class Payload {
 public:
     explicit Payload(std::span<const std::uint8_t> bytes) : bytes_(bytes) {}
@@ -98,8 +115,14 @@ std::string timeLabel(std::uint64_t ns) {
     return std::to_string(ns / 1000U) + " us";
 }
 
-void text(const std::string& value, int x, int y, int size, Color color) {
-    DrawText(value.c_str(), x, y, size, color);
+void text(const std::string& value, int x, int y, int size, Color color, bool strong = false) {
+    DrawTextEx(strong ? bold_font : regular_font, value.c_str(),
+               {static_cast<float>(x), static_cast<float>(y)}, static_cast<float>(size), 0.0F, color);
+}
+
+int textWidth(const std::string& value, int size, bool strong = false) {
+    return static_cast<int>(MeasureTextEx(strong ? bold_font : regular_font,
+                                         value.c_str(), static_cast<float>(size), 0.0F).x);
 }
 
 bool button(int x, int y, int width, const std::string& label, bool enabled = true,
@@ -109,7 +132,7 @@ bool button(int x, int y, int width, const std::string& label, bool enabled = tr
     const bool hover = enabled && CheckCollisionPointRec(GetMousePosition(), bounds);
     DrawRectangleRounded(bounds, 0.30F, 6, hover ? hover_surface : surface);
     BeginScissorMode(x + 5, y, width - 10, 32);
-    text(label, x + 10, y + 8, 16, enabled ? ink : muted);
+    text(label, x + 10, y + 7, 16, enabled ? ink : muted, true);
     EndScissorMode();
     return hover && IsMouseButtonPressed(MOUSE_BUTTON_LEFT);
 }
@@ -160,11 +183,12 @@ void textEntry(int x, int y, int width, int field, int& focus, std::string& valu
     DrawRectangleRounded(bounds, 0.30F, 6, crust);
     if (focus == field) DrawRectangleLinesEx(bounds, 1.0F, lavender);
     const std::string label = value.empty() && focus != field ? placeholder : value;
-    const int offset = std::max(0, MeasureText(label.c_str(), 16) - (width - 22));
+    const int text_width = textWidth(label, 16);
+    const int offset = std::max(0, text_width - (width - 22));
     BeginScissorMode(x + 8, y, width - 16, 32);
     text(label, x + 8 - offset, y + 8, 16, label == value ? foreground : muted);
     if (focus == field) {
-        const int caret = x + 9 - offset + MeasureText(label.c_str(), 16);
+        const int caret = x + 9 - offset + text_width;
         DrawLine(caret, y + 7, caret, y + 25, lavender);
     }
     EndScissorMode();
@@ -574,9 +598,11 @@ int main(int argc, char** argv) {
         const auto service = std::to_string(port.value());
         Connection connection(argc > 1 ? argv[1] : "127.0.0.1", service.c_str());
         Dashboard dashboard(connection);
-        SetConfigFlags(FLAG_WINDOW_RESIZABLE | FLAG_VSYNC_HINT);
+        SetConfigFlags(FLAG_WINDOW_RESIZABLE | FLAG_VSYNC_HINT | FLAG_WINDOW_HIGHDPI);
         InitWindow(1120, 760, "fil - Peripheral Console");
         if (!IsWindowReady()) return 4;
+        regular_font = loadUiFont("HackNerdFont-Regular.ttf");
+        bold_font = loadUiFont("HackNerdFont-Bold.ttf");
         SetWindowMinSize(840, 706);
         SetTargetFPS(60);
         while (!WindowShouldClose()) {
@@ -585,6 +611,8 @@ int main(int argc, char** argv) {
             dashboard.draw();
             EndDrawing();
         }
+        UnloadFont(bold_font);
+        UnloadFont(regular_font);
         CloseWindow();
     } catch (const std::exception& error) {
         std::cerr << "fil-gui: " << error.what() << '\n';
