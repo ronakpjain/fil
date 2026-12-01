@@ -138,6 +138,8 @@ public:
     /** @brief Finds a board by its configuration name. */
     [[nodiscard]] Board* board(std::string_view name) noexcept;
     [[nodiscard]] const Board* board(std::string_view name) const noexcept;
+    /** @brief Board names in network configuration order, owned by this world. */
+    [[nodiscard]] std::vector<std::string_view> boardNames() const;
 
     /** @brief Finds a named virtual CAN bus. */
     [[nodiscard]] devices::VirtualCanBus* canBus(std::string_view name) noexcept;

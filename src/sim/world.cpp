@@ -1647,6 +1647,13 @@ const Board* World::board(const std::string_view name) const noexcept {
     return nullptr;
 }
 
+std::vector<std::string_view> World::boardNames() const {
+    std::vector<std::string_view> names;
+    names.reserve(boards_.size());
+    for (const auto& entry : boards_) names.emplace_back(entry->name);
+    return names;
+}
+
 devices::VirtualCanBus* World::canBus(const std::string_view name) noexcept {
     for (auto& entry : buses_) {
         if (entry->name == name) return entry->bus.get();
