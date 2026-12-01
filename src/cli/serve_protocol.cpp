@@ -347,6 +347,31 @@ ProtocolRequestOutcome handleProtocolRequest(
         } else {
             port->setInput(pin, action == 1U);
         }
+    } else if (request.kind == network_protocol::MessageKind::gpio_read) {
+        std::string board_name;
+        std::string port_name;
+        if (!payload.string(board_name) || !payload.string(port_name) || !payload.finished()) {
+            status = ProtocolReplyStatus::invalid_request;
+            message = "malformed GPIO_READ payload";
+        } else if (sim::Board* board = world.board(board_name); board == nullptr) {
+            status = ProtocolReplyStatus::unknown_target;
+            message = "GPIO_READ names an unknown board";
+        } else if (const auto* port = board->peripherals().gpio(port_name); port == nullptr) {
+            status = ProtocolReplyStatus::unknown_target;
+            message = "GPIO_READ names an unknown GPIO port";
+        } else {
+            const auto state = port->pinState();
+            BinaryPayloadWriter reply;
+            reply.u64(world.eventLoop().now());
+            reply.u32(state.modes);
+            reply.u16(state.input_levels);
+            reply.u16(state.output_latch);
+            reply.u16(state.external_mask);
+            return !trace_output_failed && writeProtocolFrame(
+                out, network_protocol::MessageKind::gpio_state, request.request_id, std::move(reply))
+                ? ProtocolRequestOutcome::continue_session
+                : ProtocolRequestOutcome::output_failed;
+        }
     } else if (request.kind == network_protocol::MessageKind::stop) {
         if (!payload.finished()) {
             status = ProtocolReplyStatus::invalid_request;

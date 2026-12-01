@@ -436,6 +436,13 @@ struct GpioTransition {
     bool high{false};
 };
 
+struct GpioPortState {
+    std::uint32_t modes;
+    std::uint16_t input_levels;
+    std::uint16_t output_latch;
+    std::uint16_t external_mask;
+};
+
 /** @brief STM32G4 GPIO port with external-input overrides and output callbacks. */
 class GpioPeripheral final : public RegisterPeripheral {
 public:
@@ -451,6 +458,8 @@ public:
     void setInput(std::uint32_t pin, bool high);
     void releaseInput(std::uint32_t pin);
     [[nodiscard]] bool output(std::uint32_t pin) const noexcept;
+    /** @brief Observe the port without performing a firmware MMIO access. */
+    [[nodiscard]] GpioPortState pinState() const noexcept;
     void setOutputCallback(OutputCallback callback);
     /** @brief Observes every pin level change (external inputs and outputs) for EXTI edge detection. */
     void setEdgeCallback(EdgeCallback callback);
