@@ -198,50 +198,152 @@ void choices(int x, int y, int width, const std::string& label, std::size_t& ind
     }
 }
 
-void textEntry(int x, int y, int width, int field, int& focus, std::string& value,
-               std::size_t limit, const char* placeholder) {
+enum class TextField { none, can_id, can_data, adc_label, gpio_label, dbc_path, can_filter, adc_count };
+
+struct TextFocus {
+    TextField field{TextField::none};
+    std::size_t caret{0};
+    std::size_t anchor{0};
+    int offset{0};
+};
+
+std::size_t glyphBoundary(std::string_view value, std::size_t current, int direction) {
+    do {
+        if (direction < 0) {
+            if (current == 0) break;
+            --current;
+        } else {
+            if (current == value.size()) break;
+            ++current;
+        }
+    } while (current < value.size() && (static_cast<unsigned char>(value[current]) & 0xc0U) == 0x80U);
+    return current;
+}
+
+bool keyPressed(KeyboardKey key) {
+    return IsKeyPressed(key) || IsKeyPressedRepeat(key);
+}
+
+bool enterPressed() {
+    return IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_KP_ENTER);
+}
+
+void editText(TextFocus& focus, std::string& value, std::size_t limit, bool digits_only) {
+    focus.caret = std::min(focus.caret, value.size());
+    focus.anchor = std::min(focus.anchor, value.size());
+    const bool extend = IsKeyDown(KEY_LEFT_SHIFT) || IsKeyDown(KEY_RIGHT_SHIFT);
+    const auto move = [&](std::size_t target) {
+        focus.caret = target;
+        if (!extend) focus.anchor = target;
+    };
+    if (keyPressed(KEY_LEFT)) {
+        move(!extend && focus.caret != focus.anchor ? std::min(focus.caret, focus.anchor)
+                                                    : glyphBoundary(value, focus.caret, -1));
+    }
+    if (keyPressed(KEY_RIGHT)) {
+        move(!extend && focus.caret != focus.anchor ? std::max(focus.caret, focus.anchor)
+                                                    : glyphBoundary(value, focus.caret, 1));
+    }
+    if (keyPressed(KEY_HOME)) move(0U);
+    if (keyPressed(KEY_END)) move(value.size());
+
+    const auto replace = [&](std::string_view inserted) {
+        const auto [from, to] = std::minmax(focus.caret, focus.anchor);
+        if (value.size() - (to - from) + inserted.size() > limit && !inserted.empty()) return;
+        value.replace(from, to - from, inserted);
+        focus.caret = focus.anchor = from + inserted.size();
+    };
+    const auto accepts = [digits_only](std::string_view inserted) {
+        return std::ranges::all_of(inserted, [digits_only](unsigned char character) {
+            return digits_only ? character >= '0' && character <= '9' : character >= 32 && character != 127;
+        });
+    };
+    if (keyPressed(KEY_BACKSPACE)) {
+        if (focus.anchor == focus.caret) focus.anchor = glyphBoundary(value, focus.caret, -1);
+        replace({});
+    }
+    if (keyPressed(KEY_DELETE)) {
+        if (focus.anchor == focus.caret) focus.anchor = glyphBoundary(value, focus.caret, 1);
+        replace({});
+    }
+
+    const bool shortcut = IsKeyDown(KEY_LEFT_CONTROL) || IsKeyDown(KEY_RIGHT_CONTROL)
+        || IsKeyDown(KEY_LEFT_SUPER) || IsKeyDown(KEY_RIGHT_SUPER);
+    if (shortcut) {
+        if (IsKeyPressed(KEY_A)) {
+            focus.anchor = 0U;
+            focus.caret = value.size();
+        }
+        const bool cut = IsKeyPressed(KEY_X);
+        if ((cut || IsKeyPressed(KEY_C)) && focus.anchor != focus.caret) {
+            const auto [from, to] = std::minmax(focus.caret, focus.anchor);
+            SetClipboardText(value.substr(from, to - from).c_str());
+            if (cut) replace({});
+        }
+        if (IsKeyPressed(KEY_V)) {
+            if (const char* clipboard = GetClipboardText(); clipboard != nullptr && accepts(clipboard)) {
+                replace(clipboard);
+            }
+        }
+    }
+    for (int character = GetCharPressed(); character > 0; character = GetCharPressed()) {
+        if (shortcut || character < 32 || character == 127) continue;
+        int size = 0;
+        const char* utf8 = CodepointToUTF8(character, &size);
+        const std::string_view inserted(utf8, static_cast<std::size_t>(size));
+        if (accepts(inserted)) replace(inserted);
+    }
+}
+
+void textEntry(int x, int y, int width, TextField field, TextFocus& focus, std::string& value,
+               std::size_t limit, const char* placeholder, bool digits_only = false) {
     const Rectangle bounds = rect(x, y, width, 28);
+    constexpr int size = 13;
+    const int visible = width - 16;
+    const auto max_offset = [&]() { return std::max(0, textWidth(value, size) - visible + 2); };
     if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
-        if (CheckCollisionPointRec(GetMousePosition(), bounds)) focus = field;
-        else if (focus == field) focus = 0;
-    }
-    if (focus == field) {
-        for (int character = GetCharPressed(); character > 0; character = GetCharPressed()) {
-            if (character < 32 || character == 127) continue;
-            int size = 0;
-            const char* utf8 = CodepointToUTF8(character, &size);
-            if (value.size() + static_cast<std::size_t>(size) <= limit) {
-                value.append(utf8, static_cast<std::size_t>(size));
+        const auto mouse = GetMousePosition();
+        if (CheckCollisionPointRec(mouse, bounds)) {
+            const int offset = focus.field == field ? focus.offset : max_offset();
+            const float clicked = mouse.x - static_cast<float>(x + 8 - offset);
+            float previous_x = 0.0F;
+            std::size_t boundary = 0U;
+            while (boundary < value.size()) {
+                const auto next = glyphBoundary(value, boundary, 1);
+                const auto glyph = value.substr(boundary, next - boundary);
+                const auto advance = MeasureTextEx(regular_font, glyph.c_str(), size, 0.0F).x;
+                if (clicked < previous_x + advance / 2.0F) break;
+                previous_x += advance;
+                boundary = next;
             }
-        }
-        if ((IsKeyPressed(KEY_BACKSPACE) || IsKeyPressedRepeat(KEY_BACKSPACE)) && !value.empty()) {
-            auto start = value.size() - 1U;
-            while (start > 0U && (static_cast<unsigned char>(value[start]) & 0xc0U) == 0x80U) --start;
-            value.resize(start);
-        }
-        if (IsKeyDown(KEY_LEFT_CONTROL) || IsKeyDown(KEY_RIGHT_CONTROL)
-            || IsKeyDown(KEY_LEFT_SUPER) || IsKeyDown(KEY_RIGHT_SUPER)) {
-            if (IsKeyPressed(KEY_A)) value.clear();
-            if (IsKeyPressed(KEY_V)) {
-                if (const char* clipboard = GetClipboardText(); clipboard != nullptr) {
-                    const std::string_view pasted(clipboard);
-                    if (value.size() <= limit && pasted.size() <= limit - value.size()
-                        && pasted.find_first_of("\r\n\t") == std::string_view::npos) {
-                        value.append(pasted);
-                    }
-                }
-            }
+            focus = {field, boundary, boundary, offset};
+        } else if (focus.field == field) {
+            focus = {};
         }
     }
+    if (focus.field == field && IsKeyPressed(KEY_ESCAPE)) focus = {};
+    const bool focused = focus.field == field;
+    int caret_x = 0;
+    if (focused) {
+        editText(focus, value, limit, digits_only);
+        caret_x = textWidth(value.substr(0, focus.caret), size);
+        focus.offset = std::clamp(focus.offset, std::max(0, caret_x - visible + 2), caret_x);
+        focus.offset = std::min(focus.offset, max_offset());
+    }
+
     DrawRectangleRec(bounds, mantle);
-    DrawRectangleLinesEx(bounds, 1.0F, focus == field ? peach : surface);
-    const std::string label = value.empty() && focus != field ? placeholder : value;
-    const int text_width = textWidth(label, 13);
-    const int offset = std::max(0, text_width - (width - 22));
-    BeginScissorMode(x + 8, y, width - 16, 28);
-    text(label, x + 8 - offset, y + 7, 13, label == value ? foreground : overlay);
-    if (focus == field && static_cast<int>(GetTime() * 2.0) % 2 == 0) {
-        const int caret = x + 9 - offset + text_width;
+    DrawRectangleLinesEx(bounds, 1.0F, focused ? peach : surface);
+    const int origin = x + 8 - (focused ? focus.offset : max_offset());
+    BeginScissorMode(x + 8, y, visible, 28);
+    if (focused && focus.anchor != focus.caret) {
+        const int anchor_x = textWidth(value.substr(0, focus.anchor), size);
+        DrawRectangle(origin + std::min(caret_x, anchor_x), y + 5,
+                      std::abs(caret_x - anchor_x), 17, hover_surface);
+    }
+    const bool show_placeholder = value.empty() && !focused;
+    text(show_placeholder ? placeholder : value, origin, y + 7, size, show_placeholder ? overlay : foreground);
+    if (focused && static_cast<int>(GetTime() * 2.0) % 2 == 0) {
+        const int caret = origin + caret_x;
         DrawLine(caret, y + 5, caret, y + 22, lavender);
     }
     EndScissorMode();
@@ -409,12 +511,12 @@ public:
         if (button(18, 81, 152, "ADC / GPIO", true, foreground,
                    can_tab_ ? ButtonStyle::quiet : ButtonStyle::selected)) {
             can_tab_ = false;
-            input_focus_ = 0;
+            input_focus_ = {};
         }
         if (button(177, 81, 152, "CAN inject", true, foreground,
                    can_tab_ ? ButtonStyle::selected : ButtonStyle::quiet)) {
             can_tab_ = true;
-            input_focus_ = 0;
+            input_focus_ = {};
         }
         if (can_tab_) drawCan();
         else drawInputs();
@@ -615,7 +717,9 @@ private:
         choices(x, 200, 151, adc, adc_, 5);
         choices(x + 159, 200, 152, "Ch " + std::to_string(channel_), channel_, 20);
         if (adc_ != previous_adc || channel_ != previous_channel) adc_chosen_ = true;
-        const Rectangle slider = rect(x, 254, width, 27);
+        text("Raw count", x, 241, 13, muted);
+        textEntry(x + 198, 232, 61, TextField::adc_count, input_focus_, adc_count_, 4U, "0", true);
+        const Rectangle slider = rect(x, 260, width, 21);
         const auto mouse = GetMousePosition();
         if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && CheckCollisionPointRec(mouse, slider)) {
             dragging_ = true;
@@ -624,30 +728,35 @@ private:
         if (dragging_) {
             const float fraction = std::clamp((mouse.x - slider.x - 8.0F) / (slider.width - 16.0F),
                                               0.0F, 1.0F);
-            adc_value_ = static_cast<std::size_t>(fraction * 4095.0F + 0.5F);
+            adc_count_ = std::to_string(static_cast<unsigned>(fraction * 4095.0F + 0.5F));
         }
-        const std::string value = std::to_string(adc_value_) + " / 4095";
-        text("Raw count", x, 238, 13, muted);
-        text(value, x + width - textWidth(value, 13, true), 238, 13, lavender, true);
-        const int fill = static_cast<int>(adc_value_ * static_cast<std::size_t>(width - 16) / 4095U);
+        unsigned value = 0U;
+        const char* end = adc_count_.data() + adc_count_.size();
+        const auto parsed = std::from_chars(adc_count_.data(), end, value);
+        const bool valid_count = parsed.ec == std::errc{} && parsed.ptr == end && value <= 4095U;
+        text("/ 4095", x + 265, 241, 13, valid_count ? muted : red);
         DrawRectangle(x, 265, width, 3, surface);
-        if (fill > 0) DrawRectangle(x + 8, 265, fill, 3, lavender);
-        DrawCircle(x + 8 + fill, 266, dragging_ ? 7.0F : 5.0F, lavender);
-        if (button(x, 285, 40, "-1", adc_value_ > 0U)) --adc_value_;
-        if (button(x + 46, 285, 40, "+1", adc_value_ < 4095U)) ++adc_value_;
-        if (button(x + 94, 285, 217, "Apply ADC input", active() && have_board, lavender,
-                   ButtonStyle::primary)) {
+        if (valid_count) {
+            const int fill = static_cast<int>(value * static_cast<unsigned>(width - 16) / 4095U);
+            DrawRectangle(x + 8, 265, fill, 3, lavender);
+            DrawCircle(x + 8 + fill, 266, dragging_ ? 7.0F : 5.0F, lavender);
+        }
+        if (button(x, 285, 40, "-1", valid_count && value > 0U)) adc_count_ = std::to_string(--value);
+        if (button(x + 46, 285, 40, "+1", valid_count && value < 4095U)) adc_count_ = std::to_string(++value);
+        const bool can_apply = active() && have_board && valid_count;
+        if (button(x + 94, 285, 217, "Apply ADC input", can_apply, lavender, ButtonStyle::primary)
+            || (can_apply && input_focus_.field == TextField::adc_count && enterPressed())) {
             std::vector<std::uint8_t> payload;
             appendText(payload, boards_[board_]);
             appendText(payload, adc);
             appendNumber(payload, static_cast<std::uint32_t>(channel_), 1);
-            appendNumber(payload, static_cast<std::uint32_t>(adc_value_), 2);
+            appendNumber(payload, value, 2);
             request(MessageKind::adc_set, adc + " channel " + std::to_string(channel_)
-                + " = " + std::to_string(adc_value_), std::move(payload));
+                + " = " + std::to_string(value), std::move(payload));
         }
 
         if (have_board) {
-            drawAnnotation(x, 321, 3, adc_label_, boards_[board_] + "." + adc, channel_);
+            drawAnnotation(x, 321, TextField::adc_label, adc_label_, boards_[board_] + "." + adc, channel_);
         }
 
         DrawRectangle(x, 365, width, 1, surface);
@@ -670,26 +779,26 @@ private:
             next_gpio_poll_ = 0.0;
         }
         if (have_board) {
-            drawAnnotation(x, 472, 4, gpio_label_, boards_[board_] + "." + port, pin_);
+            drawAnnotation(x, 472, TextField::gpio_label, gpio_label_, boards_[board_] + "." + port, pin_);
         }
     }
 
-    void drawAnnotation(int x, int y, int field, LabelEditor& editor, const std::string& source,
+    void drawAnnotation(int x, int y, TextField field, LabelEditor& editor, const std::string& source,
                         std::size_t index) {
         AnnotationKey key{network_name_, source, std::to_string(index)};
         if (editor.key != key) {
             editor.draft = annotations_.get(key);
             editor.key = std::move(key);
-            if (input_focus_ == field) input_focus_ = 0;
+            if (input_focus_.field == field) input_focus_ = {};
         }
         textEntry(x, y, 246, field, input_focus_, editor.draft, 120U, "Label");
         if (button(x + 254, y, 57, "Save", true, mauve, ButtonStyle::quiet)
-            || (input_focus_ == field && IsKeyPressed(KEY_ENTER))) {
+            || (input_focus_.field == field && enterPressed())) {
             try {
                 annotations_.set(editor.key, editor.draft);
                 status_ = editor.draft.empty() ? "Label cleared" : "Label saved: " + editor.draft;
                 failed_ = false;
-                input_focus_ = 0;
+                input_focus_ = {};
             } catch (const std::exception& error) {
                 status_ = error.what();
                 failed_ = true;
@@ -712,9 +821,9 @@ private:
             brs_ = !brs_;
         }
         text("Identifier · hex", x, 307, 13, muted);
-        textEntry(x, 328, width, 1, input_focus_, can_id_, 32U, "123");
+        textEntry(x, 328, width, TextField::can_id, input_focus_, can_id_, 32U, "123");
         text("Data bytes · hex", x, 371, 13, muted);
-        textEntry(x, 392, width, 2, input_focus_, can_data_, 512U, "DE AD BE EF");
+        textEntry(x, 392, width, TextField::can_data, input_focus_, can_data_, 512U, "DE AD BE EF");
         if (button(x, 436, width, "Inject CAN frame", active() && !buses_.empty(), peach,
                    ButtonStyle::primary)) {
             injectCan();
@@ -799,7 +908,7 @@ private:
                        (workspace_ == workspace || (workspace_ == Workspace::dbc && workspace == Workspace::can))
                            ? ButtonStyle::selected : ButtonStyle::quiet)) {
                 workspace_ = workspace;
-                input_focus_ = 0;
+                input_focus_ = {};
             }
         }
         const int available = width - x - 16;
@@ -819,7 +928,7 @@ private:
             dbc_path_ = decoders_.path(bus).string();
             status_ = file.empty() ? "Showing raw CAN frames on " + bus : "Loaded DBC for " + bus;
             failed_ = false;
-            input_focus_ = 0;
+            input_focus_ = {};
         } catch (const std::exception& error) {
             status_ = error.what();
             failed_ = true;
@@ -830,7 +939,7 @@ private:
         text("CAN decoding", x, 156, 18, foreground, true);
         if (button(x + width - 113, 148, 113, "Back to CAN")) {
             workspace_ = Workspace::can;
-            input_focus_ = 0;
+            input_focus_ = {};
         }
         if (buses_.empty()) {
             text("No CAN buses in this session", x, 193, 14, muted);
@@ -841,12 +950,12 @@ private:
         if (dbc_bus_ != bus_) {
             dbc_bus_ = bus_;
             dbc_path_ = decoders_.path(bus).string();
-            input_focus_ = 0;
+            input_focus_ = {};
         }
         text("DBC file", x, 245, 13, muted);
-        textEntry(x, 266, width - 97, 5, input_focus_, dbc_path_, 4096U, "Path to a .dbc file");
+        textEntry(x, 266, width - 97, TextField::dbc_path, input_focus_, dbc_path_, 4096U, "Path to a .dbc file");
         if ((button(x + width - 89, 266, 89, "Load", !dbc_path_.empty(), peach)
-            || (input_focus_ == 5 && IsKeyPressed(KEY_ENTER))) && !dbc_path_.empty()) {
+            || (input_focus_.field == TextField::dbc_path && enterPressed())) && !dbc_path_.empty()) {
             configureDecoder(bus, dbc_path_);
         }
         if (IsFileDropped()) {
@@ -980,7 +1089,7 @@ private:
             if (hover && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
                 pin_ = pin;
                 can_tab_ = false;
-                input_focus_ = 0;
+                input_focus_ = {};
             }
             const Color fill = hover ? hover_surface : high ? Fade(teal, 0.20F) : crust;
             DrawRectangleRec(bounds, fill);
@@ -1128,7 +1237,7 @@ private:
                    decoder ? peach : muted, ButtonStyle::quiet)) {
             workspace_ = Workspace::dbc;
             dbc_bus_.reset();
-            input_focus_ = 0;
+            input_focus_ = {};
         }
         if (inspector) drawCanInspector(bus, x + 14, footer + 44, width - 28);
     }
@@ -1152,7 +1261,8 @@ private:
             }
         }
         const auto previous_query = can_query_;
-        textEntry(x + 151, y, width - 345, 6, input_focus_, can_query_, 128U, "Filter ID, message or source");
+        textEntry(x + 151, y, width - 345, TextField::can_filter, input_focus_, can_query_,
+                  128U, "Filter ID, message or source");
         if (can_query_ != previous_query) can_scroll_ = 0.0F;
 
         const float wheel = CheckCollisionPointRec(GetMousePosition(), table) ? GetMouseWheelMove() : 0.0F;
@@ -1244,7 +1354,7 @@ private:
             fil::gui::CanSignalPlot{std::move(key), message.name, signal.unit, {}});
         for (const auto& previous : history_.can(frame.bus)) plot.observe(previous, *database);
         if (plot.history.latest() == nullptr) plot.observe(frame, *database);
-        input_focus_ = 0;
+        input_focus_ = {};
         workspace_ = Workspace::signals;
         status_ = "Plotted " + message.name + "." + signal.name;
         failed_ = false;
@@ -1458,14 +1568,14 @@ private:
     std::size_t board_{0};
     std::size_t adc_{0};
     std::size_t channel_{0};
-    std::size_t adc_value_{0};
+    std::string adc_count_{"0"};
     std::size_t port_{0};
     std::size_t pin_{0};
     std::size_t bus_{0};
     std::size_t format_{0};
     std::string can_id_{"123"};
     std::string can_data_;
-    int input_focus_{0};
+    TextFocus input_focus_;
     fil::gui::Annotations annotations_;
     LabelEditor adc_label_;
     LabelEditor gpio_label_;
@@ -1516,6 +1626,7 @@ int main(int argc, char** argv) {
         SetConfigFlags(FLAG_WINDOW_RESIZABLE | FLAG_VSYNC_HINT | FLAG_WINDOW_HIGHDPI);
         InitWindow(1240, 818, "fil - Peripheral Console");
         if (!IsWindowReady()) return 4;
+        SetExitKey(KEY_NULL);
         regular_font = loadUiFont("HackNerdFont-Regular.ttf");
         bold_font = loadUiFont("HackNerdFont-Bold.ttf");
         SetWindowMinSize(980, 746);
