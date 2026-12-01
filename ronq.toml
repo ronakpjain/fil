@@ -1,3 +1,3 @@
 [configs.gui]
-bg = "exec ./build/fil serve \"${FIL_GUI_CONFIG:-tests/fixtures/config/cli_smoke_network.json}\" --transport tcp --port \"${FIL_GUI_PORT:-5555}\" --live-filter gpio_input --live-filter gpio_output --live-filter adc_sample --live-filter can_tx --live-filter can_rx"
+bg = "exec ./build/fil serve \"${FIL_GUI_CONFIG:-configs/boards/sensor_node.json}\" --transport tcp --port \"${FIL_GUI_PORT:-5555}\" --refresh-ms 5 --live-filter gpio_input --live-filter gpio_output --live-filter adc_sample --live-filter can_tx --live-filter can_rx"
 fg = "exec ./build/fil-gui 127.0.0.1 \"${FIL_GUI_PORT:-5555}\""
