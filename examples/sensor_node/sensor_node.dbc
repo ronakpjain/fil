@@ -1,0 +1,20 @@
+VERSION ""
+
+NS_ :
+    VAL_
+
+BS_:
+
+BU_: SensorNode Console
+
+BO_ 800 SensorStatus: 6 SensorNode
+ SG_ Sample : 0|16@1+ (1,0) [0|4095] "count" Console
+ SG_ Threshold : 16|16@1+ (1,0) [0|4095] "count" Console
+ SG_ Enable : 32|8@1+ (1,0) [0|1] "" Console
+ SG_ Alarm : 40|8@1+ (1,0) [0|1] "" Console
+
+BO_ 801 SetThreshold: 2 Console
+ SG_ Threshold : 0|16@1+ (1,0) [0|4095] "count" SensorNode
+
+VAL_ 800 Enable 0 "Disabled" 1 "Enabled" ;
+VAL_ 800 Alarm 0 "Clear" 1 "Active" ;
