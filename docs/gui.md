@@ -50,13 +50,14 @@ peripheral, and pin or channel. They're stored on the client at
 - **CAN:** Select a virtual bus, frame format, and hexadecimal ID. Enter
   hexadecimal data bytes with or without spaces (or leave the data field empty).
   An accepted injection means the virtual bus accepted the frame; it does not
-  indicate delivery or receiver acknowledgment. The fixture above has no CAN
-  buses; use a board or network with a virtual CAN bus to try injection.
+  indicate delivery or receiver acknowledgment. CAN FD requires a bus configured
+  for immediate delivery. The fixture above has no CAN buses; use a board or
+  network with a virtual CAN bus to try injection.
 - **Live trace:** Use the filter button to cycle through All, ADC, GPIO, and CAN.
   Scroll within the pane to review the most recent 512 events. Trace types must
   be enabled on the server; only `can_tx` is enabled by default. ADC samples
-  appear when firmware converts, and GPIO output events are emitted for pins
-  configured for output tracing.
+  appear when firmware converts, and GPIO output events report changes to the
+  firmware's output data register.
 - **Stop session:** Ask the simulator to finish and report its end reason. Closing
   the window disconnects the TCP client.
 
