@@ -54,9 +54,8 @@ device's behavior, usage, and limitations.
 
 `run` executes either a board or network config as a human-readable batch job;
 `watch` is the human-facing live monitor with text traces and CAN/ADC/GPIO stdin
-controls. `serve` is the interprocess counterpart: stdin/stdout carry a documented,
-versioned binary protocol and stdout contains no human-readable output. Stdio is
-its only transport. See [Live monitoring](docs/watch_network.md) and [the stdio
+controls. `serve` is the interprocess counterpart: it carries a documented,
+versioned binary protocol over stdio or TCP. See [Live monitoring](docs/watch_network.md) and [the binary
 protocol](docs/serve_network.md). `debug` serves the GDB remote serial
 protocol over TCP for one board (including `debug NETWORK --board NAME`), so
 `arm-none-eabi-gdb` can attach with

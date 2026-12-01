@@ -5,7 +5,7 @@ slices, prints selected trace events as they occur, and accepts CAN frames on
 standard input. It is intended for interactive diagnostics and host-driven testing;
 use [`run`](options.md#run-a-board-or-network) with `--trace` when a persistent,
 byte-reproducible JSONL artifact is required. For interprocess control with
-binary stdio traces, use [`serve`](serve_network.md).
+binary traces over stdio or TCP, use [`serve`](serve_network.md).
 
 ## Start a monitor
 

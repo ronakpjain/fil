@@ -3,6 +3,7 @@
 #include "arguments.hpp"
 #include "network_setup.hpp"
 #include "serve_protocol.hpp"
+#include "../debug/tcp_listener.hpp"
 
 #include "fil/cli/network_protocol.hpp"
 #include "fil/common/error.hpp"
@@ -21,21 +22,82 @@
 #include <csignal>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <iomanip>
 #include <iostream>
 #include <limits>
 #include <optional>
+#include <streambuf>
 #include <string>
 #include <thread>
 #include <utility>
 #include <vector>
 
 #include <poll.h>
+#include <netinet/in.h>
+#include <netinet/tcp.h>
+#include <sys/socket.h>
 #include <unistd.h>
 
 namespace fil::cli::detail {
 
 namespace {
+
+struct ServeEndpoint {
+    std::string address{"127.0.0.1"};
+    std::uint16_t port{5555U};
+};
+
+Result<int> acceptServeClient(const ServeEndpoint& endpoint, std::ostream& err) {
+    std::uint16_t bound_port = 0U;
+    auto listener = debug::detail::openTcpListener(endpoint.address, endpoint.port, bound_port);
+    if (!listener) return listener.error();
+    err << "fil: serve listening on [" << endpoint.address << "]:" << bound_port << '\n'
+        << std::flush;
+
+    pollfd pending{listener.value().descriptor(), POLLIN, 0};
+    for (;;) {
+        if (::poll(&pending, 1, -1) < 0) {
+            if (errno == EINTR) continue;
+            break;
+        }
+        const int client = ::accept(pending.fd, nullptr, nullptr);
+        if (client >= 0) {
+            if (debug::detail::setBlocking(client)) {
+                const int enabled = 1;
+                static_cast<void>(::setsockopt(client, IPPROTO_TCP, TCP_NODELAY,
+                                               &enabled, sizeof(enabled)));
+                return client;
+            }
+            const int error = errno;
+            static_cast<void>(::close(client));
+            return Error{ErrorCategory::io, std::strerror(error), std::nullopt};
+        }
+        if (errno != EINTR && errno != EAGAIN && errno != EWOULDBLOCK) break;
+    }
+    return Error{ErrorCategory::io, std::strerror(errno), std::nullopt};
+}
+
+class ServeSocketOutput final : public std::streambuf {
+public:
+    explicit ServeSocketOutput(const int descriptor) : socket_(descriptor) {}
+
+private:
+    std::streamsize xsputn(const char* text, const std::streamsize size) override {
+        // writeFrame flushes after the header and payload, so send them together.
+        frame_.append(text, static_cast<std::size_t>(size));
+        return size;
+    }
+
+    int sync() override {
+        const bool written = socket_.write(frame_);
+        frame_.clear();
+        return written ? 0 : -1;
+    }
+
+    debug::detail::SocketTransport socket_;
+    std::string frame_;
+};
 
 void printLiveTraceRecord(std::ostream& out, const sim::TraceRecord& record) {
     out << '[' << std::fixed << std::setprecision(3)
@@ -49,9 +111,10 @@ void printLiveTraceRecord(std::ostream& out, const sim::TraceRecord& record) {
 
 ExitCode networkMonitorCommand(
     const std::span<const std::string_view> args,
-    std::ostream& out,
+    std::ostream& default_out,
     std::ostream& err,
-    const bool binary_protocol
+    const bool binary_protocol,
+    const ServeEndpoint* endpoint = nullptr
 ) {
     const std::string_view command_name = binary_protocol ? "serve" : "watch";
     if (args.size() < 2U) {
@@ -171,6 +234,20 @@ ExitCode networkMonitorCommand(
         err << "fil: " << formatError(scheduled_stimuli.error()) << '\n';
         return ExitCode::config_error;
     }
+    int input_fd = STDIN_FILENO;
+    std::optional<ServeSocketOutput> socket_output;
+    if (endpoint != nullptr) {
+        const auto client = acceptServeClient(*endpoint, err);
+        if (!client) {
+            err << "fil: serve TCP: " << formatError(client.error()) << '\n';
+            return ExitCode::runtime_error;
+        }
+        input_fd = client.value();
+        socket_output.emplace(input_fd);
+    }
+    std::ostream socket_stream(socket_output ? &*socket_output : nullptr);
+    std::ostream& out = endpoint != nullptr ? socket_stream : default_out;
+
     world.value()->setDiagnosticsEnabled(true);
     world.value()->trace().setRetainRecords(!binary_protocol);
     sim::ExpectationEvaluator expectation_evaluator(world.value()->trace(), expectations);
@@ -250,11 +327,11 @@ ExitCode networkMonitorCommand(
         std::array<std::uint8_t, 4096U> input_bytes{};
         ssize_t count = -1;
         do {
-            count = ::read(STDIN_FILENO, input_bytes.data(), input_bytes.size());
+            count = ::read(input_fd, input_bytes.data(), input_bytes.size());
         } while (count < 0 && errno == EINTR);
         if (count < 0) {
             if (errno == EAGAIN || errno == EWOULDBLOCK) return true;
-            err << "fil: failed to read serve stdio input\n";
+            err << "fil: failed to read serve protocol input\n";
             return false;
         }
         if (count == 0) return closeProtocolInput();
@@ -288,10 +365,10 @@ ExitCode networkMonitorCommand(
         return true;
     };
     if (binary_protocol) {
-        pollfd input{STDIN_FILENO, POLLIN, 0};
+        pollfd input{input_fd, POLLIN, 0};
         const std::int32_t ready = ::poll(&input, 1, 0);
         if (ready < 0 && errno != EINTR) {
-            err << "fil: failed to poll serve stdio input\n";
+            err << "fil: failed to poll serve protocol input\n";
             return ExitCode::runtime_error;
         }
         if (ready > 0 && (input.revents & (POLLIN | POLLHUP | POLLERR | POLLNVAL)) != 0) {
@@ -309,11 +386,11 @@ ExitCode networkMonitorCommand(
         if (now < next_control_at) return true;
         next_control_at = now + slice_ns;
         if (stdin_eof) return !stop_requested;
-        pollfd input{STDIN_FILENO, POLLIN, 0};
+        pollfd input{input_fd, POLLIN, 0};
         const auto ready = ::poll(&input, 1, 0);
         if (ready < 0) {
             if (errno == EINTR) return true;
-            err << "fil: failed to poll serve stdio input\n";
+            err << "fil: failed to poll serve protocol input\n";
             window_controls_ok = false;
         } else if (ready > 0) {
             if ((input.revents & (POLLERR | POLLNVAL)) != 0
@@ -390,7 +467,7 @@ ExitCode networkMonitorCommand(
         }
 
         if (stdin_eof) continue;
-        pollfd input{STDIN_FILENO, POLLIN, 0};
+        pollfd input{input_fd, POLLIN, 0};
         const bool buffered = !binary_protocol && std::cin.rdbuf()->in_avail() > 0;
         // Pacing is handled above. Input polling must never add a wait to
         // either paced or back-to-back slices.
@@ -547,20 +624,49 @@ ExitCode serveNetworkCommand(
     }
 
     std::vector<std::string_view> monitor_args{"serve", args[1]};
+    ServeEndpoint endpoint;
+    bool use_tcp = false;
+    bool endpoint_options = false;
     for (std::size_t index = 2U; index < args.size(); ++index) {
         const std::string_view option = args[index];
         if (option == "--control-stdin") {
-            err << "fil: serve uses stdio protocol controls; --control-stdin is not applicable\n";
+            err << "fil: serve uses binary protocol controls; --control-stdin is not applicable\n";
             return ExitCode::usage_error;
         }
-        if (option == "--transport") {
-            err << "fil: serve always uses the stdio transport; --transport is not needed\n";
-            return ExitCode::usage_error;
+        if (option == "--transport" || option == "--bind" || option == "--port") {
+            const auto value = nextOptionValue(args, index);
+            if (!value || value->empty()) {
+                err << "fil: " << option << " requires a value\n";
+                return ExitCode::usage_error;
+            }
+            if (option == "--transport") {
+                if (*value != "tcp" && *value != "stdio") {
+                    err << "fil: --transport must be stdio or tcp\n";
+                    return ExitCode::usage_error;
+                }
+                use_tcp = *value == "tcp";
+            } else if (option == "--bind") {
+                endpoint_options = true;
+                endpoint.address = *value;
+            } else {
+                const auto port = config::parseUnsigned(*value);
+                if (!port || port.value() > 65535U) {
+                    err << "fil: --port requires a TCP port in [0, 65535]\n";
+                    return ExitCode::usage_error;
+                }
+                endpoint_options = true;
+                endpoint.port = static_cast<std::uint16_t>(port.value());
+            }
+            continue;
         }
         monitor_args.push_back(option);
     }
 
-    if (&out == &std::cout && ::isatty(STDOUT_FILENO)) {
+    if (endpoint_options && !use_tcp) {
+        err << "fil: --bind and --port require --transport tcp\n";
+        return ExitCode::usage_error;
+    }
+    if (!use_tcp && &out == &std::cout && ::isatty(STDOUT_FILENO)) {
         err << "fil: serve cannot write binary protocol frames to a terminal; "
                "pipe stdout to a protocol client or redirect it to a file. "
                "Use watch for terminal output.\n";
@@ -568,7 +674,7 @@ ExitCode serveNetworkCommand(
     }
 
     ScopedSigpipeIgnore ignore_sigpipe;
-    return networkMonitorCommand(monitor_args, out, err, true);
+    return networkMonitorCommand(monitor_args, out, err, true, use_tcp ? &endpoint : nullptr);
 }
 
 } // namespace fil::cli::detail
