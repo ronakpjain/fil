@@ -15,10 +15,10 @@ cmake --build build --target fil fil-gui
 If raylib is installed in a custom prefix, pass `-DCMAKE_PREFIX_PATH=/path/to/prefix`.
 The default build does not need raylib.
 
-Start the service in one terminal. This example uses the committed test firmware:
+Start the service in one terminal. This example uses the bundled sensor firmware:
 
 ```bash
-./build/fil serve tests/fixtures/config/cli_smoke_network.json --transport tcp \
+./build/fil serve configs/boards/sensor_node.json --transport tcp --refresh-ms 5 \
   --live-filter gpio_input --live-filter gpio_output --live-filter adc_sample \
   --live-filter can_tx --live-filter can_rx
 ```
@@ -51,8 +51,7 @@ peripheral, and pin or channel. They're stored on the client at
   hexadecimal data bytes with or without spaces (or leave the data field empty).
   An accepted injection means the virtual bus accepted the frame; it does not
   indicate delivery or receiver acknowledgment. CAN FD requires a bus configured
-  for immediate delivery. The fixture above has no CAN buses; use a board or
-  network with a virtual CAN bus to try injection.
+  for immediate delivery.
 - **Live trace:** Choose All, ADC, GPIO, or CAN. Select a row to inspect it or
   copy its details. Scroll within the pane to review the most recent 512 events. Trace types must
   be enabled on the server; only `can_tx` is enabled by default. ADC samples
@@ -65,8 +64,17 @@ peripheral, and pin or channel. They're stored on the client at
 
 From the repository root, run `ronq gui` after building both binaries. The
 checked-in `ronq.toml` runs the simulator in the background and opens the console
-in the foreground. For another configuration or port:
+in the foreground. The default [sensor node](../examples/sensor_node/README.md)
+runs with the checked-in ELF.
+
+- Set **ADC1 channel 1** to `3000` or `1000` and watch the ADC trace and PA5 alarm.
+- Drive **GPIOA pin 1** Low to disable the alarm, or High to re-enable it.
+- On the `sensors` bus, inject classic CAN ID `321` with data `AC 0D` to set
+  the alarm threshold to 3500. The node publishes the new threshold in the
+  `320` status frame.
+
+For another configuration or port:
 
 ```bash
-FIL_GUI_CONFIG=configs/networks/per_vehicle.json FIL_GUI_PORT=5560 ronq gui
+FIL_GUI_CONFIG=path/to/board-or-network.json FIL_GUI_PORT=5560 ronq gui
 ```
