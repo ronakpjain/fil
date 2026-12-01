@@ -220,6 +220,7 @@ std::string Dbc::Signal::format(std::uint64_t raw) const {
 
 std::optional<DecodedCanMessage> Dbc::decode(
     std::uint32_t id, bool extended, std::span<const std::uint8_t> bytes) const {
+    if (id > (extended ? 0x1fffffffU : 0x7ffU)) return std::nullopt;
     const auto found = messages_.find(id | (extended ? extended_flag : 0U));
     if (found == messages_.end() || bytes.size() < found->second.length) return std::nullopt;
     const auto& message = found->second;

@@ -45,6 +45,7 @@ BO_ 2147483939 Multiplexed: 4 ECU
     ASSERT_EQ(counter->signals.size(), 2U);
     EXPECT_EQ(counter->signals[1].name, "Counter");
     EXPECT_EQ(counter->signals[1].value, "15");
+    EXPECT_FALSE(database.decode(0x80000123U, false, std::array<std::uint8_t, 4>{3, 0, 0, 8}));
 }
 
 TEST(DbcTest, RejectsSignalsOutsideThePayload) {
