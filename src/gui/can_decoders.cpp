@@ -34,20 +34,24 @@ Paths readPaths(const std::filesystem::path& path) {
 
 } // namespace
 
-void CanDecoders::restore(const std::string& network) {
+void CanDecoders::restore(const std::string& network, CanDecoderPaths defaults) {
     network_ = network;
     entries_.clear();
     const auto directory = preferenceDirectory();
-    if (directory.empty()) return;
+    if (!directory.empty()) {
+        for (const auto& [key, file] : readPaths(directory / "can-decoders")) {
+            if (key.first == network) defaults.insert_or_assign(key.second, file);
+        }
+    }
     std::string error;
-    for (const auto& [key, file] : readPaths(directory / "can-decoders")) {
-        if (key.first != network) continue;
-        auto& entry = entries_[key.second];
+    for (const auto& [bus, file] : defaults) {
+        if (file.empty()) continue; // A saved empty path opts out of the default.
+        auto& entry = entries_[bus];
         entry.path = file;
         try {
             entry.database = devices::Dbc::load(file);
         } catch (const std::exception& failure) {
-            if (error.empty()) error = key.second + ": " + failure.what();
+            if (error.empty()) error = bus + ": " + failure.what();
         }
     }
     if (!error.empty()) throw std::runtime_error(error);
@@ -71,8 +75,7 @@ void CanDecoders::configure(const std::string& bus, const std::filesystem::path&
         }
         const auto filename = directory / "can-decoders";
         auto paths = readPaths(filename);
-        if (input.empty()) paths.erase({network_, bus});
-        else paths.insert_or_assign({network_, bus}, updated.path);
+        paths.insert_or_assign({network_, bus}, updated.path);
         replacePreferenceFile(filename, [&](std::ostream& output) {
             for (const auto& [key, path] : paths) {
                 output << std::quoted(key.first) << ' ' << std::quoted(key.second) << ' '

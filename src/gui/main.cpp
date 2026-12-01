@@ -277,7 +277,8 @@ constexpr std::array pane_titles{"GPIO", "ADC", "CAN"};
 
 class Dashboard {
 public:
-    explicit Dashboard(Connection& connection) : connection_(connection) {}
+    Dashboard(Connection& connection, fil::gui::CanDecoderPaths default_decoders)
+        : connection_(connection), default_decoders_(std::move(default_decoders)) {}
 
     void update() {
         if (closed_) return;
@@ -405,7 +406,7 @@ private:
             describe_id_ = 0U;
             status_ = "Connected";
             try {
-                decoders_.restore(network_name_);
+                decoders_.restore(network_name_, std::move(default_decoders_));
             } catch (const std::exception& error) {
                 status_ = error.what();
                 failed_ = true;
@@ -1179,6 +1180,7 @@ private:
     }
 
     Connection& connection_;
+    fil::gui::CanDecoderPaths default_decoders_;
     bool hello_{false};
     bool stopping_{false};
     bool closed_{false};
@@ -1231,21 +1233,43 @@ private:
 } // namespace
 
 int main(int argc, char** argv) {
-    const bool help = argc == 2 && (std::string_view(argv[1]) == "--help"
-                                   || std::string_view(argv[1]) == "-h");
-    if (help || argc > 3) {
-        std::cout << "Usage: fil-gui [HOST [PORT]] (default 127.0.0.1:5555)\n";
-        return help ? 0 : 2;
+    std::vector<const char*> endpoint;
+    fil::gui::CanDecoderPaths default_decoders;
+    for (int index = 1; index < argc; ++index) {
+        const auto argument = std::string_view(argv[index]);
+        if (argument == "--help" || argument == "-h") {
+            std::cout << "Usage: fil-gui [HOST [PORT]] [--dbc BUS=FILE]...\n"
+                      << "Default endpoint: 127.0.0.1:5555. Saved decoders override --dbc.\n";
+            return 0;
+        }
+        if (argument == "--dbc") {
+            const auto value = index + 1 < argc ? std::string_view(argv[++index]) : std::string_view{};
+            const auto separator = value.find('=');
+            if (separator == std::string_view::npos || separator == 0U || separator + 1U == value.size()) {
+                std::cerr << "fil-gui: --dbc requires BUS=FILE\n";
+                return 2;
+            }
+            const auto bus = value.substr(0, separator);
+            if (!default_decoders.try_emplace(std::string(bus), value.substr(separator + 1U)).second) {
+                std::cerr << "fil-gui: duplicate --dbc for bus " << bus << '\n';
+                return 2;
+            }
+        } else if (argument.starts_with('-') || endpoint.size() == 2U) {
+            std::cerr << "fil-gui: unexpected argument: " << argument << '\n';
+            return 2;
+        } else {
+            endpoint.push_back(argv[index]);
+        }
     }
-    const auto port = fil::config::parseUnsigned(argc > 2 ? argv[2] : "5555");
+    const auto port = fil::config::parseUnsigned(endpoint.size() == 2U ? endpoint[1] : "5555");
     if (!port || port.value() == 0U || port.value() > 65535U) {
         std::cerr << "fil-gui: PORT must be in [1, 65535]\n";
         return 2;
     }
     try {
         const auto service = std::to_string(port.value());
-        Connection connection(argc > 1 ? argv[1] : "127.0.0.1", service.c_str());
-        Dashboard dashboard(connection);
+        Connection connection(endpoint.empty() ? "127.0.0.1" : endpoint[0], service.c_str());
+        Dashboard dashboard(connection, std::move(default_decoders));
         SetConfigFlags(FLAG_WINDOW_RESIZABLE | FLAG_VSYNC_HINT | FLAG_WINDOW_HIGHDPI);
         InitWindow(1240, 818, "fil - Peripheral Console");
         if (!IsWindowReady()) return 4;

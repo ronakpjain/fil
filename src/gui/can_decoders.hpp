@@ -10,9 +10,11 @@ namespace fil::gui {
 
 struct CanTraffic;
 
+using CanDecoderPaths = std::map<std::string, std::filesystem::path>;
+
 class CanDecoders {
 public:
-    void restore(const std::string& network);
+    void restore(const std::string& network, CanDecoderPaths defaults);
     void configure(const std::string& bus, const std::filesystem::path& path);
     [[nodiscard]] const std::filesystem::path& path(const std::string& bus) const;
     [[nodiscard]] bool loaded(const std::string& bus) const;
