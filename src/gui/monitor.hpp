@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <deque>
 #include <map>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -38,6 +39,7 @@ struct CanTraffic {
     bool transmit;
     bool fd;
     std::uint64_t time_ns;
+    std::uint64_t sequence;
     std::string id;
     std::string length;
     std::string data;
@@ -49,8 +51,9 @@ using TraceFields = std::vector<sim::TraceField>;
 
 class MonitorHistory {
 public:
-    void observe(std::uint64_t now, std::string_view source, std::string_view type,
-                 const TraceFields& fields);
+    // Returns the newly stored CAN frame, if any. Its reference is valid for immediate use.
+    const CanTraffic* observe(std::uint64_t now, std::uint64_t sequence, std::string_view source,
+                              std::string_view type, const TraceFields& fields);
     [[nodiscard]] const std::deque<AdcPoint>& adc(const std::string& source, std::size_t channel) const;
     [[nodiscard]] const std::deque<CanTraffic>& can(const std::string& bus) const;
 

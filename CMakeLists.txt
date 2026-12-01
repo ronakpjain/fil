@@ -361,6 +361,7 @@ if(FIL_BUILD_GUI)
         src/gui/main.cpp
         src/gui/annotations.cpp
         src/gui/can_decoders.cpp
+        src/gui/can_log.cpp
         src/gui/connection.cpp
         src/gui/monitor.cpp
         src/gui/preferences.cpp

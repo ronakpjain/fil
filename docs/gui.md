@@ -51,6 +51,11 @@ over the connection. Restart `fil serve` for another session.
 - **CAN pane:** Select a bus to see recent TX and RX frames. A matching DBC
   shows the message name and a signal preview. Click a row to inspect the raw
   payload and decoded signals in the **CAN** tab, where **Copy** copies both.
+- **CAN tab:** Search the last 512 frames per bus by ID, message name, or source,
+  and narrow to TX or RX. **Hold** freezes the visible log while the simulator
+  keeps running. Scrolling into older frames also holds the log; **Resume**
+  returns to live traffic. **Copy CSV** copies all matching rows, oldest first,
+  with nanosecond timestamps, payloads, and decoded values when available.
 - **ADC:** Select a board, ADC instance, and channel. Set a raw count from
   0 to 4095 with the slider and step buttons, then select **Apply ADC input**.
   The value is an input for future firmware conversions.

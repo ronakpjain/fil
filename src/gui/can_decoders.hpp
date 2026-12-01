@@ -5,6 +5,7 @@
 #include <filesystem>
 #include <map>
 #include <string>
+#include <string_view>
 
 namespace fil::gui {
 
@@ -18,6 +19,7 @@ public:
     void configure(const std::string& bus, const std::filesystem::path& path);
     [[nodiscard]] const std::filesystem::path& path(const std::string& bus) const;
     [[nodiscard]] bool loaded(const std::string& bus) const;
+    [[nodiscard]] const devices::Dbc* database(const std::string& bus) const;
     [[nodiscard]] std::optional<devices::DecodedCanMessage> decode(
         const std::string& bus, const CanTraffic& frame) const;
 
