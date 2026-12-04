@@ -10,6 +10,7 @@
 #include <queue>
 #include <stdexcept>
 #include <thread>
+#include <type_traits>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -365,11 +366,11 @@ struct EventLoop::Impl {
         return index;
     }
 
-    EventId schedule(
-        const SimTimeNs at, EventCallback callback,
-        std::function<bool()> locality_guard = {}
-    ) {
-        if (!callback) throw std::invalid_argument("simulation event callback is empty");
+    template <typename Callback>
+    EventId enqueue(const SimTimeNs at, Callback callback, std::function<bool()> locality_guard) {
+        constexpr bool builtin = std::is_same_v<Callback, BuiltinEvent>;
+        if (!callback) throw std::invalid_argument(builtin
+            ? "simulation built-in callback is empty" : "simulation event callback is empty");
         const EventOwner owner = currentOwner();
         if (lane_domain && owner != lane_owner) {
             throw std::logic_error("lane domain cannot schedule another owner's event");
@@ -385,8 +386,13 @@ struct EventLoop::Impl {
         slot.id = id;
         slot.sequence = allocateSequence();
         slot.owner = owner;
-        slot.callback = std::move(callback);
-        slot.builtin = {};
+        if constexpr (builtin) {
+            slot.callback = {};
+            slot.builtin = callback;
+        } else {
+            slot.callback = std::move(callback);
+            slot.builtin = {};
+        }
         slot.locality_guard = std::move(locality_guard);
         slot.globally_observed = globally_observed;
 
@@ -400,39 +406,47 @@ struct EventLoop::Impl {
         return id;
     }
 
-    EventId scheduleBuiltin(
-        const SimTimeNs at, const BuiltinEvent event,
-        std::function<bool()> locality_guard = {}
-    ) {
-        if (!event) throw std::invalid_argument("simulation built-in callback is empty");
-        const EventOwner owner = currentOwner();
-        if (lane_domain && owner != lane_owner) {
-            throw std::logic_error("lane domain cannot schedule another owner's event");
+    template <bool Relative, bool Guarded, typename Callback>
+#if defined(__GNUC__) || defined(__clang__)
+    __attribute__((always_inline))
+#endif
+    EventId scheduleLocked(SimTimeNs time, Callback& callback, std::function<bool()>* guard) {
+        if constexpr (Relative) {
+            const auto current = timeFor(currentOwner());
+            if (time > std::numeric_limits<SimTimeNs>::max() - current) {
+                throw std::overflow_error("simulation event time overflow");
+            }
+            time += current;
         }
-        if (at < timeFor(owner)) {
-            throw std::invalid_argument("cannot schedule a simulation event in the past");
-        }
-        const EventId id = allocateId();
-        const bool globally_observed = !locality_guard || owner == shared_event_owner;
-        const std::uint32_t index = acquireSlot();
-        Slot& slot = slots[index];
-        slot.at = at;
-        slot.id = id;
-        slot.sequence = allocateSequence();
-        slot.owner = owner;
-        slot.callback = {};
-        slot.builtin = event;
-        slot.locality_guard = std::move(locality_guard);
-        slot.globally_observed = globally_observed;
+        if constexpr (Guarded) return enqueue(time, std::move(callback), std::move(*guard));
+        else return enqueue(time, std::move(callback), {});
+    }
 
-        const Entry entry{slot.at, slot.sequence, index, id};
-        events.push(entry);
-        if (globally_observed) globally_observed_events.push(entry);
-        Queue& owner_queue = schedulingQueue(owner);
-        discardDeadFront(owner_queue);
-        owner_queue.push(entry);
-        live_events.emplace(id, SlotRef{index, id});
-        return id;
+    // Specialize the routing at each public entry point so the lane hot path
+    // needs neither an extra call frame nor a runtime choice of callback type.
+    template <bool Relative, bool Guarded = false, typename Callback>
+#if defined(__GNUC__) || defined(__clang__)
+    __attribute__((always_inline))
+#endif
+    EventId schedule(const SimTimeNs time, Callback& callback, std::function<bool()>* guard = nullptr) {
+        CoordinatorGateGuard coordinator_gate(*this);
+        if constexpr (Guarded) {
+            if (!*guard) throw std::invalid_argument("owner-local event requires a locality guard");
+        }
+        // The coordinator can schedule into a parked lane, using that lane's
+        // clock and owner context. Active lanes already resolve to their domain.
+        if (!lane_domain && lane_domains_active) {
+            const EventOwner owner = currentOwner();
+            if (owner < lane_owner_count) {
+                Impl& domain = *lane_domains[owner];
+                Lock lock(domain);
+                domain.shared_now = std::max(domain.shared_now, shared_now);
+                OwnerContextGuard owner_context(domain, owner);
+                return domain.scheduleLocked<Relative, Guarded>(time, callback, guard);
+            }
+        }
+        Lock lock(*this);
+        return scheduleLocked<Relative, Guarded>(time, callback, guard);
     }
 
     EventRunResult runDueEventsLocked(const SimTimeNs deadline) {
@@ -918,149 +932,31 @@ EventOwner EventLoop::activeOwner() const {
 }
 
 EventId EventLoop::scheduleAfter(const SimTimeNs delta, EventCallback callback) {
-    Impl* root = resolvedImpl();
-    Impl::CoordinatorGateGuard coordinator_gate(*root);
-    if (root->lane_domain || !root->lane_domains_active) {
-        Impl::Lock lock(*root);
-        const EventOwner owner = root->currentOwner();
-        const SimTimeNs current = root->timeFor(owner);
-        if (delta > std::numeric_limits<SimTimeNs>::max() - current) {
-            throw std::overflow_error("simulation event time overflow");
-        }
-        return root->schedule(current + delta, std::move(callback));
-    }
-    const EventOwner owner = root->currentOwner();
-    if (owner < root->lane_owner_count) {
-        Impl& domain = *root->lane_domains[owner];
-        Impl::Lock lock(domain);
-        domain.shared_now = std::max(domain.shared_now, root->shared_now);
-        Impl::OwnerContextGuard owner_context(domain, owner);
-        const SimTimeNs current = domain.timeFor(owner);
-        if (delta > std::numeric_limits<SimTimeNs>::max() - current) {
-            throw std::overflow_error("simulation event time overflow");
-        }
-        return domain.schedule(current + delta, std::move(callback));
-    }
-    Impl::Lock lock(*root);
-    const SimTimeNs current = root->timeFor(owner);
-    if (delta > std::numeric_limits<SimTimeNs>::max() - current) {
-        throw std::overflow_error("simulation event time overflow");
-    }
-    return root->schedule(current + delta, std::move(callback));
+    return resolvedImpl()->schedule<true>(delta, callback);
 }
 
 EventId EventLoop::scheduleAt(const SimTimeNs at, EventCallback callback) {
-    Impl* root = resolvedImpl();
-    Impl::CoordinatorGateGuard coordinator_gate(*root);
-    if (root->lane_domain || !root->lane_domains_active) {
-        Impl::Lock lock(*root);
-        return root->schedule(at, std::move(callback));
-    }
-    const EventOwner owner = root->currentOwner();
-    if (owner < root->lane_owner_count) {
-        Impl& domain = *root->lane_domains[owner];
-        Impl::Lock lock(domain);
-        domain.shared_now = std::max(domain.shared_now, root->shared_now);
-        Impl::OwnerContextGuard owner_context(domain, owner);
-        return domain.schedule(at, std::move(callback));
-    }
-    Impl::Lock lock(*root);
-    return root->schedule(at, std::move(callback));
+    return resolvedImpl()->schedule<false>(at, callback);
 }
 
 EventId EventLoop::scheduleBuiltinAfter(const SimTimeNs delta, const BuiltinEvent event) {
-    Impl* root = resolvedImpl();
-    Impl::CoordinatorGateGuard coordinator_gate(*root);
-    if (root->lane_domain || !root->lane_domains_active) {
-        Impl::Lock lock(*root);
-        const EventOwner owner = root->currentOwner();
-        const SimTimeNs current = root->timeFor(owner);
-        if (delta > std::numeric_limits<SimTimeNs>::max() - current) {
-            throw std::overflow_error("simulation event time overflow");
-        }
-        return root->scheduleBuiltin(current + delta, event);
-    }
-    const EventOwner owner = root->currentOwner();
-    if (owner < root->lane_owner_count) {
-        Impl& domain = *root->lane_domains[owner];
-        Impl::Lock lock(domain);
-        domain.shared_now = std::max(domain.shared_now, root->shared_now);
-        Impl::OwnerContextGuard owner_context(domain, owner);
-        const SimTimeNs current = domain.timeFor(owner);
-        if (delta > std::numeric_limits<SimTimeNs>::max() - current) {
-            throw std::overflow_error("simulation event time overflow");
-        }
-        return domain.scheduleBuiltin(current + delta, event);
-    }
-    Impl::Lock lock(*root);
-    const SimTimeNs current = root->timeFor(owner);
-    if (delta > std::numeric_limits<SimTimeNs>::max() - current) {
-        throw std::overflow_error("simulation event time overflow");
-    }
-    return root->scheduleBuiltin(current + delta, event);
+    return resolvedImpl()->schedule<true>(delta, event);
 }
 
 EventId EventLoop::scheduleBuiltinAt(const SimTimeNs at, const BuiltinEvent event) {
-    Impl* root = resolvedImpl();
-    Impl::CoordinatorGateGuard coordinator_gate(*root);
-    if (root->lane_domain || !root->lane_domains_active) {
-        Impl::Lock lock(*root);
-        return root->scheduleBuiltin(at, event);
-    }
-    const EventOwner owner = root->currentOwner();
-    if (owner < root->lane_owner_count) {
-        Impl& domain = *root->lane_domains[owner];
-        Impl::Lock lock(domain);
-        domain.shared_now = std::max(domain.shared_now, root->shared_now);
-        Impl::OwnerContextGuard owner_context(domain, owner);
-        return domain.scheduleBuiltin(at, event);
-    }
-    Impl::Lock lock(*root);
-    return root->scheduleBuiltin(at, event);
+    return resolvedImpl()->schedule<false>(at, event);
 }
 
 EventId EventLoop::scheduleOwnerLocalAt(
     const SimTimeNs at, EventCallback callback, std::function<bool()> locality_guard
 ) {
-    Impl* root = resolvedImpl();
-    Impl::CoordinatorGateGuard coordinator_gate(*root);
-    if (!locality_guard) throw std::invalid_argument("owner-local event requires a locality guard");
-    if (root->lane_domain || !root->lane_domains_active) {
-        Impl::Lock lock(*root);
-        return root->schedule(at, std::move(callback), std::move(locality_guard));
-    }
-    const EventOwner owner = root->currentOwner();
-    if (owner < root->lane_owner_count) {
-        Impl& domain = *root->lane_domains[owner];
-        Impl::Lock lock(domain);
-        domain.shared_now = std::max(domain.shared_now, root->shared_now);
-        Impl::OwnerContextGuard owner_context(domain, owner);
-        return domain.schedule(at, std::move(callback), std::move(locality_guard));
-    }
-    Impl::Lock lock(*root);
-    return root->schedule(at, std::move(callback), std::move(locality_guard));
+    return resolvedImpl()->schedule<false, true>(at, callback, &locality_guard);
 }
 
 EventId EventLoop::scheduleOwnerLocalBuiltinAt(
     const SimTimeNs at, const BuiltinEvent event, std::function<bool()> locality_guard
 ) {
-    Impl* root = resolvedImpl();
-    Impl::CoordinatorGateGuard coordinator_gate(*root);
-    if (!locality_guard) throw std::invalid_argument("owner-local event requires a locality guard");
-    if (root->lane_domain || !root->lane_domains_active) {
-        Impl::Lock lock(*root);
-        return root->scheduleBuiltin(at, event, std::move(locality_guard));
-    }
-    const EventOwner owner = root->currentOwner();
-    if (owner < root->lane_owner_count) {
-        Impl& domain = *root->lane_domains[owner];
-        Impl::Lock lock(domain);
-        domain.shared_now = std::max(domain.shared_now, root->shared_now);
-        Impl::OwnerContextGuard owner_context(domain, owner);
-        return domain.scheduleBuiltin(at, event, std::move(locality_guard));
-    }
-    Impl::Lock lock(*root);
-    return root->scheduleBuiltin(at, event, std::move(locality_guard));
+    return resolvedImpl()->schedule<false, true>(at, event, &locality_guard);
 }
 
 bool EventLoop::cancel(const EventId id) {
