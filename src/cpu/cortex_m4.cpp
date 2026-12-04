@@ -961,65 +961,22 @@ bool CortexM4::executeJitFast(
         state_.writeRegister(op.rd, value);
         return true;
     }
-    case JitFast::alu_single: {
-        const std::uint32_t source = state_.readRegister(op.rm);
+    case JitFast::alu_single:
+        if (op.kind == InstrKind::clz) {
+            state_.writeRegister(op.rd,
+                static_cast<std::uint32_t>(std::countl_zero(state_.readRegister(op.rm))));
+        } else {
+            detail::reverseRegister(state_, op);
+        }
+        return true;
+    case JitFast::dsp_extend:
         switch (op.kind) {
-        case InstrKind::clz:
-            state_.writeRegister(op.rd,
-                static_cast<std::uint32_t>(std::countl_zero(source)));
-            return true;
-        case InstrKind::rev:
-            state_.writeRegister(op.rd,
-                ((source & 0x000000ffU) << 24U) | ((source & 0x0000ff00U) << 8U)
-                    | ((source & 0x00ff0000U) >> 8U)
-                    | ((source & 0xff000000U) >> 24U));
-            return true;
-        case InstrKind::rev16:
-            state_.writeRegister(op.rd,
-                ((source & 0x00ff00ffU) << 8U) | ((source & 0xff00ff00U) >> 8U));
-            return true;
-        default: { // revsh
-            std::uint32_t value = ((source & 0xffU) << 8U) | ((source >> 8U) & 0xffU);
-            if ((value & 0x8000U) != 0U) value |= 0xffff0000U;
-            state_.writeRegister(op.rd, value);
-            return true;
-        }
-        }
-    }
-    case JitFast::dsp_extend: {
-        switch (op.kind) {
-        case InstrKind::bfc: {
-            const std::uint32_t width = op.imm;
-            const std::uint32_t field_mask = width == 32U
-                ? 0xffffffffU
-                : ((std::uint32_t{1} << width) - 1U) << op.shift_amount;
-            state_.writeRegister(op.rd, state_.readRegister(op.rd) & ~field_mask);
-            return true;
-        }
-        case InstrKind::ubfx: {
-            const std::uint32_t width = op.imm;
-            const std::uint32_t mask = width == 32U
-                ? 0xffffffffU : (std::uint32_t{1} << width) - 1U;
-            state_.writeRegister(op.rd,
-                (state_.readRegister(op.rn) >> op.shift_amount) & mask);
-            return true;
-        }
+        case InstrKind::bfc: detail::clearBitfield(state_, op); return true;
+        case InstrKind::ubfx: detail::extractBitfield(state_, op); return true;
         case InstrKind::uxtb:
         case InstrKind::uxth:
         case InstrKind::sxtb:
-        case InstrKind::sxth: {
-            const std::uint32_t rotated = std::rotr(
-                state_.readRegister(op.rm), static_cast<std::int32_t>(op.shift_amount));
-            const bool is_byte = op.kind == InstrKind::uxtb || op.kind == InstrKind::sxtb;
-            const bool is_signed = op.kind == InstrKind::sxtb || op.kind == InstrKind::sxth;
-            std::uint32_t value = is_byte ? rotated & 0xffU : rotated & 0xffffU;
-            const std::uint32_t sign = is_byte ? 0x80U : 0x8000U;
-            if (is_signed && (value & sign) != 0U) {
-                value |= is_byte ? 0xffffff00U : 0xffff0000U;
-            }
-            state_.writeRegister(op.rd, value);
-            return true;
-        }
+        case InstrKind::sxth: detail::extendRegister(state_, op); return true;
         case InstrKind::uadd8:
             detail::addPackedBytes(state_, op);
             return true;
@@ -1027,7 +984,6 @@ bool CortexM4::executeJitFast(
             detail::selectPackedBytes(state_, op);
             return true;
         }
-    }
     case JitFast::bx_blx: {
         // BX only (BLX writes LR before validation, so it stays generic).
         // Exception-return tokens set the pending flag exactly like
