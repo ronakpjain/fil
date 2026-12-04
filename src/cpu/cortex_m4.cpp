@@ -10,6 +10,8 @@
 #include "fil/elf/elf_loader.hpp"
 #include "fil/mem/memory_bus.hpp"
 
+#include "transfer.hpp"
+
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -1129,59 +1131,6 @@ bool CortexM4::executeJitFast(
         if (!state_.branchWritePc(target)) return false;
         return true;
     }
-    case JitFast::pop_pc: {
-        // PC-loading multi-register transfer admitted as a block
-        // terminator: probe the span (decline = untouched), buffer all
-        // words, validate the PC word before committing anything, then
-        // commit registers, writeback, and the branch in interpreter order.
-        const std::uint32_t count = static_cast<std::uint32_t>(
-            std::popcount(op.register_list));
-        const std::uint32_t original_base = state_.readRegister(op.rn);
-        const bool decrement_before = !op.add && op.index;
-        const std::uint32_t start = decrement_before
-            ? original_base - count * 4U : original_base;
-        if (count == 0U) return false;
-        const mem::AccessContext context{mem::AccessType::data_read, pc};
-        std::array<std::uint32_t, 16> dense{};
-        if (!memory_.tryFastReadWords(start, count, dense.data(), context)) {
-            return false;
-        }
-        // Locate the PC word in transfer order (ascending registers).
-        std::uint32_t pc_word = 0U;
-        {
-            std::uint32_t w = 0U;
-            for (std::uint8_t reg = 0; reg < 16U; ++reg) {
-                if ((op.register_list & (std::uint16_t{1} << reg)) == 0U) continue;
-                if (reg == 15U) pc_word = dense[w];
-                ++w;
-            }
-        }
-        // Validate before committing: exception-return pends, non-Thumb
-        // targets decline for exact fault handling (generic path reproduces
-        // the interpreter's register updates on that path).
-        const bool exc_return = isExceptionReturn(pc_word);
-        if (!exc_return && (pc_word & 1U) == 0U) return false;
-        {
-            std::uint32_t w = 0U;
-            for (std::uint8_t reg = 0; reg < 15U; ++reg) {
-                if ((op.register_list & (std::uint16_t{1} << reg)) == 0U) continue;
-                state_.writeRegister(reg, dense[w++]);
-            }
-        }
-        if (op.writeback) {
-            const std::uint32_t final_base = decrement_before
-                ? start : original_base + count * 4U;
-            state_.writeRegister(op.rn, final_base);
-        }
-        if (exc_return) {
-            state_.pending_exc_return = pc_word;
-            return true;
-        }
-        const bool branched = state_.branchWritePc(pc_word);
-        assert(branched); // Thumb bit validated above.
-        static_cast<void>(branched);
-        return true;
-    }
     case JitFast::ldr_word_gpr: {
         // Decode proves ordinary registers, positive immediate indexing and
         // no writeback. Runtime memory guards still retain every bus effect.
@@ -1197,23 +1146,8 @@ bool CortexM4::executeJitFast(
     }
     case JitFast::ldr_imm:
     case JitFast::str_imm: {
-        // Address computation mirrors execute()'s word LDR/STR exactly;
-        // only the memory dispatch is specialized. tryFast* touches no
-        // state on false, so the caller stops the block (single-step runs
-        // the MMIO/fault at its exact boundary) or falls back to execute().
-        // Note: callers advance r15 before dispatch, so rn==15 reads and
-        // the access context match the generic path.
-        const std::uint32_t base = op.rn == 15U
-            ? state_.architecturalPcForRead() & ~std::uint32_t{3}
-            : state_.readRegister(op.rn);
-        std::uint32_t offset = op.imm;
-        if (op.form == OperandForm::register_value) {
-            offset = shiftC(state_.readRegister(op.rm), op.shift_type,
-                op.shift_amount, (state_.xpsr & xpsr_c) != 0U).value;
-        }
-        const std::uint32_t offset_address = op.add
-            ? base + offset : base - offset;
-        const std::uint32_t address = op.index ? offset_address : base;
+        // A declined fast access leaves CPU state untouched for exact fallback.
+        const auto [address, writeback] = detail::singleTransferAddress(state_, op);
         if (fast == JitFast::ldr_imm) {
             const mem::AccessContext context{mem::AccessType::data_read, pc};
             std::uint32_t value = 0U;
@@ -1224,23 +1158,12 @@ bool CortexM4::executeJitFast(
             const std::uint32_t value = state_.readRegister(op.rd);
             if (!memory_.tryFastWrite32(address, value, context)) return false;
         }
-        if (op.writeback) state_.writeRegister(op.rn, offset_address);
+        if (op.writeback) state_.writeRegister(op.rn, writeback);
         return true;
     }
     case JitFast::ldr_sub:
     case JitFast::str_sub: {
-        // Sub-word mirror of the word handler with execute()'s zero/sign
-        // extension; tryFast* declines MMIO/faults with untouched state.
-        const std::uint32_t base = op.rn == 15U
-            ? state_.architecturalPcForRead() & ~std::uint32_t{3}
-            : state_.readRegister(op.rn);
-        std::uint32_t offset = op.imm;
-        if (op.form == OperandForm::register_value) {
-            offset = shiftC(state_.readRegister(op.rm), op.shift_type,
-                op.shift_amount, (state_.xpsr & xpsr_c) != 0U).value;
-        }
-        const std::uint32_t sub_offset_address = op.add ? base + offset : base - offset;
-        const std::uint32_t sub_address = op.index ? sub_offset_address : base;
+        const auto [address, writeback] = detail::singleTransferAddress(state_, op);
         const bool is_byte = fast == JitFast::ldr_sub
             ? (op.kind == InstrKind::ldrb || op.kind == InstrKind::ldrsb)
             : op.kind == InstrKind::strb;
@@ -1249,7 +1172,7 @@ bool CortexM4::executeJitFast(
         if (fast == JitFast::ldr_sub) {
             const mem::AccessContext context{mem::AccessType::data_read, pc};
             std::uint64_t raw = 0U;
-            if (!memory_.tryFastRead(sub_address, width, raw, context)) return false;
+            if (!memory_.tryFastRead(address, width, raw, context)) return false;
             std::uint32_t value = static_cast<std::uint32_t>(raw);
             if (op.kind == InstrKind::ldrsb && (value & 0x80U) != 0U) {
                 value |= 0xffffff00U;
@@ -1259,24 +1182,18 @@ bool CortexM4::executeJitFast(
             state_.writeRegister(op.rd, value);
         } else {
             const mem::AccessContext context{mem::AccessType::data_write, pc};
-            if (!memory_.tryFastWrite(sub_address, width,
+            if (!memory_.tryFastWrite(address, width,
                     state_.readRegister(op.rd), context)) return false;
         }
-        if (op.writeback) state_.writeRegister(op.rn, sub_offset_address);
+        if (op.writeback) state_.writeRegister(op.rn, writeback);
         return true;
     }
     case JitFast::ldrd_strd: {
         // Mirrors execute()'s double-word transfer with one region probe
         // for both words: MMIO/faults decline before any effect.
         const bool load = op.kind == InstrKind::ldrd;
-        const std::uint32_t base = state_.readRegister(op.rn);
-        std::uint32_t offset = op.imm;
-        if (op.form == OperandForm::register_value) {
-            offset = shiftC(state_.readRegister(op.rm), op.shift_type,
-                op.shift_amount, (state_.xpsr & xpsr_c) != 0U).value;
-        }
-        const std::uint32_t offset_address = op.add ? base + offset : base - offset;
-        const std::uint32_t address = op.index ? offset_address : base;
+        const auto [address, writeback] =
+            detail::indexedAddress(op, state_.readRegister(op.rn), detail::transferOffset(state_, op));
         const mem::AccessContext context{
             load ? mem::AccessType::data_read : mem::AccessType::data_write, pc};
         std::array<std::uint32_t, 2> words{};
@@ -1292,24 +1209,21 @@ bool CortexM4::executeJitFast(
             state_.writeRegister(op.rd, words[0]);
             state_.writeRegister(op.ra, words[1]);
         }
-        if (op.writeback) state_.writeRegister(op.rn, offset_address);
+        if (op.writeback) state_.writeRegister(op.rn, writeback);
         return true;
     }
+    case JitFast::pop_pc:
     case JitFast::push_pop:
     case JitFast::ldm_stm: {
         // Mirrors execute()'s multi-register transfer exactly, with one
         // region probe for the whole span: decline leaves everything
         // untouched, success buffers loads then commits registers and
-        // writeback in interpreter order (non-PC, per classification).
-        const bool load = fast == JitFast::push_pop
-            ? op.kind == InstrKind::pop : op.kind == InstrKind::ldm;
-        const std::uint32_t count = static_cast<std::uint32_t>(
-            std::popcount(op.register_list));
-        const std::uint32_t original_base = state_.readRegister(op.rn);
-        const bool decrement_before = !op.add && op.index;
-        const std::uint32_t start = decrement_before
-            ? original_base - count * 4U : original_base;
+        // writeback in interpreter order.
+        const bool loads_pc = fast == JitFast::pop_pc;
+        const bool load = loads_pc || op.kind == InstrKind::pop || op.kind == InstrKind::ldm;
+        const auto count = static_cast<std::uint32_t>(std::popcount(op.register_list));
         if (count == 0U) return false;
+        const auto [start, writeback] = detail::registerListAddress(state_, op, count);
         const mem::AccessContext context{
             load ? mem::AccessType::data_read : mem::AccessType::data_write, pc};
         std::array<std::uint32_t, 16> dense{};
@@ -1324,6 +1238,11 @@ bool CortexM4::executeJitFast(
             ? memory_.tryFastReadWords(start, count, dense.data(), context)
             : memory_.tryFastWriteWords(start, count, dense.data(), context);
         if (!ok) return false;
+        // PC is last in ascending transfer order. Validate it before any
+        // register updates so a non-Thumb target can take the exact fallback.
+        const auto pc_word = loads_pc ? dense[count - 1U] : 0U;
+        const bool exc_return = loads_pc && isExceptionReturn(pc_word);
+        if (loads_pc && !exc_return && (pc_word & 1U) == 0U) return false;
         if (load) {
             std::uint32_t w = 0U;
             for (std::uint8_t reg = 0; reg < 15U; ++reg) {
@@ -1331,11 +1250,9 @@ bool CortexM4::executeJitFast(
                 state_.writeRegister(reg, dense[w++]);
             }
         }
-        if (op.writeback) {
-            const std::uint32_t final_base = decrement_before
-                ? start : original_base + count * 4U;
-            state_.writeRegister(op.rn, final_base);
-        }
+        if (op.writeback) state_.writeRegister(op.rn, writeback);
+        if (exc_return) state_.pending_exc_return = pc_word;
+        else if (loads_pc) return state_.branchWritePc(pc_word);
         return true;
     }
     case JitFast::generic:

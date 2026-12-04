@@ -4,6 +4,7 @@
 #include "fil/mem/memory_bus.hpp"
 
 #include "instruction_info.hpp"
+#include "transfer.hpp"
 
 #include <array>
 #include <bit>
@@ -536,19 +537,7 @@ StopReason CortexM4::execute(
         return StopReason::step_complete;
     }
     case InstrKind::ldr: {
-        const std::uint32_t base = instruction.rn == 15U
-            ? state_.architecturalPcForRead() & ~std::uint32_t{3}
-            : state_.readRegister(instruction.rn);
-        std::uint32_t offset = instruction.imm;
-        if (instruction.form == OperandForm::register_value) {
-            offset = shiftC(
-                state_.readRegister(instruction.rm), instruction.shift_type,
-                instruction.shift_amount, carryFlag(state_)
-            ).value;
-        }
-        const std::uint32_t offset_address = instruction.add
-            ? base + offset : base - offset;
-        const std::uint32_t address = instruction.index ? offset_address : base;
+        const auto [address, writeback] = detail::singleTransferAddress(state_, instruction);
         const mem::AccessContext context{
             mem::AccessType::data_read, state_.currentInstrAddr()
         };
@@ -567,7 +556,7 @@ StopReason CortexM4::execute(
             state_.writeRegister(instruction.rd, result.value());
         }
         if (instruction.writeback) {
-            state_.writeRegister(instruction.rn, offset_address);
+            state_.writeRegister(instruction.rn, writeback);
         }
         return StopReason::step_complete;
     }
@@ -578,18 +567,7 @@ StopReason CortexM4::execute(
     case InstrKind::strh:
     case InstrKind::ldrsb:
     case InstrKind::ldrsh: {
-        std::uint32_t base = instruction.rn == 15U
-            ? state_.architecturalPcForRead() & ~std::uint32_t{3}
-            : state_.readRegister(instruction.rn);
-        std::uint32_t offset = instruction.imm;
-        if (instruction.form == OperandForm::register_value) {
-            offset = shiftC(
-                state_.readRegister(instruction.rm), instruction.shift_type,
-                instruction.shift_amount, carryFlag(state_)
-            ).value;
-        }
-        const std::uint32_t offset_address = instruction.add ? base + offset : base - offset;
-        const std::uint32_t address = instruction.index ? offset_address : base;
+        const auto [address, writeback] = detail::singleTransferAddress(state_, instruction);
         const mem::AccessContext context{
             isStore(instruction.kind) ? mem::AccessType::data_write : mem::AccessType::data_read,
             state_.currentInstrAddr(),
@@ -628,16 +606,14 @@ StopReason CortexM4::execute(
                 state_.writeRegister(instruction.rd, value);
             }
         }
-        if (instruction.writeback) state_.writeRegister(instruction.rn, offset_address);
+        if (instruction.writeback) state_.writeRegister(instruction.rn, writeback);
         return StopReason::step_complete;
     }
     case InstrKind::ldrd:
     case InstrKind::strd: {
         const bool load = instruction.kind == InstrKind::ldrd;
-        const std::uint32_t base = state_.readRegister(instruction.rn);
-        const std::uint32_t offset_address = instruction.add
-            ? base + instruction.imm : base - instruction.imm;
-        const std::uint32_t address = instruction.index ? offset_address : base;
+        const auto [address, writeback] =
+            detail::indexedAddress(instruction, state_.readRegister(instruction.rn), instruction.imm);
         const mem::AccessContext context{
             load ? mem::AccessType::data_read : mem::AccessType::data_write,
             state_.currentInstrAddr(),
@@ -659,7 +635,7 @@ StopReason CortexM4::execute(
             );
             if (!second) return failBus(second.fault(), "second doubleword store failed");
         }
-        if (instruction.writeback) state_.writeRegister(instruction.rn, offset_address);
+        if (instruction.writeback) state_.writeRegister(instruction.rn, writeback);
         return StopReason::step_complete;
     }
     case InstrKind::push:
@@ -668,10 +644,7 @@ StopReason CortexM4::execute(
     case InstrKind::stm: {
         const bool load = instruction.kind == InstrKind::pop || instruction.kind == InstrKind::ldm;
         const std::uint32_t count = static_cast<std::uint32_t>(std::popcount(instruction.register_list));
-        const std::uint32_t original_base = state_.readRegister(instruction.rn);
-        const bool decrement_before = !instruction.add && instruction.index;
-        const std::uint32_t start = decrement_before
-            ? original_base - count * 4U : original_base;
+        const auto [start, writeback] = detail::registerListAddress(state_, instruction, count);
         const mem::AccessContext context{
             load ? mem::AccessType::data_read : mem::AccessType::data_write,
             state_.currentInstrAddr(),
@@ -698,11 +671,7 @@ StopReason CortexM4::execute(
                 }
             }
         }
-        if (instruction.writeback) {
-            const std::uint32_t final_base = decrement_before
-                ? start : original_base + count * 4U;
-            state_.writeRegister(instruction.rn, final_base);
-        }
+        if (instruction.writeback) state_.writeRegister(instruction.rn, writeback);
         if (load && (instruction.register_list & (std::uint16_t{1} << 15U)) != 0U) {
             if (isExceptionReturn(loaded[15])) {
                 state_.pending_exc_return = loaded[15];
