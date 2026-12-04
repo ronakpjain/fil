@@ -9,13 +9,48 @@
 #include <cstdint>
 #include <memory>
 #include <numbers>
+#include <span>
 #include <string>
+#include <type_traits>
 #include <utility>
 
 namespace fil::stm32g4 {
 namespace {
 
 constexpr std::uint32_t peripheral_base = 0x40000000U;
+constexpr std::uint32_t adc_data_offset = 0x40U;
+
+struct PeripheralSpec {
+    std::string_view name;
+    std::uint32_t base;
+    std::uint16_t irq{};
+    std::uint8_t dma_request{}; // Receive request for serial devices (transmit is the next ID).
+};
+
+constexpr PeripheralSpec gpio_specs[]{
+    {"GPIOA", 0x48000000U}, {"GPIOB", 0x48000400U}, {"GPIOC", 0x48000800U},
+    {"GPIOD", 0x48000c00U}, {"GPIOE", 0x48001000U}, {"GPIOF", 0x48001400U},
+    {"GPIOG", 0x48001800U},
+};
+constexpr PeripheralSpec usart_specs[]{
+    {"USART1", 0x40013800U, 37U, 24U}, {"USART2", 0x40004400U, 38U, 26U},
+    {"USART3", 0x40004800U, 39U, 28U},
+};
+constexpr PeripheralSpec spi_specs[]{
+    {"SPI1", 0x40013000U, 35U, 10U}, {"SPI2", 0x40003800U, 36U, 12U},
+    {"SPI3", 0x40003c00U, 51U, 14U},
+};
+constexpr PeripheralSpec timer_specs[]{
+    {"TIM2", 0x40000000U, 28U}, {"TIM3", 0x40000400U, 29U}, {"TIM4", 0x40000800U, 30U},
+    {"TIM6", 0x40001000U, 54U}, {"TIM7", 0x40001400U, 55U}, {"TIM1", 0x40012c00U, 25U},
+    {"TIM8", 0x40013400U, 44U}, {"TIM15", 0x40014000U, 24U}, {"TIM16", 0x40014400U, 25U},
+    {"TIM17", 0x40014800U, 26U}, {"TIM20", 0x40015000U, 78U}, {"TIM5", 0x40000c00U, 50U},
+};
+constexpr PeripheralSpec adc_specs[]{
+    {"ADC1", 0x50000000U, 18U, 5U}, {"ADC2", 0x50000100U, 18U, 36U},
+    {"ADC3", 0x50000400U, 47U, 37U}, {"ADC4", 0x50000500U, 61U, 38U},
+    {"ADC5", 0x50000600U, 62U, 39U},
+};
 
 Error configError(std::string message) {
     return Error{ErrorCategory::config, std::move(message), std::nullopt};
@@ -50,29 +85,23 @@ Stm32G4::Stm32G4(
     wwdg_(false, 16000000U, &event_loop, &trace),
     syscfg_("SYSCFG", &event_loop, &trace),
     exti_("EXTI", &event_loop, &trace) {
-    constexpr std::array<std::string_view, 7> gpio_names{
-        "GPIOA", "GPIOB", "GPIOC", "GPIOD", "GPIOE", "GPIOF", "GPIOG",
+    const auto createDevices = [&]<typename Device>(std::vector<std::unique_ptr<Device>>& devices,
+        const std::span<const PeripheralSpec> specs, const auto... args) {
+        devices.reserve(specs.size());
+        for (const auto& spec : specs) {
+            devices.push_back(std::make_unique<Device>(std::string(spec.name), args..., &event_loop, &trace));
+        }
     };
-    for (const auto name : gpio_names) gpio_.push_back(std::make_unique<GpioPeripheral>(std::string(name), &event_loop, &trace));
-
-    constexpr std::array<std::string_view, 3> usart_names{"USART1", "USART2", "USART3"};
-    for (const auto name : usart_names) usart_.push_back(std::make_unique<UsartPeripheral>(std::string(name), &event_loop, &trace));
-
-    constexpr std::array<std::string_view, 12> timer_names{
-        "TIM2", "TIM3", "TIM4", "TIM6", "TIM7", "TIM1",
-        "TIM8", "TIM15", "TIM16", "TIM17", "TIM20", "TIM5",
-    };
-    for (const auto name : timer_names) timers_.push_back(std::make_unique<TimerPeripheral>(std::string(name), 16000000U, &event_loop, &trace));
-
-    constexpr std::array<std::string_view, 5> adc_names{"ADC1", "ADC2", "ADC3", "ADC4", "ADC5"};
-    for (const auto name : adc_names) adc_.push_back(std::make_unique<AdcPeripheral>(std::string(name), &event_loop, &trace));
+    createDevices(gpio_, gpio_specs);
+    createDevices(usart_, usart_specs);
+    createDevices(timers_, timer_specs, 16'000'000U);
+    createDevices(adc_, adc_specs);
     adc_common_.push_back(std::make_unique<AdcCommonPeripheral>(
         "ADC12_COMMON", std::vector<AdcPeripheral*>{adc_[0].get(), adc_[1].get()}, &event_loop, &trace));
     adc_common_.push_back(std::make_unique<AdcCommonPeripheral>(
         "ADC345_COMMON", std::vector<AdcPeripheral*>{adc_[2].get(), adc_[3].get(), adc_[4].get()}, &event_loop, &trace));
 
-    constexpr std::array<std::string_view, 3> spi_names{"SPI1", "SPI2", "SPI3"};
-    for (const auto name : spi_names) spi_.push_back(std::make_unique<SpiPeripheral>(std::string(name), &event_loop, &trace));
+    createDevices(spi_, spi_specs);
 
     for (std::uint32_t instance = 1U; instance <= FdcanMessageRam::controllerCount; ++instance) {
         fdcan_.push_back(std::make_unique<FdcanPeripheral>(instance, fdcan_message_ram_, &event_loop, &trace));
@@ -107,9 +136,11 @@ Result<void> Stm32G4::map(const std::uint32_t absolute_address, RegisterPeripher
 
 Result<void> Stm32G4::mapDevices() {
     if (mapped_) return Error{ErrorCategory::internal, "STM32G4 peripherals already mapped", std::nullopt};
-    auto checked = [&](const std::uint32_t address, RegisterPeripheral& device) -> Result<void> {
-        auto result = map(address, device);
-        if (!result) return result.error();
+    const auto mapFamily = [&](auto& devices, const std::span<const PeripheralSpec> specs) -> Result<void> {
+        for (std::size_t i = 0; i < specs.size(); ++i) {
+            const auto result = map(specs[i].base, *devices[i]);
+            if (!result) return result.error();
+        }
         return {};
     };
 
@@ -120,40 +151,17 @@ Result<void> Stm32G4::mapDevices() {
         {0x40003000U, &iwdg_}, {0x40002c00U, &wwdg_},
         {0x40010000U, &syscfg_}, {0x40010400U, &exti_},
     }) {
-        auto result = checked(entry.first, *entry.second);
+        auto result = map(entry.first, *entry.second);
         if (!result) return result.error();
     }
 
-    for (std::size_t index = 0; index < gpio_.size(); ++index) {
-        auto result = checked(0x48000000U + static_cast<std::uint32_t>(index) * 0x400U, *gpio_[index]);
-        if (!result) return result.error();
-    }
-    constexpr std::array<std::uint32_t, 3> usart_bases{0x40013800U, 0x40004400U, 0x40004800U};
-    for (std::size_t index = 0; index < usart_.size(); ++index) {
-        auto result = checked(usart_bases[index], *usart_[index]);
-        if (!result) return result.error();
-    }
-    constexpr std::array<std::uint32_t, 12> timer_bases{
-        0x40000000U, 0x40000400U, 0x40000800U, 0x40001000U, 0x40001400U,
-        0x40012c00U, 0x40013400U, 0x40014000U, 0x40014400U, 0x40014800U,
-        0x40015000U, 0x40000c00U,
-    };
-    for (std::size_t index = 0; index < timers_.size(); ++index) {
-        auto result = checked(timer_bases[index], *timers_[index]);
-        if (!result) return result.error();
-    }
-    constexpr std::array<std::uint32_t, 5> adc_bases{0x50000000U, 0x50000100U, 0x50000400U, 0x50000500U, 0x50000600U};
-    for (std::size_t index = 0; index < adc_.size(); ++index) {
-        auto result = checked(adc_bases[index], *adc_[index]);
-        if (!result) return result.error();
-    }
-    constexpr std::array<std::uint32_t, 3> spi_bases{0x40013000U, 0x40003800U, 0x40003c00U};
-    for (std::size_t index = 0; index < spi_.size(); ++index) {
-        auto result = checked(spi_bases[index], *spi_[index]);
-        if (!result) return result.error();
-    }
+    if (auto result = mapFamily(gpio_, gpio_specs); !result) return result.error();
+    if (auto result = mapFamily(usart_, usart_specs); !result) return result.error();
+    if (auto result = mapFamily(timers_, timer_specs); !result) return result.error();
+    if (auto result = mapFamily(adc_, adc_specs); !result) return result.error();
+    if (auto result = mapFamily(spi_, spi_specs); !result) return result.error();
     for (std::size_t index = 0; index < fdcan_.size(); ++index) {
-        auto result = checked(FdcanPeripheral::baseAddresses[index], *fdcan_[index]);
+        auto result = map(FdcanPeripheral::baseAddresses[index], *fdcan_[index]);
         if (!result) return result.error();
     }
     {
@@ -167,7 +175,7 @@ Result<void> Stm32G4::mapDevices() {
     }
     constexpr std::array<std::uint32_t, 2> adc_common_bases{0x50000300U, 0x50000700U};
     for (std::size_t index = 0; index < adc_common_.size(); ++index) {
-        auto result = checked(adc_common_bases[index], *adc_common_[index]);
+        auto result = map(adc_common_bases[index], *adc_common_[index]);
         if (!result) return result.error();
     }
     mapped_ = true;
@@ -190,24 +198,16 @@ void Stm32G4::wireInterrupts() {
         if (device_local) peripheral.setDeviceLocalInterruptLevelCallback(std::move(callback));
         else peripheral.setInterruptLevelCallback(std::move(callback));
     };
-    constexpr std::array<std::uint16_t, 3> usart_irqs{37, 38, 39};
-    for (std::size_t index = 0; index < usart_.size(); ++index) {
-        connect(*usart_[index], std::array{usart_irqs[index]});
-    }
-    constexpr std::array<std::uint16_t, 3> spi_irqs{35, 36, 51};
-    for (std::size_t index = 0; index < spi_.size(); ++index) {
-        connect(*spi_[index], std::array{spi_irqs[index]});
-    }
-    constexpr std::array<std::uint16_t, 12> timer_irqs{28, 29, 30, 54, 55, 25, 44, 24, 25, 26, 78, 50};
-    for (std::size_t index = 0; index < timers_.size(); ++index) {
-        connect(*timers_[index], std::array{timer_irqs[index]});
-    }
-    constexpr std::array<std::uint8_t, 5> adc_dma_requests{5U, 36U, 37U, 38U, 39U};
-    constexpr std::array<std::uint16_t, 5> adc_irqs{18U, 18U, 47U, 61U, 62U};
+    const auto connectFamily = [&](auto& devices, const std::span<const PeripheralSpec> specs) {
+        for (std::size_t i = 0; i < specs.size(); ++i) connect(*devices[i], std::array{specs[i].irq});
+    };
+    connectFamily(usart_, usart_specs);
+    connectFamily(spi_, spi_specs);
+    connectFamily(timers_, timer_specs);
     for (std::size_t index = 0; index < adc_.size(); ++index) {
-        connect(*adc_[index], std::array<std::uint16_t, 1>{adc_irqs[index]});
+        connect(*adc_[index], std::array{adc_specs[index].irq});
         adc_[index]->setCertifiedSampleCallback(
-            [this, request = adc_dma_requests[index]](const AdcSample&) {
+            [this, request = adc_specs[index].dma_request](const AdcSample&) {
                 serviceDmaRequest(request);
             },
             [this, index]() { return adcOwnerLocalSafe(index); }
@@ -235,24 +235,16 @@ void Stm32G4::wireInterrupts() {
     // RM0440 Table 91 DMAMUX requests: USART1-3 RX 24/26/28 TX 25/27/29,
     // SPI1-3 RX 10/12/14 TX 11/13/15. Bursts drain the channel synchronously
     // with suppression so TDR/DR writes do not recurse.
-    constexpr std::array<std::uint8_t, 3> usart_tx_requests{25U, 27U, 29U};
-    constexpr std::array<std::uint8_t, 3> usart_rx_requests{24U, 26U, 28U};
-    for (std::size_t i = 0; i < usart_.size() && i < 3U; ++i) {
-        usart_[i]->setDmaRequestCallback(
-            [this, usart = usart_[i].get(), tx = usart_tx_requests[i], rx = usart_rx_requests[i]](const bool transmit) {
-                serviceUsartDma(usart, tx, rx, transmit);
-            }
-        );
-    }
-    constexpr std::array<std::uint8_t, 3> spi_tx_requests{11U, 13U, 15U};
-    constexpr std::array<std::uint8_t, 3> spi_rx_requests{10U, 12U, 14U};
-    for (std::size_t i = 0; i < spi_.size() && i < 3U; ++i) {
-        spi_[i]->setDmaRequestCallback(
-            [this, spi = spi_[i].get(), tx = spi_tx_requests[i], rx = spi_rx_requests[i]](const bool transmit) {
-                serviceSpiDma(spi, tx, rx, transmit);
-            }
-        );
-    }
+    const auto connectSerialDma = [&](auto& devices, const std::span<const PeripheralSpec> specs) {
+        for (std::size_t i = 0; i < specs.size(); ++i) {
+            devices[i]->setDmaRequestCallback(
+                [this, port = devices[i].get(), rx = specs[i].dma_request](const bool transmit) {
+                    serviceSerialDma(*port, rx, transmit);
+                });
+        }
+    };
+    connectSerialDma(usart_, usart_specs);
+    connectSerialDma(spi_, spi_specs);
     const auto dma_enable_trigger = [this](const std::uint32_t) { serviceAllSerialDma(); };
     dma1_.setEnableCallback(dma_enable_trigger);
     dma2_.setEnableCallback(dma_enable_trigger);
@@ -279,19 +271,13 @@ void Stm32G4::serviceDmaRequest(const std::uint8_t request) {
 }
 
 bool Stm32G4::adcOwnerLocalSafe(const std::size_t adc_index) const {
-    constexpr std::array<std::uint8_t, 5> requests{5U, 36U, 37U, 38U, 39U};
-    constexpr std::array<std::uint32_t, 5> data_registers{
-        0x50000040U, 0x50000140U, 0x50000440U, 0x50000540U, 0x50000640U,
-    };
-    if (adc_index >= requests.size() || adc_index >= data_registers.size()
-        || adc_index >= adc_.size() || memory_ == nullptr) return false;
-    const std::uint8_t request = requests[adc_index];
-    const std::uint32_t source = data_registers[adc_index];
-    if (source < 0x40000000U
-        || !memory_->isMmioDeviceRange(source, 2U, router_, source - 0x40000000U)) return false;
+    if (adc_index >= adc_.size() || memory_ == nullptr) return false;
+    const auto& adc = adc_specs[adc_index];
+    const auto source = adc.base + adc_data_offset;
+    if (!memory_->isMmioDeviceRange(source, 2U, router_, source - peripheral_base)) return false;
     bool found_channel = false;
     for (std::uint32_t mux = 0U; mux < 16U; ++mux) {
-        if (dmamux_.requestForChannel(mux) != request) continue;
+        if (dmamux_.requestForChannel(mux) != adc.dma_request) continue;
         const bool second_dma = mux >= 8U;
         const DmaPeripheral& dma = second_dma ? dma2_ : dma1_;
         const std::uint32_t channel = second_dma ? mux - 7U : mux + 1U;
@@ -329,79 +315,40 @@ bool Stm32G4::serviceDmaRequestOnce(const std::uint8_t request) {
     return progressed;
 }
 
-void Stm32G4::serviceUsartDma(
-    UsartPeripheral* const usart,
-    const std::uint8_t tx_request,
-    const std::uint8_t rx_request,
-    const bool transmit
-) {
-    if (usart == nullptr) return;
+template <typename Port>
+void Stm32G4::serviceSerialDma(Port& port, const std::uint8_t rx_request, const bool transmit) {
+    port.setDmaSuppress(true);
     if (transmit) {
-        // TX (memory->periph to TDR): TXE is always ready in this instantaneous
-        // model, so drain the DMA channel synchronously. Suppress re-triggering
-        // during the burst; TDR writes do not re-trigger TX DMA by design.
-        usart->setDmaSuppress(true);
+        // TXE is already ready in the instantaneous serial model.
+        const auto tx_request = static_cast<std::uint8_t>(rx_request + 1U);
         for (std::uint32_t i = 0; i < 65536U; ++i) {
             if (!serviceDmaRequestOnce(tx_request)) break;
         }
-        usart->setDmaSuppress(false);
-    } else {
-        // RX (periph->memory from RDR): only transfer while data is available,
-        // otherwise DMA would consume zeros. Each RDR pop may reveal more data.
-        usart->setDmaSuppress(true);
-        for (std::uint32_t i = 0; i < 65536U; ++i) {
-            if (!usart->hasRxData()) break;
-            if (!serviceDmaRequestOnce(rx_request)) break;
-        }
-        usart->setDmaSuppress(false);
     }
-}
-
-void Stm32G4::serviceSpiDma(
-    SpiPeripheral* const spi,
-    const std::uint8_t tx_request,
-    const std::uint8_t rx_request,
-    const bool transmit
-) {
-    if (spi == nullptr) return;
-    spi->setDmaSuppress(true);
-    if (transmit) {
-        for (std::uint32_t i = 0; i < 65536U; ++i) {
-            if (!serviceDmaRequestOnce(tx_request)) break;
-        }
-        // Full-duplex: each TX byte generated an RX byte; drain RX now that
-        // TX burst is complete and suppression will be lifted for the RX loop
-        // below (still suppressed here, so use direct Once with hasRxData).
-        for (std::uint32_t i = 0; i < 65536U; ++i) {
-            if (!spi->hasRxData()) break;
-            if (!serviceDmaRequestOnce(rx_request)) break;
-        }
-    } else {
-        for (std::uint32_t i = 0; i < 65536U; ++i) {
-            if (!spi->hasRxData()) break;
+    // Full-duplex SPI also produces receive data during a transmit burst.
+    if (!transmit || std::is_same_v<Port, SpiPeripheral>) {
+        for (std::uint32_t i = 0; i < 65536U && port.hasRxData(); ++i) {
             if (!serviceDmaRequestOnce(rx_request)) break;
         }
     }
-    spi->setDmaSuppress(false);
+    port.setDmaSuppress(false);
 }
 
 void Stm32G4::serviceAllSerialDma() {
     // Called on DMA channel enable: a peripheral already ready (TXE/RXNE with
     // DMAT/DMAR) should start even though its enable edge already passed.
     // Bursts are safe no-ops when the peripheral or DMA channel is not ready.
-    constexpr std::array<std::uint8_t, 3> usart_tx{25U, 27U, 29U};
-    constexpr std::array<std::uint8_t, 3> usart_rx{24U, 26U, 28U};
-    for (std::size_t i = 0; i < usart_.size() && i < 3U; ++i) {
-        if (usart_[i]->dmaTxEnabled()) serviceUsartDma(usart_[i].get(), usart_tx[i], usart_rx[i], true);
-        if (usart_[i]->dmaRxEnabled() && usart_[i]->hasRxData())
-            serviceUsartDma(usart_[i].get(), usart_tx[i], usart_rx[i], false);
+    for (std::size_t i = 0; i < usart_.size(); ++i) {
+        auto& port = *usart_[i];
+        const auto rx = usart_specs[i].dma_request;
+        if (port.dmaTxEnabled()) serviceSerialDma(port, rx, true);
+        if (port.dmaRxEnabled() && port.hasRxData()) serviceSerialDma(port, rx, false);
     }
-    constexpr std::array<std::uint8_t, 3> spi_tx{11U, 13U, 15U};
-    constexpr std::array<std::uint8_t, 3> spi_rx{10U, 12U, 14U};
-    for (std::size_t i = 0; i < spi_.size() && i < 3U; ++i) {
-        // TXE is always ready; RX only when data available.
-        serviceSpiDma(spi_[i].get(), spi_tx[i], spi_rx[i], true);
-        if (spi_[i]->hasRxData()) serviceSpiDma(spi_[i].get(), spi_tx[i], spi_rx[i], false);
+    for (std::size_t i = 0; i < spi_.size(); ++i) {
+        auto& port = *spi_[i];
+        const auto rx = spi_specs[i].dma_request;
+        serviceSerialDma(port, rx, true);
+        if (port.hasRxData()) serviceSerialDma(port, rx, false);
     }
 }
 
@@ -540,7 +487,6 @@ void Stm32G4::setTraceSourcePrefix(const std::string_view prefix) {
     qualify(adc_common_);
     qualify(spi_);
     qualify(fdcan_);
-    qualify(stubs_);
 }
 
 void Stm32G4::clearInterruptLines() {
