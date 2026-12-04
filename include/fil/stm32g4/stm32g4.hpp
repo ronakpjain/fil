@@ -107,8 +107,8 @@ private:
     void clearInterruptLines();
     void serviceDmaRequest(std::uint8_t request);
     [[nodiscard]] bool serviceDmaRequestOnce(std::uint8_t request);
-    void serviceUsartDma(UsartPeripheral* usart, std::uint8_t tx_request, std::uint8_t rx_request, bool transmit);
-    void serviceSpiDma(SpiPeripheral* spi, std::uint8_t tx_request, std::uint8_t rx_request, bool transmit);
+    template <typename Port>
+    void serviceSerialDma(Port& port, std::uint8_t rx_request, bool transmit);
     void serviceAllSerialDma();
     [[nodiscard]] bool adcOwnerLocalSafe(std::size_t adc_index) const;
     [[nodiscard]] Result<void> map(
@@ -144,7 +144,6 @@ private:
     std::vector<std::unique_ptr<SpiPeripheral>> spi_;
     std::vector<std::unique_ptr<FdcanPeripheral>> fdcan_;
     std::vector<std::unique_ptr<std::ofstream>> usart_tx_files_;
-    std::vector<std::unique_ptr<UnknownMmioDevice>> stubs_;
     bool mapped_{false};
     bool reset_requested_{false};
 };
