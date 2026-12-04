@@ -1,5 +1,6 @@
 #include "commands.hpp"
 
+#include "../cpu/instruction_info.hpp"
 #include "fil/common/error.hpp"
 #include "fil/config/config.hpp"
 #include "fil/cpu/decoder.hpp"
@@ -13,119 +14,6 @@
 #include <ostream>
 
 namespace fil::cli::detail {
-
-namespace {
-
-std::string_view instructionName(const cpu::InstrKind kind) noexcept {
-    using cpu::InstrKind;
-    switch (kind) {
-    case InstrKind::undefined: return "undefined";
-    case InstrKind::mov: return "mov";
-    case InstrKind::movw: return "movw";
-    case InstrKind::movt: return "movt";
-    case InstrKind::add: return "add";
-    case InstrKind::adc: return "adc";
-    case InstrKind::sub: return "sub";
-    case InstrKind::sbc: return "sbc";
-    case InstrKind::rsb: return "rsb";
-    case InstrKind::cmp: return "cmp";
-    case InstrKind::cmn: return "cmn";
-    case InstrKind::tst: return "tst";
-    case InstrKind::and_: return "and";
-    case InstrKind::orr: return "orr";
-    case InstrKind::eor: return "eor";
-    case InstrKind::bic: return "bic";
-    case InstrKind::mvn: return "mvn";
-    case InstrKind::orn: return "orn";
-    case InstrKind::mul: return "mul";
-    case InstrKind::mla: return "mla";
-    case InstrKind::mls: return "mls";
-    case InstrKind::umull: return "umull";
-    case InstrKind::udiv: return "udiv";
-    case InstrKind::clz: return "clz";
-    case InstrKind::bfc: return "bfc";
-    case InstrKind::ubfx: return "ubfx";
-    case InstrKind::sxtb: return "sxtb";
-    case InstrKind::sxth: return "sxth";
-    case InstrKind::uxtb: return "uxtb";
-    case InstrKind::uxth: return "uxth";
-    case InstrKind::rev: return "rev";
-    case InstrKind::rev16: return "rev16";
-    case InstrKind::revsh: return "revsh";
-    case InstrKind::sdiv: return "sdiv";
-    case InstrKind::smull: return "smull";
-    case InstrKind::uadd8: return "uadd8";
-    case InstrKind::sel: return "sel";
-    case InstrKind::lsl: return "lsl";
-    case InstrKind::lsr: return "lsr";
-    case InstrKind::asr: return "asr";
-    case InstrKind::ror: return "ror";
-    case InstrKind::rrx: return "rrx";
-    case InstrKind::ldr: return "ldr";
-    case InstrKind::str: return "str";
-    case InstrKind::ldrb: return "ldrb";
-    case InstrKind::strb: return "strb";
-    case InstrKind::ldrh: return "ldrh";
-    case InstrKind::strh: return "strh";
-    case InstrKind::ldrsb: return "ldrsb";
-    case InstrKind::ldrsh: return "ldrsh";
-    case InstrKind::ldrd: return "ldrd";
-    case InstrKind::strd: return "strd";
-    case InstrKind::ldm: return "ldm";
-    case InstrKind::stm: return "stm";
-    case InstrKind::push: return "push";
-    case InstrKind::pop: return "pop";
-    case InstrKind::b: return "b";
-    case InstrKind::bl: return "bl";
-    case InstrKind::bx: return "bx";
-    case InstrKind::blx: return "blx";
-    case InstrKind::tbb: return "tbb";
-    case InstrKind::tbh: return "tbh";
-    case InstrKind::cbz: return "cbz";
-    case InstrKind::cbnz: return "cbnz";
-    case InstrKind::it: return "it";
-    case InstrKind::nop: return "nop";
-    case InstrKind::dmb: return "dmb";
-    case InstrKind::dsb: return "dsb";
-    case InstrKind::isb: return "isb";
-    case InstrKind::svc: return "svc";
-    case InstrKind::mrs: return "mrs";
-    case InstrKind::msr: return "msr";
-    case InstrKind::cps: return "cps";
-    case InstrKind::wfi: return "wfi";
-    case InstrKind::wfe: return "wfe";
-    case InstrKind::sev: return "sev";
-    case InstrKind::vstm: return "vstm";
-    case InstrKind::vldm: return "vldm";
-    case InstrKind::vldr: return "vldr";
-    case InstrKind::vstr: return "vstr";
-    case InstrKind::vmov_core_to_single:
-    case InstrKind::vmov_single_to_core:
-    case InstrKind::vmov_single:
-    case InstrKind::vmov_immediate: return "vmov";
-    case InstrKind::vcvt_f32_s32: return "vcvt.f32.s32";
-    case InstrKind::vcvt_f32_u32: return "vcvt.f32.u32";
-    case InstrKind::vcvt_s32_f32: return "vcvt.s32.f32";
-    case InstrKind::vcvt_u32_f32: return "vcvt.u32.f32";
-    case InstrKind::vadd: return "vadd.f32";
-    case InstrKind::vsub: return "vsub.f32";
-    case InstrKind::vmul: return "vmul.f32";
-    case InstrKind::vnmul: return "vnmul.f32";
-    case InstrKind::vdiv: return "vdiv.f32";
-    case InstrKind::vfma: return "vfma.f32";
-    case InstrKind::vfms: return "vfms.f32";
-    case InstrKind::vfnms: return "vfnms.f32";
-    case InstrKind::vcmp: return "vcmp.f32";
-    case InstrKind::vneg: return "vneg.f32";
-    case InstrKind::vabs: return "vabs.f32";
-    case InstrKind::vsqrt: return "vsqrt.f32";
-    case InstrKind::vmrs: return "vmrs";
-    case InstrKind::bkpt: return "bkpt";
-    }
-    return "unknown";
-}
-
-} // namespace
 
 ExitCode inspectElfCommand(
     const std::span<const std::string_view> args,
@@ -261,7 +149,7 @@ ExitCode disassembleWindowCommand(
             << std::setw(4) << first;
         if (wide) out << ' ' << std::setw(4) << second;
         else out << "     ";
-        out << "  " << (decoded ? instructionName(decoded->kind) : "unsupported");
+        out << "  " << (decoded ? cpu::detail::instructionName(decoded->kind) : "unsupported");
         if (const elf::ElfSymbol* symbol = image.value().symbolAtOrBefore(pc)) {
             out << "  ; " << symbol->name << "+0x" << (pc - symbol->address);
         }

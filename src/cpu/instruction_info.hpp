@@ -1,0 +1,175 @@
+#pragma once
+
+#include "fil/cpu/instruction.hpp"
+
+#include <array>
+#include <cstddef>
+#include <string_view>
+
+namespace fil::cpu::detail {
+
+enum class InstructionRole : std::uint8_t {
+    unsupported, integer, pc_destination, transfer, load_list,
+    branch, system, fp_register, fp_status,
+};
+
+inline constexpr std::uint8_t register_list_cycles = 0;
+
+struct InstructionInfo {
+    std::uint8_t cycles{1};
+    InstructionRole role{InstructionRole::unsupported};
+};
+
+struct InstructionSpec {
+    InstrKind kind;
+    std::string_view mnemonic;
+    InstructionInfo info;
+};
+
+// Zero base cycles delegates to 1 + register count. Divide's fallback cost
+// lives here; the stepper uses the actual divisor when it can.
+inline constexpr auto instruction_specs = [] {
+    using enum InstrKind;
+    using enum InstructionRole;
+    return std::to_array<InstructionSpec>({
+        {undefined, "undefined", {1, unsupported}},
+        {mov, "mov", {1, pc_destination}},
+        {movw, "movw", {1, pc_destination}},
+        {movt, "movt", {1, pc_destination}},
+        {add, "add", {1, pc_destination}},
+        {adc, "adc", {1, pc_destination}},
+        {sub, "sub", {1, pc_destination}},
+        {sbc, "sbc", {1, pc_destination}},
+        {rsb, "rsb", {1, integer}},
+        {cmp, "cmp", {1, integer}},
+        {cmn, "cmn", {1, integer}},
+        {tst, "tst", {1, integer}},
+        {and_, "and", {1, integer}},
+        {orr, "orr", {1, integer}},
+        {eor, "eor", {1, integer}},
+        {bic, "bic", {1, integer}},
+        {mvn, "mvn", {1, integer}},
+        {orn, "orn", {1, integer}},
+        {mul, "mul", {1, integer}},
+        {mla, "mla", {2, integer}},
+        {mls, "mls", {2, integer}},
+        {umull, "umull", {5, integer}},
+        {udiv, "udiv", {7, integer}},
+        {clz, "clz", {1, integer}},
+        {bfc, "bfc", {1, integer}},
+        {ubfx, "ubfx", {1, integer}},
+        {sxtb, "sxtb", {1, integer}},
+        {sxth, "sxth", {1, integer}},
+        {uxtb, "uxtb", {1, integer}},
+        {uxth, "uxth", {1, integer}},
+        {rev, "rev", {1, integer}},
+        {rev16, "rev16", {1, integer}},
+        {revsh, "revsh", {1, integer}},
+        {sdiv, "sdiv", {7, integer}},
+        {smull, "smull", {5, integer}},
+        {uadd8, "uadd8", {1, integer}},
+        {sel, "sel", {1, integer}},
+        {lsl, "lsl", {1, integer}},
+        {lsr, "lsr", {1, integer}},
+        {asr, "asr", {1, integer}},
+        {ror, "ror", {1, integer}},
+        {rrx, "rrx", {1, integer}},
+        {ldr, "ldr", {2, transfer}},
+        {str, "str", {2, transfer}},
+        {ldrb, "ldrb", {2, transfer}},
+        {strb, "strb", {2, transfer}},
+        {ldrh, "ldrh", {2, transfer}},
+        {strh, "strh", {2, transfer}},
+        {ldrsb, "ldrsb", {2, transfer}},
+        {ldrsh, "ldrsh", {2, transfer}},
+        {ldrd, "ldrd", {3, transfer}},
+        {strd, "strd", {3, transfer}},
+        {ldm, "ldm", {register_list_cycles, load_list}},
+        {stm, "stm", {register_list_cycles, transfer}},
+        {push, "push", {register_list_cycles, transfer}},
+        {pop, "pop", {register_list_cycles, load_list}},
+        {b, "b", {2, branch}},
+        {bl, "bl", {2, branch}},
+        {bx, "bx", {2, branch}},
+        {blx, "blx", {2, branch}},
+        {tbb, "tbb", {2, system}},
+        {tbh, "tbh", {2, system}},
+        {cbz, "cbz", {1, branch}},
+        {cbnz, "cbnz", {1, branch}},
+        {it, "it", {1, system}},
+        {nop, "nop", {1, integer}},
+        {dmb, "dmb", {2, system}},
+        {dsb, "dsb", {2, system}},
+        {isb, "isb", {2, system}},
+        {svc, "svc", {2, system}},
+        {mrs, "mrs", {2, system}},
+        {msr, "msr", {2, system}},
+        {cps, "cps", {1, system}},
+        {wfi, "wfi", {1, system}},
+        {wfe, "wfe", {1, system}},
+        {sev, "sev", {1, system}},
+        {vstm, "vstm", {register_list_cycles, fp_register}},
+        {vldm, "vldm", {register_list_cycles, fp_register}},
+        {vldr, "vldr", {2, fp_register}},
+        {vstr, "vstr", {2, fp_register}},
+        {vmov_core_to_single, "vmov", {1, fp_register}},
+        {vmov_single_to_core, "vmov", {1, fp_register}},
+        {vmov_single, "vmov", {1, fp_register}},
+        {vmov_immediate, "vmov", {1, fp_register}},
+        {vcvt_f32_s32, "vcvt.f32.s32", {2, fp_register}},
+        {vcvt_f32_u32, "vcvt.f32.u32", {2, fp_register}},
+        {vcvt_s32_f32, "vcvt.s32.f32", {2, fp_register}},
+        {vcvt_u32_f32, "vcvt.u32.f32", {2, fp_register}},
+        {vadd, "vadd.f32", {1, fp_register}},
+        {vsub, "vsub.f32", {1, fp_register}},
+        {vmul, "vmul.f32", {1, fp_register}},
+        {vnmul, "vnmul.f32", {1, fp_register}},
+        {vdiv, "vdiv.f32", {14, fp_register}},
+        {vfma, "vfma.f32", {3, fp_register}},
+        {vfms, "vfms.f32", {3, fp_register}},
+        {vfnms, "vfnms.f32", {3, fp_register}},
+        {vcmp, "vcmp.f32", {1, fp_register}},
+        {vneg, "vneg.f32", {1, fp_register}},
+        {vabs, "vabs.f32", {1, fp_register}},
+        {vsqrt, "vsqrt.f32", {14, fp_register}},
+        {vmrs, "vmrs", {2, fp_status}},
+        {bkpt, "bkpt", {1, system}},
+    });
+}();
+
+// VMRS accesses FPSCR, not the FP register file. Keep this hot interpreter
+// check a range comparison and verify that it agrees with the table below.
+[[nodiscard]] constexpr bool isFpRegisterAccess(const InstrKind kind) noexcept {
+    return kind >= InstrKind::vstm && kind <= InstrKind::vsqrt;
+}
+
+static_assert(instruction_specs.size() == static_cast<std::size_t>(InstrKind::bkpt) + 1U);
+static_assert([] {
+    for (std::size_t i = 0; i < instruction_specs.size(); ++i) {
+        const auto& spec = instruction_specs[i];
+        if (static_cast<std::size_t>(spec.kind) != i
+            || isFpRegisterAccess(spec.kind) != (spec.info.role == InstructionRole::fp_register)) {
+            return false;
+        }
+    }
+    return true;
+}());
+
+// Keep execution metadata densely packed, separate from disassembly strings.
+inline constexpr auto instruction_info = [] {
+    std::array<InstructionInfo, instruction_specs.size()> table{};
+    for (std::size_t i = 0; i < table.size(); ++i) table[i] = instruction_specs[i].info;
+    return table;
+}();
+
+[[nodiscard]] constexpr InstructionInfo instructionInfo(const InstrKind kind) noexcept {
+    const auto index = static_cast<std::size_t>(kind);
+    return index < instruction_info.size() ? instruction_info[index] : InstructionInfo{};
+}
+
+[[nodiscard]] constexpr std::string_view instructionName(const InstrKind kind) noexcept {
+    const auto index = static_cast<std::size_t>(kind);
+    return index < instruction_specs.size() ? instruction_specs[index].mnemonic : "unknown";
+}
+
+} // namespace fil::cpu::detail
