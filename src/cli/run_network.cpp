@@ -18,8 +18,6 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
-#include <filesystem>
-#include <fstream>
 #include <iomanip>
 #include <limits>
 #include <optional>
@@ -184,89 +182,32 @@ ExitCode runNetworkCommand(
         return ExitCode::usage_error;
     }
 
-    std::optional<std::uint64_t> duration_ns;
-    std::uint64_t max_instructions = std::numeric_limits<std::uint64_t>::max();
-    std::uint64_t quantum = 1'024U;
-    sim::SimTimeNs cross_board_window_ns = sim::WorldRunOptions{}.cross_board_window_ns;
-    bool enable_parallel_lanes = sim::WorldRunOptions{}.enable_parallel_lanes;
-    std::optional<std::filesystem::path> trace_path;
-    bool strict_mmio = false;
-    bool trace_instructions = false;
-    bool detect_spin = false;
-    bool enable_jit = true;
-    bool show_jit_stats = false;
-    bool enable_ram_capsules = true;
-    bool allow_breakpoint = false;
-    std::uint32_t adc_decimation = 1U;
+    RunArguments run;
     std::vector<PendingCanInjection> injections;
 
     for (std::size_t index = 2; index < args.size(); ++index) {
         const std::string_view option = args[index];
-        if (option == "--duration") {
-            const auto value = nextOptionValue(args, index);
-            if (!value) {
-                err << "fil: " << option << " requires a value\n";
-                return ExitCode::usage_error;
-            }
-            auto parsed = parseDurationNs(option, *value);
-            if (!parsed) {
-                err << "fil: " << parsed.error().message << '\n';
-                return ExitCode::usage_error;
-            }
-            duration_ns = parsed.value();
-        } else if (option == "--instruction-budget" || option == "--quantum"
-                   || option == "--adc-decimation" || option == "--cross-board-window-ns") {
-            const auto value = nextOptionValue(args, index);
-            if (!value) {
-                err << "fil: " << option << " requires a value\n";
-                return ExitCode::usage_error;
-            }
-            auto parsed = config::parseUnsigned(*value);
-            if (!parsed) {
-                err << "fil: invalid value for " << option << ": " << parsed.error().message << '\n';
-                return ExitCode::usage_error;
-            }
-            if (option == "--instruction-budget") max_instructions = parsed.value();
-            else if (option == "--adc-decimation") {
-                if (parsed.value() == 0U || parsed.value() > 1024U) {
-                    err << "fil: --adc-decimation requires a factor in [1, 1024]\n";
-                    return ExitCode::usage_error;
-                }
-                adc_decimation = static_cast<std::uint32_t>(parsed.value());
-            }
-            else if (option == "--cross-board-window-ns") cross_board_window_ns = parsed.value();
-            else quantum = parsed.value();
-        } else if (option == "--no-parallel-lanes") {
-            enable_parallel_lanes = false;
-        } else if (option == "--parallel-lanes") {
-            enable_parallel_lanes = true;
-        } else if (option == "--trace" || option == "--inject-can") {
-            const auto value = nextOptionValue(args, index);
-            if (!value) {
-                err << "fil: " << option << " requires a value\n";
-                return ExitCode::usage_error;
-            }
-            if (option == "--trace") {
-                trace_path = std::filesystem::path(*value);
-            } else {
-                auto injection = parseCanInjection(*value);
-                if (!injection) {
-                    err << "fil: invalid --inject-can value: " << injection.error().message << '\n';
-                    return ExitCode::usage_error;
-                }
-                injections.push_back(std::move(injection).value());
-            }
-        } else if (option == "--strict-mmio") strict_mmio = true;
-        else if (option == "--lenient-mmio") strict_mmio = false;
-        else if (option == "--trace-instr") trace_instructions = true;
-        else if (option == "--detect-spin") detect_spin = true;
-        else if (option == "--no-detect-spin") detect_spin = false;
-        else if (option == "--jit-stats") show_jit_stats = true;
-        else if (option == "--allow-breakpoint") allow_breakpoint = true;
-        else {
+        const auto consumed = run.consume(args, index, RunMode::network);
+        if (!consumed) {
+            err << "fil: " << consumed.error().message << '\n';
+            return ExitCode::usage_error;
+        }
+        if (consumed.value()) continue;
+        if (option != "--inject-can") {
             err << "fil: unknown run option: " << option << '\n';
             return ExitCode::usage_error;
         }
+        const auto value = requireOptionValue(args, index);
+        if (!value) {
+            err << "fil: " << value.error().message << '\n';
+            return ExitCode::usage_error;
+        }
+        auto injection = parseCanInjection(value.value());
+        if (!injection) {
+            err << "fil: invalid --inject-can value: " << injection.error().message << '\n';
+            return ExitCode::usage_error;
+        }
+        injections.push_back(std::move(injection).value());
     }
 
     auto network_config = loadNetworkView(args[1]);
@@ -274,7 +215,7 @@ ExitCode runNetworkCommand(
         err << "fil: " << formatError(network_config.error()) << '\n';
         return ExitCode::config_error;
     }
-    auto world = sim::World::load(network_config.value(), strict_mmio);
+    auto world = sim::World::load(network_config.value(), run.strict_mmio);
     if (!world) {
         err << "fil: " << formatError(world.error()) << '\n';
         return world.error().category == ErrorCategory::config
@@ -290,9 +231,10 @@ ExitCode runNetworkCommand(
     // An expectation-only run selects just the records the evaluator consumes;
     // lane-local records (for example gpio_output) are buffered per lane and
     // merged on the coordinator, so the parallel scheduler stays eligible.
-    const bool expectation_only_trace = !expectations.empty() && !trace_path.has_value();
-    world.value()->setDiagnosticsEnabled(trace_path.has_value());
-    world.value()->trace().setEnabled(trace_path.has_value() || !expectations.empty());
+    const bool tracing = run.trace_path.has_value();
+    const bool expectation_only_trace = !expectations.empty() && !tracing;
+    world.value()->setDiagnosticsEnabled(tracing);
+    world.value()->trace().setEnabled(tracing || !expectations.empty());
     if (expectation_only_trace) {
         world.value()->trace().setTypeAllowlist(expectationRecordTypes(expectations));
         world.value()->trace().setRetainRecords(false);
@@ -328,18 +270,7 @@ ExitCode runNetworkCommand(
         world.value()->eventLoop().now(), world.value()->eventLoop()
     );
 
-    sim::WorldRunOptions options;
-    options.duration_ns = duration_ns.value_or(0U);
-    if (max_instructions == 0U) max_instructions = std::numeric_limits<std::uint64_t>::max();
-    options.max_instructions_per_board = max_instructions;
-    options.instruction_quantum = quantum;
-    options.cross_board_window_ns = cross_board_window_ns;
-    options.enable_parallel_lanes = enable_parallel_lanes;
-    options.trace_instructions = trace_instructions;
-    options.detect_spin = detect_spin;
-    options.enable_jit = enable_jit;
-    options.enable_ram_capsules = enable_ram_capsules;
-    options.adc_decimation = adc_decimation;
+    const auto options = run.worldOptions();
     auto result = world.value()->run(options);
     if (!result) {
         if (!expectations.empty()) expectation_evaluator.finish(world.value()->eventLoop().now());
@@ -352,7 +283,7 @@ ExitCode runNetworkCommand(
 
     const ReportStyle style = detectReportStyle(out);
     bool unexpected_breakpoint = false;
-    if (!allow_breakpoint) {
+    if (!run.allow_breakpoint) {
         for (const auto& board : result.value().boards) {
             if (board.result.reason == sim::BoardStopReason::breakpoint) {
                 unexpected_breakpoint = true;
@@ -377,13 +308,13 @@ ExitCode runNetworkCommand(
     summary.push_back({"time", formatSimTime(result.value().end_time_ns)});
     summary.push_back({"rounds", std::to_string(result.value().rounds)});
     summary.push_back({"parallel_lanes", std::to_string(result.value().parallel_lanes)});
-    summary.push_back({"cross_board_window_ns", std::to_string(trace_instructions || detect_spin
-        ? 0U : cross_board_window_ns)});
+    summary.push_back({"cross_board_window_ns", std::to_string(options.trace_instructions || options.detect_spin
+        ? 0U : options.cross_board_window_ns)});
     summary.push_back({"dispatches", std::to_string(result.value().dispatches)});
     summary.push_back({"exact_dispatches", std::to_string(result.value().exact_dispatches)});
     summary.push_back({"event_callbacks", std::to_string(result.value().event_callbacks)});
     summary.push_back({"lockstep_bursts", std::to_string(result.value().lockstep_bursts)});
-    if (enable_ram_capsules
+    if (options.enable_ram_capsules
         && (result.value().deferred_prefixes != 0U || result.value().memoized_prefixes != 0U
             || result.value().memoized_instructions != 0U
             || result.value().deferred_instructions != 0U
@@ -411,7 +342,7 @@ ExitCode runNetworkCommand(
     if (!result.value().boards.empty()) out << '\n';
     for (const auto& board : result.value().boards) {
         const bool board_breakpoint =
-            board.result.reason == sim::BoardStopReason::breakpoint && !allow_breakpoint;
+            board.result.reason == sim::BoardStopReason::breakpoint && !run.allow_breakpoint;
         const std::string_view stop_color = !board.result.succeeded()
             ? style.red() : (board_breakpoint ? style.yellow() : style.green());
         out << "  " << style.bold() << "board: " << board.name << style.reset()
@@ -424,7 +355,7 @@ ExitCode runNetworkCommand(
         out << "  instructions: " << board.result.instructions
             << "  pc: " << style.cyan() << formatHexWord(board.result.diagnostic.next_pc)
             << style.reset();
-        if (enable_ram_capsules
+        if (options.enable_ram_capsules
             && (board.memoized_prefixes != 0U || board.memoized_instructions != 0U)) {
             out << "  memoized_ram: prefixes=" << board.memoized_prefixes
                 << " admitted_instructions=" << board.memoized_instructions;
@@ -444,7 +375,7 @@ ExitCode runNetworkCommand(
                 << "  reads=" << access.reads << " writes=" << access.writes
                 << style.reset() << '\n';
         }
-        if (show_jit_stats && instance != nullptr) {
+        if (run.show_jit_stats && instance != nullptr) {
             const std::vector<ReportLine> jit_groups = jitReportLines(instance->cpu(), style);
             if (jit_groups.empty()) {
                 out << "    " << style.dim() << "jit: no recorded counters"
@@ -456,17 +387,8 @@ ExitCode runNetworkCommand(
         }
     }
 
-    if (trace_path) {
-        std::ofstream trace(*trace_path, std::ios::binary | std::ios::trunc);
-        if (!trace) {
-            err << "fil: unable to open trace output: " << trace_path->string() << '\n';
-            return ExitCode::runtime_error;
-        }
-        world.value()->trace().writeJsonLines(trace);
-        if (!trace) {
-            err << "fil: failed while writing trace output\n";
-            return ExitCode::runtime_error;
-        }
+    if (run.trace_path && !writeRunTrace(*run.trace_path, world.value()->trace(), err)) {
+        return ExitCode::runtime_error;
     }
     if (!result.value().succeeded() || unexpected_breakpoint || unmet_expectation) {
         err << "fil: network stopped with " << sim::worldStopReasonName(result.value().reason) << '\n';

@@ -1,10 +1,12 @@
 #include "run_report.hpp"
 
 #include "fil/cpu/cortex_m4.hpp"
+#include "fil/sim/trace.hpp"
 
 #include <algorithm>
 #include <array>
 #include <cstdlib>
+#include <fstream>
 #include <iomanip>
 #include <iostream>
 #include <span>
@@ -30,6 +32,19 @@ ReportStyle detectReportStyle(std::ostream& out) {
     const char* const no_color = std::getenv("NO_COLOR");
     const bool disabled = no_color != nullptr && *no_color != '\0';
     return ReportStyle{interactive && !disabled};
+}
+
+bool writeRunTrace(const std::filesystem::path& path, const sim::TraceRecorder& recorder,
+                   std::ostream& err) {
+    std::ofstream trace(path, std::ios::binary | std::ios::trunc);
+    if (!trace) {
+        err << "fil: unable to open trace output: " << path.string() << '\n';
+        return false;
+    }
+    recorder.writeJsonLines(trace);
+    if (trace) return true;
+    err << "fil: failed while writing trace output\n";
+    return false;
 }
 
 void printReportLines(

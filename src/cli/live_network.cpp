@@ -147,18 +147,8 @@ ExitCode networkMonitorCommand(
         return ExitCode::usage_error;
     }
 
-    std::uint64_t max_instructions = std::numeric_limits<std::uint64_t>::max();
-    std::uint64_t quantum = 1'024U;
-    sim::SimTimeNs cross_board_window_ns = sim::WorldRunOptions{}.cross_board_window_ns;
-    bool enable_parallel_lanes = sim::WorldRunOptions{}.enable_parallel_lanes;
-    std::optional<std::uint64_t> duration_ns;
+    RunArguments run;
     sim::SimTimeNs refresh_ns = 100'000U;
-    std::uint32_t adc_decimation = 1U;
-    bool strict_mmio = false;
-    bool enable_jit = true;
-    bool enable_ram_capsules = true;
-    bool trace_instructions = false;
-    bool detect_spin = false;
     bool wall_pacing = true;
     bool custom_live_filters = false;
     std::vector<std::string> live_filters{"can_tx"};
@@ -166,53 +156,30 @@ ExitCode networkMonitorCommand(
 
     for (std::size_t index = 2U; index < args.size(); ++index) {
         const std::string_view option = args[index];
-        if (option == "--duration") {
-            const auto value = nextOptionValue(args, index);
+        const auto consumed = run.consume(args, index, RunMode::live);
+        if (!consumed) {
+            err << "fil: " << consumed.error().message << '\n';
+            return ExitCode::usage_error;
+        }
+        if (consumed.value()) continue;
+        if (option == "--refresh-ms" || option == "--refresh-us") {
+            const auto value = requireOptionValue(args, index);
             if (!value) {
-                err << "fil: " << option << " requires a value\n";
+                err << "fil: " << value.error().message << '\n';
                 return ExitCode::usage_error;
             }
-            auto parsed = parseDurationNs(option, *value);
+            const auto parsed = parseUnsignedOption(option, value.value());
             if (!parsed) {
                 err << "fil: " << parsed.error().message << '\n';
                 return ExitCode::usage_error;
             }
-            // Zero selects an unlimited simulated-time run.
-            duration_ns = parsed.value() == 0U
-                ? std::nullopt
-                : std::optional<std::uint64_t>{parsed.value()};
-        } else if (option == "--instruction-budget" || option == "--quantum"
-            || option == "--refresh-ms" || option == "--refresh-us"
-            || option == "--adc-decimation" || option == "--cross-board-window-ns") {
-            const auto value = nextOptionValue(args, index);
-            if (!value) {
-                err << "fil: " << option << " requires a value\n";
+            if (parsed.value() == 0U
+                || parsed.value() > static_cast<std::uint64_t>(std::numeric_limits<std::int32_t>::max())) {
+                err << "fil: " << option << " must be between 1 and "
+                    << std::numeric_limits<std::int32_t>::max() << '\n';
                 return ExitCode::usage_error;
             }
-            const auto parsed = config::parseUnsigned(*value);
-            if (!parsed) {
-                err << "fil: invalid value for " << option << ": "
-                    << parsed.error().message << '\n';
-                return ExitCode::usage_error;
-            }
-            if (option == "--instruction-budget") max_instructions = parsed.value();
-            else if (option == "--quantum") quantum = parsed.value();
-            else if (option == "--cross-board-window-ns") cross_board_window_ns = parsed.value();
-            else if (option == "--adc-decimation") {
-                if (parsed.value() < 1U || parsed.value() > 1024U) {
-                    err << "fil: --adc-decimation requires a factor in [1, 1024]\n";
-                    return ExitCode::usage_error;
-                }
-                adc_decimation = static_cast<std::uint32_t>(parsed.value());
-            } else {
-                if (parsed.value() == 0U
-                    || parsed.value() > static_cast<std::uint64_t>(std::numeric_limits<std::int32_t>::max())) {
-                    err << "fil: " << option << " must be between 1 and "
-                        << std::numeric_limits<std::int32_t>::max() << '\n';
-                    return ExitCode::usage_error;
-                }
-                refresh_ns = parsed.value() * (option == "--refresh-us" ? 1'000ULL : 1'000'000ULL);
-            }
+            refresh_ns = parsed.value() * (option == "--refresh-us" ? 1'000ULL : 1'000'000ULL);
         } else if (option == "--live-filter" || option == "--trace-type") {
             const auto value = nextOptionValue(args, index);
             if (!value || value->empty()) {
@@ -235,21 +202,14 @@ ExitCode networkMonitorCommand(
                 err << "fil: duplicate --dbc for bus " << value->substr(0, separator) << '\n';
                 return ExitCode::usage_error;
             }
-        } else if (option == "--strict-mmio") strict_mmio = true;
-        else if (option == "--lenient-mmio") strict_mmio = false;
-        else if (option == "--no-wall-pacing") wall_pacing = false;
-        else if (option == "--parallel-lanes") enable_parallel_lanes = true;
-        else if (option == "--no-parallel-lanes") enable_parallel_lanes = false;
-        else if (option == "--trace-instr") trace_instructions = true;
-        else if (option == "--detect-spin") detect_spin = true;
+        } else if (option == "--no-wall-pacing") wall_pacing = false;
         else if (option != "--control-stdin") {
             err << "fil: unknown " << command_name << " option: " << option << '\n';
             return ExitCode::usage_error;
         }
     }
-    if (max_instructions == 0U) {
-        max_instructions = std::numeric_limits<std::uint64_t>::max();
-    }
+    const auto run_options = run.worldOptions();
+    const auto duration_ns = run_options.duration_ns == 0U ? std::nullopt : run.duration_ns;
 
     auto network_config = loadNetworkView(args[1]);
     if (!network_config) {
@@ -270,7 +230,7 @@ ExitCode networkMonitorCommand(
             return ExitCode::config_error;
         }
     }
-    auto world = sim::World::load(network_config.value(), strict_mmio);
+    auto world = sim::World::load(network_config.value(), run.strict_mmio);
     if (!world) {
         err << "fil: " << formatError(world.error()) << '\n';
         return world.error().category == ErrorCategory::config
@@ -425,9 +385,10 @@ ExitCode networkMonitorCommand(
             if (!readProtocolInput()) return ExitCode::runtime_error;
         }
     }
+    const auto cross_board_window_ns = run_options.cross_board_window_ns;
     const bool window_controls = binary_protocol && !wall_pacing
-        && cross_board_window_ns != 0U && !trace_instructions && !detect_spin
-        && max_instructions >= 50'000'000U
+        && cross_board_window_ns != 0U && !run_options.trace_instructions && !run_options.detect_spin
+        && run_options.max_instructions_per_board >= 50'000'000U
         && (slice_ns % cross_board_window_ns == 0U || cross_board_window_ns % slice_ns == 0U);
     bool window_controls_ok = true;
     auto next_control_at = started_at + slice_ns;
@@ -459,20 +420,11 @@ ExitCode networkMonitorCommand(
             break;
         }
 
-        sim::WorldRunOptions options;
+        auto options = run_options;
         // Control checks stay at refresh boundaries inside the independent
         // scheduler, amortizing domain setup over a longer host invocation.
         const auto invocation_ns = window_controls ? std::max<sim::SimTimeNs>(slice_ns, 10'000'000U) : slice_ns;
         options.duration_ns = duration_ns ? std::min(invocation_ns, *duration_ns - elapsed) : invocation_ns;
-        options.max_instructions_per_board = max_instructions;
-        options.instruction_quantum = quantum;
-        options.cross_board_window_ns = cross_board_window_ns;
-        options.enable_parallel_lanes = enable_parallel_lanes;
-            options.enable_jit = enable_jit;
-        options.enable_ram_capsules = enable_ram_capsules;
-        options.adc_decimation = adc_decimation;
-        options.trace_instructions = trace_instructions;
-        options.detect_spin = detect_spin;
         if (window_controls) {
             options.cross_board_window_ns = std::min(cross_board_window_ns, slice_ns);
             options.window_control = pollWindowControls;

@@ -2,9 +2,11 @@
 
 #include "fil/common/error.hpp"
 #include "fil/devices/can_bus.hpp"
+#include "fil/sim/world.hpp"
 
 #include <cstddef>
 #include <cstdint>
+#include <filesystem>
 #include <optional>
 #include <span>
 #include <string>
@@ -31,6 +33,26 @@ Result<std::uint64_t> parseDurationNs(
     const std::string_view option,
     const std::string_view text
 );
+
+Result<std::string_view> requireOptionValue(std::span<const std::string_view> args,
+                                          std::size_t& index);
+Result<std::uint64_t> parseUnsignedOption(std::string_view option, std::string_view value);
+
+enum class RunMode { board, network, live };
+
+struct RunArguments {
+    sim::WorldRunOptions world;
+    std::optional<std::uint64_t> duration_ns;
+    std::optional<std::uint64_t> instruction_budget;
+    std::optional<std::filesystem::path> trace_path;
+    bool strict_mmio{};
+    bool show_jit_stats{};
+    bool allow_breakpoint{};
+
+    // False means the caller should try its command-specific options.
+    Result<bool> consume(std::span<const std::string_view> args, std::size_t& index, RunMode mode);
+    [[nodiscard]] sim::WorldRunOptions worldOptions() const;
+};
 
 struct PendingCanInjection {
     std::string bus;

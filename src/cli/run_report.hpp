@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <filesystem>
 #include <iosfwd>
 #include <string>
 #include <string_view>
@@ -9,6 +10,10 @@
 
 namespace fil::cpu {
 class CortexM4;
+}
+
+namespace fil::sim {
+class TraceRecorder;
 }
 
 namespace fil::cli::detail {
@@ -40,6 +45,9 @@ private:
  * @return Styling policy for this report.
  */
 ReportStyle detectReportStyle(std::ostream& out);
+
+bool writeRunTrace(const std::filesystem::path& path, const sim::TraceRecorder& recorder,
+                   std::ostream& err);
 
 /** @brief One report field; an empty value leaves the key bare as a section head. */
 struct ReportLine {
