@@ -4,6 +4,7 @@
 #include "fil/mem/memory_bus.hpp"
 
 #include "instruction_info.hpp"
+#include "integer_ops.hpp"
 #include "transfer.hpp"
 
 #include <array>
@@ -16,21 +17,9 @@
 namespace fil::cpu {
 namespace {
 
-[[nodiscard]] bool carryFlag(const CpuState& state) noexcept {
-    return (state.xpsr & xpsr_c) != 0;
-}
-
-void setNz(CpuState& state, const std::uint32_t value) noexcept {
-    state.xpsr &= ~(xpsr_n | xpsr_z);
-    if ((value & 0x80000000U) != 0) state.xpsr |= xpsr_n;
-    if (value == 0) state.xpsr |= xpsr_z;
-}
-
-void setNzc(CpuState& state, const std::uint32_t value, const bool carry) noexcept {
-    setNz(state, value);
-    state.xpsr &= ~xpsr_c;
-    if (carry) state.xpsr |= xpsr_c;
-}
+using detail::carryFlag;
+using detail::setNz;
+using detail::setNzc;
 
 void setNzcv(CpuState& state, const AddResult& result) noexcept {
     state.xpsr &= ~(xpsr_n | xpsr_z | xpsr_c | xpsr_v);
@@ -222,10 +211,7 @@ StopReason CortexM4::execute(
                     ? instruction.immediate_carry : carryFlag(state_),
             };
         }
-        return shiftC(
-            state_.readRegister(instruction.rm), instruction.shift_type,
-            instruction.shift_amount, carryFlag(state_)
-        );
+        return detail::shiftedRegister(state_, instruction);
     };
     const auto operand2 = [&]() {
         return shiftedOperand().value;
@@ -344,14 +330,7 @@ StopReason CortexM4::execute(
     case InstrKind::orn: {
         const std::uint32_t left = state_.readRegister(instruction.rn);
         const ShiftResult shifted = shiftedOperand();
-        const std::uint32_t right = shifted.value;
-        std::uint32_t value = 0;
-        if (instruction.kind == InstrKind::and_) value = left & right;
-        if (instruction.kind == InstrKind::orr) value = left | right;
-        if (instruction.kind == InstrKind::eor) value = left ^ right;
-        if (instruction.kind == InstrKind::bic) value = left & ~right;
-        if (instruction.kind == InstrKind::mvn) value = ~right;
-        if (instruction.kind == InstrKind::orn) value = left | ~right;
+        const auto value = detail::logicResult(instruction.kind, left, shifted.value);
         state_.writeRegister(instruction.rd, value);
         if (instruction.set_flags) setNzc(state_, value, shifted.carry);
         return StopReason::step_complete;
@@ -365,85 +344,27 @@ StopReason CortexM4::execute(
         return StopReason::step_complete;
     }
     case InstrKind::mla:
-    case InstrKind::mls: {
-        const std::uint32_t product = state_.readRegister(instruction.rn)
-            * state_.readRegister(instruction.rm);
-        const std::uint32_t addend = state_.readRegister(instruction.ra);
-        const std::uint32_t value = instruction.kind == InstrKind::mla
-            ? product + addend : addend - product;
-        state_.writeRegister(instruction.rd, value);
+    case InstrKind::mls:
+        detail::multiplyAccumulate(state_, instruction);
         return StopReason::step_complete;
-    }
-    case InstrKind::umull: {
-        const std::uint64_t product = static_cast<std::uint64_t>(
-            state_.readRegister(instruction.rn)
-        ) * state_.readRegister(instruction.rm);
-        state_.writeRegister(instruction.rd, static_cast<std::uint32_t>(product));
-        state_.writeRegister(instruction.ra, static_cast<std::uint32_t>(product >> 32U));
+    case InstrKind::umull:
+        detail::multiplyWide(state_, instruction, false);
         return StopReason::step_complete;
-    }
-    case InstrKind::smull: {
-        const std::int64_t product = static_cast<std::int64_t>(
-            std::bit_cast<std::int32_t>(state_.readRegister(instruction.rn))
-        ) * std::bit_cast<std::int32_t>(state_.readRegister(instruction.rm));
-        const std::uint64_t bits = std::bit_cast<std::uint64_t>(product);
-        state_.writeRegister(instruction.rd, static_cast<std::uint32_t>(bits));
-        state_.writeRegister(instruction.ra, static_cast<std::uint32_t>(bits >> 32U));
+    case InstrKind::smull:
+        detail::multiplyWide(state_, instruction, true);
         return StopReason::step_complete;
-    }
-    case InstrKind::udiv: {
-        const std::uint32_t divisor = state_.readRegister(instruction.rm);
-        const std::uint32_t value = divisor == 0U
-            ? 0U : state_.readRegister(instruction.rn) / divisor;
-        state_.writeRegister(instruction.rd, value);
+    case InstrKind::udiv:
+        detail::divide(state_, instruction, false);
         return StopReason::step_complete;
-    }
-    case InstrKind::sdiv: {
-        const std::int32_t dividend = std::bit_cast<std::int32_t>(
-            state_.readRegister(instruction.rn)
-        );
-        const std::int32_t divisor = std::bit_cast<std::int32_t>(
-            state_.readRegister(instruction.rm)
-        );
-        std::int32_t quotient = 0;
-        if (divisor != 0) {
-            if (dividend == std::numeric_limits<std::int32_t>::min() && divisor == -1) {
-                quotient = std::numeric_limits<std::int32_t>::min();
-            } else {
-                quotient = dividend / divisor;
-            }
-        }
-        state_.writeRegister(instruction.rd, std::bit_cast<std::uint32_t>(quotient));
+    case InstrKind::sdiv:
+        detail::divide(state_, instruction, true);
         return StopReason::step_complete;
-    }
-    case InstrKind::uadd8: {
-        const std::uint32_t left = state_.readRegister(instruction.rn);
-        const std::uint32_t right = state_.readRegister(instruction.rm);
-        std::uint32_t value = 0U;
-        std::uint32_t ge = 0U;
-        for (std::uint32_t lane = 0U; lane < 4U; ++lane) {
-            const std::uint32_t shift = lane * 8U;
-            const std::uint32_t sum = ((left >> shift) & 0xffU)
-                + ((right >> shift) & 0xffU);
-            value |= (sum & 0xffU) << shift;
-            if (sum >= 0x100U) ge |= std::uint32_t{1} << (16U + lane);
-        }
-        state_.writeRegister(instruction.rd, value);
-        state_.xpsr = (state_.xpsr & ~xpsr_ge_mask) | ge;
+    case InstrKind::uadd8:
+        detail::addPackedBytes(state_, instruction);
         return StopReason::step_complete;
-    }
-    case InstrKind::sel: {
-        const std::uint32_t left = state_.readRegister(instruction.rn);
-        const std::uint32_t right = state_.readRegister(instruction.rm);
-        std::uint32_t value = 0U;
-        for (std::uint32_t lane = 0U; lane < 4U; ++lane) {
-            const std::uint32_t shift = lane * 8U;
-            const bool use_left = (state_.xpsr & (std::uint32_t{1} << (16U + lane))) != 0U;
-            value |= ((use_left ? left : right) >> shift & 0xffU) << shift;
-        }
-        state_.writeRegister(instruction.rd, value);
+    case InstrKind::sel:
+        detail::selectPackedBytes(state_, instruction);
         return StopReason::step_complete;
-    }
     case InstrKind::clz:
         state_.writeRegister(
             instruction.rd,
@@ -526,12 +447,7 @@ StopReason CortexM4::execute(
     case InstrKind::asr:
     case InstrKind::ror:
     case InstrKind::rrx: {
-        const bool immediate = instruction.form == OperandForm::immediate;
-        const std::uint32_t value = immediate
-            ? state_.readRegister(instruction.rm) : state_.readRegister(instruction.rn);
-        const std::uint32_t amount = immediate ? instruction.shift_amount
-            : (state_.readRegister(instruction.rm) & 0xffU);
-        const ShiftResult result = shiftC(value, instruction.shift_type, amount, carryFlag(state_));
+        const ShiftResult result = detail::shiftInstruction(state_, instruction);
         state_.writeRegister(instruction.rd, result.value);
         if (instruction.set_flags) setNzc(state_, result.value, result.carry);
         return StopReason::step_complete;

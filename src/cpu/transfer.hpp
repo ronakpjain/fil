@@ -1,6 +1,6 @@
 #pragma once
 
-#include "fil/cpu/cortex_m4.hpp"
+#include "integer_ops.hpp"
 
 namespace fil::cpu::detail {
 
@@ -18,8 +18,7 @@ struct TransferAddress {
 [[nodiscard]] inline std::uint32_t transferOffset(const CpuState& state,
                                                    const DecodedInstruction& op) noexcept {
     if (op.form != OperandForm::register_value) return op.imm;
-    return shiftC(state.readRegister(op.rm), op.shift_type, op.shift_amount,
-                  (state.xpsr & xpsr_c) != 0U).value;
+    return shiftedRegister(state, op).value;
 }
 
 [[nodiscard]] inline TransferAddress singleTransferAddress(const CpuState& state,
