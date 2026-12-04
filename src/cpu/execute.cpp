@@ -3,6 +3,8 @@
 #include "fil/cortexm/system_control.hpp"
 #include "fil/mem/memory_bus.hpp"
 
+#include "instruction_info.hpp"
+
 #include <array>
 #include <bit>
 #include <cmath>
@@ -15,41 +17,6 @@ namespace {
 
 [[nodiscard]] bool carryFlag(const CpuState& state) noexcept {
     return (state.xpsr & xpsr_c) != 0;
-}
-
-/// Reports FP instructions that access the FP register file and therefore
-/// claim CONTROL.FPCA (and trigger pending lazy FP stacking). VMRS moves
-/// FPSCR to APSR without touching the register file, so it is excluded.
-[[nodiscard]] bool isFpRegisterAccess(const InstrKind kind) noexcept {
-    switch (kind) {
-    case InstrKind::vstm:
-    case InstrKind::vldm:
-    case InstrKind::vldr:
-    case InstrKind::vstr:
-    case InstrKind::vmov_core_to_single:
-    case InstrKind::vmov_single_to_core:
-    case InstrKind::vmov_single:
-    case InstrKind::vmov_immediate:
-    case InstrKind::vcvt_f32_s32:
-    case InstrKind::vcvt_f32_u32:
-    case InstrKind::vcvt_s32_f32:
-    case InstrKind::vcvt_u32_f32:
-    case InstrKind::vadd:
-    case InstrKind::vsub:
-    case InstrKind::vmul:
-    case InstrKind::vnmul:
-    case InstrKind::vdiv:
-    case InstrKind::vfma:
-    case InstrKind::vfms:
-    case InstrKind::vfnms:
-    case InstrKind::vcmp:
-    case InstrKind::vneg:
-    case InstrKind::vabs:
-    case InstrKind::vsqrt:
-        return true;
-    default:
-        return false;
-    }
 }
 
 void setNz(CpuState& state, const std::uint32_t value) noexcept {
@@ -218,84 +185,9 @@ std::uint16_t takenBranchPenalty(const InstrKind kind) noexcept {
 }
 
 std::uint16_t basePipelineCycles(const DecodedInstruction& instruction) noexcept {
-    switch (instruction.kind) {
-    case InstrKind::undefined:
-    case InstrKind::bkpt:
-        return 1U;
-    case InstrKind::mul:
-        return 1U;
-    case InstrKind::mla:
-    case InstrKind::mls:
-        return 2U;
-    case InstrKind::umull:
-    case InstrKind::smull:
-        return 5U;
-    case InstrKind::udiv:
-    case InstrKind::sdiv:
-        // Data-dependent part is resolved by the stepper from the live
-        // divisor operand; the table value is only a fallback.
-        return 7U;
-    case InstrKind::ldr:
-    case InstrKind::str:
-    case InstrKind::ldrb:
-    case InstrKind::strb:
-    case InstrKind::ldrh:
-    case InstrKind::strh:
-    case InstrKind::ldrsb:
-    case InstrKind::ldrsh:
-        return 2U;
-    case InstrKind::ldrd:
-    case InstrKind::strd:
-        return 3U;
-    case InstrKind::ldm:
-    case InstrKind::stm:
-    case InstrKind::push:
-    case InstrKind::pop:
-        return static_cast<std::uint16_t>(
-            1U + static_cast<std::uint32_t>(std::popcount(instruction.register_list))
-        );
-    case InstrKind::b:
-    case InstrKind::bl:
-    case InstrKind::blx:
-    case InstrKind::bx:
-    case InstrKind::tbb:
-    case InstrKind::tbh:
-        // Base covers fetch/decode/link; the taken-path refill (+2) is
-        // added by the stepper when the PC proves discontinuous.
-        return 2U;
-    case InstrKind::cbz:
-    case InstrKind::cbnz:
-        return 1U;
-    case InstrKind::mrs:
-    case InstrKind::msr:
-    case InstrKind::svc:
-    case InstrKind::dmb:
-    case InstrKind::dsb:
-    case InstrKind::isb:
-        return 2U;
-    case InstrKind::vdiv:
-    case InstrKind::vsqrt:
-        return 14U;
-    case InstrKind::vfma:
-    case InstrKind::vfms:
-    case InstrKind::vfnms:
-        return 3U;
-    case InstrKind::vcvt_f32_s32:
-    case InstrKind::vcvt_f32_u32:
-    case InstrKind::vcvt_s32_f32:
-    case InstrKind::vcvt_u32_f32:
-    case InstrKind::vmrs:
-    case InstrKind::vldr:
-    case InstrKind::vstr:
-        return 2U;
-    case InstrKind::vldm:
-    case InstrKind::vstm:
-        return static_cast<std::uint16_t>(
-            1U + static_cast<std::uint32_t>(std::popcount(instruction.register_list))
-        );
-    default:
-        return 1U;
-    }
+    const auto cycles = detail::instructionInfo(instruction.kind).cycles;
+    if (cycles != detail::register_list_cycles) return cycles;
+    return static_cast<std::uint16_t>(1 + std::popcount(instruction.register_list));
 }
 
 StopReason CortexM4::execute(
@@ -338,7 +230,7 @@ StopReason CortexM4::execute(
         return shiftedOperand().value;
     };
 
-    if (isFpRegisterAccess(instruction.kind)) {
+    if (detail::isFpRegisterAccess(instruction.kind)) {
         // Hardware sets CONTROL.FPCA on any FP register-file access when
         // ASPEN is enabled (firmware relies on this instead of MSR writes).
         const bool aspen = system_ == nullptr
