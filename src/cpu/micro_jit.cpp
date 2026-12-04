@@ -812,10 +812,6 @@ bool emitOp(Emitter& e, const MicroInst& op, std::string& error) {
 struct MicroJit::Impl {
 #ifdef FIL_MICRO_JIT_NATIVE
     std::mutex mutex;
-    struct NativeSection { NativeBlock block; NativeFunction function{nullptr}; };
-    // Own descriptor addresses embedded in generated code. Compilation never
-    // searches these sections for a previous result and never evicts them.
-    std::deque<NativeSection> native_sections;
     // One immutable record per committed prefix, plus the complete trace.
     // A shared native exit epilogue indexes these records; they are data, not
     // executable stencils repeated for each possible exit reason.
@@ -825,9 +821,9 @@ struct MicroJit::Impl {
     static_assert(sizeof(TracePrefixPc) == 16U);
     struct TraceSection {
         NativeTracePlan plan;
-        NativeFunction function{nullptr};
         std::array<TracePrefixPc, NativeTracePlan::max_ops + 1U> prefix_pcs;
     };
+    // Own the descriptor addresses that generated trace code references.
     std::deque<TraceSection> trace_sections;
     std::uint8_t* base{nullptr};
     std::size_t capacity{0};
@@ -853,12 +849,14 @@ struct MicroJit::Impl {
         return true;
     }
 
-    void* append(const void* data, std::size_t bytes, std::string& error, std::size_t& out_bytes) {
+    std::uint8_t* install(MicroJit& jit, const std::span<const std::byte> code, std::string& error) {
+        if (!makeWritable(error)) return nullptr;
         // UBSan's indirect-function check probes the eight bytes before an
         // entry point. Keep a mapped, zero metadata prefix (not a compiler
         // function signature), including for the first kernel in the arena.
         constexpr std::size_t probe_prefix = 16U;
-        const std::size_t aligned = (bytes + 15U) & ~15U;
+        const auto bytes = code.size();
+        const std::size_t aligned = (bytes + 15U) & ~std::size_t{15U};
         if (used + probe_prefix + aligned > capacity) {
             error = "micro-jit arena exhausted";
             // The arena was made writable before emission; restore RX so
@@ -871,11 +869,19 @@ struct MicroJit::Impl {
         }
         std::memset(base + used, 0, probe_prefix);
         std::uint8_t* slot = base + used + probe_prefix;
-        std::memcpy(slot, data, bytes);
+        std::memcpy(slot, code.data(), bytes);
         if (aligned > bytes) std::memset(slot + bytes, 0, aligned - bytes);
         used += probe_prefix + aligned;
-        out_bytes = aligned;
+        if (!seal(slot, aligned, error)) return nullptr;
+        ++jit.compilations_;
+        jit.bytes_emitted_ += aligned;
         return slot;
+    }
+
+    template <typename Function>
+    static Function entryPoint(std::uint8_t* const slot) noexcept {
+        if (slot == nullptr) return nullptr;
+        return std::bit_cast<Function>(slot);
     }
 
     // Whole-arena RW<->RX transitions around each batch of writes.
@@ -904,6 +910,61 @@ struct MicroJit::Impl {
 };
 
 namespace {
+
+#ifdef FIL_MICRO_JIT_NATIVE
+struct MicroBlockEnd {
+    std::uint32_t pc{};
+    std::optional<std::uint32_t> link;
+};
+
+constexpr std::uint32_t microBranchTarget(const MicroInst& op) noexcept {
+    const auto offset = op.op == MicroOp::cbz || op.op == MicroOp::cbnz
+        ? op.imm : static_cast<std::uint32_t>(op.branch_offset);
+    return (op.pc + 4U + offset) & ~1U;
+}
+
+MicroBlockEnd microBlockEnd(const MicroBlock& block) noexcept {
+    MicroBlockEnd end;
+    for (const auto& op : block.ops) {
+        end.pc = op.op == MicroOp::b || op.op == MicroOp::bl
+            ? microBranchTarget(op) : op.pc + op.size;
+        if (op.op == MicroOp::bl) end.link = (op.pc + op.size) | 1U;
+    }
+    return end;
+}
+
+struct MicroExitLabels {
+    std::array<std::size_t, MicroBlock::max_ops> prefix{};
+    std::array<std::optional<std::size_t>, MicroBlock::max_ops> taken{};
+};
+
+template <typename Emitter>
+MicroExitLabels makeMicroExitLabels(Emitter& emitter, const MicroBlock& block) {
+    MicroExitLabels labels;
+    for (std::size_t i = 0; i < block.ops.size(); ++i) labels.prefix[i] = emitter.makeLabel();
+    for (std::size_t i = 0; i < block.ops.size(); ++i) {
+        const auto op = block.ops[i].op;
+        if (op == MicroOp::b_cond || op == MicroOp::cbz || op == MicroOp::cbnz)
+            labels.taken[i] = emitter.makeLabel();
+    }
+    return labels;
+}
+
+template <typename Emitter, typename Commit>
+void emitMicroExits(Emitter& emitter, const MicroBlock& block,
+    const MicroExitLabels& labels, Commit commit) {
+    // Retired ops [0, i): next PC is pcs[i], last address pcs[i-1].
+    for (std::uint32_t i = 1; i < block.ops.size(); ++i) {
+        emitter.bindLabel(labels.prefix[i]);
+        commit(block.ops[i].pc, block.ops[i - 1U].pc, i);
+    }
+    for (std::uint32_t i = 0; i < block.ops.size(); ++i) {
+        if (!labels.taken[i]) continue;
+        emitter.bindLabel(*labels.taken[i]);
+        commit(microBranchTarget(block.ops[i]), block.ops[i].pc, i + 1U);
+    }
+}
+#endif
 
 [[maybe_unused]] void executeNativeTrace(NativeExecutionContext* ctx,
                                           const NativeTracePlan* plan) noexcept {
@@ -1071,23 +1132,7 @@ MicroFunction MicroJit::compile(const MicroBlock& block, std::string& error) {
         return nullptr;
     }
     std::lock_guard lock(impl_->mutex);
-    // Resolve terminal PC/LR effects now: branchTarget() + BL link value.
-    std::uint32_t final_pc = 0U;
-    std::uint32_t last_pc = 0U;
-    bool have_lr = false;
-    std::uint32_t lr_value = 0U;
-    for (const auto& op : block.ops) {
-        last_pc = op.pc;
-        if (op.op == MicroOp::b || op.op == MicroOp::bl) {
-            final_pc = static_cast<std::uint32_t>(static_cast<std::int64_t>(op.pc) + 4 + op.branch_offset) & ~1U;
-            if (op.op == MicroOp::bl) {
-                have_lr = true;
-                lr_value = (op.pc + op.size) | 1U;
-            }
-        } else {
-            final_pc = op.pc + op.size;
-        }
-    }
+    const auto end = microBlockEnd(block);
 
     const std::size_t r_off = offsetof(CpuState, r);
     const std::size_t xpsr_off = offsetof(CpuState, xpsr);
@@ -1175,7 +1220,7 @@ MicroFunction MicroJit::compile(const MicroBlock& block, std::string& error) {
     // Prefix exits skip the BL link update (a terminal BL only runs full).
     const auto emitEpilogue = [&](std::uint32_t pc_value, std::uint32_t ia_value,
                                   bool link, std::uint16_t store_mask) {
-        if (link && have_lr) e.movImm(15U, lr_value);
+        if (link && end.link) e.movImm(15U, *end.link);
         e.lsr64(1U, 16U, 48U); // failed-branch mask -> x1 before merge
         e.mrsNzcv(17U);
         e.logicReg(2U, 16U, 16U, 17U); // orr w16, w16, w17
@@ -1186,62 +1231,33 @@ MicroFunction MicroJit::compile(const MicroBlock& block, std::string& error) {
         e.movImm(17U, ia_value);
         e.strW(17U, addr_off);
     };
-    std::array<std::size_t, MicroBlock::max_ops> exit_labels;
-    for (std::size_t i = 0; i < block.ops.size(); ++i) exit_labels[i] = e.makeLabel();
-    // Taken-branch stubs, one per conditional op (bound after the epilogues).
-    std::array<std::size_t, MicroBlock::max_ops> taken_labels{};
-    std::bitset<MicroBlock::max_ops> has_taken;
-    std::array<std::uint32_t, MicroBlock::max_ops> taken_targets{};
+    const auto exits = makeMicroExitLabels(e, block);
     for (std::size_t i = 0; i < block.ops.size(); ++i) {
         const auto& op = block.ops[i];
         if (op.op == MicroOp::b_cond) {
-            taken_labels[i] = e.makeLabel();
-            has_taken[i] = true;
-            taken_targets[i] = static_cast<std::uint32_t>(
-                static_cast<std::int64_t>(op.pc) + 4 + op.branch_offset) & ~1U;
-        } else if (op.op == MicroOp::cbz || op.op == MicroOp::cbnz) {
-            taken_labels[i] = e.makeLabel();
-            has_taken[i] = true;
-            taken_targets[i] = static_cast<std::uint32_t>(
-                static_cast<std::int64_t>(op.pc) + 4 + op.imm) & ~1U;
-        }
-    }
-    for (std::size_t i = 0; i < block.ops.size(); ++i) {
-        const auto& op = block.ops[i];
-        if (op.op == MicroOp::b_cond) {
-            if (!e.emitCondTaken(op.condition, static_cast<std::uint32_t>(i), taken_labels[i], error)) return nullptr;
+            if (!e.emitCondTaken(op.condition, static_cast<std::uint32_t>(i), *exits.taken[i], error))
+                return nullptr;
         } else if (op.op == MicroOp::cbz) {
-            e.cbzW(hostReg(op.rn), taken_labels[i]); // taken when zero
+            e.cbzW(hostReg(op.rn), *exits.taken[i]); // taken when zero
         } else if (op.op == MicroOp::cbnz) {
-            e.cbnzW(hostReg(op.rn), taken_labels[i]);
+            e.cbnzW(hostReg(op.rn), *exits.taken[i]);
         } else if (!emitOp(e, op, error)) {
             return nullptr;
         }
         if (i + 1U < block.ops.size()) {
             // After op i, i+1 ops retired: exit iff max < i+2.
-            e.checkMax(static_cast<std::uint32_t>(i + 2U), exit_labels[i + 1U]);
+            e.checkMax(static_cast<std::uint32_t>(i + 2U), exits.prefix[i + 1U]);
         }
     }
-    emitEpilogue(final_pc, last_pc, true, cumulative_write_masks[block.ops.size()]);
+    emitEpilogue(end.pc, block.ops.back().pc, true, cumulative_write_masks[block.ops.size()]);
     e.movRetMasked(static_cast<std::uint32_t>(block.ops.size()));
     const std::size_t end_label = e.makeLabel();
     e.b(end_label);
-    for (std::size_t i = 1U; i < block.ops.size(); ++i) {
-        e.bindLabel(exit_labels[i]);
-        // Retired ops [0, i): next PC is pcs[i], last address pcs[i-1].
-        emitEpilogue(block.ops[i].pc, block.ops[i - 1U].pc, false,
-                     cumulative_write_masks[i]);
-        e.movRetMasked(static_cast<std::uint32_t>(i));
+    emitMicroExits(e, block, exits, [&](std::uint32_t pc, std::uint32_t previous, std::uint32_t retired) {
+        emitEpilogue(pc, previous, false, cumulative_write_masks[retired]);
+        e.movRetMasked(retired);
         e.ret();
-    }
-    for (std::size_t i = 0; i < block.ops.size(); ++i) {
-        if (!has_taken[i]) continue;
-        e.bindLabel(taken_labels[i]);
-        emitEpilogue(taken_targets[i], block.ops[i].pc, false,
-                     cumulative_write_masks[i + 1U]);
-        e.movRetMasked(static_cast<std::uint32_t>(i + 1U));
-        e.ret();
-    }
+    });
     e.bindLabel(done_label);
     e.movRet(0U);
     e.bindLabel(end_label);
@@ -1254,16 +1270,7 @@ MicroFunction MicroJit::compile(const MicroBlock& block, std::string& error) {
                   << std::setfill('0') << e.words[i] << std::dec << '\n';
     }
 #endif
-    if (!impl_->makeWritable(error)) return nullptr;
-    std::size_t bytes = 0U;
-    void* slot = impl_->append(e.words.data(), e.words.size() * sizeof(std::uint32_t), error, bytes);
-    if (!slot) return nullptr;
-    if (!impl_->seal(slot, bytes, error)) return nullptr;
-    ++compilations_;
-    bytes_emitted_ += bytes;
-    MicroFunction fn = nullptr;
-    std::memcpy(&fn, &slot, sizeof(fn));
-    return fn;
+    return Impl::entryPoint<MicroFunction>(impl_->install(*this, std::as_bytes(std::span(e.words)), error));
 #else
     (void)block;
     error = "micro-jit unsupported on this host";
@@ -1318,9 +1325,6 @@ NativeFunction MicroJit::compileNative(const NativeBlock& block, std::string& er
         }
     }
     std::lock_guard lock(impl_->mutex);
-    impl_->native_sections.emplace_back();
-    auto& entry = impl_->native_sections.back();
-    entry.block = block;
 #if !defined(FIL_MICRO_JIT_X86_64) || defined(_WIN32)
     InlineVector<std::uint8_t, 4096U> code;
 #endif
@@ -1405,7 +1409,6 @@ NativeFunction MicroJit::compileNative(const NativeBlock& block, std::string& er
         e.bindLabel(skip_cycle_probe);
         if (op.kind == NativeOp::integer) {
             if (!emitX86Op(e, cpu_offsets, op.integer, error)) {
-                impl_->native_sections.pop_back();
                 return nullptr;
             }
         } else {
@@ -1529,31 +1532,16 @@ NativeFunction MicroJit::compileNative(const NativeBlock& block, std::string& er
     e.bindLabel(skip_prefix_publish);
     e.movM32Imm(kCtx, kAdmittedMode, 0U);
     e.addRsp16(); e.popReg(15U); e.popReg(14U); e.popReg(13U); e.popReg(12U); e.popReg(3U); e.ret();
-    if (!e.patchBranches(error)) { impl_->native_sections.pop_back(); return nullptr; }
+    if (!e.patchBranches(error)) return nullptr;
     const auto& code = e.code;
 #elif defined(FIL_MICRO_JIT_AARCH64)
-    if (!aarch64detail::emitBlock(entry.block, code, error)) {
-        impl_->native_sections.pop_back(); return nullptr;
-    }
+    if (!aarch64detail::emitBlock(block, code, error)) return nullptr;
 #else
     error = "native-jit: host ABI unsupported";
-    impl_->native_sections.pop_back();
     return nullptr;
 #endif
-    if (!impl_->makeWritable(error)) {
-        impl_->native_sections.pop_back();
-        return nullptr;
-    }
-    std::size_t bytes = 0U;
-    void* slot = impl_->append(code.data(), code.size(), error, bytes);
-    if (slot == nullptr || !impl_->seal(slot, bytes, error)) {
-        impl_->native_sections.pop_back();
-        return nullptr;
-    }
-    std::memcpy(&entry.function, &slot, sizeof(entry.function));
-    ++compilations_;
-    bytes_emitted_ += bytes;
-    return entry.function;
+    return Impl::entryPoint<NativeFunction>(
+        impl_->install(*this, std::as_bytes(std::span(code.data(), code.size())), error));
 #else
     (void)block;
     error = "native-jit unsupported on this host";
@@ -2071,13 +2059,9 @@ NativeFunction MicroJit::compileNativeTrace(const NativeTracePlan& input, std::s
 #else
     impl_->trace_sections.pop_back(); error = "native-trace: unsupported host"; return nullptr;
 #endif
-    if (!impl_->makeWritable(error)) { impl_->trace_sections.pop_back(); return nullptr; }
-    std::size_t bytes = 0U;
-    void* slot = impl_->append(code.data(), code.size(), error, bytes);
-    if (slot == nullptr || !impl_->seal(slot, bytes, error)) { impl_->trace_sections.pop_back(); return nullptr; }
-    std::memcpy(&entry.function, &slot, sizeof(entry.function));
-    ++compilations_; bytes_emitted_ += bytes;
-    return entry.function;
+    auto* slot = impl_->install(*this, std::as_bytes(std::span(code.data(), code.size())), error);
+    if (slot == nullptr) impl_->trace_sections.pop_back();
+    return Impl::entryPoint<NativeFunction>(slot);
 #else
     (void)input; error = "native-trace unsupported on this host"; return nullptr;
 #endif
@@ -2837,30 +2821,19 @@ NativeRegionFunction MicroJit::compileRegionPlan(const NativeRegionPlan& plan,
             e.u32(static_cast<std::uint32_t>(delta));
         }
     }
-    if (!e.patchBranches(error) || !impl_->makeWritable(error)) return nullptr;
-    std::size_t emitted = 0U;
-    void* slot = impl_->append(e.code.data(), e.code.size(), error, emitted);
-    if (slot == nullptr || !impl_->seal(slot, emitted, error)) return nullptr;
-    resume = static_cast<std::uint8_t*>(slot) + e.labels[indirect];
-    NativeRegionFunction function = nullptr;
-    std::memcpy(&function, &slot, sizeof(function));
-    ++compilations_; bytes_emitted_ += emitted;
-    return function;
+    if (!e.patchBranches(error)) return nullptr;
+    auto* slot = impl_->install(*this, std::as_bytes(std::span(e.code.data(), e.code.size())), error);
+    if (slot != nullptr) resume = slot + e.labels[indirect];
+    return Impl::entryPoint<NativeRegionFunction>(slot);
 #elif defined(FIL_ENABLE_MICRO_JIT) && FIL_ENABLE_MICRO_JIT && defined(FIL_MICRO_JIT_AARCH64) && !defined(_WIN32)
     std::lock_guard lock(impl_->mutex);
     aarch64detail::RegionEmitter emitter;
     std::size_t resume_label = 0U;
     if (!aarch64detail::emitRegion(plan, program ? program->resumes_.data() : nullptr,
-        program ? program->base_ : 0U, program ? program->size_ : 0U, emitter, resume_label, error)
-        || !impl_->makeWritable(error)) return nullptr;
-    std::size_t emitted = 0U;
-    void* slot = impl_->append(emitter.words.data(), emitter.words.size() * sizeof(std::uint32_t), error, emitted);
-    if (slot == nullptr || !impl_->seal(slot, emitted, error)) return nullptr;
-    resume = static_cast<std::uint8_t*>(slot) + emitter.labels[resume_label] * sizeof(std::uint32_t);
-    NativeRegionFunction function = nullptr;
-    std::memcpy(&function, &slot, sizeof(function));
-    ++compilations_; bytes_emitted_ += emitted;
-    return function;
+        program ? program->base_ : 0U, program ? program->size_ : 0U, emitter, resume_label, error)) return nullptr;
+    auto* slot = impl_->install(*this, std::as_bytes(std::span(emitter.words)), error);
+    if (slot != nullptr) resume = slot + emitter.labels[resume_label] * sizeof(std::uint32_t);
+    return Impl::entryPoint<NativeRegionFunction>(slot);
 #else
     (void)plan; (void)program; (void)resume;
     error = "native-region: host emitter unavailable";
@@ -2877,23 +2850,7 @@ MicroFunction MicroJit::compileX86(const MicroBlock& block, std::string& error) 
         return nullptr;
     }
     std::lock_guard lock(impl_->mutex);
-    // Resolve terminal PC/LR effects now: branchTarget() + BL link value.
-    std::uint32_t final_pc = 0U;
-    std::uint32_t last_pc = 0U;
-    bool have_lr = false;
-    std::uint32_t lr_value = 0U;
-    for (const auto& op : block.ops) {
-        last_pc = op.pc;
-        if (op.op == MicroOp::b || op.op == MicroOp::bl) {
-            final_pc = static_cast<std::uint32_t>(static_cast<std::int64_t>(op.pc) + 4 + op.branch_offset) & ~1U;
-            if (op.op == MicroOp::bl) {
-                have_lr = true;
-                lr_value = (op.pc + op.size) | 1U;
-            }
-        } else {
-            final_pc = op.pc + op.size;
-        }
-    }
+    const auto end = microBlockEnd(block);
 
     const Offsets o{
         static_cast<std::uint32_t>(offsetof(CpuState, r)),
@@ -2923,7 +2880,7 @@ MicroFunction MicroJit::compileX86(const MicroBlock& block, std::string& error) 
     // registers are already in CpuState memory; only flags, r15, and
     // instruction_address remain. Prefix exits skip the BL link update.
     const auto emitEpilogue = [&](std::uint32_t pc_value, std::uint32_t ia_value, bool link) {
-        if (link && have_lr) e.movM32Imm(kState, o.r + 56U, lr_value);
+        if (link && end.link) e.movM32Imm(kState, o.r + 56U, *end.link);
         e.movRR(kEax, kRetain);
         e.aluRR(1U, kEax, kNzcv); // or: xpsr = retained | NZCV
         e.movM32R(kState, o.xpsr, kEax);
@@ -2937,60 +2894,33 @@ MicroFunction MicroJit::compileX86(const MicroBlock& block, std::string& error) 
         e.ret();
     };
 
-    std::array<std::size_t, MicroBlock::max_ops> exit_labels;
-    for (std::size_t i = 0; i < block.ops.size(); ++i) exit_labels[i] = e.makeLabel();
-    // Taken-branch stubs, one per conditional op (bound after the epilogues).
-    std::array<std::size_t, MicroBlock::max_ops> taken_labels{};
-    std::bitset<MicroBlock::max_ops> has_taken;
-    std::array<std::uint32_t, MicroBlock::max_ops> taken_targets{};
-    for (std::size_t i = 0; i < block.ops.size(); ++i) {
-        const auto& op = block.ops[i];
-        if (op.op == MicroOp::b_cond) {
-            taken_labels[i] = e.makeLabel();
-            has_taken[i] = true;
-            taken_targets[i] = static_cast<std::uint32_t>(
-                static_cast<std::int64_t>(op.pc) + 4 + op.branch_offset) & ~1U;
-        } else if (op.op == MicroOp::cbz || op.op == MicroOp::cbnz) {
-            taken_labels[i] = e.makeLabel();
-            has_taken[i] = true;
-            taken_targets[i] = static_cast<std::uint32_t>(
-                static_cast<std::int64_t>(op.pc) + 4 + op.imm) & ~1U;
-        }
-    }
+    const auto exits = makeMicroExitLabels(e, block);
     for (std::size_t i = 0; i < block.ops.size(); ++i) {
         const auto& op = block.ops[i];
         if (op.op == MicroOp::b_cond) {
             if (!emitX86CondTaken(e, op.condition, static_cast<std::uint32_t>(i),
-                                 taken_labels[i], error))
+                                 *exits.taken[i], error))
                 return nullptr;
         } else if (op.op == MicroOp::cbz || op.op == MicroOp::cbnz) {
             e.cmpMImm8(kState, guestDisp(o, op.rn), 0U);
-            e.jcc(op.op == MicroOp::cbz ? 4U : 5U, taken_labels[i]);
+            e.jcc(op.op == MicroOp::cbz ? 4U : 5U, *exits.taken[i]);
         } else if (!emitX86Op(e, o, op, error)) {
             return nullptr;
         }
         if (i + 1U < block.ops.size()) {
             // After op i, i+1 ops retired: exit iff max < i+2.
             e.cmpR32Imm(kMax, static_cast<std::uint32_t>(i + 2U));
-            e.jcc(2U, exit_labels[i + 1U]); // jb
+            e.jcc(2U, exits.prefix[i + 1U]); // jb
         }
     }
-    emitEpilogue(final_pc, last_pc, true);
+    emitEpilogue(end.pc, block.ops.back().pc, true);
     emitReturn(static_cast<std::uint32_t>(block.ops.size()));
     const std::size_t end_label = e.makeLabel();
     e.jmp(end_label);
-    for (std::size_t i = 1U; i < block.ops.size(); ++i) {
-        e.bindLabel(exit_labels[i]);
-        // Retired ops [0, i): next PC is pcs[i], last address pcs[i-1].
-        emitEpilogue(block.ops[i].pc, block.ops[i - 1U].pc, false);
-        emitReturn(static_cast<std::uint32_t>(i));
-    }
-    for (std::size_t i = 0; i < block.ops.size(); ++i) {
-        if (!has_taken[i]) continue;
-        e.bindLabel(taken_labels[i]);
-        emitEpilogue(taken_targets[i], block.ops[i].pc, false);
-        emitReturn(static_cast<std::uint32_t>(i + 1U));
-    }
+    emitMicroExits(e, block, exits, [&](std::uint32_t pc, std::uint32_t previous, std::uint32_t retired) {
+        emitEpilogue(pc, previous, false);
+        emitReturn(retired);
+    });
     e.bindLabel(done_label);
     e.aluRR(6U, kEax, kEax); // xor eax, eax: max == 0 returns 0
     e.ret();
@@ -2998,16 +2928,8 @@ MicroFunction MicroJit::compileX86(const MicroBlock& block, std::string& error) 
     e.ret();
     if (!e.patchBranches(error)) return nullptr;
 
-    if (!impl_->makeWritable(error)) return nullptr;
-    std::size_t bytes = 0U;
-    void* slot = impl_->append(e.code.data(), e.code.size(), error, bytes);
-    if (!slot) return nullptr;
-    if (!impl_->seal(slot, bytes, error)) return nullptr;
-    ++compilations_;
-    bytes_emitted_ += bytes;
-    MicroFunction fn = nullptr;
-    std::memcpy(&fn, &slot, sizeof(fn));
-    return fn;
+    return Impl::entryPoint<MicroFunction>(
+        impl_->install(*this, std::as_bytes(std::span(e.code.data(), e.code.size())), error));
 }
 
 #endif // FIL_MICRO_JIT_X86_64
