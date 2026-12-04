@@ -47,6 +47,15 @@ BusFault makeFault(
     return BusFault{reason, address, size, context, std::move(region), std::move(message)};
 }
 
+std::uint32_t loadBackedWord(const std::uint8_t* bytes) noexcept {
+    if constexpr (std::endian::native == std::endian::big) {
+        return static_cast<std::uint32_t>(detail::decodeLittleEndianBytes(bytes, sizeof(std::uint32_t)));
+    }
+    std::uint32_t value;
+    std::memcpy(&value, bytes, sizeof(value));
+    return value;
+}
+
 } // namespace
 
 struct MemoryBus::Region {
@@ -69,6 +78,25 @@ struct MemoryBus::Region {
     [[nodiscard]] bool containsRange(const std::uint32_t address, const std::uint32_t size) const {
         return address >= info.base
             && static_cast<std::uint64_t>(address) + size <= end();
+    }
+
+    [[nodiscard]] bool backed() const noexcept {
+        return info.kind == RegionKind::ram || info.kind == RegionKind::rom || info.kind == RegionKind::flash;
+    }
+
+    [[nodiscard]] bool nonExecutableRam() const noexcept {
+        return info.kind == RegionKind::ram && !info.executable;
+    }
+
+    [[nodiscard]] bool canReadBacked(const std::uint32_t address, const std::uint32_t width,
+                                     const bool fetch = false) const noexcept {
+        return backed() && info.readable && containsRange(address, width) && (!fetch || info.executable);
+    }
+
+    [[nodiscard]] bool canWriteBacked(const std::uint32_t address, const std::uint32_t width,
+                                      const bool restrict_to_ram) const noexcept {
+        return backed() && info.writable && containsRange(address, width)
+            && (!restrict_to_ram || nonExecutableRam());
     }
 };
 
@@ -125,6 +153,22 @@ void MemoryBus::recordMutation(
     if (write_journal_tracking_) {
         mutation_journal_[(mutation_sequence_ - 1U) % mutation_journal_capacity] =
             BackedMutation{address, old_value, external};
+    }
+}
+
+#if defined(__GNUC__) || defined(__clang__)
+__attribute__((always_inline))
+#endif
+inline void MemoryBus::storeBackedBytes(Region& region, const std::uint32_t address,
+    const std::uint32_t width, const std::uint64_t value, const bool external) noexcept {
+    const std::size_t offset = address - region.info.base;
+    for (std::uint32_t index = 0; index < width; ++index) {
+        const auto byte = static_cast<std::uint8_t>(value >> (index * 8U));
+        auto& stored = region.bytes[offset + index];
+        if (stored == byte) continue;
+        recordMutation(address + index, stored, external);
+        ++side_effect_generation_;
+        stored = byte;
     }
 }
 
@@ -301,8 +345,7 @@ Result<void> MemoryBus::loadBytes(
     if (region == nullptr || !region->containsRange(address, static_cast<std::uint32_t>(bytes.size()))) {
         return mapError("load byte range is not contained in one mapped region");
     }
-    if (region->info.kind != RegionKind::ram && region->info.kind != RegionKind::rom
-        && region->info.kind != RegionKind::flash) {
+    if (!region->backed()) {
         return mapError("load bytes require directly backed RAM, ROM, or flash, not region '" + region->info.name + "'");
     }
     const std::size_t offset = address - region->info.base;
@@ -492,8 +535,7 @@ MemoryResult<std::uint64_t> MemoryBus::write(
             "memory region is not writable"
         );
     }
-    if (reversible_ram_only_
-        && (region->info.kind != RegionKind::ram || region->info.executable)) {
+    if (reversible_ram_only_ && !region->nonExecutableRam()) {
         return makeFault(
             BusFaultReason::synchronization_required, address, size, context,
             region->info.name, "store requires coordinator synchronization outside reversible RAM"
@@ -525,15 +567,7 @@ MemoryResult<std::uint64_t> MemoryBus::write(
     }
 
     addStoreFootprint(address, width, context);
-    const std::size_t offset = address - region->info.base;
-    for (std::uint32_t index = 0; index < width; ++index) {
-        const auto byte = static_cast<std::uint8_t>(value >> (index * 8U));
-        if (region->bytes[offset + index] != byte) {
-            recordMutation(address + index, region->bytes[offset + index], context.pc == 0U);
-            ++side_effect_generation_;
-        }
-        region->bytes[offset + index] = byte;
-    }
+    storeBackedBytes(*region, address, width, value, context.pc == 0U);
     if (region->info.executable) {
         ++execution_generation_;
     }
@@ -666,28 +700,15 @@ bool MemoryBus::tryFastRead32(
     const AccessContext context
 ) const noexcept {
     const Region* region = find(address);
-    if (region == nullptr
-        || (region->info.kind != RegionKind::ram
-            && region->info.kind != RegionKind::rom
-            && region->info.kind != RegionKind::flash)
-        || !region->info.readable
-        || !region->containsRange(address, sizeof(std::uint32_t))
-        || (context.type == AccessType::instruction_fetch && !region->info.executable)) {
+    if (region == nullptr || !region->canReadBacked(address, sizeof(std::uint32_t),
+            context.type == AccessType::instruction_fetch)) {
         return false;
     }
     if (context.type == AccessType::data_read && context.pc != 0U) {
         addAccessFootprint(address, sizeof(std::uint32_t));
     }
-    std::uint32_t value = 0U;
     const std::size_t offset = address - region->info.base;
-    std::memcpy(&value, region->bytes.data() + offset, sizeof(value));
-    if constexpr (std::endian::native == std::endian::big) {
-        value = ((value & 0x000000ffU) << 24U)
-            | ((value & 0x0000ff00U) << 8U)
-            | ((value & 0x00ff0000U) >> 8U)
-            | ((value & 0xff000000U) >> 24U);
-    }
-    value_out = value;
+    value_out = loadBackedWord(region->bytes.data() + offset);
     return true;
 }
 
@@ -696,30 +717,16 @@ bool MemoryBus::tryFastWrite32(
     const std::uint32_t value,
     const AccessContext context,
     const bool require_nonexecutable_ram
-) noexcept {    Region* region = find(address);
-    if (region == nullptr
-        || (region->info.kind != RegionKind::ram
-            && region->info.kind != RegionKind::rom
-            && region->info.kind != RegionKind::flash)
-        || !region->info.writable
-        || !region->containsRange(address, sizeof(value))
-        || ((reversible_ram_only_ || require_nonexecutable_ram)
-            && (region->info.kind != RegionKind::ram || region->info.executable))) {
+) noexcept {
+    Region* region = find(address);
+    if (region == nullptr || !region->canWriteBacked(address, sizeof(value),
+            reversible_ram_only_ || require_nonexecutable_ram)) {
         return false;
     }
     addStoreFootprint(address, sizeof(value), context);
     const std::size_t offset = address - region->info.base;
-    if (storeBackedWord(*region, offset, value, context.pc == 0U)) {
-        if (region->info.executable) ++execution_generation_;
-        return true;
-    }
-    for (std::uint32_t index = 0U; index < sizeof(value); ++index) {
-        const auto byte = static_cast<std::uint8_t>(value >> (index * 8U));
-        if (region->bytes[offset + index] == byte) continue;
-        recordMutation(address + index, region->bytes[offset + index], context.pc == 0U);
-        ++side_effect_generation_;
-        region->bytes[offset + index] = byte;
-    }
+    if (!storeBackedWord(*region, offset, value, context.pc == 0U))
+        storeBackedBytes(*region, address, sizeof(value), value, context.pc == 0U);
     if (region->info.executable) ++execution_generation_;
     return true;
 }
@@ -731,15 +738,8 @@ bool MemoryBus::isBackedRange(
 ) const noexcept {
     if (size == 0U) return false;
     const Region* region = find(address);
-    if (region == nullptr
-        || (region->info.kind != RegionKind::ram
-            && region->info.kind != RegionKind::rom
-            && region->info.kind != RegionKind::flash)
-        || (is_store ? !region->info.writable : !region->info.readable)
-        || !region->containsRange(address, size)) {
-        return false;
-    }
-    return true;
+    return region != nullptr && (is_store
+        ? region->canWriteBacked(address, size, false) : region->canReadBacked(address, size));
 }
 
 bool MemoryBus::tryFastRead(
@@ -751,13 +751,8 @@ bool MemoryBus::tryFastRead(
     const std::uint32_t width = static_cast<std::uint32_t>(size);
     if (width != 1U && width != 2U && width != 4U) return false;
     const Region* region = find(address);
-    if (region == nullptr
-        || (region->info.kind != RegionKind::ram
-            && region->info.kind != RegionKind::rom
-            && region->info.kind != RegionKind::flash)
-        || !region->info.readable
-        || !region->containsRange(address, width)
-        || (context.type == AccessType::instruction_fetch && !region->info.executable)) {
+    if (region == nullptr || !region->canReadBacked(address, width,
+            context.type == AccessType::instruction_fetch)) {
         return false;
     }
     if (context.type == AccessType::data_read && context.pc != 0U) {
@@ -785,29 +780,15 @@ bool MemoryBus::tryFastWrite(
     const std::uint32_t width = static_cast<std::uint32_t>(size);
     if (width != 1U && width != 2U && width != 4U) return false;
     Region* region = find(address);
-    if (region == nullptr
-        || (region->info.kind != RegionKind::ram
-            && region->info.kind != RegionKind::rom
-            && region->info.kind != RegionKind::flash)
-        || !region->info.writable
-        || !region->containsRange(address, width)
-        || ((reversible_ram_only_ || require_nonexecutable_ram)
-            && (region->info.kind != RegionKind::ram || region->info.executable))) {
+    if (region == nullptr || !region->canWriteBacked(address, width,
+            reversible_ram_only_ || require_nonexecutable_ram)) {
         return false;
     }
     addStoreFootprint(address, width, context);
     const std::size_t offset = address - region->info.base;
-    if (width == sizeof(std::uint32_t)
-        && storeBackedWord(*region, offset, static_cast<std::uint32_t>(value), context.pc == 0U)) {
-        if (region->info.executable) ++execution_generation_;
-        return true;
-    }
-    for (std::uint32_t index = 0U; index < width; ++index) {
-        const auto byte = static_cast<std::uint8_t>(value >> (index * 8U));
-        if (region->bytes[offset + index] == byte) continue;
-        recordMutation(address + index, region->bytes[offset + index], context.pc == 0U);
-        ++side_effect_generation_;
-        region->bytes[offset + index] = byte;
+    if (width != sizeof(std::uint32_t)
+        || !storeBackedWord(*region, offset, static_cast<std::uint32_t>(value), context.pc == 0U)) {
+        storeBackedBytes(*region, address, width, value, context.pc == 0U);
     }
     if (region->info.executable) ++execution_generation_;
     return true;
@@ -823,12 +804,7 @@ bool MemoryBus::tryFastReadWords(
     const std::uint64_t span = static_cast<std::uint64_t>(count) * 4U;
     if (span > std::numeric_limits<std::uint32_t>::max()) return false;
     const Region* region = find(address);
-    if (region == nullptr
-        || (region->info.kind != RegionKind::ram
-            && region->info.kind != RegionKind::rom
-            && region->info.kind != RegionKind::flash)
-        || !region->info.readable
-        || !region->containsRange(address, static_cast<std::uint32_t>(span))) {
+    if (region == nullptr || !region->canReadBacked(address, static_cast<std::uint32_t>(span))) {
         return false;
     }
     const bool footprint = read_footprint_tracking_
@@ -844,23 +820,14 @@ bool MemoryBus::tryFastReadWords(
     }
     for (std::uint32_t w = 0U; w < count; ++w) {
         if (footprint || log_reads) addAccessFootprint(address + w * 4U, 4U);
-        std::uint32_t value = 0U;
-        std::memcpy(&value, region->bytes.data() + base + w * 4U, sizeof(value));
-        if constexpr (std::endian::native == std::endian::big) {
-            value = ((value & 0x000000ffU) << 24U)
-                | ((value & 0x0000ff00U) << 8U)
-                | ((value & 0x00ff0000U) >> 8U)
-                | ((value & 0xff000000U) >> 24U);
-        }
-        values_out[w] = value;
+        values_out[w] = loadBackedWord(region->bytes.data() + base + w * 4U);
     }
     return true;
 }
 
 bool MemoryBus::isReversibleRamTarget(const std::uint32_t address) const noexcept {
     const Region* region = find(address);
-    return region != nullptr && region->info.kind == RegionKind::ram
-        && !region->info.executable;
+    return region != nullptr && region->nonExecutableRam();
 }
 
 bool MemoryBus::directReadWindow(
@@ -871,11 +838,7 @@ bool MemoryBus::directReadWindow(
         return false;
     }
     const Region* const region = find(probe);
-    if (region == nullptr || !region->info.readable) return false;
-    const auto kind = region->info.kind;
-    if (kind != RegionKind::ram && kind != RegionKind::rom && kind != RegionKind::flash) {
-        return false;
-    }
+    if (region == nullptr || !region->info.readable || !region->backed()) return false;
     *base = region->bytes.data();
     *begin = region->info.base;
     *size = region->info.size;
@@ -893,8 +856,7 @@ bool MemoryBus::directWriteWindow(const std::uint32_t probe, DirectWriteWindow& 
     if constexpr (std::endian::native != std::endian::little) return false;
     if (read_footprint_tracking_ || store_footprint_tracking_ || write_journal_tracking_) return false;
     auto* const region = find(probe);
-    if (region == nullptr || region->info.kind != RegionKind::ram
-        || !region->info.writable || region->info.executable) return false;
+    if (region == nullptr || !region->nonExecutableRam() || !region->info.writable) return false;
     out = {region->bytes.data(), region->info.base, region->info.size,
         &mutation_sequence_, &side_effect_generation_};
     return true;
@@ -911,14 +873,8 @@ bool MemoryBus::tryFastWriteWords(
     const std::uint64_t span = static_cast<std::uint64_t>(count) * 4U;
     if (span > std::numeric_limits<std::uint32_t>::max()) return false;
     Region* region = find(address);
-    if (region == nullptr
-        || (region->info.kind != RegionKind::ram
-            && region->info.kind != RegionKind::rom
-            && region->info.kind != RegionKind::flash)
-        || !region->info.writable
-        || !region->containsRange(address, static_cast<std::uint32_t>(span))
-        || ((reversible_ram_only_ || require_nonexecutable_ram)
-            && (region->info.kind != RegionKind::ram || region->info.executable))) {
+    if (region == nullptr || !region->canWriteBacked(address, static_cast<std::uint32_t>(span),
+            reversible_ram_only_ || require_nonexecutable_ram)) {
         return false;
     }
     addStoreFootprint(address, static_cast<std::uint32_t>(span), context);
@@ -927,14 +883,7 @@ bool MemoryBus::tryFastWriteWords(
         const std::uint32_t value = values[w];
         const std::size_t offset = base + w * 4U;
         if (storeBackedWord(*region, offset, value, context.pc == 0U)) continue;
-        for (std::uint32_t index = 0U; index < 4U; ++index) {
-            const auto byte = static_cast<std::uint8_t>(value >> (index * 8U));
-            const std::size_t at = base + w * 4U + index;
-            if (region->bytes[at] == byte) continue;
-            recordMutation(address + w * 4U + index, region->bytes[at], context.pc == 0U);
-            ++side_effect_generation_;
-            region->bytes[at] = byte;
-        }
+        storeBackedBytes(*region, address + w * 4U, 4U, value, context.pc == 0U);
     }
     if (region->info.executable) ++execution_generation_;
     return true;
