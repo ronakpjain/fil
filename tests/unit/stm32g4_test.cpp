@@ -9,8 +9,10 @@
 
 #include <filesystem>
 #include <fstream>
+#include <memory>
 #include <optional>
 #include <span>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -30,6 +32,51 @@ auto createAdcMcu(fil::sim::EventLoop& events, fil::sim::TraceRecorder& trace,
     }
     return mcu;
 }
+
+struct AdcDmaRig : fil::test::SimulationRig {
+    static constexpr auto word = fil::mem::AccessSize::word;
+    static constexpr std::uint32_t ram = 0x20000000U;
+    static constexpr fil::sim::EventOwner owner = 2U;
+
+    fil::mem::MemoryBus memory;
+    std::unique_ptr<fil::stm32g4::Stm32G4> mcu;
+    fil::stm32g4::AdcPeripheral* adc{};
+    std::vector<fil::sim::EventObservation> observations;
+
+    void configure(std::uint32_t destination = ram, std::uint32_t count = 1U,
+                   std::uint32_t extra_control = 0U) {
+        trace.setEnabled(false);
+        auto created = createAdcMcu(events, trace, system);
+        ASSERT_TRUE(created);
+        mcu = std::move(created).value();
+        auto& peripherals = mcu->router();
+        ASSERT_TRUE(memory.mapRam(ram, 0x1000U, "ram"));
+        ASSERT_TRUE(memory.mapMmio(0x40000000U, 0x20000000U, peripherals, "peripherals"));
+        mcu->attachMemory(memory);
+        ASSERT_TRUE(peripherals.write(0x20800U, word, 5U, {})); // ADC1 request
+        ASSERT_TRUE(peripherals.write(0x2000cU, word, count, {}));
+        ASSERT_TRUE(peripherals.write(0x20010U, word, 0x50000040U, {})); // ADC1 DR
+        ASSERT_TRUE(peripherals.write(0x20014U, word, destination, {}));
+        ASSERT_TRUE(peripherals.write(0x20008U, word, 1U | (1U << 8U) | (1U << 10U) | extra_control, {}));
+        mcu->setAdcDiagnosticsEnabled(false);
+        adc = mcu->adc("ADC1");
+        ASSERT_NE(adc, nullptr);
+        adc->setConversionDelay(10U);
+    }
+
+    void start() {
+        auto scope = events.useOwner(owner);
+        ASSERT_TRUE(adc->write(0x0cU, word, (1U << 13U) | 1U, {}));
+        ASSERT_TRUE(adc->write(0x08U, word, 1U | (1U << 2U), {}));
+    }
+
+    void observe() {
+        static_cast<void>(events.exchangeObservationBarrier(
+            [this](fil::sim::SimTimeNs, fil::sim::EventOwner, fil::sim::EventObservation observation) {
+                observations.push_back(observation);
+            }));
+    }
+};
 
 TEST(Stm32G4Test, AdcCommonCkmodeClocksSeparateGroupsAndHonorsPartialCcrWrites) {
     fil::sim::EventLoop events;
@@ -197,239 +244,98 @@ TEST(Stm32G4Test, Adc5RoutesItsDmaRequestAndDedicatedInterrupt) {
 }
 
 TEST(Stm32G4Test, CertifiesOnlyTrustedAdcEventsAndRechecksPendingHooks) {
-    fil::sim::EventLoop events;
-    fil::sim::TraceRecorder trace;
-    trace.setEnabled(false);
-    fil::cortexm::SystemControl system;
-    auto mcu = createAdcMcu(events, trace, system);
-    ASSERT_TRUE(mcu);
-    fil::mem::MemoryBus memory;
-    ASSERT_TRUE(memory.mapRam(0x20000000U, 0x1000U, "ram"));
-    ASSERT_TRUE(memory.mapMmio(0x40000000U, 0x20000000U,
-                              mcu.value()->router(), "peripherals"));
-    mcu.value()->attachMemory(memory);
-    auto& peripherals = mcu.value()->router();
-    ASSERT_TRUE(peripherals.write(0x20800U, fil::mem::AccessSize::word, 5U, {}));
-    ASSERT_TRUE(peripherals.write(0x2000cU, fil::mem::AccessSize::word, 1U, {}));
-    ASSERT_TRUE(peripherals.write(0x20010U, fil::mem::AccessSize::word, 0x50000040U, {}));
-    ASSERT_TRUE(peripherals.write(0x20014U, fil::mem::AccessSize::word, 0x20000000U, {}));
-    ASSERT_TRUE(peripherals.write(0x20008U, fil::mem::AccessSize::word,
-                                  1U | (1U << 8U) | (1U << 10U), {}));
-    mcu.value()->setAdcDiagnosticsEnabled(false);
-    auto* adc = mcu.value()->adc("ADC1");
-    ASSERT_NE(adc, nullptr);
-    adc->setConversionDelay(10U);
-    adc->setChannelValue(0U, 321U);
-    std::vector<fil::sim::EventObservation> observations;
-    static_cast<void>(events.exchangeObservationBarrier(
-        [&](fil::sim::SimTimeNs, fil::sim::EventOwner, fil::sim::EventObservation observation) {
-            observations.push_back(observation);
-        }));
-    {
-        auto owner = events.useOwner(2U);
-        ASSERT_TRUE(adc->write(0x0cU, fil::mem::AccessSize::word, (1U << 13U) | 1U, {}));
-        ASSERT_TRUE(adc->write(0x08U, fil::mem::AccessSize::word, 1U | (1U << 2U), {}));
-    }
-    ASSERT_EQ(events.runOwnedEvents(2U, 10U).events_executed, 1U);
-    ASSERT_EQ(observations.size(), 1U);
-    EXPECT_EQ(observations.back(), fil::sim::EventObservation::owner_local);
-    const auto dma_value = memory.read16(0x20000000U);
+    AdcDmaRig rig;
+    ASSERT_NO_FATAL_FAILURE(rig.configure());
+    rig.adc->setChannelValue(0U, 321U);
+    rig.observe();
+    ASSERT_NO_FATAL_FAILURE(rig.start());
+    ASSERT_EQ(rig.events.runOwnedEvents(rig.owner, 10U).events_executed, 1U);
+    ASSERT_EQ(rig.observations.size(), 1U);
+    EXPECT_EQ(rig.observations.back(), fil::sim::EventObservation::owner_local);
+    const auto dma_value = rig.memory.read16(rig.ram);
     ASSERT_TRUE(dma_value);
     EXPECT_EQ(dma_value.value(), 321U) << "certified ADC DMA writes into RAM without a global callback";
 
-    observations.clear();
-    adc->setChannelProvider([](std::uint32_t, fil::sim::SimTimeNs) { return std::uint16_t{123U}; });
-    ASSERT_EQ(events.runOwnedEvents(2U, 20U).events_executed, 1U);
-    ASSERT_EQ(observations.size(), 1U);
-    EXPECT_EQ(observations.back(), fil::sim::EventObservation::global)
+    rig.observations.clear();
+    rig.adc->setChannelProvider([](std::uint32_t, fil::sim::SimTimeNs) { return std::uint16_t{123U}; });
+    ASSERT_EQ(rig.events.runOwnedEvents(rig.owner, 20U).events_executed, 1U);
+    ASSERT_EQ(rig.observations.size(), 1U);
+    EXPECT_EQ(rig.observations.back(), fil::sim::EventObservation::global)
         << "a public provider replacement invalidates certification before dispatch";
 }
 
 TEST(Stm32G4Test, PublicAdcHookChangesForceGlobalDispatch) {
     for (const std::uint32_t mutation : {0U, 1U, 2U}) {
-        fil::sim::EventLoop events;
-        fil::sim::TraceRecorder trace;
-        trace.setEnabled(false);
-        fil::cortexm::SystemControl system;
-        auto mcu = createAdcMcu(events, trace, system);
-        ASSERT_TRUE(mcu);
-        fil::mem::MemoryBus memory;
-        ASSERT_TRUE(memory.mapRam(0x20000000U, 0x1000U, "ram"));
-        ASSERT_TRUE(memory.mapMmio(0x40000000U, 0x20000000U,
-                                   mcu.value()->router(), "peripherals"));
-        mcu.value()->attachMemory(memory);
-        auto& peripherals = mcu.value()->router();
-        ASSERT_TRUE(peripherals.write(0x20800U, fil::mem::AccessSize::word, 5U, {}));
-        ASSERT_TRUE(peripherals.write(0x2000cU, fil::mem::AccessSize::word, 1U, {}));
-        ASSERT_TRUE(peripherals.write(0x20010U, fil::mem::AccessSize::word, 0x50000040U, {}));
-        ASSERT_TRUE(peripherals.write(0x20014U, fil::mem::AccessSize::word, 0x20000000U, {}));
-        ASSERT_TRUE(peripherals.write(0x20008U, fil::mem::AccessSize::word,
-                                      1U | (1U << 8U) | (1U << 10U), {}));
-        mcu.value()->setAdcDiagnosticsEnabled(false);
-        auto* adc = mcu.value()->adc("ADC1");
-        ASSERT_NE(adc, nullptr);
-        adc->setConversionDelay(10U);
-        adc->setChannelValue(0U, 321U);
-        {
-            auto owner = events.useOwner(2U);
-            ASSERT_TRUE(adc->write(0x0cU, fil::mem::AccessSize::word,
-                                   (1U << 13U) | 1U, {}));
-            ASSERT_TRUE(adc->write(0x08U, fil::mem::AccessSize::word,
-                                   1U | (1U << 2U), {}));
-        }
+        AdcDmaRig rig;
+        ASSERT_NO_FATAL_FAILURE(rig.configure());
+        rig.adc->setChannelValue(0U, 321U);
+        ASSERT_NO_FATAL_FAILURE(rig.start());
         if (mutation == 0U) {
-            adc->setSampleCallback([](const fil::stm32g4::AdcSample&) {});
+            rig.adc->setSampleCallback([](const fil::stm32g4::AdcSample&) {});
         } else if (mutation == 1U) {
-            adc->setInterruptCallback([]() {});
+            rig.adc->setInterruptCallback([]() {});
         } else {
-            adc->setInterruptLevelCallback([](std::uint32_t, bool) {});
+            rig.adc->setInterruptLevelCallback([](std::uint32_t, bool) {});
         }
-        std::vector<fil::sim::EventObservation> observations;
-        static_cast<void>(events.exchangeObservationBarrier(
-            [&](fil::sim::SimTimeNs, fil::sim::EventOwner,
-                fil::sim::EventObservation observation) { observations.push_back(observation); }));
-        ASSERT_EQ(events.runOwnedEvents(2U, 10U).events_executed, 1U);
-        ASSERT_EQ(observations.size(), 1U);
-        EXPECT_EQ(observations.front(), fil::sim::EventObservation::global)
+        rig.observe();
+        ASSERT_EQ(rig.events.runOwnedEvents(rig.owner, 10U).events_executed, 1U);
+        ASSERT_EQ(rig.observations.size(), 1U);
+        EXPECT_EQ(rig.observations.front(), fil::sim::EventObservation::global)
             << "public ADC hook mutation " << mutation << " invalidates owner-local trust";
     }
 }
 
 TEST(Stm32G4Test, ObservationBarrierRechecksAfterProviderReplacement) {
-    fil::sim::EventLoop events;
-    fil::sim::TraceRecorder trace;
-    trace.setEnabled(false);
-    fil::cortexm::SystemControl system;
-    auto mcu = createAdcMcu(events, trace, system);
-    ASSERT_TRUE(mcu);
-    fil::mem::MemoryBus memory;
-    ASSERT_TRUE(memory.mapRam(0x20000000U, 0x1000U, "ram"));
-    ASSERT_TRUE(memory.mapMmio(0x40000000U, 0x20000000U,
-                               mcu.value()->router(), "peripherals"));
-    mcu.value()->attachMemory(memory);
-    auto& peripherals = mcu.value()->router();
-    ASSERT_TRUE(peripherals.write(0x20800U, fil::mem::AccessSize::word, 5U, {}));
-    ASSERT_TRUE(peripherals.write(0x2000cU, fil::mem::AccessSize::word, 1U, {}));
-    ASSERT_TRUE(peripherals.write(0x20010U, fil::mem::AccessSize::word, 0x50000040U, {}));
-    ASSERT_TRUE(peripherals.write(0x20014U, fil::mem::AccessSize::word, 0x20000000U, {}));
-    ASSERT_TRUE(peripherals.write(0x20008U, fil::mem::AccessSize::word,
-                                  1U | (1U << 8U) | (1U << 10U), {}));
-    mcu.value()->setAdcDiagnosticsEnabled(false);
-    auto* adc = mcu.value()->adc("ADC1");
-    ASSERT_NE(adc, nullptr);
-    adc->setConversionDelay(10U);
-    std::vector<fil::sim::EventObservation> observations;
-    static_cast<void>(events.exchangeObservationBarrier(
+    AdcDmaRig rig;
+    ASSERT_NO_FATAL_FAILURE(rig.configure());
+    static_cast<void>(rig.events.exchangeObservationBarrier(
         [&](fil::sim::SimTimeNs, fil::sim::EventOwner,
             fil::sim::EventObservation observation) {
-            observations.push_back(observation);
+            rig.observations.push_back(observation);
             if (observation == fil::sim::EventObservation::owner_local) {
-                adc->setChannelProvider([](std::uint32_t, fil::sim::SimTimeNs) {
+                rig.adc->setChannelProvider([](std::uint32_t, fil::sim::SimTimeNs) {
                     return std::uint16_t{123U};
                 });
             }
         }));
-    {
-        auto owner = events.useOwner(2U);
-        ASSERT_TRUE(adc->write(0x0cU, fil::mem::AccessSize::word,
-                               (1U << 13U) | 1U, {}));
-        ASSERT_TRUE(adc->write(0x08U, fil::mem::AccessSize::word,
-                               1U | (1U << 2U), {}));
-    }
-    ASSERT_EQ(events.runOwnedEvents(2U, 10U).events_executed, 1U);
-    EXPECT_EQ(observations, (std::vector<fil::sim::EventObservation>{
+    ASSERT_NO_FATAL_FAILURE(rig.start());
+    ASSERT_EQ(rig.events.runOwnedEvents(rig.owner, 10U).events_executed, 1U);
+    EXPECT_EQ(rig.observations, (std::vector<fil::sim::EventObservation>{
         fil::sim::EventObservation::owner_local, fil::sim::EventObservation::global
     })) << "provider replacement during observation adds a downgrade barrier before callback";
 }
 
 TEST(Stm32G4Test, ReplacingAttachedMemoryBusInvalidatesAdcDmaLocality) {
-    fil::sim::EventLoop events;
-    fil::sim::TraceRecorder trace;
-    trace.setEnabled(false);
-    fil::cortexm::SystemControl system;
-    auto mcu = createAdcMcu(events, trace, system);
-    ASSERT_TRUE(mcu);
-    fil::mem::MemoryBus trusted_router;
-    ASSERT_TRUE(trusted_router.mapRam(0x20000000U, 0x1000U, "trusted-ram"));
-    ASSERT_TRUE(trusted_router.mapMmio(0x40000000U, 0x20000000U,
-                                       mcu.value()->router(), "peripherals"));
-    mcu.value()->attachMemory(trusted_router);
-    auto& peripherals = mcu.value()->router();
-    ASSERT_TRUE(peripherals.write(0x20800U, fil::mem::AccessSize::word, 5U, {}));
-    ASSERT_TRUE(peripherals.write(0x2000cU, fil::mem::AccessSize::word, 1U, {}));
-    ASSERT_TRUE(peripherals.write(0x20010U, fil::mem::AccessSize::word, 0x50000040U, {}));
-    ASSERT_TRUE(peripherals.write(0x20014U, fil::mem::AccessSize::word, 0x20000000U, {}));
-    ASSERT_TRUE(peripherals.write(0x20008U, fil::mem::AccessSize::word,
-                                  1U | (1U << 8U) | (1U << 10U), {}));
-    mcu.value()->setAdcDiagnosticsEnabled(false);
-    auto* adc = mcu.value()->adc("ADC1");
-    ASSERT_NE(adc, nullptr);
-    adc->setConversionDelay(10U);
-    adc->setChannelValue(0U, 321U);
-    {
-        auto owner = events.useOwner(2U);
-        ASSERT_TRUE(adc->write(0x0cU, fil::mem::AccessSize::word,
-                               (1U << 13U) | 1U, {}));
-        ASSERT_TRUE(adc->write(0x08U, fil::mem::AccessSize::word,
-                               1U | (1U << 2U), {}));
-    }
-    fil::mem::MemoryBus source_fake_bus;
     fil::stm32g4::UnknownMmioDevice source_fake_peripherals("source-fake-peripherals", 0x40000000U);
+    fil::mem::MemoryBus source_fake_bus;
+    AdcDmaRig rig;
+    ASSERT_NO_FATAL_FAILURE(rig.configure());
+    rig.adc->setChannelValue(0U, 321U);
+    ASSERT_NO_FATAL_FAILURE(rig.start());
     ASSERT_TRUE(source_fake_bus.mapRam(0x20000000U, 0x1000U, "source-fake-ram"));
     ASSERT_TRUE(source_fake_bus.mapMmio(0x40000000U, 0x20000000U,
                                         source_fake_peripherals, "source-fake-peripherals"));
-    mcu.value()->attachMemory(source_fake_bus);
-    std::vector<fil::sim::EventObservation> observations;
-    static_cast<void>(events.exchangeObservationBarrier(
-        [&](fil::sim::SimTimeNs, fil::sim::EventOwner,
-            fil::sim::EventObservation observation) { observations.push_back(observation); }));
-    ASSERT_EQ(events.runOwnedEvents(2U, 10U).events_executed, 1U);
-    ASSERT_EQ(observations.size(), 1U);
-    EXPECT_EQ(observations.front(), fil::sim::EventObservation::global)
+    rig.mcu->attachMemory(source_fake_bus);
+    rig.observe();
+    ASSERT_EQ(rig.events.runOwnedEvents(rig.owner, 10U).events_executed, 1U);
+    ASSERT_EQ(rig.observations.size(), 1U);
+    EXPECT_EQ(rig.observations.front(), fil::sim::EventObservation::global)
         << "an equivalent source-fake mapping is not the trusted router MemoryBus";
 }
 
 TEST(Stm32G4Test, PartiallyConsumedAdcDmaRechecksNextDestinationRange) {
-    fil::sim::EventLoop events;
-    fil::sim::TraceRecorder trace;
-    trace.setEnabled(false);
-    fil::cortexm::SystemControl system;
-    auto mcu = createAdcMcu(events, trace, system);
-    ASSERT_TRUE(mcu);
-    fil::mem::MemoryBus memory;
-    ASSERT_TRUE(memory.mapRam(0x20000000U, 0x1000U, "ram"));
-    ASSERT_TRUE(memory.mapMmio(0x40000000U, 0x20000000U,
-                              mcu.value()->router(), "peripherals"));
-    mcu.value()->attachMemory(memory);
-    auto& peripherals = mcu.value()->router();
-    ASSERT_TRUE(peripherals.write(0x20800U, fil::mem::AccessSize::word, 5U, {}));
-    ASSERT_TRUE(peripherals.write(0x2000cU, fil::mem::AccessSize::word, 2U, {}));
-    ASSERT_TRUE(peripherals.write(0x20010U, fil::mem::AccessSize::word, 0x50000040U, {}));
-    ASSERT_TRUE(peripherals.write(0x20014U, fil::mem::AccessSize::word, 0x20000ffeU, {}));
-    ASSERT_TRUE(peripherals.write(0x20008U, fil::mem::AccessSize::word,
-                                  1U | (1U << 7U) | (1U << 8U) | (1U << 10U), {}));
-    mcu.value()->setAdcDiagnosticsEnabled(false);
-    auto* adc = mcu.value()->adc("ADC1");
-    ASSERT_NE(adc, nullptr);
-    adc->setConversionDelay(10U);
-    adc->setChannelValue(0U, 321U);
-    std::vector<fil::sim::EventObservation> observations;
-    static_cast<void>(events.exchangeObservationBarrier(
-        [&](fil::sim::SimTimeNs, fil::sim::EventOwner, fil::sim::EventObservation observation) {
-            observations.push_back(observation);
-        }));
-    {
-        auto owner = events.useOwner(2U);
-        ASSERT_TRUE(adc->write(0x0cU, fil::mem::AccessSize::word, (1U << 13U) | 1U, {}));
-        ASSERT_TRUE(adc->write(0x08U, fil::mem::AccessSize::word, 1U | (1U << 2U), {}));
-    }
-    EXPECT_EQ(events.runOwnedEvents(2U, 10U).events_executed, 1U);
-    ASSERT_EQ(observations.size(), 1U);
-    EXPECT_EQ(observations.back(), fil::sim::EventObservation::owner_local);
-    observations.clear();
-    EXPECT_EQ(events.runOwnedEvents(2U, 20U).events_executed, 1U);
-    ASSERT_EQ(observations.size(), 1U);
-    EXPECT_EQ(observations.back(), fil::sim::EventObservation::global)
+    AdcDmaRig rig;
+    ASSERT_NO_FATAL_FAILURE(rig.configure(rig.ram + 0xffeU, 2U, 1U << 7U)); // Increment destination.
+    rig.adc->setChannelValue(0U, 321U);
+    rig.observe();
+    ASSERT_NO_FATAL_FAILURE(rig.start());
+    EXPECT_EQ(rig.events.runOwnedEvents(rig.owner, 10U).events_executed, 1U);
+    ASSERT_EQ(rig.observations.size(), 1U);
+    EXPECT_EQ(rig.observations.back(), fil::sim::EventObservation::owner_local);
+    rig.observations.clear();
+    EXPECT_EQ(rig.events.runOwnedEvents(rig.owner, 20U).events_executed, 1U);
+    ASSERT_EQ(rig.observations.size(), 1U);
+    EXPECT_EQ(rig.observations.back(), fil::sim::EventObservation::global)
         << "the effective next halfword is outside RAM, despite a RAM starting address";
 }
 
