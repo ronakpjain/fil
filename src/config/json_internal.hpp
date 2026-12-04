@@ -33,8 +33,14 @@ struct JsonValue {
     Storage storage;
 };
 
+struct ConfigDocument {
+    std::filesystem::path path;
+    JsonValue::Object root;
+};
+
+[[nodiscard]] Result<ConfigDocument> loadConfigDocument(const std::filesystem::path& path,
+    std::string_view description, std::initializer_list<std::string_view> allowed);
 [[nodiscard]] Error configError(const std::filesystem::path& path, std::string message);
-[[nodiscard]] Result<JsonValue> loadJson(const std::filesystem::path& path);
 [[nodiscard]] const JsonValue* find(const JsonValue::Object& object, std::string_view key);
 [[nodiscard]] Result<const JsonValue::Object*> requireObject(
     const JsonValue& value,
@@ -86,11 +92,6 @@ struct JsonValue {
     const std::filesystem::path& path,
     std::string_view key
 );
-[[nodiscard]] Result<void> validateSchema(
-    const JsonValue::Object& object,
-    const std::filesystem::path& path
-);
-[[nodiscard]] Result<std::filesystem::path> absoluteNormalized(const std::filesystem::path& path);
 [[nodiscard]] std::filesystem::path resolveRelative(
     const std::filesystem::path& config_path,
     const std::filesystem::path& referenced_path

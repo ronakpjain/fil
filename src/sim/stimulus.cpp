@@ -25,11 +25,10 @@ namespace fil::sim {
 namespace {
 
 using config::detail::JsonValue;
-using config::detail::absoluteNormalized;
 using config::detail::booleanValue;
 using config::detail::configError;
 using config::detail::find;
-using config::detail::loadJson;
+using config::detail::loadConfigDocument;
 using config::detail::numericValue;
 using config::detail::rejectUnknown;
 using config::detail::requireArray;
@@ -37,7 +36,6 @@ using config::detail::requireField;
 using config::detail::requireObject;
 using config::detail::requireString;
 using config::detail::requireUnsigned;
-using config::detail::validateSchema;
 
 constexpr std::uint64_t ns_per_ms = 1'000'000U;
 constexpr std::uint64_t maximum_repeat_count = 100'000U;
@@ -419,39 +417,33 @@ Result<std::function<void()>> bindInput(const StimulusScript& script, const Stim
 } // namespace
 
 Result<StimulusScript> loadStimulusScript(const std::filesystem::path& path) {
-    auto source_path = absoluteNormalized(path);
-    if (!source_path) return source_path.error();
-    auto json = loadJson(source_path.value());
-    if (!json) return json.error();
-    auto object = requireObject(json.value(), source_path.value(), "stimulus script root");
-    if (!object) return object.error();
-    auto unknown = rejectUnknown(*object.value(), source_path.value(), {"schema_version", "name", "events", "expect"});
-    if (!unknown) return unknown.error();
-    auto schema = validateSchema(*object.value(), source_path.value());
-    if (!schema) return schema.error();
-    auto name = requireString(*object.value(), source_path.value(), "name");
-    auto events_field = requireField(*object.value(), source_path.value(), "events");
+    const auto document = loadConfigDocument(path, "stimulus script root",
+        {"schema_version", "name", "events", "expect"});
+    if (!document) return document.error();
+    const auto& [source, object] = document.value();
+    auto name = requireString(object, source, "name");
     if (!name) return name.error();
+    auto events_field = requireField(object, source, "events");
     if (!events_field) return events_field.error();
-    auto events = requireArray(*events_field.value(), source_path.value(), "key 'events'");
+    auto events = requireArray(*events_field.value(), source, "key 'events'");
     if (!events) return events.error();
     if (events.value()->empty()) {
-        return configError(source_path.value(), "stimulus script must contain at least one event");
+        return configError(source, "stimulus script must contain at least one event");
     }
 
     StimulusScript script;
     script.name = std::move(name).value();
-    script.source_path = source_path.value();
+    script.source_path = source;
     for (const JsonValue& event : *events.value()) {
-        auto parsed = parseEvent(event, source_path.value());
+        auto parsed = parseEvent(event, source);
         if (!parsed) return parsed.error();
         script.events.push_back(std::move(parsed).value());
     }
-    if (const JsonValue* expect = find(*object.value(), "expect")) {
-        auto entries = requireArray(*expect, source_path.value(), "key 'expect'");
+    if (const JsonValue* expect = find(object, "expect")) {
+        auto entries = requireArray(*expect, source, "key 'expect'");
         if (!entries) return entries.error();
         for (const JsonValue& entry : *entries.value()) {
-            auto parsed = parseExpectation(entry, source_path.value());
+            auto parsed = parseExpectation(entry, source);
             if (!parsed) return parsed.error();
             script.expect.push_back(std::move(parsed).value());
         }

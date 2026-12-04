@@ -3,6 +3,7 @@
 #include "fil/common/format.hpp"
 #include "json_internal.hpp"
 
+#include <algorithm>
 #include <charconv>
 #include <cctype>
 #include <cstdint>
@@ -320,7 +321,7 @@ Error configError(const std::filesystem::path& path, std::string message) {
 }
 
 /// @brief Reads and parses one JSON configuration document.
-Result<JsonValue> loadJson(const std::filesystem::path& path) {
+static Result<JsonValue> loadJson(const std::filesystem::path& path) {
     std::ifstream input(path, std::ios::binary);
     if (!input) {
         return Error{ErrorCategory::io, "unable to open config file", SourceContext{path, 0, 0}};
@@ -377,17 +378,8 @@ Result<void> rejectUnknown(
     const std::initializer_list<std::string_view> allowed
 ) {
     for (const auto& [key, value] : object) {
-        static_cast<void>(value);
-        bool known = false;
-        for (const std::string_view candidate : allowed) {
-            if (key == candidate) {
-                known = true;
-                break;
-            }
-        }
-        if (!known) {
+        if (std::ranges::find(allowed, key) == allowed.end())
             return configError(path, "unknown key '" + key + "'");
-        }
     }
     return {};
 }
@@ -399,14 +391,8 @@ Result<std::string> requireString(
     const std::string_view key
 ) {
     auto field = requireField(object, path, key);
-    if (!field) {
-        return field.error();
-    }
-    const auto* string = std::get_if<std::string>(&field.value()->storage);
-    if (string == nullptr) {
-        return configError(path, "key '" + std::string(key) + "' must be a string");
-    }
-    return *string;
+    if (!field) return field.error();
+    return stringValue(*field.value(), path, key);
 }
 
 /// @brief Converts a JSON value to a string with a field-oriented diagnostic.
@@ -497,7 +483,7 @@ Result<std::uint32_t> requireUint32(
 }
 
 /// @brief Validates the required config schema version.
-Result<void> validateSchema(const JsonValue::Object& object, const std::filesystem::path& path) {
+static Result<void> validateSchema(const JsonValue::Object& object, const std::filesystem::path& path) {
     auto version = requireUint32(object, path, "schema_version");
     if (!version) {
         return version.error();
@@ -513,7 +499,7 @@ Result<void> validateSchema(const JsonValue::Object& object, const std::filesyst
 }
 
 /// @brief Converts a path to an absolute, lexically normalized path.
-Result<std::filesystem::path> absoluteNormalized(const std::filesystem::path& path) {
+static Result<std::filesystem::path> absoluteNormalized(const std::filesystem::path& path) {
     std::error_code error;
     auto absolute = std::filesystem::absolute(path, error);
     if (error) {
@@ -531,6 +517,22 @@ std::filesystem::path resolveRelative(
         return referenced_path.lexically_normal();
     }
     return (config_path.parent_path() / referenced_path).lexically_normal();
+}
+
+Result<ConfigDocument> loadConfigDocument(const std::filesystem::path& path,
+    const std::string_view description, const std::initializer_list<std::string_view> allowed) {
+    auto source = absoluteNormalized(path);
+    if (!source) return source.error();
+    auto json = loadJson(source.value());
+    if (!json) return json.error();
+    const auto object = requireObject(json.value(), source.value(), description);
+    if (!object) return object.error();
+    const auto known = rejectUnknown(*object.value(), source.value(), allowed);
+    if (!known) return known.error();
+    const auto schema = validateSchema(*object.value(), source.value());
+    if (!schema) return schema.error();
+    return ConfigDocument{std::move(source).value(),
+        std::get<JsonValue::Object>(std::move(json).value().storage)};
 }
 
 } // namespace detail
@@ -750,6 +752,17 @@ Result<std::vector<SpiConfig>> parseSpi(
     });
 }
 
+template <typename Value>
+Result<void> parseOptionalSection(const ConfigDocument& document, const std::string_view key,
+    Result<Value> (*parse)(const JsonValue&, const std::filesystem::path&), Value& destination) {
+    if (const auto* value = find(document.root, key)) {
+        auto parsed = parse(*value, document.path);
+        if (!parsed) return parsed.error();
+        destination = std::move(parsed).value();
+    }
+    return {};
+}
+
 } // namespace
 
 using namespace detail;
@@ -794,242 +807,173 @@ Result<std::uint64_t> parseUnsigned(const std::string_view text) {
 }
 
 Result<McuConfig> loadMcuConfig(const std::filesystem::path& path) {
-    auto source_path = absoluteNormalized(path);
-    if (!source_path) {
-        return source_path.error();
-    }
-    auto json = loadJson(source_path.value());
-    if (!json) {
-        return json.error();
-    }
-    auto object = requireObject(json.value(), source_path.value(), "MCU config root");
-    if (!object) {
-        return object.error();
-    }
-    auto unknown = rejectUnknown(
-        *object.value(), source_path.value(),
+    const auto document = loadConfigDocument(path, "MCU config root",
         {"schema_version", "name", "flash_base", "flash_size", "sram_base", "sram_size",
-         "ccm_sram_base", "ccm_sram_size", "hse_hz"}
-    );
-    if (!unknown) {
-        return unknown.error();
-    }
-    auto schema = validateSchema(*object.value(), source_path.value());
-    if (!schema) {
-        return schema.error();
-    }
+         "ccm_sram_base", "ccm_sram_size", "hse_hz"});
+    if (!document) return document.error();
+    const auto& [source, object] = document.value();
 
-    auto name = requireString(*object.value(), source_path.value(), "name");
-    auto flash_base = requireUint32(*object.value(), source_path.value(), "flash_base");
-    auto flash_size = requireUint32(*object.value(), source_path.value(), "flash_size");
-    auto sram_base = requireUint32(*object.value(), source_path.value(), "sram_base");
-    auto sram_size = requireUint32(*object.value(), source_path.value(), "sram_size");
-    auto ccm_base = requireUint32(*object.value(), source_path.value(), "ccm_sram_base");
-    auto ccm_size = requireUint32(*object.value(), source_path.value(), "ccm_sram_size");
-    std::uint32_t hse_hz = 8'000'000U;
-    if (const JsonValue* configured_hse = find(*object.value(), "hse_hz")) {
-        auto parsed = numericValue(*configured_hse, source_path.value(), "hse_hz");
+    McuConfig config;
+    if (const auto* configured_hse = find(object, "hse_hz")) {
+        const auto parsed = numericValue(*configured_hse, source, "hse_hz");
         if (!parsed) return parsed.error();
         if (parsed.value() == 0U || parsed.value() > std::numeric_limits<std::uint32_t>::max()) {
-            return configError(source_path.value(), "hse_hz must be a nonzero 32-bit frequency");
+            return configError(source, "hse_hz must be a nonzero 32-bit frequency");
         }
-        hse_hz = static_cast<std::uint32_t>(parsed.value());
+        config.hse_hz = static_cast<std::uint32_t>(parsed.value());
     }
+    auto name = requireString(object, source, "name");
     if (!name) return name.error();
-    if (!flash_base) return flash_base.error();
-    if (!flash_size) return flash_size.error();
-    if (!sram_base) return sram_base.error();
-    if (!sram_size) return sram_size.error();
-    if (!ccm_base) return ccm_base.error();
-    if (!ccm_size) return ccm_size.error();
-
-    return McuConfig{
-        current_schema_version,
-        std::move(name).value(),
-        flash_base.value(), flash_size.value(),
-        sram_base.value(), sram_size.value(),
-        ccm_base.value(), ccm_size.value(), hse_hz,
+    config.name = std::move(name).value();
+    constexpr std::pair<std::string_view, std::uint32_t McuConfig::*> memory_fields[]{
+        {"flash_base", &McuConfig::flash_base}, {"flash_size", &McuConfig::flash_size},
+        {"sram_base", &McuConfig::sram_base}, {"sram_size", &McuConfig::sram_size},
+        {"ccm_sram_base", &McuConfig::ccm_sram_base}, {"ccm_sram_size", &McuConfig::ccm_sram_size},
     };
+    for (const auto& [key, member] : memory_fields) {
+        const auto number = requireUint32(object, source, key);
+        if (!number) return number.error();
+        config.*member = number.value();
+    }
+    return config;
 }
 
 Result<BoardConfig> loadBoardConfig(const std::filesystem::path& path) {
-    auto source_path = absoluteNormalized(path);
-    if (!source_path) {
-        return source_path.error();
-    }
-    auto json = loadJson(source_path.value());
-    if (!json) {
-        return json.error();
-    }
-    auto object = requireObject(json.value(), source_path.value(), "board config root");
-    if (!object) {
-        return object.error();
-    }
-    auto unknown = rejectUnknown(
-        *object.value(), source_path.value(),
-        {"schema_version", "name", "mcu", "elf", "vector_base", "run", "gpio", "can", "usart", "adc", "spi"}
-    );
-    if (!unknown) {
-        return unknown.error();
-    }
-    auto schema = validateSchema(*object.value(), source_path.value());
-    if (!schema) {
-        return schema.error();
-    }
+    const auto document = loadConfigDocument(path, "board config root",
+        {"schema_version", "name", "mcu", "elf", "vector_base", "run", "gpio", "can", "usart", "adc", "spi"});
+    if (!document) return document.error();
+    const auto& [source, object] = document.value();
 
-    auto name = requireString(*object.value(), source_path.value(), "name");
-    auto mcu = requireString(*object.value(), source_path.value(), "mcu");
-    auto elf = requireString(*object.value(), source_path.value(), "elf");
+    auto name = requireString(object, source, "name");
     if (!name) return name.error();
+    auto mcu = requireString(object, source, "mcu");
     if (!mcu) return mcu.error();
+    auto elf = requireString(object, source, "elf");
     if (!elf) return elf.error();
 
     BoardConfig config;
     config.name = std::move(name).value();
-    config.source_path = source_path.value();
+    config.source_path = source;
     config.mcu_path = resolveRelative(config.source_path, mcu.value());
     config.elf_path = resolveRelative(config.source_path, elf.value());
 
-    if (const JsonValue* vector = find(*object.value(), "vector_base")) {
-        auto parsed = numericValue(*vector, source_path.value(), "vector_base");
+    if (const JsonValue* vector = find(object, "vector_base")) {
+        auto parsed = numericValue(*vector, source, "vector_base");
         if (!parsed) return parsed.error();
         if (parsed.value() > std::numeric_limits<std::uint32_t>::max()) {
-            return configError(source_path.value(), "key 'vector_base' exceeds 32-bit range");
+            return configError(source, "key 'vector_base' exceeds 32-bit range");
         }
         config.vector_base = static_cast<std::uint32_t>(parsed.value());
     }
 
-    if (const JsonValue* run = find(*object.value(), "run")) {
-        auto run_object = requireObject(*run, source_path.value(), "key 'run'");
+    if (const JsonValue* run = find(object, "run")) {
+        auto run_object = requireObject(*run, source, "key 'run'");
         if (!run_object) return run_object.error();
         auto run_unknown = rejectUnknown(
-            *run_object.value(), source_path.value(), {"default_duration_ms", "max_instructions"}
+            *run_object.value(), source, {"default_duration_ms", "max_instructions"}
         );
         if (!run_unknown) return run_unknown.error();
-        if (const JsonValue* duration = find(*run_object.value(), "default_duration_ms")) {
-            auto parsed = numericValue(*duration, source_path.value(), "default_duration_ms");
-            if (!parsed) return parsed.error();
-            config.run.default_duration_ms = parsed.value();
-        }
-        if (const JsonValue* instructions = find(*run_object.value(), "max_instructions")) {
-            auto parsed = numericValue(*instructions, source_path.value(), "max_instructions");
-            if (!parsed) return parsed.error();
-            config.run.max_instructions = parsed.value();
+        const std::pair<std::string_view, std::uint64_t*> limits[]{
+            {"default_duration_ms", &config.run.default_duration_ms},
+            {"max_instructions", &config.run.max_instructions},
+        };
+        for (const auto& [key, destination] : limits) {
+            if (const auto* limit = find(*run_object.value(), key)) {
+                auto parsed = numericValue(*limit, source, key);
+                if (!parsed) return parsed.error();
+                *destination = parsed.value();
+            }
         }
     }
 
-    if (const JsonValue* gpio = find(*object.value(), "gpio")) {
-        auto parsed = parseGpio(*gpio, source_path.value());
-        if (!parsed) return parsed.error();
-        config.gpio = std::move(parsed).value();
-    }
-    if (const JsonValue* can = find(*object.value(), "can")) {
-        auto parsed = parseCan(*can, source_path.value());
-        if (!parsed) return parsed.error();
-        config.can = std::move(parsed).value();
-    }
-    if (const JsonValue* usart = find(*object.value(), "usart")) {
-        auto parsed = parseUsart(*usart, source_path.value());
-        if (!parsed) return parsed.error();
-        config.usart = std::move(parsed).value();
-    }
-    if (const JsonValue* adc = find(*object.value(), "adc")) {
-        auto parsed = parseAdc(*adc, source_path.value());
-        if (!parsed) return parsed.error();
-        config.adc = std::move(parsed).value();
-    }
-    if (const JsonValue* spi = find(*object.value(), "spi")) {
-        auto parsed = parseSpi(*spi, source_path.value());
-        if (!parsed) return parsed.error();
-        config.spi = std::move(parsed).value();
-    }
-
+    const auto gpio = parseOptionalSection(document.value(), "gpio", parseGpio, config.gpio);
+    if (!gpio) return gpio.error();
+    const auto can = parseOptionalSection(document.value(), "can", parseCan, config.can);
+    if (!can) return can.error();
+    const auto usart = parseOptionalSection(document.value(), "usart", parseUsart, config.usart);
+    if (!usart) return usart.error();
+    const auto adc = parseOptionalSection(document.value(), "adc", parseAdc, config.adc);
+    if (!adc) return adc.error();
+    const auto spi = parseOptionalSection(document.value(), "spi", parseSpi, config.spi);
+    if (!spi) return spi.error();
     return config;
 }
 
 Result<NetworkConfig> loadNetworkConfig(const std::filesystem::path& path) {
-    auto source_path = absoluteNormalized(path);
-    if (!source_path) return source_path.error();
-    auto json = loadJson(source_path.value());
-    if (!json) return json.error();
-    auto object = requireObject(json.value(), source_path.value(), "network config root");
-    if (!object) return object.error();
-    auto unknown = rejectUnknown(
-        *object.value(), source_path.value(), {"schema_version", "name", "buses", "boards", "stimuli"}
-    );
-    if (!unknown) return unknown.error();
-    auto schema = validateSchema(*object.value(), source_path.value());
-    if (!schema) return schema.error();
-    auto name = requireString(*object.value(), source_path.value(), "name");
+    const auto document = loadConfigDocument(path, "network config root",
+        {"schema_version", "name", "buses", "boards", "stimuli"});
+    if (!document) return document.error();
+    const auto& [source, object] = document.value();
+    auto name = requireString(object, source, "name");
     if (!name) return name.error();
-    auto buses_field = requireField(*object.value(), source_path.value(), "buses");
-    auto boards_field = requireField(*object.value(), source_path.value(), "boards");
+    auto buses_field = requireField(object, source, "buses");
     if (!buses_field) return buses_field.error();
+    auto boards_field = requireField(object, source, "boards");
     if (!boards_field) return boards_field.error();
-    auto buses = requireObject(*buses_field.value(), source_path.value(), "key 'buses'");
-    auto boards = requireArray(*boards_field.value(), source_path.value(), "key 'boards'");
+    auto buses = requireObject(*buses_field.value(), source, "key 'buses'");
     if (!buses) return buses.error();
+    auto boards = requireArray(*boards_field.value(), source, "key 'boards'");
     if (!boards) return boards.error();
 
     NetworkConfig config;
     config.name = std::move(name).value();
-    config.source_path = source_path.value();
+    config.source_path = source;
     for (const auto& [bus_name, definition] : *buses.value()) {
-        auto bus = requireObject(*definition, source_path.value(), "CAN bus '" + bus_name + "'");
+        auto bus = requireObject(*definition, source, "CAN bus '" + bus_name + "'");
         if (!bus) return bus.error();
-        auto bus_unknown = rejectUnknown(*bus.value(), source_path.value(),
+        auto bus_unknown = rejectUnknown(*bus.value(), source,
                                          {"type", "bitrate", "timing", "queue_capacity"});
         if (!bus_unknown) return bus_unknown.error();
-        auto type = requireString(*bus.value(), source_path.value(), "type");
+        auto type = requireString(*bus.value(), source, "type");
         if (!type) return type.error();
-        if (type.value() != "can") return configError(source_path.value(), "only CAN network buses are supported");
+        if (type.value() != "can") return configError(source, "only CAN network buses are supported");
         CanBusConfig bus_config;
         bus_config.name = bus_name;
         if (const JsonValue* bitrate = find(*bus.value(), "bitrate")) {
-            auto parsed = numericValue(*bitrate, source_path.value(), bus_name + ".bitrate");
+            auto parsed = numericValue(*bitrate, source, bus_name + ".bitrate");
             if (!parsed) return parsed.error();
             if (parsed.value() == 0 || parsed.value() > std::numeric_limits<std::uint32_t>::max()) {
-                return configError(source_path.value(), "CAN bus bitrate must be a nonzero 32-bit value");
+                return configError(source, "CAN bus bitrate must be a nonzero 32-bit value");
             }
             bus_config.bitrate = static_cast<std::uint32_t>(parsed.value());
         }
         if (const JsonValue* timing = find(*bus.value(), "timing")) {
-            auto parsed = stringValue(*timing, source_path.value(), bus_name + ".timing");
+            auto parsed = stringValue(*timing, source, bus_name + ".timing");
             if (!parsed) return parsed.error();
             if (parsed.value() == "immediate") bus_config.timed_delivery = false;
             else if (parsed.value() == "timed" || parsed.value() == "timed_fifo")
                 bus_config.timed_delivery = true;
-            else return configError(source_path.value(),
-                                    "CAN bus timing must be 'immediate' or 'timed'");
+            else return configError(source, "CAN bus timing must be 'immediate' or 'timed'");
         }
         if (const JsonValue* capacity = find(*bus.value(), "queue_capacity")) {
-            auto parsed = numericValue(*capacity, source_path.value(), bus_name + ".queue_capacity");
+            auto parsed = numericValue(*capacity, source, bus_name + ".queue_capacity");
             if (!parsed) return parsed.error();
             if (parsed.value() == 0U || parsed.value() > std::numeric_limits<std::uint32_t>::max()) {
-                return configError(source_path.value(), "CAN queue_capacity must be a nonzero 32-bit value");
+                return configError(source, "CAN queue_capacity must be a nonzero 32-bit value");
             }
             bus_config.queue_capacity = static_cast<std::uint32_t>(parsed.value());
         }
         config.buses.push_back(std::move(bus_config));
     }
     if (boards.value()->empty()) {
-        return configError(source_path.value(), "network must contain at least one board");
+        return configError(source, "network must contain at least one board");
     }
-    for (const JsonValue& board : *boards.value()) {
-        auto board_path = stringValue(board, source_path.value(), "boards[]");
-        if (!board_path) return board_path.error();
-        config.board_paths.push_back(resolveRelative(source_path.value(), board_path.value()));
-    }
-    if (const JsonValue* stimuli = find(*object.value(), "stimuli")) {
-        auto paths = requireArray(*stimuli, source_path.value(), "key 'stimuli'");
-        if (!paths) return paths.error();
-        for (const JsonValue& stimulus : *paths.value()) {
-            auto stimulus_path = stringValue(stimulus, source_path.value(), "stimuli[]");
-            if (!stimulus_path) return stimulus_path.error();
-            config.stimulus_paths.push_back(
-                resolveRelative(source_path.value(), stimulus_path.value())
-            );
+    const auto parsePaths = [&](const JsonValue::Array& entries, const std::string_view key,
+                                std::vector<std::filesystem::path>& destination) -> Result<void> {
+        for (const auto& entry : entries) {
+            auto entry_path = stringValue(entry, source, key);
+            if (!entry_path) return entry_path.error();
+            destination.push_back(resolveRelative(source, entry_path.value()));
         }
+        return {};
+    };
+    const auto board_paths = parsePaths(*boards.value(), "boards[]", config.board_paths);
+    if (!board_paths) return board_paths.error();
+    if (const JsonValue* stimuli = find(object, "stimuli")) {
+        auto entries = requireArray(*stimuli, source, "key 'stimuli'");
+        if (!entries) return entries.error();
+        const auto stimulus_paths = parsePaths(*entries.value(), "stimuli[]", config.stimulus_paths);
+        if (!stimulus_paths) return stimulus_paths.error();
     }
     return config;
 }
