@@ -12,8 +12,6 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
-#include <filesystem>
-#include <fstream>
 #include <limits>
 #include <optional>
 #include <ostream>
@@ -31,73 +29,39 @@ ExitCode runBoardCommand(
         err << "fil: run requires a config path\n";
         return ExitCode::usage_error;
     }
-    std::optional<std::uint64_t> duration_ns;
-    std::optional<std::uint64_t> max_instructions;
+    RunArguments run;
     std::optional<std::uint32_t> stop_address;
     std::optional<std::string> stop_symbol;
-    std::optional<std::filesystem::path> trace_path;
-    bool strict_mmio = false;
-    bool trace_instructions = false;
-    bool detect_spin = false;
-    bool enable_jit = true;
-    bool show_jit_stats = false;
-    bool allow_breakpoint = false;
-    std::uint32_t adc_decimation = 1U;
 
     for (std::size_t index = 2; index < args.size(); ++index) {
         const std::string_view option = args[index];
-        if (option == "--duration" || option == "--instruction-budget"
-            || option == "--stop-address" || option == "--adc-decimation") {
-            const auto value = nextOptionValue(args, index);
+        const auto consumed = run.consume(args, index, RunMode::board);
+        if (!consumed) {
+            err << "fil: " << consumed.error().message << '\n';
+            return ExitCode::usage_error;
+        }
+        if (consumed.value()) continue;
+        if (option == "--stop-address" || option == "--stop-at-symbol") {
+            const auto value = requireOptionValue(args, index);
             if (!value) {
-                err << "fil: " << option << " requires a value\n";
+                err << "fil: " << value.error().message << '\n';
                 return ExitCode::usage_error;
             }
-            if (option == "--duration") {
-                auto parsed = parseDurationNs(option, *value);
-                if (!parsed) {
-                    err << "fil: " << parsed.error().message << '\n';
-                    return ExitCode::usage_error;
-                }
-                duration_ns = parsed.value();
+            if (option == "--stop-at-symbol") {
+                stop_symbol.emplace(value.value());
                 continue;
             }
-            auto parsed = config::parseUnsigned(*value);
+            const auto parsed = parseUnsignedOption(option, value.value());
             if (!parsed) {
-                err << "fil: invalid value for " << option << ": " << parsed.error().message << '\n';
+                err << "fil: " << parsed.error().message << '\n';
                 return ExitCode::usage_error;
             }
-            if (option == "--instruction-budget") max_instructions = parsed.value();
-            else if (option == "--adc-decimation") {
-                if (parsed.value() == 0U || parsed.value() > 1024U) {
-                    err << "fil: --adc-decimation requires a factor in [1, 1024]\n";
-                    return ExitCode::usage_error;
-                }
-                adc_decimation = static_cast<std::uint32_t>(parsed.value());
-            }
-            else {
-                if (parsed.value() > std::numeric_limits<std::uint32_t>::max()) {
-                    err << "fil: --stop-address exceeds 32-bit target address space\n";
-                    return ExitCode::usage_error;
-                }
-                stop_address = static_cast<std::uint32_t>(parsed.value());
-            }
-        } else if (option == "--stop-at-symbol" || option == "--trace") {
-            const auto value = nextOptionValue(args, index);
-            if (!value) {
-                err << "fil: " << option << " requires a value\n";
+            if (parsed.value() > std::numeric_limits<std::uint32_t>::max()) {
+                err << "fil: --stop-address exceeds 32-bit target address space\n";
                 return ExitCode::usage_error;
             }
-            if (option == "--stop-at-symbol") stop_symbol = std::string(*value);
-            else trace_path = std::filesystem::path(*value);
-        } else if (option == "--strict-mmio") strict_mmio = true;
-        else if (option == "--lenient-mmio") strict_mmio = false;
-        else if (option == "--trace-instr") trace_instructions = true;
-        else if (option == "--detect-spin") detect_spin = true;
-        else if (option == "--no-detect-spin") detect_spin = false;
-        else if (option == "--jit-stats") show_jit_stats = true;
-        else if (option == "--allow-breakpoint") allow_breakpoint = true;
-        else {
+            stop_address = static_cast<std::uint32_t>(parsed.value());
+        } else {
             err << "fil: unknown run option: " << option << '\n';
             return ExitCode::usage_error;
         }
@@ -108,23 +72,23 @@ ExitCode runBoardCommand(
         err << "fil: " << formatError(board_config.error()) << '\n';
         return ExitCode::config_error;
     }
-    auto board = sim::Board::load(board_config.value(), strict_mmio);
+    auto board = sim::Board::load(board_config.value(), run.strict_mmio);
     if (!board) {
         err << "fil: " << formatError(board.error()) << '\n';
         return board.error().category == ErrorCategory::config ? ExitCode::config_error : ExitCode::runtime_error;
     }
-    const bool diagnostics_enabled = trace_path.has_value();
+    const bool diagnostics_enabled = run.trace_path.has_value();
     board.value()->trace().setEnabled(diagnostics_enabled);
     board.value()->peripherals().setAdcDiagnosticsEnabled(diagnostics_enabled);
 
     sim::BoardRunOptions options;
-    options.max_instructions = max_instructions.value_or(board_config.value().run.max_instructions);
+    options.max_instructions = run.instruction_budget.value_or(board_config.value().run.max_instructions);
     if (options.max_instructions == 0U) {
         options.max_instructions = std::numeric_limits<std::uint64_t>::max();
     }
     std::uint64_t resolved_duration_ns = 0U;
-    if (duration_ns) {
-        resolved_duration_ns = duration_ns.value();
+    if (run.duration_ns) {
+        resolved_duration_ns = *run.duration_ns;
     } else if (board_config.value().run.default_duration_ms != 0U) {
         if (board_config.value().run.default_duration_ms
             > std::numeric_limits<std::uint64_t>::max() / 1'000'000ULL) {
@@ -134,10 +98,9 @@ ExitCode runBoardCommand(
         resolved_duration_ns = board_config.value().run.default_duration_ms * 1'000'000ULL;
     }
     options.duration_ns = resolved_duration_ns;
-    options.trace_instructions = trace_instructions;
-    options.detect_spin = detect_spin;
-    options.enable_jit = enable_jit;
-    options.adc_decimation = adc_decimation;
+    options.trace_instructions = run.world.trace_instructions;
+    options.detect_spin = run.world.detect_spin;
+    options.adc_decimation = run.world.adc_decimation;
     options.stop_address = stop_address;
     if (stop_symbol) {
         const auto& symbols = board.value()->image().symbols();
@@ -155,10 +118,10 @@ ExitCode runBoardCommand(
     const sim::BoardRunResult result = board.value()->run(options);
     const ReportStyle style = detectReportStyle(out);
     const bool unexpected_breakpoint =
-        result.reason == sim::BoardStopReason::breakpoint && !allow_breakpoint;
+        result.reason == sim::BoardStopReason::breakpoint && !run.allow_breakpoint;
     const bool run_succeeded = result.succeeded() && !unexpected_breakpoint;
     const auto unknown = board.value()->peripherals().router().unknownAccesses();
-    const std::vector<ReportLine> jit_groups = show_jit_stats
+    const std::vector<ReportLine> jit_groups = run.show_jit_stats
         ? jitReportLines(board.value()->cpu(), style) : std::vector<ReportLine>{};
     const std::string_view unknown_color = unknown.empty() ? std::string_view{} : style.red();
     std::vector<ReportLine> summary;
@@ -177,7 +140,7 @@ ExitCode runBoardCommand(
         summary.push_back({"xpsr", formatHexWord(state.xpsr), {}, style.cyan()});
     }
     summary.push_back({"unknown_mmio", std::to_string(unknown.size()), {}, unknown_color});
-    if (show_jit_stats) {
+    if (run.show_jit_stats) {
         summary.push_back({"jit", jit_groups.empty() ? "no recorded counters" : "",
             style.dim(), {}});
     }
@@ -189,17 +152,8 @@ ExitCode runBoardCommand(
             << "  reads=" << access.reads << " writes=" << access.writes
             << style.reset() << '\n';
     }
-    if (trace_path) {
-        std::ofstream trace(*trace_path, std::ios::binary | std::ios::trunc);
-        if (!trace) {
-            err << "fil: unable to open trace output: " << trace_path->string() << '\n';
-            return ExitCode::runtime_error;
-        }
-        board.value()->trace().writeJsonLines(trace);
-        if (!trace) {
-            err << "fil: failed while writing trace output\n";
-            return ExitCode::runtime_error;
-        }
+    if (run.trace_path && !writeRunTrace(*run.trace_path, board.value()->trace(), err)) {
+        return ExitCode::runtime_error;
     }
     if (!result.succeeded() || unexpected_breakpoint) {
         err << "fil: run stopped with " << sim::boardStopReasonName(result.reason) << '\n';

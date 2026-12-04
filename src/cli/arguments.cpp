@@ -35,6 +35,72 @@ std::optional<std::string_view> nextOptionValue(
     return args[++index];
 }
 
+Result<std::string_view> requireOptionValue(const std::span<const std::string_view> args,
+                                           std::size_t& index) {
+    const std::string_view option = args[index];
+    if (const auto value = nextOptionValue(args, index)) return *value;
+    return Error{ErrorCategory::invalid_argument, std::string(option) + " requires a value", std::nullopt};
+}
+
+Result<std::uint64_t> parseUnsignedOption(const std::string_view option, const std::string_view value) {
+    auto parsed = config::parseUnsigned(value);
+    if (parsed) return parsed.value();
+    return Error{ErrorCategory::invalid_argument,
+        "invalid value for " + std::string(option) + ": " + parsed.error().message, std::nullopt};
+}
+
+Result<bool> RunArguments::consume(const std::span<const std::string_view> args,
+                                   std::size_t& index, const RunMode mode) {
+    const std::string_view option = args[index];
+    const bool live = mode == RunMode::live;
+    const bool network = mode != RunMode::board;
+    if (option == "--duration") {
+        const auto value = requireOptionValue(args, index);
+        if (!value) return value.error();
+        const auto parsed = parseDurationNs(option, value.value());
+        if (!parsed) return parsed.error();
+        duration_ns = parsed.value();
+    } else if (option == "--instruction-budget" || option == "--adc-decimation"
+               || (network && (option == "--quantum" || option == "--cross-board-window-ns"))) {
+        const auto value = requireOptionValue(args, index);
+        if (!value) return value.error();
+        const auto parsed = parseUnsignedOption(option, value.value());
+        if (!parsed) return parsed.error();
+        const auto number = parsed.value();
+        if (option == "--instruction-budget") instruction_budget = number;
+        else if (option == "--quantum") world.instruction_quantum = number;
+        else if (option == "--cross-board-window-ns") world.cross_board_window_ns = number;
+        else {
+            if (number == 0U || number > 1024U) return Error{ErrorCategory::invalid_argument,
+                "--adc-decimation requires a factor in [1, 1024]", std::nullopt};
+            world.adc_decimation = static_cast<std::uint32_t>(number);
+        }
+    } else if (!live && option == "--trace") {
+        const auto value = requireOptionValue(args, index);
+        if (!value) return value.error();
+        trace_path.emplace(value.value());
+    } else if (option == "--strict-mmio") strict_mmio = true;
+    else if (option == "--lenient-mmio") strict_mmio = false;
+    else if (option == "--trace-instr") world.trace_instructions = true;
+    else if (option == "--detect-spin") world.detect_spin = true;
+    else if (!live && option == "--no-detect-spin") world.detect_spin = false;
+    else if (!live && option == "--jit-stats") show_jit_stats = true;
+    else if (!live && option == "--allow-breakpoint") allow_breakpoint = true;
+    else if (network && option == "--parallel-lanes") world.enable_parallel_lanes = true;
+    else if (network && option == "--no-parallel-lanes") world.enable_parallel_lanes = false;
+    else return false;
+    return true;
+}
+
+sim::WorldRunOptions RunArguments::worldOptions() const {
+    auto options = world;
+    options.duration_ns = duration_ns.value_or(0U);
+    const auto budget = instruction_budget.value_or(0U);
+    options.max_instructions_per_board = budget == 0U
+        ? std::numeric_limits<std::uint64_t>::max() : budget;
+    return options;
+}
+
 Result<std::uint64_t> parseDurationNs(
     const std::string_view option,
     const std::string_view text
