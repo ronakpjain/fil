@@ -8,11 +8,34 @@
 
 #include <algorithm>
 #include <array>
+#include <memory>
+#include <span>
 #include <string>
 #include <vector>
 
 namespace {
 using namespace fil::cpu;
+
+struct CompiledTrace {
+    NativeTracePlan plan;
+    std::unique_ptr<MicroJit> jit;
+    NativeFunction function{};
+
+    void compile(std::span<const NativeTraceOp> ops) {
+        std::string error;
+        ASSERT_TRUE(buildNativeTrace(ops, plan, error)) << error;
+        jit = MicroJit::create(error);
+        ASSERT_TRUE(jit) << error;
+        function = jit->compileNativeTrace(plan, error);
+        ASSERT_NE(function, nullptr) << error;
+    }
+};
+
+void expectRetirement(const NativeExecutionContext& actual, const NativeExecutionContext& expected) {
+    EXPECT_EQ(actual.retired_count, expected.retired_count);
+    EXPECT_EQ(actual.retired_cycles, expected.retired_cycles);
+    EXPECT_EQ(actual.exit_reason, expected.exit_reason);
+}
 
 TEST(NativeJitTest, TraceBuilderRebuildsStackPlansFromCanonicalInstructions) {
     for (const auto raw : std::array<std::uint16_t, 3>{0xb510U, 0xbd10U, 0xbf00U}) {
@@ -103,10 +126,8 @@ TEST(NativeJitTest, DirectTraceReadWindowsGuardEveryByteAndLiteralPools) {
         NativeTraceOp op;
         op.decoded = *decoded; op.raw = raw; op.pc = pc; op.size = 2U;
         op.execution_cycles = 2U; op.expected_next_pc = pc + 2U;
-        NativeTracePlan plan; std::string error;
-        ASSERT_TRUE(buildNativeTrace(std::span(&op, 1U), plan, error)) << error;
-        auto jit = MicroJit::create(error); ASSERT_TRUE(jit);
-        const auto function = jit->compileNativeTrace(plan, error); ASSERT_NE(function, nullptr) << error;
+        CompiledTrace trace;
+        ASSERT_NO_FATAL_FAILURE(trace.compile({&op, 1U}));
         for (std::uint32_t size = 1U; size <= 8U; ++size) {
             fil::mem::MemoryBus bus;
             const auto begin = literal ? pc + 4U : ram;
@@ -132,11 +153,10 @@ TEST(NativeJitTest, DirectTraceReadWindowsGuardEveryByteAndLiteralPools) {
                     ASSERT_TRUE(bus.directReadWindow(begin, &context.fast_read_base,
                         &context.fast_read_begin, &context.fast_read_size));
                 }
-                interpretNativeTrace(plan, oracle); function(&context);
+                interpretNativeTrace(trace.plan, oracle);
+                trace.function(&context);
                 EXPECT_TRUE(bitwiseEqual(state, expected)) << raw << "/" << size << "/" << offset;
-                EXPECT_EQ(context.retired_count, oracle.retired_count);
-                EXPECT_EQ(context.retired_cycles, oracle.retired_cycles);
-                EXPECT_EQ(context.exit_reason, oracle.exit_reason);
+                expectRetirement(context, oracle);
             }
         }
     }
@@ -152,10 +172,8 @@ TEST(NativeJitTest, InlinePopMatchesCheckedTransfersAcrossBanksTargetsAndCuts) {
         op.decoded = *decoded; op.raw = raw; op.pc = pc; op.size = 2U;
         op.execution_cycles = 3U; op.expected_taken = (mask & 0x8000U) != 0U;
         op.expected_next_pc = op.expected_taken ? target : pc + 2U;
-        NativeTracePlan plan; std::string error;
-        ASSERT_TRUE(buildNativeTrace(std::span(&op, 1U), plan, error)) << error;
-        auto jit = MicroJit::create(error); ASSERT_TRUE(jit);
-        const auto function = jit->compileNativeTrace(plan, error); ASSERT_NE(function, nullptr) << error;
+        CompiledTrace trace;
+        ASSERT_NO_FATAL_FAILURE(trace.compile({&op, 1U}));
         for (unsigned mode = 0U; mode < 3U; ++mode) {
             for (const auto return_pc : {target | 1U, (target + 4U) | 1U, target, 0xfffffff9U}) {
                 for (unsigned variant = 0U; variant < 24U; ++variant) {
@@ -185,11 +203,10 @@ TEST(NativeJitTest, InlinePopMatchesCheckedTransfersAcrossBanksTargetsAndCuts) {
                     (void)bus.directReadWindow(sp, &context.fast_read_base,
                         &context.fast_read_begin, &context.fast_read_size);
                     if (variant % 12U >= 4U && variant % 12U < 8U) context.fast_read_size = 1U; // checked fallback
-                    interpretNativeTrace(plan, oracle); function(&context);
+                    interpretNativeTrace(trace.plan, oracle);
+                    trace.function(&context);
                     EXPECT_TRUE(bitwiseEqual(state, expected)) << mask << "/" << mode << "/" << return_pc << "/" << variant;
-                    EXPECT_EQ(context.retired_count, oracle.retired_count);
-                    EXPECT_EQ(context.retired_cycles, oracle.retired_cycles);
-                    EXPECT_EQ(context.exit_reason, oracle.exit_reason);
+                    expectRetirement(context, oracle);
                 }
             }
         }
@@ -318,11 +335,8 @@ TEST(NativeJitTest, CycleKernelSelectionPreservesGuardAndHelperExitPrefixes) {
         ops[i].pc = pc + static_cast<std::uint32_t>(2U * i);
         ops[i].size = 2U; ops[i].expected_next_pc = ops[i].pc + 2U;
     }
-    NativeTracePlan plan; std::string error;
-    ASSERT_TRUE(buildNativeTrace(ops, plan, error)) << error;
-    auto jit = MicroJit::create(error); ASSERT_TRUE(jit);
-    const auto function = jit->compileNativeTrace(plan, error);
-    ASSERT_NE(function, nullptr) << error;
+    CompiledTrace trace;
+    ASSERT_NO_FATAL_FAILURE(trace.compile(ops));
     const std::array<std::uint32_t, 4> costs{1U, 2U, 1U, 2U};
     const std::array<std::uint32_t, 5> prefix{0U, 1U, 3U, 4U, 6U};
     for (const bool hint : {false, true}) {
@@ -350,11 +364,10 @@ TEST(NativeJitTest, CycleKernelSelectionPreservesGuardAndHelperExitPrefixes) {
                             actual.admitted_cycle_prefix = prefix.data();
                             actual.admitted_cycle_prefix_count = prefix.size();
                         }
-                        interpretNativeTrace(plan, expected); function(&actual);
+                        interpretNativeTrace(trace.plan, expected);
+                        trace.function(&actual);
                         EXPECT_TRUE(bitwiseEqual(actual_cpu, expected_cpu));
-                        EXPECT_EQ(actual.retired_count, expected.retired_count);
-                        EXPECT_EQ(actual.retired_cycles, expected.retired_cycles);
-                        EXPECT_EQ(actual.exit_reason, expected.exit_reason);
+                        expectRetirement(actual, expected);
                         EXPECT_EQ(actual.current_instruction_pc, expected.current_instruction_pc);
                         EXPECT_EQ(actual.failing_instruction_pc, expected.failing_instruction_pc);
                         EXPECT_EQ(actual.admitted_cycle_mode, 0U);
@@ -381,11 +394,8 @@ TEST(NativeJitTest, SharedTraceExitPublishesEveryIntegerPrefix) {
         costs[i] = static_cast<std::uint32_t>(i % 3U + 1U);
         prefix[i + 1U] = prefix[i] + costs[i];
     }
-    NativeTracePlan plan; std::string error;
-    ASSERT_TRUE(buildNativeTrace(ops, plan, error)) << error;
-    auto jit = MicroJit::create(error); ASSERT_TRUE(jit) << error;
-    const auto function = jit->compileNativeTrace(plan, error);
-    ASSERT_NE(function, nullptr) << error;
+    CompiledTrace trace;
+    ASSERT_NO_FATAL_FAILURE(trace.compile(ops));
     for (const bool hint : {false, true})
     for (const bool stopped : {false, true})
     for (std::uint32_t limit = 0U; limit <= ops.size() + 1U; ++limit)
@@ -407,11 +417,10 @@ TEST(NativeJitTest, SharedTraceExitPublishesEveryIntegerPrefix) {
             actual.admitted_cycle_prefix = prefix.data();
             actual.admitted_cycle_prefix_count = static_cast<std::uint32_t>(prefix.size());
         }
-        interpretNativeTrace(plan, expected); function(&actual);
+        interpretNativeTrace(trace.plan, expected);
+        trace.function(&actual);
         EXPECT_TRUE(bitwiseEqual(actual_cpu, expected_cpu));
-        EXPECT_EQ(actual.retired_count, expected.retired_count);
-        EXPECT_EQ(actual.retired_cycles, expected.retired_cycles);
-        EXPECT_EQ(actual.exit_reason, expected.exit_reason);
+        expectRetirement(actual, expected);
         EXPECT_EQ(actual.current_instruction_pc, expected.current_instruction_pc);
         EXPECT_EQ(actual.failing_instruction_pc, expected.failing_instruction_pc);
         EXPECT_EQ(actual.admitted_cycle_mode, 0U);
@@ -430,11 +439,8 @@ TEST(NativeJitTest, SharedTraceFlagStencilsMatchOracle) {
             ops[i].pc = 0x08005000U + static_cast<std::uint32_t>(i * 2U);
             ops[i].size = 2U; ops[i].expected_next_pc = ops[i].pc + 2U;
         }
-        NativeTracePlan plan; std::string error;
-        ASSERT_TRUE(buildNativeTrace(ops, plan, error)) << error;
-        auto jit = MicroJit::create(error); ASSERT_TRUE(jit) << error;
-        const auto function = jit->compileNativeTrace(plan, error);
-        ASSERT_NE(function, nullptr) << error;
+        CompiledTrace trace;
+        ASSERT_NO_FATAL_FAILURE(trace.compile(ops));
         const std::array<std::uint32_t, 2> costs{1U, 1U};
         const std::array<std::uint32_t, 3> prefix{0U, 1U, 2U};
         for (const bool admitted : {false, true})
@@ -454,11 +460,10 @@ TEST(NativeJitTest, SharedTraceFlagStencilsMatchOracle) {
                 actual.admitted_cycle_prefix = prefix.data();
                 actual.admitted_cycle_prefix_count = prefix.size();
             }
-            interpretNativeTrace(plan, expected); function(&actual);
+            interpretNativeTrace(trace.plan, expected);
+            trace.function(&actual);
             EXPECT_TRUE(bitwiseEqual(actual_cpu, expected_cpu));
-            EXPECT_EQ(actual.retired_count, expected.retired_count);
-            EXPECT_EQ(actual.retired_cycles, expected.retired_cycles);
-            EXPECT_EQ(actual.exit_reason, expected.exit_reason);
+            expectRetirement(actual, expected);
         }
     }
 }
@@ -474,17 +479,15 @@ TEST(NativeJitTest, NativeTraceCheckedPushPopCommitAndGuardedPopPc) {
     ops[0].size = 2U; ops[0].expected_next_pc = flash + 2U;
     ops[1].decoded = *pop; ops[1].raw = pop->raw; ops[1].pc = flash + 2U;
     ops[1].size = 2U; ops[1].expected_next_pc = flash + 4U;
-    NativeTracePlan plan; std::string error;
-    ASSERT_TRUE(buildNativeTrace(ops, plan, error)) << error;
-    auto jit = MicroJit::create(error); ASSERT_TRUE(jit);
-    const auto function = jit->compileNativeTrace(plan, error); ASSERT_NE(function, nullptr) << error;
+    CompiledTrace trace;
+    ASSERT_NO_FATAL_FAILURE(trace.compile(ops));
     fil::mem::MemoryBus bus; ASSERT_TRUE(bus.mapRam(ram, 64U, "ram"));
     CpuState cpu; cpu.msp = ram + 32U; cpu.r[0] = 0x12345678U; cpu.r[1] = 0xabcdef01U;
     cpu.r[15] = flash; cpu.xpsr = xpsr_t;
     const std::array<std::uint32_t, 2> costs{2U, 3U};
     NativeExecutionContext context{&cpu, &bus, 2U, 5U};
     context.charged_cycles = costs.data(); context.charged_cycles_count = costs.size();
-    function(&context);
+    trace.function(&context);
     EXPECT_EQ(context.retired_count, 2U);
     EXPECT_EQ(cpu.r[0], 0x12345678U); EXPECT_EQ(cpu.r[1], 0xabcdef01U);
     EXPECT_EQ(cpu.readRegister(13U), ram + 32U);
@@ -1039,10 +1042,8 @@ TEST(NativeJitTest, GuardedBlxRegisterStitchesAndExitsBeforeLinkOnMismatch) {
     ops[0].expected_next_pc = pc + 10U; // bit 1 set in the halfword target
     ops[1].decoded = *nop; ops[1].raw = nop->raw; ops[1].pc = pc + 10U;
     ops[1].size = 2U; ops[1].execution_cycles = 1U; ops[1].expected_next_pc = pc + 12U;
-    NativeTracePlan plan; std::string error;
-    ASSERT_TRUE(buildNativeTrace(ops, plan, error)) << error;
-    auto jit = MicroJit::create(error); ASSERT_TRUE(jit);
-    const auto fn = jit->compileNativeTrace(plan, error); ASSERT_NE(fn, nullptr) << error;
+    CompiledTrace trace;
+    ASSERT_NO_FATAL_FAILURE(trace.compile(ops));
     const std::array<std::uint32_t, 2> costs{3U, 1U};
     for (const std::uint32_t input : {pc + 11U, pc + 9U, pc + 13U, 0xfffffff1U}) {
         for (std::uint32_t limit = 0U; limit <= 2U; ++limit)
@@ -1054,10 +1055,9 @@ TEST(NativeJitTest, GuardedBlxRegisterStitchesAndExitsBeforeLinkOnMismatch) {
             NativeExecutionContext e{&expected, &oracle, limit, credit};
             a.charged_cycles = e.charged_cycles = costs.data();
             a.charged_cycles_count = e.charged_cycles_count = costs.size();
-            interpretNativeTrace(plan, e); fn(&a);
-            EXPECT_EQ(a.retired_count, e.retired_count);
-            EXPECT_EQ(a.retired_cycles, e.retired_cycles);
-            EXPECT_EQ(a.exit_reason, e.exit_reason);
+            interpretNativeTrace(trace.plan, e);
+            trace.function(&a);
+            expectRetirement(a, e);
             EXPECT_EQ(a.failing_instruction_pc, e.failing_instruction_pc);
             EXPECT_TRUE(bitwiseEqual(actual, expected));
             if (input != pc + 11U) {
@@ -1079,10 +1079,8 @@ TEST(NativeJitTest, BlxLrAliasGuardsOldValueBeforeWritingLink) {
     ops[0].expected_next_pc = target;
     ops[1].decoded = *nop; ops[1].raw = nop->raw; ops[1].pc = target;
     ops[1].size = 2U; ops[1].execution_cycles = 1U; ops[1].expected_next_pc = target + 2U;
-    NativeTracePlan plan; std::string error;
-    ASSERT_TRUE(buildNativeTrace(ops, plan, error)) << error;
-    auto jit = MicroJit::create(error); ASSERT_TRUE(jit);
-    const auto fn = jit->compileNativeTrace(plan, error); ASSERT_NE(fn, nullptr) << error;
+    CompiledTrace trace;
+    ASSERT_NO_FATAL_FAILURE(trace.compile(ops));
     const std::array<std::uint32_t, 2> costs{3U, 1U};
     for (const std::uint32_t old_lr : {target | 1U, target, target + 5U}) {
         CpuState actual; actual.r[14] = old_lr; actual.r[15] = pc;
@@ -1092,7 +1090,8 @@ TEST(NativeJitTest, BlxLrAliasGuardsOldValueBeforeWritingLink) {
         NativeExecutionContext e{&expected, &oracle, 2U, 4U};
         a.charged_cycles = e.charged_cycles = costs.data();
         a.charged_cycles_count = e.charged_cycles_count = costs.size();
-        interpretNativeTrace(plan, e); fn(&a);
+        interpretNativeTrace(trace.plan, e);
+        trace.function(&a);
         EXPECT_EQ(a.retired_count, e.retired_count);
         EXPECT_EQ(a.exit_reason, e.exit_reason);
         EXPECT_TRUE(bitwiseEqual(actual, expected));
@@ -1120,13 +1119,12 @@ TEST(NativeJitTest, EmittedCallBxLrChainMatchesPortableAtEveryCut) {
     ops[1].decoded = *bx; ops[1].raw = bx->raw; ops[1].pc = pc + 6U;
     ops[1].size = 2U; ops[1].execution_cycles = 3U;
     ops[1].expected_taken = true; ops[1].expected_next_pc = pc + 4U;
-    NativeTracePlan plan; std::string error;
-    ASSERT_TRUE(buildNativeTrace(ops, plan, error)) << error;
-    auto jit = MicroJit::create(error); ASSERT_TRUE(jit);
-    const auto fn = jit->compileNativeTrace(plan, error); ASSERT_NE(fn, nullptr) << error;
+    CompiledTrace trace;
+    ASSERT_NO_FATAL_FAILURE(trace.compile(ops));
     const std::array<std::uint32_t, 2> costs{3U, 3U};
     for (std::uint32_t limit = 0U; limit <= 2U; ++limit)
     for (std::uint64_t credit = 0U; credit <= 6U; ++credit) {
+        SCOPED_TRACE(testing::Message{} << limit << ',' << credit);
         CpuState actual; actual.r[15] = pc;
         CpuState expected = actual;
         fil::mem::MemoryBus memory, oracle;
@@ -1134,11 +1132,10 @@ TEST(NativeJitTest, EmittedCallBxLrChainMatchesPortableAtEveryCut) {
         NativeExecutionContext e{&expected, &oracle, limit, credit};
         a.charged_cycles = e.charged_cycles = costs.data();
         a.charged_cycles_count = e.charged_cycles_count = costs.size();
-        interpretNativeTrace(plan, e); fn(&a);
-        EXPECT_EQ(a.retired_count, e.retired_count) << limit << "," << credit;
-        EXPECT_EQ(a.retired_cycles, e.retired_cycles) << limit << "," << credit;
-        EXPECT_EQ(a.exit_reason, e.exit_reason) << limit << "," << credit;
-        EXPECT_TRUE(bitwiseEqual(actual, expected)) << limit << "," << credit;
+        interpretNativeTrace(trace.plan, e);
+        trace.function(&a);
+        expectRetirement(a, e);
+        EXPECT_TRUE(bitwiseEqual(actual, expected));
         if (limit == 2U && credit == 6U) {
             EXPECT_EQ(a.retired_count, 2U); EXPECT_EQ(actual.r[15], pc + 4U);
         }
@@ -1152,10 +1149,8 @@ TEST(NativeJitTest, EmittedBxLrReturnIsGuardedBeforeRetirement) {
     NativeTraceOp op{}; op.decoded = *bx; op.raw = 0x4770U; op.pc = pc;
     op.size = 2U; op.execution_cycles = 3U; op.expected_taken = true;
     op.expected_next_pc = target;
-    NativeTracePlan plan; std::string error;
-    ASSERT_TRUE(buildNativeTrace({&op, 1U}, plan, error)) << error;
-    auto jit = MicroJit::create(error); ASSERT_TRUE(jit);
-    const auto fn = jit->compileNativeTrace(plan, error); ASSERT_NE(fn, nullptr) << error;
+    CompiledTrace trace;
+    ASSERT_NO_FATAL_FAILURE(trace.compile({&op, 1U}));
     const std::array<std::uint32_t, 1> cost{3U};
     for (const auto lr : {target | 1U, target, 0xfffffff1U, target + 3U}) {
         CpuState actual; actual.r[14] = lr; actual.r[15] = pc;
@@ -1165,10 +1160,9 @@ TEST(NativeJitTest, EmittedBxLrReturnIsGuardedBeforeRetirement) {
         NativeExecutionContext e{&expected, &oracle, 1U, 3U};
         a.charged_cycles = e.charged_cycles = cost.data();
         a.charged_cycles_count = e.charged_cycles_count = 1U;
-        interpretNativeTrace(plan, e); fn(&a);
-        EXPECT_EQ(a.retired_count, e.retired_count);
-        EXPECT_EQ(a.retired_cycles, e.retired_cycles);
-        EXPECT_EQ(a.exit_reason, e.exit_reason);
+        interpretNativeTrace(trace.plan, e);
+        trace.function(&a);
+        expectRetirement(a, e);
         EXPECT_EQ(a.failing_instruction_pc, e.failing_instruction_pc);
         EXPECT_TRUE(bitwiseEqual(actual, expected));
         if (lr == (target | 1U)) EXPECT_EQ(a.retired_count, 1U);
@@ -1195,10 +1189,8 @@ TEST(NativeJitTest, TstAndRegisterFlagShiftMatchPortableAtEveryBoundary) {
         costs[i] = op.execution_cycles;
         prefix[i + 1U] = prefix[i] + costs[i];
     }
-    NativeTracePlan plan; std::string error;
-    ASSERT_TRUE(buildNativeTrace(ops, plan, error)) << error;
-    auto jit = MicroJit::create(error); ASSERT_TRUE(jit);
-    const auto function = jit->compileNativeTrace(plan, error); ASSERT_NE(function, nullptr) << error;
+    CompiledTrace trace;
+    ASSERT_NO_FATAL_FAILURE(trace.compile(ops));
     for (const bool admitted : {false, true})
     for (const bool bad_address : {false, true})
     for (const auto flags : {0x01000000U, 0xf90f0003U, 0x29050000U})
@@ -1223,12 +1215,10 @@ TEST(NativeJitTest, TstAndRegisterFlagShiftMatchPortableAtEveryBoundary) {
             actual.admitted_cycle_prefix = expected.admitted_cycle_prefix = prefix.data();
             actual.admitted_cycle_prefix_count = expected.admitted_cycle_prefix_count = prefix.size();
         }
-        interpretNativeTrace(plan, expected);
-        function(&actual);
+        interpretNativeTrace(trace.plan, expected);
+        trace.function(&actual);
         EXPECT_TRUE(bitwiseEqual(state, reference));
-        EXPECT_EQ(actual.retired_count, expected.retired_count);
-        EXPECT_EQ(actual.retired_cycles, expected.retired_cycles);
-        EXPECT_EQ(actual.exit_reason, expected.exit_reason);
+        expectRetirement(actual, expected);
         EXPECT_EQ(actual.current_instruction_pc, expected.current_instruction_pc);
         EXPECT_EQ(actual.failing_instruction_pc, expected.failing_instruction_pc);
         EXPECT_EQ(memory.readFootprint().words, oracle.readFootprint().words);
@@ -1255,11 +1245,8 @@ TEST(NativeJitTest, RegisterRegionsMaterializeEveryCreditCutAndHelperBoundary) {
         ops[i].execution_cycles = static_cast<std::uint16_t>(costs[i]);
         prefix[i + 1U] = prefix[i] + costs[i];
     }
-    NativeTracePlan plan; std::string error;
-    ASSERT_TRUE(buildNativeTrace(ops, plan, error)) << error;
-    auto jit = MicroJit::create(error); ASSERT_TRUE(jit);
-    const auto function = jit->compileNativeTrace(plan, error);
-    ASSERT_NE(function, nullptr) << error;
+    CompiledTrace trace;
+    ASSERT_NO_FATAL_FAILURE(trace.compile(ops));
     for (const bool admitted : {false, true})
     for (std::uint32_t limit = 0U; limit <= ops.size(); ++limit)
     for (std::uint64_t credit = 0U; credit <= prefix.back() + 1U; ++credit) {
@@ -1278,11 +1265,10 @@ TEST(NativeJitTest, RegisterRegionsMaterializeEveryCreditCutAndHelperBoundary) {
             actual.admitted_cycle_prefix = expected.admitted_cycle_prefix = prefix.data();
             actual.admitted_cycle_prefix_count = expected.admitted_cycle_prefix_count = prefix.size();
         }
-        interpretNativeTrace(plan, expected); function(&actual);
+        interpretNativeTrace(trace.plan, expected);
+        trace.function(&actual);
         EXPECT_TRUE(bitwiseEqual(state, reference)) << limit << " / " << credit;
-        EXPECT_EQ(actual.retired_count, expected.retired_count);
-        EXPECT_EQ(actual.retired_cycles, expected.retired_cycles);
-        EXPECT_EQ(actual.exit_reason, expected.exit_reason);
+        expectRetirement(actual, expected);
         EXPECT_EQ(actual.current_instruction_pc, expected.current_instruction_pc);
         EXPECT_EQ(actual.failing_instruction_pc, expected.failing_instruction_pc);
         EXPECT_EQ(memory.read32(ram).value(), oracle.read32(ram).value());
@@ -1394,10 +1380,8 @@ TEST(NativeJitTest, DeferredMetadataAndLiveCyclesMatchOracleAcrossExitMatrix) {
     ops[2].decoded=*beq; ops[2].raw=0xd000U; ops[2].pc=pc+4U;
     ops[2].size=2U; ops[2].execution_cycles=1U; ops[2].expected_taken=true;
     ops[2].expected_next_pc=pc+8U;
-    NativeTracePlan plan; std::string error;
-    ASSERT_TRUE(buildNativeTrace(ops,plan,error)) << error;
-    auto jit=MicroJit::create(error); ASSERT_TRUE(jit);
-    const auto fn=jit->compileNativeTrace(plan,error); ASSERT_NE(fn,nullptr) << error;
+    CompiledTrace trace;
+    ASSERT_NO_FATAL_FAILURE(trace.compile(ops));
     const std::array<std::uint32_t,3> costs{2U,3U,1U};
     constexpr std::array<std::uint64_t,4> initial_values{0U,5U,UINT64_MAX-1U,UINT64_MAX};
     constexpr std::array<std::uint64_t,5> budgets{0U,4U,5U,6U,UINT64_MAX};
@@ -1420,12 +1404,11 @@ TEST(NativeJitTest, DeferredMetadataAndLiveCyclesMatchOracleAcrossExitMatrix) {
         actual.retired_cycles=expected.retired_cycles=initial_cycles;
         actual.charged_cycles=expected.charged_cycles=costs.data();
         actual.charged_cycles_count=expected.charged_cycles_count=costs.size();
-        interpretNativeTrace(plan,expected); fn(&actual);
-        EXPECT_EQ(actual.retired_count,expected.retired_count);
-        EXPECT_EQ(actual.retired_cycles,expected.retired_cycles);
+        interpretNativeTrace(trace.plan, expected);
+        trace.function(&actual);
+        expectRetirement(actual, expected);
         EXPECT_EQ(actual.current_instruction_pc,expected.current_instruction_pc);
         EXPECT_EQ(actual.failing_instruction_pc,expected.failing_instruction_pc);
-        EXPECT_EQ(actual.exit_reason,expected.exit_reason);
         EXPECT_EQ(actual.fetch_cycles,expected.fetch_cycles);
         EXPECT_EQ(actual.instruction_limit,expected.instruction_limit);
         EXPECT_EQ(actual.cycle_limit,expected.cycle_limit);
@@ -1456,11 +1439,8 @@ TEST(NativeJitTest, LiveNzcvSurvivesRamAndStackHelpersAtEveryPrefixAndCredit) {
         next_pc += sizes[i]; ops[i].expected_next_pc = next_pc;
         ops[i].execution_cycles = static_cast<std::uint16_t>(costs[i]);
     }
-    NativeTracePlan plan; std::string error;
-    ASSERT_TRUE(buildNativeTrace(ops, plan, error)) << error;
-    auto jit = MicroJit::create(error); ASSERT_TRUE(jit) << error;
-    const auto function = jit->compileNativeTrace(plan, error);
-    ASSERT_NE(function, nullptr) << error;
+    CompiledTrace trace;
+    ASSERT_NO_FATAL_FAILURE(trace.compile(ops));
     for (std::uint32_t flags = 0U; flags < 16U; ++flags)
     for (std::uint32_t mode = 0U; mode < 3U; ++mode)
     for (std::uint32_t limit = 0U; limit <= ops.size(); ++limit)
@@ -1492,12 +1472,11 @@ TEST(NativeJitTest, LiveNzcvSurvivesRamAndStackHelpersAtEveryPrefixAndCredit) {
             static_cast<std::uint32_t>(costs.size());
         actual.current_instruction_pc = expected.current_instruction_pc = 0xaaaa5555U;
         actual.failing_instruction_pc = expected.failing_instruction_pc = 0xbbbb6666U;
-        interpretNativeTrace(plan, expected); function(&actual);
-        EXPECT_EQ(actual.retired_count, expected.retired_count);
-        EXPECT_EQ(actual.retired_cycles, expected.retired_cycles);
+        interpretNativeTrace(trace.plan, expected);
+        trace.function(&actual);
+        expectRetirement(actual, expected);
         EXPECT_EQ(actual.current_instruction_pc, expected.current_instruction_pc);
         EXPECT_EQ(actual.failing_instruction_pc, expected.failing_instruction_pc);
-        EXPECT_EQ(actual.exit_reason, expected.exit_reason);
         EXPECT_TRUE(bitwiseEqual(state, reference));
         EXPECT_EQ(memory.readFootprint().words, oracle.readFootprint().words);
         EXPECT_EQ(memory.mutationSequence(), oracle.mutationSequence());
