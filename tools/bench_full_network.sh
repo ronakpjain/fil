@@ -5,7 +5,6 @@
 set -euo pipefail
 
 ROOT_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
-NETWORK="$ROOT_DIR/configs/networks/per_vehicle.json"
 
 usage() {
     cat <<'EOF'
@@ -69,73 +68,48 @@ expect_hz=
 
 while (($#)); do
     case $1 in
+        --lenient) lenient=1; shift; continue ;;
+        -h|--help) usage; exit 0 ;;
+        --cross-board-window-ns=*) fail "unrecognized argument: $1" ;;
+    esac
+    option=${1%%=*}
+    case $option in
         --binary|--reference-binary|--network|--json-output|--duration-ms|--reps|--min-throughput|--min-speedup|--cross-board-window-ns|--mmio|--expect-boards|--expect-hz)
-            (($# >= 2)) || fail "$1 requires a value"
-            option=$1
-            value=$2
-            shift 2
-            case $option in
-                --binary) binary=$value ;;
-                --reference-binary) reference_binary=$value ;;
-                --network) network=$value ;;
-                --json-output) json_output=$value ;;
-                --duration-ms)
-                    validate_duration "$value"
-                    duration_ms=$((10#$value))
-                    ;;
-                --min-throughput) min_throughput=$value; threshold_requested=1 ;;
-                --min-speedup) min_speedup=$value; speedup_requested=1 ;;
-                --mmio)
-                    [[ $value == strict || $value == lenient ]] || fail '--mmio must be strict or lenient'
-                    mmio_mode=$value ;;
-                --expect-boards)
-                    positive_integer "$value" || fail '--expect-boards must be a positive integer'
-                    expect_boards=$((10#$value)) ;;
-                --expect-hz)
-                    positive_integer "$value" || fail '--expect-hz must be a positive integer'
-                    expect_hz=$((10#$value)) ;;
-                --cross-board-window-ns)
-                    [[ $value =~ ^[0-9]+$ ]] || fail '--cross-board-window-ns must be a nonnegative integer'
-                    cross_board_window_ns=$value ;;
-                --reps)
-                    positive_integer "$value" || fail '--reps must be a positive integer'
-                    reps=$((10#$value))
-                    ;;
-            esac
+            if [[ $1 == *=* ]]; then
+                value=${1#*=}
+                shift
+            else
+                (($# >= 2)) || fail "$1 requires a value"
+                value=$2
+                shift 2
+            fi
             ;;
-        --binary=*) binary=${1#*=}; shift ;;
-        --reference-binary=*) reference_binary=${1#*=}; shift ;;
-        --network=*) network=${1#*=}; shift ;;
-        --json-output=*) json_output=${1#*=}; shift ;;
-        --duration-ms=*)
-            value=${1#*=}
+        *) fail "unrecognized argument: $1" ;;
+    esac
+    case $option in
+        --binary) binary=$value ;;
+        --reference-binary) reference_binary=$value ;;
+        --network) network=$value ;;
+        --json-output) json_output=$value ;;
+        --duration-ms)
             validate_duration "$value"
             duration_ms=$((10#$value))
-            shift
             ;;
-        --reps=*)
-            value=${1#*=}
-            positive_integer "$value" || fail '--reps must be a positive integer'
-            reps=$((10#$value))
-            shift
-            ;;
-        --min-throughput=*) min_throughput=${1#*=}; threshold_requested=1; shift ;;
-        --min-speedup=*) min_speedup=${1#*=}; speedup_requested=1; shift ;;
-        --mmio=*)
-            value=${1#*=}
+        --min-throughput) min_throughput=$value; threshold_requested=1 ;;
+        --min-speedup) min_speedup=$value; speedup_requested=1 ;;
+        --mmio)
             [[ $value == strict || $value == lenient ]] || fail '--mmio must be strict or lenient'
-            mmio_mode=$value; shift ;;
-        --expect-boards=*)
-            value=${1#*=}
-            positive_integer "$value" || fail '--expect-boards must be a positive integer'
-            expect_boards=$((10#$value)); shift ;;
-        --expect-hz=*)
-            value=${1#*=}
-            positive_integer "$value" || fail '--expect-hz must be a positive integer'
-            expect_hz=$((10#$value)); shift ;;
-        --lenient) lenient=1; shift ;;
-        -h|--help) usage; exit 0 ;;
-        *) fail "unrecognized argument: $1" ;;
+            mmio_mode=$value
+            ;;
+        --cross-board-window-ns)
+            [[ $value =~ ^[0-9]+$ ]] || fail '--cross-board-window-ns must be a nonnegative integer'
+            cross_board_window_ns=$value
+            ;;
+        --reps|--expect-boards|--expect-hz)
+            positive_integer "$value" || fail "$option must be a positive integer"
+            variable=${option#--}
+            printf -v "${variable//-/_}" '%s' "$((10#$value))"
+            ;;
     esac
 done
 
@@ -263,16 +237,10 @@ probe_binary "$binary" CAND_
 if [[ -n $reference_binary && $reference_binary != "$binary" ]]; then
     probe_binary "$reference_binary" REF_
 else
-    REF_RUN_CMD=$CAND_RUN_CMD
-    REF_DUR_NAME=$CAND_DUR_NAME
-    REF_DUR_SUFFIXED=$CAND_DUR_SUFFIXED
-    REF_BUDGET_NAME=$CAND_BUDGET_NAME
-    REF_HAVE_QUANTUM=$CAND_HAVE_QUANTUM
-    REF_HAVE_STRICT=$CAND_HAVE_STRICT
-    REF_HAVE_ADC=$CAND_HAVE_ADC
-    REF_HAVE_WINDOW=$CAND_HAVE_WINDOW
-    REF_INCLUDED=$CAND_INCLUDED
-    REF_OMITTED=$CAND_OMITTED
+    for key in RUN_CMD DUR_NAME DUR_SUFFIXED BUDGET_NAME HAVE_QUANTUM HAVE_STRICT HAVE_ADC HAVE_WINDOW INCLUDED OMITTED; do
+        source=CAND_$key
+        printf -v "REF_$key" '%s' "${!source}"
+    done
 fi
 
 # On success, RUN_NORMALIZED, RUN_TIME_NS, RUN_INSTRUCTIONS, and RUN_WALL are set.

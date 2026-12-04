@@ -2,58 +2,23 @@
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-source_dir="$root/tests/firmware_src/elf_fixture"
-startup_source_dir="$root/tests/firmware_src/startup_fixture"
-scheduler_source_dir="$root/tests/firmware_src/scheduler_tick_fixture"
-hard_float_source_dir="$root/tests/firmware_src/hard_float_fixture"
-hardware_compare_source_dir="$root/tests/firmware_src/hardware_compare_fixture"
+source_dir="$root/tests/firmware_src"
 output_dir="$root/tests/fixtures/elf"
 compiler="${ARM_NONE_EABI_GCC:-arm-none-eabi-gcc}"
 
 mkdir -p "$output_dir"
-"$compiler" \
-    -mcpu=cortex-m4 \
-    -mthumb \
-    -mfpu=fpv4-sp-d16 \
-    -mfloat-abi=hard \
-    -nostdlib \
-    -Wl,--build-id=none \
-    -Wl,-T,"$source_dir/linker.ld" \
-    "$source_dir/startup.S" \
-    -o "$output_dir/split_image.elf"
+build_fixture() {
+    local fixture="$source_dir/$1" output="$output_dir/$2.elf"
+    shift 2
+    "$compiler" -mcpu=cortex-m4 -mthumb -nostdlib -Wl,--build-id=none \
+        -Wl,-T,"$fixture/linker.ld" "$fixture/startup.S" "$@" -o "$output"
+}
 
-"$compiler" \
-    -mcpu=cortex-m4 \
-    -mthumb \
-    -nostdlib \
-    -Wl,--build-id=none \
-    -Wl,-T,"$startup_source_dir/linker.ld" \
-    "$startup_source_dir/startup.S" \
-    -o "$output_dir/startup_runtime.elf"
-
-"$compiler" \
-    -mcpu=cortex-m4 \
-    -mthumb \
-    -nostdlib \
-    -Wl,--build-id=none \
-    -Wl,-T,"$scheduler_source_dir/linker.ld" \
-    "$scheduler_source_dir/startup.S" \
-    -o "$output_dir/scheduler_tick.elf"
-
-"$compiler" \
-    -mcpu=cortex-m4 \
-    -mthumb \
-    -nostdlib \
-    -Wl,--build-id=none \
-    -Wl,-T,"$hardware_compare_source_dir/linker.ld" \
-    "$hardware_compare_source_dir/startup.S" \
-    -o "$output_dir/hardware_compare.elf"
-
-"$compiler" \
-    -mcpu=cortex-m4 \
-    -mthumb \
-    -mfpu=fpv4-sp-d16 \
-    -mfloat-abi=hard \
+build_fixture elf_fixture split_image -mfpu=fpv4-sp-d16 -mfloat-abi=hard
+build_fixture startup_fixture startup_runtime
+build_fixture scheduler_tick_fixture scheduler_tick
+build_fixture hardware_compare_fixture hardware_compare
+build_fixture hard_float_fixture hard_float -mfpu=fpv4-sp-d16 -mfloat-abi=hard \
     -std=c11 \
     -O1 \
     -ffreestanding \
@@ -64,11 +29,6 @@ mkdir -p "$output_dir"
     -fno-stack-protector \
     -fno-unwind-tables \
     -fno-asynchronous-unwind-tables \
-    -nostdlib \
-    -Wl,--build-id=none \
-    -Wl,-T,"$hard_float_source_dir/linker.ld" \
-    "$hard_float_source_dir/startup.S" \
-    "$hard_float_source_dir/hard_float.c" \
-    -o "$output_dir/hard_float.elf"
+    "$source_dir/hard_float_fixture/hard_float.c"
 
 echo "wrote $output_dir/split_image.elf, $output_dir/startup_runtime.elf, $output_dir/scheduler_tick.elf, $output_dir/hardware_compare.elf, and $output_dir/hard_float.elf"
