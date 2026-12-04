@@ -10,6 +10,7 @@
 #include "fil/elf/elf_loader.hpp"
 #include "fil/mem/memory_bus.hpp"
 
+#include "integer_ops.hpp"
 #include "transfer.hpp"
 
 #include <algorithm>
@@ -73,17 +74,6 @@ namespace {
            << static_cast<std::uint32_t>(size * 8U) << "=0x" << std::hex
            << std::setw(size == 2U ? 4 : 8) << raw;
     return output.str();
-}
-
-inline void jitSetNz(CpuState& state, const std::uint32_t value) noexcept {
-    state.xpsr = (state.xpsr & ~(xpsr_n | xpsr_z))
-        | (value & xpsr_n) | (value == 0U ? xpsr_z : 0U);
-}
-
-inline void jitSetNzc(CpuState& state, const std::uint32_t value, const bool carry) noexcept {
-    state.xpsr = (state.xpsr & ~(xpsr_n | xpsr_z | xpsr_c))
-        | (value & xpsr_n) | (value == 0U ? xpsr_z : 0U)
-        | (carry ? xpsr_c : 0U);
 }
 
 // Produce the architectural NZCV bit positions directly. Materializing an
@@ -866,11 +856,9 @@ bool CortexM4::executeJitFast(
         return true;
     }
     case JitFast::mov_reg: {
-        const ShiftResult shifted = shiftC(
-            state_.readRegister(op.rm), op.shift_type, op.shift_amount,
-            (state_.xpsr & xpsr_c) != 0U);
+        const ShiftResult shifted = detail::shiftedRegister(state_, op);
         state_.writeRegister(op.rd, shifted.value);
-        if (op.set_flags) jitSetNzc(state_, shifted.value, shifted.carry);
+        if (op.set_flags) detail::setNzc(state_, shifted.value, shifted.carry);
         return true;
     }
     case JitFast::mov_imm:
@@ -878,7 +866,7 @@ bool CortexM4::executeJitFast(
         if (op.set_flags) {
             const bool carry = op.immediate_carry_valid
                 ? op.immediate_carry : (state_.xpsr & xpsr_c) != 0U;
-            jitSetNzc(state_, op.imm, carry);
+            detail::setNzc(state_, op.imm, carry);
         }
         return true;
     case JitFast::movw:
@@ -900,8 +888,7 @@ bool CortexM4::executeJitFast(
         }
         const bool subtract = fast == JitFast::sub_imm || fast == JitFast::sub_reg;
         const std::uint32_t right = fast == JitFast::add_reg || fast == JitFast::sub_reg
-            ? shiftC(state_.readRegister(op.rm), op.shift_type, op.shift_amount,
-                     (state_.xpsr & xpsr_c) != 0U).value
+            ? detail::shiftedRegister(state_, op).value
             : op.imm;
         const bool carry_in = op.kind == InstrKind::adc || op.kind == InstrKind::sbc
             ? (state_.xpsr & xpsr_c) != 0U : subtract;
@@ -913,8 +900,7 @@ bool CortexM4::executeJitFast(
     case JitFast::cmp_reg: {
         const std::uint32_t left = state_.readRegister(op.rn);
         const std::uint32_t right = fast == JitFast::cmp_reg
-            ? shiftC(state_.readRegister(op.rm), op.shift_type, op.shift_amount,
-                     (state_.xpsr & xpsr_c) != 0U).value
+            ? detail::shiftedRegister(state_, op).value
             : op.imm;
         static_cast<void>(jitAdd(state_, left, op.kind == InstrKind::cmp ? ~right : right,
             op.kind == InstrKind::cmp, true));
@@ -922,18 +908,10 @@ bool CortexM4::executeJitFast(
     }
     case JitFast::logic_reg: {
         const std::uint32_t left = state_.readRegister(op.rn);
-        const ShiftResult shifted = shiftC(
-            state_.readRegister(op.rm), op.shift_type, op.shift_amount,
-            (state_.xpsr & xpsr_c) != 0U);
-        std::uint32_t value = 0U;
-        if (op.kind == InstrKind::and_) value = left & shifted.value;
-        if (op.kind == InstrKind::orr) value = left | shifted.value;
-        if (op.kind == InstrKind::eor) value = left ^ shifted.value;
-        if (op.kind == InstrKind::bic) value = left & ~shifted.value;
-        if (op.kind == InstrKind::mvn) value = ~shifted.value;
-        if (op.kind == InstrKind::orn) value = left | ~shifted.value;
+        const ShiftResult shifted = detail::shiftedRegister(state_, op);
+        const auto value = detail::logicResult(op.kind, left, shifted.value);
         state_.writeRegister(op.rd, value);
-        if (op.set_flags) jitSetNzc(state_, value, shifted.carry);
+        if (op.set_flags) detail::setNzc(state_, value, shifted.carry);
         return true;
     }
     case JitFast::mul_reg: {
@@ -941,70 +919,24 @@ bool CortexM4::executeJitFast(
             * state_.readRegister(op.rm);
         const std::uint32_t value = static_cast<std::uint32_t>(product);
         state_.writeRegister(op.rd, value);
-        if (op.set_flags) jitSetNz(state_, value);
+        if (op.set_flags) detail::setNz(state_, value);
         return true;
     }
-    case JitFast::divide: {
-        if (op.kind == InstrKind::udiv) {
-            const std::uint32_t divisor = state_.readRegister(op.rm);
-            const std::uint32_t value = divisor == 0U
-                ? 0U : state_.readRegister(op.rn) / divisor;
-            state_.writeRegister(op.rd, value);
-        } else {
-            const std::int32_t dividend = std::bit_cast<std::int32_t>(
-                state_.readRegister(op.rn));
-            const std::int32_t divisor = std::bit_cast<std::int32_t>(
-                state_.readRegister(op.rm));
-            std::int32_t quotient = 0;
-            if (divisor != 0) {
-                if (dividend == std::numeric_limits<std::int32_t>::min()
-                    && divisor == -1) {
-                    quotient = std::numeric_limits<std::int32_t>::min();
-                } else {
-                    quotient = dividend / divisor;
-                }
-            }
-            state_.writeRegister(op.rd, std::bit_cast<std::uint32_t>(quotient));
-        }
+    case JitFast::divide:
+        detail::divide(state_, op, op.kind != InstrKind::udiv);
         return true;
-    }
     case JitFast::shift: {
-        const bool immediate = op.form == OperandForm::immediate;
-        const std::uint32_t value = immediate
-            ? state_.readRegister(op.rm) : state_.readRegister(op.rn);
-        const std::uint32_t amount = immediate ? op.shift_amount
-            : (state_.readRegister(op.rm) & 0xffU);
-        const ShiftResult shifted = shiftC(
-            value, op.shift_type, amount, (state_.xpsr & xpsr_c) != 0U);
+        const ShiftResult shifted = detail::shiftInstruction(state_, op);
         state_.writeRegister(op.rd, shifted.value);
-        if (op.set_flags) jitSetNzc(state_, shifted.value, shifted.carry);
+        if (op.set_flags) detail::setNzc(state_, shifted.value, shifted.carry);
         return true;
     }
-    case JitFast::mla_mls: {
-        // Flags never update (matches execute(), which ignores set_flags).
-        const std::uint32_t product = state_.readRegister(op.rn)
-            * state_.readRegister(op.rm);
-        const std::uint32_t addend = state_.readRegister(op.ra);
-        state_.writeRegister(op.rd,
-            op.kind == InstrKind::mla ? product + addend : addend - product);
+    case JitFast::mla_mls:
+        detail::multiplyAccumulate(state_, op);
         return true;
-    }
-    case JitFast::long_mul: {
-        if (op.kind == InstrKind::umull) {
-            const std::uint64_t product = static_cast<std::uint64_t>(
-                state_.readRegister(op.rn)) * state_.readRegister(op.rm);
-            state_.writeRegister(op.rd, static_cast<std::uint32_t>(product));
-            state_.writeRegister(op.ra, static_cast<std::uint32_t>(product >> 32U));
-        } else {
-            const std::int64_t product = static_cast<std::int64_t>(
-                std::bit_cast<std::int32_t>(state_.readRegister(op.rn)))
-                * std::bit_cast<std::int32_t>(state_.readRegister(op.rm));
-            const std::uint64_t bits = std::bit_cast<std::uint64_t>(product);
-            state_.writeRegister(op.rd, static_cast<std::uint32_t>(bits));
-            state_.writeRegister(op.ra, static_cast<std::uint32_t>(bits >> 32U));
-        }
+    case JitFast::long_mul:
+        detail::multiplyWide(state_, op, op.kind != InstrKind::umull);
         return true;
-    }
     case JitFast::alu_rsb_tst: {
         // Operand selection mirrors execute() exactly, including its
         // degenerate 16-bit fallbacks.
@@ -1012,12 +944,11 @@ bool CortexM4::executeJitFast(
             op.immediate_carry_valid ? op.immediate_carry
                                      : (state_.xpsr & xpsr_c) != 0U};
         if (op.form == OperandForm::register_value) {
-            shifted = shiftC(state_.readRegister(op.rm), op.shift_type,
-                op.shift_amount, (state_.xpsr & xpsr_c) != 0U);
+            shifted = detail::shiftedRegister(state_, op);
         }
         if (op.kind == InstrKind::tst) {
             const std::uint32_t value = state_.readRegister(op.rn) & shifted.value;
-            jitSetNzc(state_, value, shifted.carry);
+            detail::setNzc(state_, value, shifted.carry);
             return true;
         }
         const std::uint32_t left = op.form == OperandForm::immediate
@@ -1089,34 +1020,12 @@ bool CortexM4::executeJitFast(
             state_.writeRegister(op.rd, value);
             return true;
         }
-        case InstrKind::uadd8: {
-            const std::uint32_t left = state_.readRegister(op.rn);
-            const std::uint32_t right = state_.readRegister(op.rm);
-            std::uint32_t value = 0U;
-            std::uint32_t ge = 0U;
-            for (std::uint32_t lane = 0U; lane < 4U; ++lane) {
-                const std::uint32_t shift = lane * 8U;
-                const std::uint32_t sum = ((left >> shift) & 0xffU)
-                    + ((right >> shift) & 0xffU);
-                value |= (sum & 0xffU) << shift;
-                if (sum >= 0x100U) ge |= std::uint32_t{1} << (16U + lane);
-            }
-            state_.writeRegister(op.rd, value);
-            state_.xpsr = (state_.xpsr & ~xpsr_ge_mask) | ge;
+        case InstrKind::uadd8:
+            detail::addPackedBytes(state_, op);
             return true;
-        }
-        default: { // sel
-            const std::uint32_t left = state_.readRegister(op.rn);
-            const std::uint32_t right = state_.readRegister(op.rm);
-            std::uint32_t value = 0U;
-            for (std::uint32_t lane = 0U; lane < 4U; ++lane) {
-                const std::uint32_t shift = lane * 8U;
-                const bool use_left = (state_.xpsr & (std::uint32_t{1} << (16U + lane))) != 0U;
-                value |= ((use_left ? left : right) >> shift & 0xffU) << shift;
-            }
-            state_.writeRegister(op.rd, value);
+        default: // sel
+            detail::selectPackedBytes(state_, op);
             return true;
-        }
         }
     }
     case JitFast::bx_blx: {
