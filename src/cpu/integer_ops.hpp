@@ -108,4 +108,45 @@ inline void selectPackedBytes(CpuState& state, const DecodedInstruction& op) noe
     state.writeRegister(op.rd, value);
 }
 
+inline void reverseRegister(CpuState& state, const DecodedInstruction& op) noexcept {
+    const auto source = state.readRegister(op.rm);
+    std::uint32_t value = source;
+    if (op.kind == InstrKind::rev) {
+        value = ((source & 0x000000ffU) << 24U) | ((source & 0x0000ff00U) << 8U)
+            | ((source & 0x00ff0000U) >> 8U) | ((source & 0xff000000U) >> 24U);
+    } else if (op.kind == InstrKind::rev16) {
+        value = ((source & 0x00ff00ffU) << 8U) | ((source & 0xff00ff00U) >> 8U);
+    } else {
+        value = ((source & 0xffU) << 8U) | ((source >> 8U) & 0xffU);
+        if ((value & 0x8000U) != 0U) value |= 0xffff0000U;
+    }
+    state.writeRegister(op.rd, value);
+}
+
+inline void extendRegister(CpuState& state, const DecodedInstruction& op) noexcept {
+    const auto rotated = std::rotr(
+        state.readRegister(op.rm), static_cast<std::int32_t>(op.shift_amount));
+    const bool byte = op.kind == InstrKind::uxtb || op.kind == InstrKind::sxtb;
+    const bool signed_extend = op.kind == InstrKind::sxtb || op.kind == InstrKind::sxth;
+    std::uint32_t value = byte ? rotated & 0xffU : rotated & 0xffffU;
+    const std::uint32_t sign = byte ? 0x80U : 0x8000U;
+    if (signed_extend && (value & sign) != 0U) {
+        value |= byte ? 0xffffff00U : 0xffff0000U;
+    }
+    state.writeRegister(op.rd, value);
+}
+
+inline void clearBitfield(CpuState& state, const DecodedInstruction& op) noexcept {
+    const std::uint32_t field_mask = op.imm == 32U
+        ? 0xffffffffU : ((std::uint32_t{1} << op.imm) - 1U) << op.shift_amount;
+    state.writeRegister(op.rd, state.readRegister(op.rd) & ~field_mask);
+}
+
+inline void extractBitfield(CpuState& state, const DecodedInstruction& op) noexcept {
+    const std::uint32_t mask = op.imm == 32U
+        ? 0xffffffffU : (std::uint32_t{1} << op.imm) - 1U;
+    state.writeRegister(
+        op.rd, (state.readRegister(op.rn) >> op.shift_amount) & mask);
+}
+
 } // namespace fil::cpu::detail

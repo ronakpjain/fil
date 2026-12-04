@@ -371,77 +371,23 @@ StopReason CortexM4::execute(
             static_cast<std::uint32_t>(std::countl_zero(state_.readRegister(instruction.rm)))
         );
         return StopReason::step_complete;
-    case InstrKind::bfc: {
-        const std::uint32_t width = instruction.imm;
-        const std::uint32_t field_mask = width == 32U
-            ? 0xffffffffU : ((std::uint32_t{1} << width) - 1U) << instruction.shift_amount;
-        state_.writeRegister(instruction.rd, state_.readRegister(instruction.rd) & ~field_mask);
+    case InstrKind::bfc:
+        detail::clearBitfield(state_, instruction);
         return StopReason::step_complete;
-    }
-    case InstrKind::ubfx: {
-        const std::uint32_t width = instruction.imm;
-        const std::uint32_t mask = width == 32U
-            ? 0xffffffffU : (std::uint32_t{1} << width) - 1U;
-        state_.writeRegister(
-            instruction.rd,
-            (state_.readRegister(instruction.rn) >> instruction.shift_amount) & mask
-        );
+    case InstrKind::ubfx:
+        detail::extractBitfield(state_, instruction);
         return StopReason::step_complete;
-    }
-    case InstrKind::uxtb: {
-        const std::uint32_t source = std::rotr(
-            state_.readRegister(instruction.rm), static_cast<std::int32_t>(instruction.shift_amount)
-        );
-        state_.writeRegister(instruction.rd, source & 0xffU);
+    case InstrKind::uxtb:
+    case InstrKind::uxth:
+    case InstrKind::sxtb:
+    case InstrKind::sxth:
+        detail::extendRegister(state_, instruction);
         return StopReason::step_complete;
-    }
-    case InstrKind::uxth: {
-        const std::uint32_t source = std::rotr(
-            state_.readRegister(instruction.rm), static_cast<std::int32_t>(instruction.shift_amount)
-        );
-        state_.writeRegister(instruction.rd, source & 0xffffU);
+    case InstrKind::rev:
+    case InstrKind::rev16:
+    case InstrKind::revsh:
+        detail::reverseRegister(state_, instruction);
         return StopReason::step_complete;
-    }
-    case InstrKind::sxtb: {
-        std::uint32_t value = std::rotr(
-            state_.readRegister(instruction.rm), static_cast<std::int32_t>(instruction.shift_amount)
-        ) & 0xffU;
-        if ((value & 0x80U) != 0U) value |= 0xffffff00U;
-        state_.writeRegister(instruction.rd, value);
-        return StopReason::step_complete;
-    }
-    case InstrKind::sxth: {
-        std::uint32_t value = std::rotr(
-            state_.readRegister(instruction.rm), static_cast<std::int32_t>(instruction.shift_amount)
-        ) & 0xffffU;
-        if ((value & 0x8000U) != 0U) value |= 0xffff0000U;
-        state_.writeRegister(instruction.rd, value);
-        return StopReason::step_complete;
-    }
-    case InstrKind::rev: {
-        const std::uint32_t value = state_.readRegister(instruction.rm);
-        state_.writeRegister(
-            instruction.rd,
-            ((value & 0x000000ffU) << 24U) | ((value & 0x0000ff00U) << 8U)
-                | ((value & 0x00ff0000U) >> 8U) | ((value & 0xff000000U) >> 24U)
-        );
-        return StopReason::step_complete;
-    }
-    case InstrKind::rev16: {
-        const std::uint32_t value = state_.readRegister(instruction.rm);
-        state_.writeRegister(
-            instruction.rd,
-            ((value & 0x00ff00ffU) << 8U) | ((value & 0xff00ff00U) >> 8U)
-        );
-        return StopReason::step_complete;
-    }
-    case InstrKind::revsh: {
-        const std::uint32_t source = state_.readRegister(instruction.rm);
-        std::uint32_t value = ((source & 0xffU) << 8U) | ((source >> 8U) & 0xffU);
-        if ((value & 0x8000U) != 0U) value |= 0xffff0000U;
-        state_.writeRegister(instruction.rd, value);
-        return StopReason::step_complete;
-    }
     case InstrKind::lsl:
     case InstrKind::lsr:
     case InstrKind::asr:
