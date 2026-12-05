@@ -1,45 +1,182 @@
 # fil
 
-`fil` runs STM32G4/Cortex-M4F ELF firmware on one board or a deterministic
-multi-board CAN network. It models instruction execution and peripheral timing,
-but is not cycle-accurate hardware.
+`fil` is a deterministic STM32G4 firmware emulator. It runs unmodified
+Cortex-M4F ELF images on a modeled STM32G474, either as one board or as a
+deterministic multi-board CAN network. Instruction execution and peripheral
+timing are modeled explicitly; `fil` is not cycle-accurate hardware.
 
-## Build and run
+Use it to test firmware logic, peripheral drivers, and inter-board CAN behavior
+on a host without a physical target, or to reproduce a failure with a known
+simulated-time trace.
 
-Requires CMake 3.20+, a C++20 compiler, and GoogleTest for tests. The default
-`make` target is tuned for fast iteration (Ninja when available, ccache when
-installed, no IPO); `make release` builds the fully optimized binary.
+## Highlights
+
+- **Cortex-M4F execution.** Thumb-16/32 decode and execution, FPU state,
+  SysTick, NVIC, DWT, and exception entry/return.
+- **STM32G474 peripherals.** RCC, flash interface, GPIO, EXTI/SYSCFG, ADC,
+  timers, watchdogs, USART, SPI, DMA/DMAMUX, and three FDCAN controllers.
+- **Deterministic networks.** Exact and bounded-skew multi-board scheduling over
+  named virtual CAN buses, with classic CAN and CAN-FD validation.
+- **Repeatable observation.** Human-readable run reports and optional JSONL
+  traces carrying simulated timestamps and monotonic sequence numbers.
+- **Live and remote interfaces.** `watch` for terminal control, `serve` for a
+  versioned binary protocol over stdio/TCP, and `debug` for GDB and an
+  OpenOCD-style telnet monitor.
+- **Fast host execution.** Automatic native JIT and optional PGO, with
+  checked execution for unsupported operations and diagnostic modes.
+- **Optional desktop console.** A raylib client for live GPIO, ADC, CAN, DBC
+  decoding, signal plots, and trace inspection.
+
+## Requirements
+
+- CMake 3.20 or newer and a C++20 compiler (GCC, Clang, or AppleClang).
+- GoogleTest with its CMake package for the test suite.
+- Optional: Ninja and ccache/sccache for faster builds, Doxygen for `make docs`,
+  raylib 5.5+ for the desktop console, and `arm-none-eabi-gcc` only when
+  regenerating committed firmware fixtures.
+
+CI builds and tests Linux x86-64 and aarch64. Releases also provide a macOS
+arm64 binary; other host platforms may build from source but are not covered by
+CI.
+
+## Build and test
+
+The hand-maintained `Makefile` wraps CMake for local development:
 
 ```bash
-make
-make test
+make                 # fast Release build without IPO (build/)
+make test            # build and run the hermetic CTest suite
+make release         # fully optimized Release build with IPO (build-release/)
 ./build/fil --help
-./build/fil run configs/boards/g4_testing.json --duration 100ms --strict-mmio
-./build/fil run configs/networks/per_vehicle.json --duration 1s --quantum 1024 --strict-mmio
 ```
 
-The PER board/network configurations reference external firmware images.
-`make benchmark` instead generates synthetic fixtures and requires no external
-firmware. Run `make help` for build, sanitizer, PGO, and CLI shortcuts.
-See [CLI options](docs/options.md) for commands, controls, and defaults.
-For a run that needs no external firmware, try the committed test fixture:
+`make` uses Ninja when installed, reuses ccache when available, and enables host
+CPU tuning by default. Use `NATIVE=OFF` for a portable binary. Run `make help`
+for sanitizer, PGO, documentation, benchmark, and CLI shortcuts.
+
+To build and test directly with CMake:
+
+```bash
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DFIL_BUILD_TESTS=ON
+cmake --build build --parallel
+ctest --test-dir build --output-on-failure
+```
+
+Prebuilt Linux and macOS binaries, with `SHA256SUMS`, are available on the
+[GitHub Releases page](https://github.com/ronakpjain/fil/releases).
+
+## Quick start
+
+Run the committed hardware-comparison fixture; it needs no external firmware:
 
 ```bash
 ./build/fil run tests/fixtures/config/hardware_compare_board.json --duration 1us
 ```
 
+Run the bundled sensor firmware or, if you have the external PER firmware,
+the six-board vehicle network:
+
+```bash
+./build/fil run configs/boards/sensor_node.json --duration 100ms --strict-mmio
+./build/fil run configs/networks/per_vehicle.json --duration 1s \
+  --quantum 1024 --strict-mmio
+```
+
+The PER board and network configurations reference external firmware images.
+`make benchmark` instead generates synthetic fixtures and requires no external
+firmware. See [CLI options](docs/options.md) for commands, controls, and
+defaults.
+
+Watch a live network, serve it over TCP, or attach a debugger:
+
+```bash
+./build/fil watch configs/boards/sensor_node.json
+./build/fil serve configs/boards/sensor_node.json --transport tcp --port 5555
+./build/fil debug configs/boards/sensor_node.json
+```
+
+## What it models
+
+Each board loads an ELF image into a configured STM32G474 memory map, executes
+Thumb instructions with Cortex-M4F exceptions, and advances clocked peripheral
+events. A network schedules boards in deterministic order and connects their
+FDCAN controllers. Unsupported instructions fail explicitly; not all hardware
+and timing effects are modeled.
+
+The fidelity boundary is deliberate: instruction-level pipeline-per-class and
+flash wait-state timing are modeled, but bus-cycle timing, AHB/APB prescalers,
+analog behavior, and many register corners are simplified. Simulated time is
+intended for deterministic regression tests, not hardware performance
+prediction. See [Architecture](docs/architecture.md),
+[instruction coverage](docs/thumb_instruction_coverage.md), and
+[peripheral coverage](docs/stm32g4_peripheral_coverage.md). The
+[peripheral reference](docs/peripheral/index.md) describes each modeled
+device's behavior, usage, and limitations.
+
+## Interfaces
+
+`run` executes a board or network config as a human-readable batch job. `watch`
+is the human-facing live monitor with text traces and CAN/ADC/GPIO stdin
+controls. `serve` is the interprocess counterpart: it carries a documented,
+versioned binary protocol over stdio or TCP. `debug` serves the GDB remote
+serial protocol over TCP for one board (including `debug NETWORK --board NAME`),
+so `arm-none-eabi-gdb` can attach with `target remote`, set breakpoints, step,
+and inspect registers and memory. It also serves an OpenOCD-style telnet monitor
+(`mdw`/`mdh`/`mdb`, `regs`, `info`) that reads memory without halting a running
+target.
+
+`--trace FILE` writes JSONL events for `run`; `--trace-instr` records individual
+instructions. `inspect-config`, `inspect-elf`, and `disasm-window` inspect
+inputs. `compare-stlink` requires an attached ST-Link and controls/resets the
+physical target; flashing requires explicit `--flash`. See
+[Configuration](docs/configuration.md), [Live monitoring](docs/watch_network.md),
+[the binary network protocol](docs/serve_network.md), [Tracing](docs/tracing.md),
+and [Hardware comparison](docs/hardware_comparison.md) for contracts and safety.
+
 ## Peripheral console
 
 The optional [raylib console](docs/gui.md) connects to `fil serve` over TCP.
 Arrange the live GPIO pin grid, ADC plot, and CAN traffic panes from the Layout
-tab. Change inputs, inject CAN frames, or inspect the full event trace.
-Load a DBC per bus to see decoded CAN signals in the console or in `fil watch`.
-In the console, filter and hold CAN traffic, copy it as CSV, or plot decoded
-signals together on a shared simulated-time cursor.
+tab. Change inputs, inject CAN frames, or inspect the full event trace. Load a
+DBC per bus to see decoded CAN signals in the console or in `fil watch`. In the
+console, filter and hold CAN traffic, copy it as CSV, or plot decoded signals
+together on a shared simulated-time cursor.
+
 After building the console, run `ronq gui` to launch it with the bundled
 [STM32G4 sensor firmware](examples/sensor_node/README.md).
 
 ![Peripheral console showing the live GPIO pin grid, ADC waveform, and DBC-decoded CAN traffic from the bundled sensor node](docs/images/peripheral-console.webp)
+
+## Performance
+
+Plain `run` enables JIT where supported. The default network scheduler advances
+boards in bounded windows, with shared effects synchronized at window
+boundaries. Use `--cross-board-window-ns 0` as the reference for cross-board
+timing comparisons and `--strict-mmio` to surface unmodeled register accesses.
+`make release` uses IPO when supported; the default `make` build skips it to
+keep incremental links fast.
+
+ADC decimation 1 is the full-fidelity default. `--adc-decimation N` (1–1024) is
+an **opt-in fidelity tradeoff** for continuous ADC scans: only one scan in N
+produces samples, DMA, and interrupts. It can accelerate ADC-heavy workloads but
+changes firmware-visible behavior. Do not use it for fidelity comparisons.
+
+See [Performance](docs/performance.md) for mechanisms, correctness boundaries,
+and the reproducible benchmark procedure. Turn off `--trace-instr` for
+throughput measurements; instruction tracing intentionally disables native
+execution.
+
+## Project layout
+
+| Path | Contents |
+| --- | --- |
+| `include/fil/` | Public library interfaces, mirroring the implementation areas in `src/`. |
+| `src/` | Config/ELF loading, CPU and exception models, memory, STM32G4 peripherals, simulation, debugging, and CLI. |
+| `tests/` | Hermetic unit and CLI tests, synthetic firmware sources, and committed ELF fixtures. |
+| `configs/` | Checked-in MCU, board, network, and stimulus configurations. |
+| `examples/sensor_node/` | Self-contained STM32G4 sensor firmware and DBC used by the desktop console. |
+| `tools/` | Fixture generation, benchmarks, peripheral coverage checks, and PER firmware audit/fetch scripts. |
+| `docs/` | Architecture, CLI, configuration, peripheral, verification, and performance references. |
 
 ## Documentation
 
@@ -50,68 +187,20 @@ After building the console, run `ronq gui` to launch it with the bundled
 | Firmware loading and modeled hardware | [ELF loading](docs/elf_loading.md), [Memory system](docs/memory_system.md), [Thumb coverage](docs/thumb_instruction_coverage.md), [Peripheral reference](docs/peripheral/index.md) |
 | Live control and debugging | [Peripheral console](docs/gui.md), [Watch](docs/watch_network.md), [Serve protocol](docs/serve_network.md), [GDB options](docs/options.md), [VS Code](docs/vscode.md) |
 | Verification and performance | [Testing](docs/testing.md), [Hardware comparison](docs/hardware_comparison.md), [Timing model](docs/real_timing_audit.md), [Performance](docs/performance.md) |
+| Project status and automation | [Roadmap](docs/roadmap.md), [Benchmark CI](docs/benchmark-ci.md) |
 
 With Doxygen installed, `make docs` builds the HTML reference in `docs/html/`.
 
-## Model and interfaces
+## Contributing
 
-Each board loads an ELF image into a configured STM32G474 memory map, executes
-Thumb instructions with Cortex-M4F exceptions, and advances clocked peripheral
-events. A network schedules boards in deterministic order and connects their
-FDCAN controllers. Unsupported instructions fail explicitly; not all hardware
-and timing effects are modeled. See [Architecture](docs/architecture.md),
-[instruction coverage](docs/thumb_instruction_coverage.md), and
-[peripheral coverage](docs/stm32g4_peripheral_coverage.md) for the support boundary.
-The [peripheral reference](docs/peripheral/index.md) describes each modeled
-device's behavior, usage, and limitations.
+Build and test changes locally, then open a pull request. See
+[CONTRIBUTING.md](CONTRIBUTING.md) for prerequisites, code conventions, test
+expectations, and commit guidance. The [testing guide](docs/testing.md) covers
+focused CTest runs, sanitizers, coverage, external firmware acceptance, and
+fixture regeneration.
 
-`run` executes either a board or network config as a human-readable batch job;
-`watch` is the human-facing live monitor with text traces and CAN/ADC/GPIO stdin
-controls. `serve` is the interprocess counterpart: it carries a documented,
-versioned binary protocol over stdio or TCP. See [Live monitoring](docs/watch_network.md) and [the binary
-protocol](docs/serve_network.md). `debug` serves the GDB remote serial
-protocol over TCP for one board (including `debug NETWORK --board NAME`), so
-`arm-none-eabi-gdb` can attach with
-`target remote`, set breakpoints, step, and inspect registers and memory; it
-also serves an OpenOCD-style telnet monitor (`mdw`/`mdh`/`mdb`, `regs`,
-`info`) that reads memory without halting or perturbing a running target.
-`--trace FILE` writes JSONL events for `run`;
-`--trace-instr` records individual instructions. `inspect-config`, `inspect-elf`, and
-`disasm-window` inspect inputs.
-`compare-stlink` requires an attached ST-Link and controls/resets the physical
-target; flashing requires explicit `--flash`. See [Configuration](docs/configuration.md),
-[Live monitoring](docs/watch_network.md), [the binary network protocol](docs/serve_network.md),
-[Tracing](docs/tracing.md), and [Hardware comparison](docs/hardware_comparison.md)
-for contracts and safety.
+## License
 
-## Performance
-
-Our recommended baseline is Release + supported IPO, automatic JIT, eligible
-guarded RAM capsules, and ADC decimation 1. Plain `run` uses the
-validated fast path without enabling flags. JIT and eligible guarded RAM
-capsules are automatic. Diagnostic modes such as instruction tracing and spin
-detection safely
-fall back from optimizations when needed. Use strict MMIO for validation; the
-compatibility CLI default is lenient. Experimental scheduler implementations
-remain internal APIs, not CLI modes.
-
-The default run is intended to preserve modeled instruction, event, and peripheral
-behavior, but RAM-capsule replay on network commands is not yet verified cycle-exact
-against the non-capsule path on real firmware; see the known issue in
-[Performance](docs/performance.md).
-Prepared instruction blocks, bounded scheduler bursts, and eligible
-guarded RAM capsules on network commands reduce host overhead.
-`make release` uses IPO when supported; the default `make` build skips IPO so
-incremental links stay fast. Makefile builds also enable host CPU
-tuning by default; use `NATIVE=OFF` for portable binaries. Optional `make pgo`
-trains on a representative workload and retains the same CPU-tuning setting.
-
-ADC decimation 1 is the full-fidelity default. `--adc-decimation N` (1–1024)
-is an **opt-in fidelity tradeoff** for continuous ADC scans: only one scan in N
-produces samples, DMA, and interrupts.
-It can accelerate ADC-heavy workloads but changes firmware-visible behavior.
-Do not use it for fidelity comparisons.
-
-See [Performance](docs/performance.md) for the mechanisms, correctness boundaries,
-and reproducible benchmark procedure. Turn off `--trace-instr` for throughput
-measurements; instruction tracing intentionally disables native execution.
+No license file is currently included in this repository. Contact the
+maintainers before redistributing or incorporating this code into another
+project.

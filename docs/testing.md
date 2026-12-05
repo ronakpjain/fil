@@ -47,6 +47,31 @@ checks board and network dispatch, CLI diagnostics, JSONL trace output, and the
 byte-exact `serve` handshake and shutdown. It does not start a GDB listener or
 contact physical hardware.
 
+## Test layout and adding tests
+
+| Path | Purpose |
+| --- | --- |
+| `tests/unit/` | GoogleTest cases compiled into `tests/fil_tests` and discovered as individual CTest cases named `fil.<Suite>.<Case>`. |
+| `tests/fixture_support.hpp` | Shared helpers for temporary directories, configs, ELF paths, and deterministic board setup. |
+| `tests/fixtures/` | Committed board/network configs and synthetic ELF images used by the required suite. |
+| `tests/firmware_src/` | Assembly and C sources for the committed ELF fixtures. |
+| `tests/cmake/` | CLI smoke script and optional PER test registration/run scripts. |
+| `tests/python/` | Standard-library `unittest` regressions for the benchmark tooling. |
+
+To add a unit test, create a file under `tests/unit/` using
+`TEST(SuiteName, CaseName)`, include `../fixture_support.hpp` when shared setup
+is useful, and add the file to the `add_executable(fil_tests ...)` list in
+`tests/CMakeLists.txt`. Tests receive `FIL_SOURCE_DIR` as a compile definition,
+so they can locate committed configs and ELF fixtures without depending on the
+working directory.
+
+The benchmark accounting tests use only the Python standard library and are not
+part of CTest:
+
+```bash
+python3 -B -m unittest discover -s tests/python
+```
+
 ## Sanitizers
 
 Use the isolated Debug ASan+UBSan build and test targets:

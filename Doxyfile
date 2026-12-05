@@ -8,7 +8,7 @@ CREATE_SUBDIRS         = NO
 ALLOW_UNICODE_NAMES    = YES
 OUTPUT_LANGUAGE        = English
 
-INPUT                  = README.md docs include src
+INPUT                  = README.md CONTRIBUTING.md docs examples/sensor_node/README.md include src
 FILE_PATTERNS          = *.md *.hpp *.cpp
 RECURSIVE              = YES
 EXCLUDE                = docs/html build build-sanitize
