@@ -579,7 +579,6 @@ Result<WorldRunResult> World::run(const WorldRunOptions& requested_options) {
         std::optional<Board::ReversibleRamPrefix> ram;
         bool ram_active{false};
         std::optional<Board::ProvenLoop> proven_loop;
-        bool inside_proven_loop{false};
         std::uint64_t proven_loop_instructions{0};
         std::uint64_t same_time_dispatches{0};
 
@@ -1008,7 +1007,6 @@ Result<WorldRunResult> World::run(const WorldRunOptions& requested_options) {
                 board_output.terminal = true;
                 if (&board == options.debug_board) stop_requested = true;
                 state.proven_loop.reset();
-                state.inside_proven_loop = false;
                 if (!slice.succeeded()) {
                     board_failed = true;
                     stop_requested = stop_requested || options.stop_on_board_failure;
@@ -1042,7 +1040,6 @@ Result<WorldRunResult> World::run(const WorldRunOptions& requested_options) {
                 );
                 board_failed = true;
                 state.proven_loop.reset();
-                state.inside_proven_loop = false;
                 stop_requested = stop_requested || options.stop_on_board_failure;
                 if (deferred_enabled && stop_requested) {
                     materialize_deferred(now, true, states.size());
@@ -1058,20 +1055,14 @@ Result<WorldRunResult> World::run(const WorldRunOptions& requested_options) {
             if (board.cpu().state().r[15] != pc_before_settle
                 || board.cpu().state().ipsr() != ipsr_before_settle) {
                 state.proven_loop.reset();
-                state.inside_proven_loop = false;
             }
-            if (state.inside_proven_loop && state.proven_loop
-                && !board.loopHasNoMmioSince(*state.proven_loop)) {
+            if (state.proven_loop && !board.loopHasNoMmioSince(*state.proven_loop)) {
                 state.proven_loop.reset();
-                state.inside_proven_loop = false;
             }
 
             std::optional<Board::ProvenLoop> observed_loop;
-            // Keep this cheap gate at the hot call site. observeLoopBoundary()
-            // repeats it as a defensive check for less frequent callers.
-            // Proof work is skipped when neither batching nor spin
-            // detection can consume it (also keeps no-batch lockstep
-            // bursts firing instead of latching lanes "proven").
+            // Only spin detection needs loop proofs. Skip observation in
+            // other runs and on instructions that cannot close a loop.
             if (options.detect_spin
                 && !completed.cpu_result.suppress_loop_observation
                 && board.cpu().state().r[15]
@@ -1093,9 +1084,7 @@ Result<WorldRunResult> World::run(const WorldRunOptions& requested_options) {
                     state.proven_loop_instructions = loop.instructions_per_iteration;
                 }
                 state.proven_loop = loop;
-                state.inside_proven_loop = true;
-                if (options.detect_spin
-                    && state.proven_loop_instructions >= options.spin_threshold) {
+                if (state.proven_loop_instructions >= options.spin_threshold) {
                     state.apply(SchedulerState::Event::stop);
                     stopBoard(
                         board_output, board, BoardStopReason::spin_detected,
@@ -1108,10 +1097,9 @@ Result<WorldRunResult> World::run(const WorldRunOptions& requested_options) {
                     stop_requested = stop_requested || options.stop_on_board_failure;
                     continue;
                 }
-            } else if (state.inside_proven_loop && state.proven_loop
+            } else if (state.proven_loop
                        && board.cpu().state().r[15] == state.proven_loop->boundary_pc) {
                 state.proven_loop.reset();
-                state.inside_proven_loop = false;
             }
 
             if (deadline != 0U && now >= deadline) {
@@ -1149,17 +1137,12 @@ Result<WorldRunResult> World::run(const WorldRunOptions& requested_options) {
 
         bool burst_eligible = !options.debug_board && !deferred_enabled && !options.trace_instructions && !options.detect_spin
             && !stop_requested && !time_exhausted && !states.empty();
-        bool all_lanes_proven = !states.empty();
         for (std::size_t index = 0; index < states.size(); ++index) {
             burst_eligible = burst_eligible && states[index].phase == SchedulerState::Phase::ready
                 && states[index].ready_time_ns == now
                 && output.boards[index].result.instructions + 64U
                     <= options.max_instructions_per_board;
-            all_lanes_proven = all_lanes_proven
-                && states[index].inside_proven_loop
-                && states[index].proven_loop.has_value();
         }
-        burst_eligible = burst_eligible && !all_lanes_proven;
         if (burst_eligible) {
             std::uint64_t completed_rounds = 0U;
             ++output.lockstep_bursts;
@@ -1309,17 +1292,6 @@ Result<WorldRunResult> World::run(const WorldRunOptions& requested_options) {
                     output.event_callbacks, events.events_executed
                 );
 
-                if (events.events_executed != 0U) [[unlikely]] {
-                    for (std::size_t index = 0; index < states.size(); ++index) {
-                        const bool local_event = index < 64U
-                            && (events.local_owner_mask
-                                & (std::uint64_t{1U} << index)) != 0U;
-                        if (!events.shared_event_executed && !local_event) continue;
-                        states[index].proven_loop.reset();
-                        states[index].inside_proven_loop = false;
-                    }
-                }
-
                 bool leave_burst = events.events_executed != 0U;
                 for (std::size_t index = 0; index < boards_.size(); ++index) {
                     Board& board = *lane_boards[index];
@@ -1369,8 +1341,6 @@ Result<WorldRunResult> World::run(const WorldRunOptions& requested_options) {
                     }
                     if (board.cpu().state().r[15] != pc_before_settle
                         || board.cpu().state().ipsr() != ipsr_before_settle) {
-                        states[index].proven_loop.reset();
-                        states[index].inside_proven_loop = false;
                         leave_burst = true;
                     }
 
@@ -1579,7 +1549,6 @@ Result<WorldRunResult> World::run(const WorldRunOptions& requested_options) {
                     && (events.local_owner_mask & (std::uint64_t{1U} << index)) != 0U;
                 if (!events.shared_event_executed && !local_event) continue;
                 states[index].proven_loop.reset();
-                states[index].inside_proven_loop = false;
             }
         }
     }
