@@ -8,9 +8,9 @@ Linux x86_64/aarch64 and macOS arm64.
 
 | Workflow | Trigger | Purpose |
 |---|---|---|
-| `ci.yml` | push to `main`, PRs | Build + `ctest` on both archs (Release, portable) |
+| `ci.yml` | push to `main`, PRs, manual | Build + `ctest` on both archs (Release, portable) |
 | `benchmark.yml` | push to `main`, PRs, manual | Full real-firmware network benchmark, one JSONL row per (commit, arch) |
-| `release.yml` | tag `v*` | Portable `fil` binaries + `SHA256SUMS` on a GitHub Release |
+| `release.yml` | push to `main`, tag `v*` | Portable `fil` binaries + `SHA256SUMS` on a GitHub Release |
 | `commit-status.yml` | CI/Benchmark completion, manual | Mirror per-architecture results onto each tested commit SHA |
 
 Both CI and Benchmark enumerate every newly pushed commit on `main`, or every
@@ -23,11 +23,19 @@ Benchmark jobs check out each selected commit in an isolated worktree, build it
 directly, and use the workflow revision's firmware-fetch, network-generation,
 and measurement scripts. No separate history-sweep driver is used.
 
-To backfill benchmarks from the introduction of CI:
+To backfill a recent range, check out the published tip and use a starting
+commit that is already on that branch. For example, to benchmark the latest
+ten commits on `main`:
 
 ```bash
-gh workflow run benchmark.yml --ref main -f since=0ee1e66
+gh workflow run benchmark.yml --ref main -f since="$(git rev-parse origin/main~9)"
 ```
+
+CI statuses and benchmark rows are keyed by the SHA that was tested. Rewriting
+commit subjects changes those SHAs without changing the source trees; existing
+results still describe their original commits. Publishing rewritten history
+can also exceed the matrix limit because the workflows see the rewritten
+commits as new.
 
 Only non-PR runs on `main` publish to `benchmark-data`. Each artifact has a
 unique commit/architecture name. Publishing merges rows by commit and
@@ -52,14 +60,15 @@ or running jobs appear pending.
 ## Benchmark workload
 
 `tools/bench_full_network.sh` runs the six-board `per_vehicle` network for
-5000 ms simulated time (`--strict-mmio --adc-decimation 1
+5000 ms simulated time by default (`--strict-mmio --adc-decimation 1
 --cross-board-window-ns 100000`), 3 reps, and reports the median wall time,
-`instructions`, `cycles`, per-board clocks, and throughput. The hard gate is
-realtime ratio above 1.0; trends come from the recorded history.
+`instructions`, `cycles`, per-board clocks, and throughput. Published
+measurements can be compared across commits with the same firmware and settings.
 
-Builds are **Release + IPO, `NATIVE=OFF`** (portable). Host tuning is
+Builds are **Release + IPO, `FIL_ENABLE_NATIVE=OFF`** (portable). Host tuning is
 deliberately off so numbers stay comparable across runners and years; the
-exact compiler and flags are recorded in every row.
+compiler version and the benchmark's included CLI flags are recorded in the
+result.
 
 ## Firmware provenance
 
@@ -73,9 +82,8 @@ workflow artifacts (`firmware-master-*`), resolved by
   master artifacts 90 days), the oldest available artifact is used and the
   row records `"firmware_provenance": "fallback-oldest"`.
 
-`benchmark.yml` uses contemporary-to-commit-date (which equals latest for new
-commits). The driver pre-fetches one artifact catalog and resolves each commit
-locally, downloading each distinct firmware version once.
+Each matrix job resolves and downloads the firmware artifact for that
+commit's committer date.
 
 `tools/make_ci_network.py` generates a network config from **that commit's
 own** `configs/` templates with only the `elf`/`mcu` paths repointed at
@@ -95,10 +103,10 @@ not retried forever.
 
 Validation requires the simulated counters and a time-budget stop. Era
 mismatches (board count, missing clock reports, clock rate changes, stop
-reasons) are fatal in strict mode (used for current commits) and warnings in
-`--lenient` mode (used for history). The firmware clock check is consistency,
-not a fixed value: all boards must agree (`--expect-hz` opts into an absolute
-value). Current PER firmware runs at 16 MHz HSE, which is recorded in
+reasons) are fatal in strict benchmark validation and warnings in `--lenient`
+mode, which CI uses so it can measure historical binaries. The firmware clock
+check requires all boards to agree (`--expect-hz` opts into an absolute value).
+Current PER firmware runs at 16 MHz HSE, which is recorded in
 `clocks_hz` rather than rejected. The probe results, warnings, and clocks
 are all part of the machine-readable output (`--json-output`).
 

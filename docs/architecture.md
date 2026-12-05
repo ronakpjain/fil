@@ -23,7 +23,7 @@ CLI
 
 World
  |-- shared EventLoop and TraceRecorder
- |-- fixed-order Board scheduling
+ |-- exact or bounded-window Board scheduling
  +-- named VirtualCanBus instances connecting FDCAN nodes
 ```
 
@@ -57,7 +57,7 @@ APIs, and translate results into CLI exit codes.
 | `live_network.cpp` | Shared `watch`/`serve` session: load a world, advance it in slices, poll stdin, pace wall time, and route trace records. Handles the human-readable `watch` controls. |
 | `network_protocol.cpp`, `serve_protocol.cpp` | Fixed wire framing and incremental decoding in the first; payload encoding, request validation, and device calls in the second. Neither drives the run loop. |
 | `debug.cpp`, `compare_stlink.cpp` | Adapt CLI arguments to the emulated debug server or the physical-hardware comparison API. |
-| `arguments.cpp`, `network_setup.cpp` | Common duration/text-control parsing, one-board network wrapping, stimulus scheduling, and expectation trace selection. |
+| `arguments.cpp`, `network_setup.cpp` | Shared option parsing, one-board network wrapping, world initialization, stimulus scheduling, and expectation trace selection. |
 
 `run` tries board and network config types before choosing a handler. If neither
 loads, board-option diagnostics still take precedence over the config error.
@@ -134,9 +134,8 @@ divide/sqrt cost up to 14, multi-register transfers scale with the register
 list, and non-sequential flash fetches pay the programmed FLASH_ACR LATENCY
 unless the ART prefetch/cache hits. A board converts total cycles to
 nanoseconds from the RCC clock, advances SysTick/DWT, and runs due events.
-Loop-batch proofs additionally pin the clock and flash generation, so a clock
-or LATENCY change fails a stale batch closed. Same-time callbacks execute in
-insertion order and have a bounded callback count.
+Same-time callbacks execute in insertion order and have a bounded callback
+count.
 
 `World` gives every board an independent virtual CPU timeline. In the exact
 scheduler (`--cross-board-window-ns 0`), boards ready at the same timestamp
@@ -161,24 +160,24 @@ This ownership supports conservative independent execution: board-local callback
 invalidate only their lane's lookahead, while shared callbacks and shared MMIO
 synchronize lanes in deterministic order.
 
-### Guarded RAM periods
+During a bounded window, each lane advances its own board and drains its local
+events. At the rendezvous, the coordinator merges buffered traces and applies
+staged CAN commands in timestamp, board, and sender sequence order. Trace
+observers run on the coordinator.
 
-Eligible network commands use reversible private-RAM capsules. Uncached spans
-speculate at most 64 integer/backed-memory instructions and stop before MMIO or
-unsafe boundaries. Naturally recurring, RAM-neutral periods can instead reuse
-immutable CPU/fetch phase certificates guarded by code, clock, flash, RAM-input,
-and restoration generations. Their timing is represented by one rotated period
-plus a first-fetch correction, not a large per-instruction array. Cached spans
-may represent up to 4096 instructions while remaining bounded by events,
-SysTick, deadlines, and cycle-result capacity. Observation barriers select the
-exact started prefix and restore its certified phase; all peripheral callbacks
-still execute in their original order. See [Performance](performance.md) for
-eligibility and benchmark controls. Native prefix limits and failed-conditional
-masks occupy disjoint fields, so conditional outcomes cannot extend the admitted
-instruction frontier. Impossible native retirement counts restore CPU state before
-fallback. Regression tests and real-firmware comparisons against capsules-disabled
-execution cover prefix cuts, timing, and observable traces; this is validation of
-tested paths, not a proof for arbitrary firmware.
+### Execution paths
+
+The bounded-window scheduler calls `Board::runOwnerSlice`. Where supported,
+linked native programs retire work with credit bounded by the window deadline,
+board-local events, and SysTick. Checked services consume the retired prefix
+before performing operations that need the interpreter or device model.
+
+The exact scheduler also supports guarded reversible private-RAM prefixes when
+JIT is enabled and diagnostics permit them. Recurring RAM-neutral periods can
+reuse phase certificates guarded by execution, timing, memory, and restoration
+state. Observation barriers materialize admitted work before callbacks can
+observe it. Instruction tracing and spin detection disable these prefixes. See
+[Performance](performance.md) for the execution paths and their limits.
 
 ## Traces
 
