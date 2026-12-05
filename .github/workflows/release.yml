@@ -1,7 +1,7 @@
 name: Release
 
-# Rolling `continuous` release on every push to main (binaries for the
-# latest commit), plus versioned releases on `v*` tags:
+# Rolling `continuous` release on normal pushes to main, plus versioned
+# releases on `v*` tags:
 #   git tag v0.2.0 && git push origin v0.2.0
 
 on:
@@ -14,6 +14,7 @@ permissions:
 
 jobs:
   build:
+    if: github.ref_type == 'tag' || !github.event.forced
     name: ${{ matrix.asset }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60

@@ -4,7 +4,7 @@
 |---|---|---|
 | `ci.yml` | Push to `main` | Build and run CTest on Linux x86-64 and AArch64 |
 | `benchmark.yml` | Push to `main` | Measure the bundled sensor network on Linux x86-64 and AArch64 |
-| `release.yml` | Push to `main` or a `v*` tag | Publish portable Linux x86-64, Linux AArch64, and macOS arm64 binaries |
+| `release.yml` | Normal push to `main` or a `v*` tag | Publish portable Linux x86-64, Linux AArch64, and macOS arm64 binaries |
 
 CI and Benchmark check out the pushed tip once on each architecture. A push
 containing several commits still runs one job per architecture in each workflow.
@@ -39,8 +39,9 @@ Use `--network` and `--expect-boards` for a different topology, or
 
 ## Releases
 
-A push to `main` refreshes the rolling `continuous` prerelease. To create a
-stable release, push a version tag:
+A normal push to `main` refreshes the rolling `continuous` prerelease. A
+force-push to `main` leaves existing releases intact. To create a stable
+release, push a version tag:
 
 ```bash
 git tag v0.2.0
