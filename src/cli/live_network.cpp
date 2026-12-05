@@ -230,21 +230,10 @@ ExitCode networkMonitorCommand(
             return ExitCode::config_error;
         }
     }
-    auto world = sim::World::load(network_config.value(), run.strict_mmio);
-    if (!world) {
-        err << "fil: " << formatError(world.error()) << '\n';
-        return world.error().category == ErrorCategory::config
-            ? ExitCode::config_error : ExitCode::runtime_error;
-    }
-
-    std::vector<sim::ExpectationCheck> expectations;
-    auto scheduled_stimuli = scheduleConfiguredStimuli(
-        network_config.value(), *world.value(), expectations
-    );
-    if (!scheduled_stimuli) {
-        err << "fil: " << formatError(scheduled_stimuli.error()) << '\n';
-        return ExitCode::config_error;
-    }
+    auto loaded = loadNetworkSession(network_config.value(), run.strict_mmio, err);
+    if (!loaded.session) return loaded.exit_code;
+    auto& world = loaded.session->world;
+    auto& expectations = loaded.session->expectations;
     int input_fd = STDIN_FILENO;
     std::optional<ServeSocketOutput> socket_output;
     if (endpoint != nullptr) {
@@ -259,9 +248,9 @@ ExitCode networkMonitorCommand(
     std::ostream socket_stream(socket_output ? &*socket_output : nullptr);
     std::ostream& out = endpoint != nullptr ? socket_stream : default_out;
 
-    world.value()->enableStreamingDiagnostics();
-    sim::ExpectationEvaluator expectation_evaluator(world.value()->trace(), expectations);
-    ScopedTraceObserverReset observer_reset(world.value()->trace());
+    world->enableStreamingDiagnostics();
+    sim::ExpectationEvaluator expectation_evaluator(world->trace(), expectations);
+    ScopedTraceObserverReset observer_reset(world->trace());
     std::vector<std::string> recorded_types = live_filters;
     if (!expectations.empty()) {
         // Expectation input records are always recorded even when the live
@@ -272,9 +261,9 @@ ExitCode networkMonitorCommand(
             }
         }
     }
-    world.value()->trace().setTypeAllowlist(std::move(recorded_types));
+    world->trace().setTypeAllowlist(std::move(recorded_types));
     bool protocol_output_failed = false;
-    world.value()->trace().setObserver([&out, &live_filters, &expectation_evaluator, &decoders,
+    world->trace().setObserver([&out, &live_filters, &expectation_evaluator, &decoders,
                                          binary_protocol, &protocol_output_failed](
                                             const sim::TraceRecord& record) {
         if (std::find(live_filters.begin(), live_filters.end(), record.type) != live_filters.end()) {
@@ -284,21 +273,21 @@ ExitCode networkMonitorCommand(
         expectation_evaluator.observe(record);
     });
     if (binary_protocol) {
-        if (!writeProtocolHello(out, network_config.value().name, *world.value())) {
+        if (!writeProtocolHello(out, network_config.value().name, *world)) {
             err << "fil: serve failed to write protocol hello\n";
             return ExitCode::runtime_error;
         }
         if (!expectations.empty()) expectation_evaluator.begin(
-            world.value()->eventLoop().now(), world.value()->eventLoop()
+            world->eventLoop().now(), world->eventLoop()
         );
     } else {
         if (!expectations.empty()) expectation_evaluator.begin(
-            world.value()->eventLoop().now(), world.value()->eventLoop()
+            world->eventLoop().now(), world->eventLoop()
         );
         out << "watching network " << network_config.value().name << '\n' << std::flush;
     }
 
-    const sim::SimTimeNs started_at = world.value()->eventLoop().now();
+    const sim::SimTimeNs started_at = world->eventLoop().now();
     const auto wall_start = std::chrono::steady_clock::now();
     const std::uint64_t slice_ns = refresh_ns;
     bool stdin_eof = false;
@@ -314,7 +303,7 @@ ExitCode networkMonitorCommand(
     const auto finishProtocol = [&](const ProtocolEndReason reason, const ExitCode code,
                                     const std::string_view message = {}) {
         if (!binary_protocol) return code;
-        if (!writeProtocolEnd(out, world.value()->eventLoop().now(), reason, code, message)) {
+        if (!writeProtocolEnd(out, world->eventLoop().now(), reason, code, message)) {
             err << "fil: serve failed to write protocol END\n";
             return ExitCode::runtime_error;
         }
@@ -359,7 +348,7 @@ ExitCode networkMonitorCommand(
                 return false;
             }
             if (!frame.value()) break;
-            switch (handleProtocolRequest(*frame.value(), *world.value(), out, err,
+            switch (handleProtocolRequest(*frame.value(), *world, out, err,
                                           protocol_output_failed)) {
             case ProtocolRequestOutcome::continue_session:
                 break;
@@ -414,7 +403,7 @@ ExitCode networkMonitorCommand(
         return window_controls_ok && !stop_requested;
     };
     while (!stop_requested) {
-        const sim::SimTimeNs elapsed = world.value()->eventLoop().now() - started_at;
+        const sim::SimTimeNs elapsed = world->eventLoop().now() - started_at;
         if (duration_ns && elapsed >= *duration_ns) {
             duration_reached = true;
             break;
@@ -429,18 +418,18 @@ ExitCode networkMonitorCommand(
             options.cross_board_window_ns = std::min(cross_board_window_ns, slice_ns);
             options.window_control = pollWindowControls;
         }
-        auto result = world.value()->run(options);
+        auto result = world->run(options);
         if (!window_controls_ok) {
-            if (!expectations.empty()) expectation_evaluator.finish(world.value()->eventLoop().now());
+            if (!expectations.empty()) expectation_evaluator.finish(world->eventLoop().now());
             return ExitCode::runtime_error;
         }
         if (protocol_output_failed) {
-            if (!expectations.empty()) expectation_evaluator.finish(world.value()->eventLoop().now());
+            if (!expectations.empty()) expectation_evaluator.finish(world->eventLoop().now());
             err << "fil: serve failed to write protocol trace\n";
             return ExitCode::runtime_error;
         }
         if (!result || !result.value().succeeded()) {
-            if (!expectations.empty()) expectation_evaluator.finish(world.value()->eventLoop().now());
+            if (!expectations.empty()) expectation_evaluator.finish(world->eventLoop().now());
             const std::string failure = !result
                 ? formatError(result.error())
                 : "network stopped with " + std::string(sim::worldStopReasonName(result.value().reason));
@@ -459,7 +448,7 @@ ExitCode networkMonitorCommand(
         // runs slower than real time there is nothing to wait for; slices
         // run back-to-back and trace order is unchanged either way.
         if (wall_pacing) {
-            const sim::SimTimeNs sim_elapsed = world.value()->eventLoop().now() - started_at;
+            const sim::SimTimeNs sim_elapsed = world->eventLoop().now() - started_at;
             const std::uint64_t wall_elapsed = wall_elapsed_ns();
             if (sim_elapsed > wall_elapsed) {
                 std::this_thread::sleep_for(
@@ -478,7 +467,7 @@ ExitCode networkMonitorCommand(
             : ::poll(&input, 1, 0);
         if (ready < 0) {
             if (binary_protocol && errno == EINTR) continue;
-            if (!expectations.empty()) expectation_evaluator.finish(world.value()->eventLoop().now());
+            if (!expectations.empty()) expectation_evaluator.finish(world->eventLoop().now());
             err << "fil: failed to poll stdin\n";
             return ExitCode::runtime_error;
         }
@@ -489,7 +478,7 @@ ExitCode networkMonitorCommand(
                 if (!closeProtocolInput()) return ExitCode::runtime_error;
             } else if ((input.revents & (POLLIN | POLLHUP)) != 0
                        && !readProtocolInput()) {
-                if (!expectations.empty()) expectation_evaluator.finish(world.value()->eventLoop().now());
+                if (!expectations.empty()) expectation_evaluator.finish(world->eventLoop().now());
                 return ExitCode::runtime_error;
             }
             continue;
@@ -520,7 +509,7 @@ ExitCode networkMonitorCommand(
                 err << "fil: ignored stdin ADC command: " << injection.error().message << '\n';
                 continue;
             }
-            sim::Board* board = world.value()->board(injection.value().board);
+            sim::Board* board = world->board(injection.value().board);
             if (board == nullptr) {
                 err << "fil: ignored stdin ADC command for unknown board: "
                     << injection.value().board << '\n';
@@ -539,7 +528,7 @@ ExitCode networkMonitorCommand(
                 err << "fil: ignored stdin GPIO command: " << injection.error().message << '\n';
                 continue;
             }
-            sim::Board* board = world.value()->board(injection.value().board);
+            sim::Board* board = world->board(injection.value().board);
             if (board == nullptr) {
                 err << "fil: ignored stdin GPIO command for unknown board: "
                     << injection.value().board << '\n';
@@ -562,18 +551,18 @@ ExitCode networkMonitorCommand(
                 err << "fil: ignored stdin CAN command: " << injection.error().message << '\n';
                 continue;
             }
-            devices::VirtualCanBus* bus = world.value()->canBus(injection.value().bus);
+            devices::VirtualCanBus* bus = world->canBus(injection.value().bus);
             if (bus == nullptr) {
                 err << "fil: ignored stdin CAN command for undeclared bus: "
                     << injection.value().bus << '\n';
                 continue;
             }
             static_cast<void>(
-                bus->inject(injection.value().frame, world.value()->eventLoop().now())
+                bus->inject(injection.value().frame, world->eventLoop().now())
             );
         }
     }
-    if (!expectations.empty()) expectation_evaluator.finish(world.value()->eventLoop().now());
+    if (!expectations.empty()) expectation_evaluator.finish(world->eventLoop().now());
     if (duration_reached) end_reason = ProtocolEndReason::duration_reached;
     else if (stdin_eof && !stop_requested) end_reason = ProtocolEndReason::input_eof;
     if (protocol_output_failed) {

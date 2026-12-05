@@ -215,40 +215,32 @@ ExitCode runNetworkCommand(
         err << "fil: " << formatError(network_config.error()) << '\n';
         return ExitCode::config_error;
     }
-    auto world = sim::World::load(network_config.value(), run.strict_mmio);
-    if (!world) {
-        err << "fil: " << formatError(world.error()) << '\n';
-        return world.error().category == ErrorCategory::config
-            ? ExitCode::config_error : ExitCode::runtime_error;
-    }
-    std::vector<sim::ExpectationCheck> expectations;
-    auto scheduled_stimuli = scheduleConfiguredStimuli(network_config.value(), *world.value(), expectations);
-    if (!scheduled_stimuli) {
-        err << "fil: " << formatError(scheduled_stimuli.error()) << '\n';
-        return ExitCode::config_error;
-    }
+    auto loaded = loadNetworkSession(network_config.value(), run.strict_mmio, err);
+    if (!loaded.session) return loaded.exit_code;
+    auto& world = loaded.session->world;
+    auto& expectations = loaded.session->expectations;
     // Expectations need trace recording even without a requested trace artifact.
     // An expectation-only run selects just the records the evaluator consumes;
     // lane-local records (for example gpio_output) are buffered per lane and
     // merged on the coordinator, so the parallel scheduler stays eligible.
     const bool tracing = run.trace_path.has_value();
     const bool expectation_only_trace = !expectations.empty() && !tracing;
-    world.value()->setDiagnosticsEnabled(tracing);
-    world.value()->trace().setEnabled(tracing || !expectations.empty());
+    world->setDiagnosticsEnabled(tracing);
+    world->trace().setEnabled(tracing || !expectations.empty());
     if (expectation_only_trace) {
-        world.value()->trace().setTypeAllowlist(expectationRecordTypes(expectations));
-        world.value()->trace().setRetainRecords(false);
+        world->trace().setTypeAllowlist(expectationRecordTypes(expectations));
+        world->trace().setRetainRecords(false);
     }
-    sim::ExpectationEvaluator expectation_evaluator(world.value()->trace(), expectations);
-    ScopedTraceObserverReset observer_reset(world.value()->trace());
+    sim::ExpectationEvaluator expectation_evaluator(world->trace(), expectations);
+    ScopedTraceObserverReset observer_reset(world->trace());
     if (!expectations.empty()) {
-        world.value()->trace().setObserver([&expectation_evaluator](const sim::TraceRecord& record) {
+        world->trace().setObserver([&expectation_evaluator](const sim::TraceRecord& record) {
             expectation_evaluator.observe(record);
         });
     }
 
     for (const PendingCanInjection& injection : injections) {
-        devices::VirtualCanBus* bus = world.value()->canBus(injection.bus);
+        devices::VirtualCanBus* bus = world->canBus(injection.bus);
         if (bus == nullptr) {
             err << "fil: CAN injection names undeclared bus: " << injection.bus << '\n';
             return ExitCode::usage_error;
@@ -257,7 +249,7 @@ ExitCode runNetworkCommand(
             err << "fil: CAN injection time is too large\n";
             return ExitCode::usage_error;
         }
-        sim::EventLoop* loop = &world.value()->eventLoop();
+        sim::EventLoop* loop = &world->eventLoop();
         static_cast<void>(loop->scheduleAfter(
             injection.at_ms * 1'000'000ULL,
             [bus, loop, frame = injection.frame]() {
@@ -267,13 +259,13 @@ ExitCode runNetworkCommand(
     }
 
     if (!expectations.empty()) expectation_evaluator.begin(
-        world.value()->eventLoop().now(), world.value()->eventLoop()
+        world->eventLoop().now(), world->eventLoop()
     );
 
     const auto options = run.worldOptions();
-    auto result = world.value()->run(options);
+    auto result = world->run(options);
     if (!result) {
-        if (!expectations.empty()) expectation_evaluator.finish(world.value()->eventLoop().now());
+        if (!expectations.empty()) expectation_evaluator.finish(world->eventLoop().now());
         err << "fil: " << formatError(result.error()) << '\n';
         return result.error().category == ErrorCategory::invalid_argument
             ? ExitCode::usage_error : ExitCode::runtime_error;
@@ -360,7 +352,7 @@ ExitCode runNetworkCommand(
             out << "  memoized_ram: prefixes=" << board.memoized_prefixes
                 << " admitted_instructions=" << board.memoized_instructions;
         }
-        sim::Board* instance = world.value()->board(board.name);
+        sim::Board* instance = world->board(board.name);
         std::vector<mem::UnknownMmioAccess> unknown;
         if (instance != nullptr) {
             out << "  clock: " << instance->peripherals().rcc().systemClockHz() << " Hz";
@@ -387,7 +379,7 @@ ExitCode runNetworkCommand(
         }
     }
 
-    if (run.trace_path && !writeRunTrace(*run.trace_path, world.value()->trace(), err)) {
+    if (run.trace_path && !writeRunTrace(*run.trace_path, world->trace(), err)) {
         return ExitCode::runtime_error;
     }
     if (!result.value().succeeded() || unexpected_breakpoint || unmet_expectation) {

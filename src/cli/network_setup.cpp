@@ -4,6 +4,8 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <memory>
+#include <ostream>
 #include <string_view>
 #include <type_traits>
 #include <utility>
@@ -47,6 +49,34 @@ Result<void> scheduleConfiguredStimuli(
         }
     }
     return {};
+}
+
+NetworkSessionLoad loadNetworkSession(
+    const config::NetworkConfig& network,
+    const bool strict_mmio,
+    std::ostream& err
+) {
+    NetworkSessionLoad load;
+    auto world = sim::World::load(network, strict_mmio);
+    if (!world) {
+        err << "fil: " << formatError(world.error()) << '\n';
+        load.exit_code = world.error().category == ErrorCategory::config
+            ? ExitCode::config_error : ExitCode::runtime_error;
+        return load;
+    }
+
+    std::vector<sim::ExpectationCheck> expectations;
+    auto scheduled = scheduleConfiguredStimuli(network, *world.value(), expectations);
+    if (!scheduled) {
+        err << "fil: " << formatError(scheduled.error()) << '\n';
+        load.exit_code = ExitCode::config_error;
+        return load;
+    }
+
+    load.session.emplace(NetworkSession{
+        std::move(world).value(), std::move(expectations)
+    });
+    return load;
 }
 
 Result<config::NetworkConfig> loadNetworkView(const std::filesystem::path& path) {
