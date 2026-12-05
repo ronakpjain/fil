@@ -12,7 +12,7 @@ memory reads, and disconnect all work.
 ## Start the server
 
 ```bash
-fil debug configs/boards/main_module.json --gdb-port 3333 --once
+fil debug configs/boards/sensor_node.json --gdb-port 3333 --once
 ```
 
 `--once` makes the server exit when VS Code disconnects, which matches a
@@ -32,9 +32,9 @@ debug-session lifetime. Omit it to keep the server and its telnet monitor
       "servertype": "external",
       "gdbTarget": "127.0.0.1:3333",
       "cwd": "${workspaceFolder}",
-      "executable": "${workspaceFolder}/path/to/firmware.elf",
+      "executable": "${workspaceFolder}/examples/sensor_node/sensor_node.elf",
       "device": "STM32G474RE",
-      "runToEntryPoint": "main",
+      "runToEntryPoint": "Reset_Handler",
       "gdbPath": "arm-none-eabi-gdb",
       "preLaunchTask": "fil debug (gdb server)"
     }
@@ -96,7 +96,7 @@ listening. `--once` ends the task when the debug session disconnects.
       "command": "fil",
       "args": [
         "debug",
-        "${workspaceFolder}/path/to/board.json",
+        "${workspaceFolder}/configs/boards/sensor_node.json",
         "--gdb-port", "3333",
         "--once"
       ],

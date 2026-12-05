@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Measure the full PER network using the automatic execution path and ADC decimation 1.
+# Measure a network using the automatic execution path and ADC decimation 1.
 # Timings include startup and JIT compilation.
 
 set -euo pipefail
@@ -13,7 +13,7 @@ Usage: bench_full_network.sh [OPTIONS]
 Options:
   --binary PATH             fil executable (default: build-pgo/fil)
   --reference-binary PATH   matched baseline executable; runs alternate order
-  --network PATH            network config (default: configs/networks/per_vehicle.json)
+  --network PATH            network config (default: configs/networks/sensor_network.json)
   --duration-ms N           simulated duration per measurement (default: 5000)
   --reps N                  repetitions per executable (default: 3)
   --cross-board-window-ns N  cross-board skew window (default: 100000; 0 = exact)
@@ -22,7 +22,7 @@ Options:
   --mmio MODE               strict (default) or lenient unknown-MMIO handling
   --lenient                 warn instead of failing on era validation mismatches
                           (old firmware/fil: board count, clocks, stop reasons)
-  --expect-boards N         expected board count (default: 6)
+  --expect-boards N         expected board count (default: 2)
   --expect-hz HZ            require every board clock to equal HZ (default: unset,
                           only require all boards to agree)
   --json-output FILE        write machine-readable results (walls, counters, median) as JSON
@@ -52,7 +52,7 @@ validate_duration() {
 
 binary="$ROOT_DIR/build-pgo/fil"
 reference_binary=
-network="$ROOT_DIR/configs/networks/per_vehicle.json"
+network="$ROOT_DIR/configs/networks/sensor_network.json"
 json_output=
 duration_ms=5000
 reps=3
@@ -63,7 +63,7 @@ speedup_requested=0
 threshold_requested=0
 mmio_mode=strict
 lenient=0
-expect_boards=6
+expect_boards=2
 expect_hz=
 
 while (($#)); do
@@ -552,7 +552,7 @@ if [[ -n $reference_binary ]]; then
             || fail "Candidate did not reach the required ${min_speedup}x speedup"
     fi
 fi
-printf 'ADC decimation: 1; all six boards reached the time budget\n'
+printf 'ADC decimation: 1\n'
 printf 'Median: %.3fs; throughput: %sx realtime\n' "$candidate_median" "$throughput"
 if [[ -n $json_output ]]; then
     json_escape() { printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g'; }

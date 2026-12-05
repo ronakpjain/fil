@@ -55,7 +55,7 @@ contact physical hardware.
 | `tests/fixture_support.hpp` | Shared helpers for temporary directories, configs, ELF paths, and deterministic board setup. |
 | `tests/fixtures/` | Committed board/network configs and synthetic ELF images used by the required suite. |
 | `tests/firmware_src/` | Assembly and C sources for the committed ELF fixtures. |
-| `tests/cmake/` | CLI smoke script and optional PER test registration/run scripts. |
+| `tests/cmake/` | CLI smoke script. |
 | `tests/python/` | Standard-library `unittest` regressions for the benchmark tooling. |
 
 To add a unit test, create a file under `tests/unit/` using
@@ -114,10 +114,9 @@ On macOS, prefix the LLVM tools with `xcrun`. Coverage percentages are diagnosti
 not a release gate; prioritize deterministic behavior and boundary cases over tests
 that only execute lines.
 
-The hermetic suite is not a substitute for running representative firmware:
-changes to native or reversible CPU execution may only exercise some paths in
-the external acceptance runs. Compare stop reasons, traces, and timing against
-a known-good build when changing those paths.
+When changing native or reversible CPU execution, also run a representative
+firmware workload. Compare stop reasons, traces, and timing against a known-good
+build.
 
 ## Physical hardware comparison
 
@@ -128,35 +127,19 @@ controls the attached target and can optionally rewrite flash. The explicit
 `--flash` is never passed unless explicitly included in `COMPARE_ARGS`. See
 [Hardware comparison](hardware_comparison.md) for the probe fixture and command.
 
-## External firmware acceptance
+## Firmware instruction audit
 
-External firmware checks are opt-in. Point the Makefile at the directory containing
-the expected board output directories (and use a separate build directory):
+Run a standalone decoder audit on any ARM ELF with Bash and
+`arm-none-eabi-objdump`:
 
 ```bash
-make test-per BUILD_DIR=build-per \
-  PER_FIRMWARE_DIR=/absolute/path/to/firmware/output
+tools/audit_instructions.sh --fil ./build/fil examples/sensor_node/sensor_node.elf
 ```
 
-This configures/builds first, then runs CTest's `per` label. Optional tests are
-registered in `tests/cmake/register_per_tests.cmake` when
-`FIL_PER_FIRMWARE_DIR` is set. Generated configurations go in `per-smoke-configs/`
-in the build tree, leaving the checked-in configurations untouched. Tests are
-registered only for firmware files that exist; the full network test requires
-all configured non-test board images. `CTEST_ARGS='-LE long'` skips the longer
-integration case.
-
-CMake adds ELF inspection, strict-MMIO board smoke runs, a one-second MCU-test
-image run, and the CAN network test when the required files exist. Stimulus `expect` entries can assert firmware-originated CAN output within inclusive simulated-time windows. The network
-test verifies firmware-originated transmit and receive records in a generated JSONL
-trace. Use `-L per -LE long` for the short subset.
-
-To register `fil.per.audit_instructions`, configure with
-`-DFIL_ENABLE_PER_INSTRUCTION_AUDIT=ON` and all seven board images available. It
-requires Bash, `jq`, and `arm-none-eabi-objdump`. The audit compares disassembly
-boundaries, raw encodings, instruction widths, and decoder support. Its JSON
-report records input hashes and tool versions so results remain tied to exact
-artifacts.
+The audit compares disassembly boundaries, raw encodings, instruction widths,
+and decoder support. Add `--report audit.json` (requires `jq`) to record input
+hashes and tool versions. For execution checks, use `fil run` with a board or
+network config and `--strict-mmio`; see [Configuration](configuration.md).
 
 ## Regenerating firmware fixtures
 

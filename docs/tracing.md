@@ -50,9 +50,9 @@ For example:
 |---|---|---|
 | `board` | CPU, exception, and board-run events | `dashboard` |
 | `board.device` | STM32 peripheral events | `dashboard.FDCAN1` |
-| `network` | World lifecycle and world event-loop events | `per_vehicle` |
-| `bus/node` | Virtual CAN fabric transmit and delivery events | `vehicle/dashboard.FDCAN1` |
-| `bus/external` | CAN frames injected by the CLI or host | `vehicle/external` |
+| `network` | World lifecycle and world event-loop events | `sensor_network` |
+| `bus/node` | Virtual CAN fabric transmit and delivery events | `sensors/sensor_node.FDCAN1` |
+| `bus/external` | CAN frames injected by the CLI or host | `sensors/external` |
 
 Board qualification makes same-named peripherals on different boards unambiguous.
 The virtual CAN fabric and an FDCAN controller can both emit `can_tx` or `can_rx`;
@@ -76,7 +76,7 @@ Bus-facing `can_tx` and `can_rx` records contain:
 means a 12-byte payload:
 
 ```json
-{"time_ns":250,"sequence":8,"source":"vehicle/external","type":"can_tx","id":"0x5a3","extended":"false","fd":"true","brs":"true","dlc":"9","length":"12","data":"000102030405060708090a0b"}
+{"time_ns":250,"sequence":8,"source":"sensors/external","type":"can_tx","id":"0x5a3","extended":"false","fd":"true","brs":"true","dlc":"9","length":"12","data":"000102030405060708090a0b"}
 ```
 
 Device-facing FDCAN records currently contain decimal-string `id`, encoded `dlc`,

@@ -12,14 +12,14 @@ to stderr. `run` remains the deterministic batch command with its
 human-readable summary and optional JSONL trace file.
 
 ```bash
-./build/fil serve configs/networks/per_vehicle.json \
+./build/fil serve configs/networks/sensor_network.json \
   --refresh-ms 1 --live-filter can_tx
 ```
 
 Stdio is the default (`--transport stdio`). For TCP:
 
 ```bash
-./build/fil serve configs/networks/per_vehicle.json --transport tcp
+./build/fil serve configs/networks/sensor_network.json --transport tcp
 ```
 
 TCP listens on `127.0.0.1:5555` by default. Use `--bind ADDR` and `--port PORT`
@@ -83,13 +83,13 @@ Payload lengths are `0..8`, `12`, `16`, `20`, `24`, `32`, `48`, or `64` bytes;
 classic CAN is limited to `0..8` bytes. The server normalizes the payload length
 to its CAN DLC.
 
-For example, a `CAN_INJECT` request with ID `0x123`, bus `vehicle`, request ID
+For example, a `CAN_INJECT` request with ID `0x123`, bus `sensors`, request ID
 `1`, and two data bytes `de ad` is the following 33-byte frame (`u16`, `u32`,
 and other multibyte values shown in wire order):
 
 ```text
 46 49 4c 4e 02 01 00 00 11 00 00 00 01 00 00 00
-07 00 76 65 68 69 63 6c 65 23 01 00 00 00 02 de ad
+07 00 73 65 6e 73 6f 72 73 23 01 00 00 00 02 de ad
 ```
 
 `ADC_SET` accepts channels `0..19` and values `0..4095`. `GPIO_SET` accepts pins

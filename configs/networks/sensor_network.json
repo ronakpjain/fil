@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "name": "sensor_network",
+  "buses": {
+    "sensors": {"type": "can", "bitrate": 500000}
+  },
+  "boards": [
+    "../boards/sensor_node.json",
+    "../boards/sensor_node_peer.json"
+  ]
+}

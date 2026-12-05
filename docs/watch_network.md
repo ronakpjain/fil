@@ -28,7 +28,7 @@ time there is nothing to wait for and slices run back-to-back; trace order is
 unchanged either way. Pass `--no-wall-pacing` to always run back-to-back.
 
 ```bash
-./build/fil watch configs/networks/per_vehicle.json \
+./build/fil watch configs/networks/sensor_network.json \
   --refresh-ms 10 \
   --live-filter can_tx \
   --live-filter can_rx \
@@ -39,8 +39,8 @@ The command first prints the network name, then prints each selected event in a
 human-readable form:
 
 ```text
-watching network per_vehicle
-[5.000 ms] vehicle/external can_tx id=0x123 extended=false fd=false brs=false dlc=4 length=4 data=01020304
+watching network sensor_network
+[5.000 ms] sensors/external can_tx id=0x123 extended=false fd=false brs=false dlc=4 length=4 data=01020304
 ```
 
 Live output is not JSONL. Fields depend on the event type; see the
@@ -56,8 +56,8 @@ For example, `--live-filter can_tx --live-filter can_rx` displays both direction
 While the monitor is running, enter one command per line:
 
 ```text
-vehicle:0x123:01020304
-vehicle:0x456:aabb
+sensors:0x123:01020304
+sensors:0x456:aabb
 ```
 
 The syntax is `BUS:ID:HEXDATA`. The bus must be declared in the network
@@ -71,9 +71,9 @@ are injected at the network's current simulated time.
 ADC and GPIO commands take effect immediately at the current simulated time:
 
 ```text
-adc dashboard ADC1 5 2048
-gpio dashboard GPIOA 5 1
-gpio dashboard GPIOA 5 release
+adc sensor_node ADC1 1 2048
+gpio sensor_node GPIOA 1 1
+gpio sensor_node GPIOA 1 release
 ```
 
 The `adc` command sets the constant input value for one ADC channel; the board

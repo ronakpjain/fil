@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""Measure a live PER service, including startup, while keeping controls open."""
+"""Measure a live network service, including startup, while keeping controls open."""
 import argparse
+import json
 import pathlib
 import struct
 import subprocess
@@ -21,13 +22,18 @@ def main():
     root = pathlib.Path(__file__).resolve().parents[1]
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--binary', default=str(root / 'build-pgo/fil'))
-    parser.add_argument('--network', default=str(root / 'configs/networks/per_vehicle.json'))
+    parser.add_argument('--network', type=pathlib.Path,
+                        default=root / 'configs/networks/sensor_network.json')
     parser.add_argument('--duration-ms', type=int, default=10000)
     parser.add_argument('--refresh-us', type=int, default=100)
     parser.add_argument('--reps', type=int, default=3)
     args = parser.parse_args()
     if min(args.duration_ms, args.refresh_us, args.reps) <= 0:
         parser.error('duration, refresh, and reps must be positive')
+    with args.network.open(encoding='utf-8') as config_file:
+        config = json.load(config_file)
+    expected_boards = len(config['boards'])
+    expected_buses = len(config.get('buses', {}))
     for repetition in range(args.reps):
         command = [args.binary, 'serve', args.network,
                    '--duration', f'{args.duration_ms}ms', '--refresh-us', str(args.refresh_us),
@@ -52,8 +58,9 @@ def main():
                     if kind == 0x80:
                         name_size, = struct.unpack_from('<H', payload)
                         boards, buses = struct.unpack_from('<II', payload, 2 + name_size)
-                        if hello or boards != 6 or buses != 2:
-                            raise RuntimeError('expected one six-board, two-bus PER HELLO')
+                        if hello or (boards, buses) != (expected_boards, expected_buses):
+                            raise RuntimeError(f'expected one HELLO with {expected_boards} boards '
+                                               f'and {expected_buses} buses')
                         hello = True
                     elif kind == 0x82:
                         traces += 1

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Real-timing benchmark for fil (no PER checkout required).
+# Real-timing benchmark for fil using synthetic firmware.
 #
 # Generates hand-assembled Thumb ELF fixtures, runs fixed-simulation-time
 # workloads, and reports instructions/cycles/CPI/wall time/throughput.

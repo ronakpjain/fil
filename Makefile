@@ -35,7 +35,6 @@ ASAN ?= OFF
 UBSAN ?= OFF
 PGO_GENERATE ?= OFF
 FIL_PGO_PROFILE ?=
-PER_FIRMWARE_DIR ?=
 CMAKE_ARGS ?=
 BUILD_ARGS ?=
 CTEST_ARGS ?=
@@ -51,12 +50,6 @@ else
 GENERATOR_ARGS := -G "$(GENERATOR)"
 endif
 
-ifneq ($(strip $(PER_FIRMWARE_DIR)),)
-PER_FIRMWARE_ARG := -DFIL_PER_FIRMWARE_DIR:PATH="$(PER_FIRMWARE_DIR)"
-else
-PER_FIRMWARE_ARG :=
-endif
-
 DEBUG_BUILD_DIR ?= build-debug
 RELEASE_BUILD_DIR ?= build-release
 SANITIZE_BUILD_DIR ?= build-sanitize
@@ -68,7 +61,7 @@ PGO_PROFILE ?= $(PGO_GENERATE_BUILD_DIR)/fil.profdata
 PGO_PROFILE_PATH = $(call root_path,$(PGO_PROFILE))
 PGO_PROFILE_PATTERN ?= $(PGO_GENERATE_BUILD_DIR)/fil-%p.profraw
 # Representative default; override for a local firmware checkout or workload.
-PGO_TRAIN_ARGS ?= run configs/networks/per_vehicle.json --duration 1s --instruction-budget 50000000
+PGO_TRAIN_ARGS ?= run configs/networks/sensor_network.json --duration 1s --instruction-budget 50000000
 PGO_CXX ?= clang++
 
 ifeq ($(strip $(LLVM_PROFDATA)),)
@@ -91,7 +84,7 @@ CONFIG ?= configs/mcus/stm32g474retx.json
 ELF ?= tests/fixtures/elf/split_image.elf
 RUN_CONFIG ?= tests/fixtures/config/hardware_compare_board.json
 RUN_ARGS ?= --allow-breakpoint
-NETWORK_CONFIG ?= configs/networks/per_vehicle.json
+NETWORK_CONFIG ?= configs/networks/sensor_network.json
 NETWORK_ARGS ?= --duration 1s --quantum 1024
 WATCH_ARGS ?= --refresh-ms 10 --live-filter can_tx --live-filter can_rx --control-stdin
 DISASM_ADDR ?= 0x08000000
@@ -102,7 +95,7 @@ CONFIRM_STLINK ?= NO
 .DEFAULT_GOAL := all
 .PHONY: all configure build clean clean-all help fil cli app-help version \
         run run network watch inspect-config inspect-elf disasm-window \
-        compare-stlink test check test-list test-per test-debug test-sanitize \
+        compare-stlink test check test-list test-debug test-sanitize \
         release debug sanitize benchmark docs firmware-tests fixtures \
         pgo-generate pgo-train pgo-merge pgo-use pgo-test pgo clean-pgo
 
@@ -112,7 +105,7 @@ all: build
 # dominates a one-file rebuild. Fingerprint the requested configuration and
 # configure only when the build tree is new or its options changed; CMake's own
 # regenerated rules still pick up CMakeLists.txt edits during the build.
-FIL_CONFIG_SIGNATURE := $(BUILD_TYPE)|$(TESTS)|$(DOCS)|$(IPO)|$(NATIVE)|$(ASAN)|$(UBSAN)|$(PGO_GENERATE)|$(FIL_PGO_PROFILE)|$(PER_FIRMWARE_DIR)|$(GENERATOR)|$(CMAKE_ARGS)
+FIL_CONFIG_SIGNATURE := $(BUILD_TYPE)|$(TESTS)|$(DOCS)|$(IPO)|$(NATIVE)|$(ASAN)|$(UBSAN)|$(PGO_GENERATE)|$(FIL_PGO_PROFILE)|$(GENERATOR)|$(CMAKE_ARGS)
 FIL_CONFIG_STAMP = $(BUILD_PATH)/.fil-config-signature
 
 configure:
@@ -131,7 +124,6 @@ configure:
 			-DFIL_ENABLE_UBSAN="$(UBSAN)" \
 			-DFIL_PGO_GENERATE="$(PGO_GENERATE)" \
 			-DFIL_PGO_PROFILE:FILEPATH="$(FIL_PGO_PROFILE)" \
-			$(PER_FIRMWARE_ARG) \
 			$(CMAKE_ARGS) && \
 		mv "$(FIL_CONFIG_STAMP).tmp" "$(FIL_CONFIG_STAMP)"; \
 	fi
@@ -216,12 +208,6 @@ check: test
 
 test-list: configure
 	$(CTEST) --test-dir "$(BUILD_PATH)" -C "$(BUILD_TYPE)" -N
-
-test-per:
-	@test -n "$(strip $(PER_FIRMWARE_DIR))" || { \
-		echo "Set PER_FIRMWARE_DIR to the external PER firmware output directory." >&2; exit 2; }
-	$(MAKE) build
-	$(CTEST) --test-dir "$(BUILD_PATH)" -L per --parallel "$(CTEST_JOBS)" --output-on-failure -C "$(BUILD_TYPE)" $(CTEST_ARGS)
 
 release:
 	$(MAKE) BUILD_DIR="$(RELEASE_BUILD_DIR)" BUILD_TYPE=Release IPO=ON build
@@ -309,7 +295,7 @@ help:
 	@printf '%s\n' \
 	  'Build:          make [all] | configure | build | release | debug | sanitize' \
 	  '                make = fast Release dev build (no IPO); release = Release + IPO' \
-	  'Tests:          make test | test-list | test-per PER_FIRMWARE_DIR=/path/to/output' \
+	  'Tests:          make test | test-list' \
 	  '                make test-debug | test-sanitize' \
 	  'App:            make cli CLI_ARGS="--help" | app-help | version' \
 	  'Commands:       make run [RUN_CONFIG=...] [RUN_ARGS="..."]' \
@@ -319,7 +305,7 @@ help:
 	  '                make disasm-window [ELF=...] [DISASM_ADDR=...] [DISASM_COUNT=...]' \
 	  '                make compare-stlink CONFIRM_STLINK=YES [COMPARE_CONFIG=...] [COMPARE_ARGS="..."]' \
 	  '                make docs | firmware-tests (rewrites fixture ELFs) | benchmark [BENCH_REPS=3]' \
-	  'PGO:            make pgo (full cycle; default: six-board PER workload)' \
+	  'PGO:            make pgo (full cycle; default: bundled sensor network)' \
 	  '                Override workload with PGO_TRAIN_ARGS="run ..."' \
 	  '                Stages: pgo-generate | pgo-train | pgo-merge | pgo-use | pgo-test' \
 	  '                Set PGO_CXX/LLVM_PROFDATA to matching LLVM versions' \

@@ -255,9 +255,9 @@ make BUILD_DIR=build-release BUILD_TYPE=Release IPO=ON test
 make pgo
 ```
 
-The target cleans old PGO outputs, builds, trains, merges profiles, rebuilds with the profile, and tests. Default training runs `configs/networks/per_vehicle.json` for `1s` with an
+The target cleans old PGO outputs, builds, trains, merges profiles, rebuilds with the profile, and tests. Default training runs `configs/networks/sensor_network.json` for `1s` with an
 instruction budget of `50000000`:
-`PGO_TRAIN_ARGS ?= run configs/networks/per_vehicle.json --duration 1s --instruction-budget 50000000`.
+`PGO_TRAIN_ARGS ?= run configs/networks/sensor_network.json --duration 1s --instruction-budget 50000000`.
 Training then runs the instrumented test suite with the same profile file
 pattern. The workload supplies hot-path counts while the tests cover cold
 `fil_core` translation units, so the profiled build stays free of
@@ -283,7 +283,7 @@ make pgo JOBS=6 CTEST_JOBS=4 \
   PGO_GENERATE_BUILD_DIR=build-runtime-pgo-generate \
   PGO_BUILD_DIR=build-runtime-native \
   NATIVE=ON \
-  PGO_TRAIN_ARGS='run configs/networks/per_vehicle.json --duration 3s --instruction-budget 3000000000 --quantum 1024 --strict-mmio --adc-decimation 1'
+  PGO_TRAIN_ARGS='run configs/networks/sensor_network.json --duration 3s --instruction-budget 3000000000 --quantum 1024 --strict-mmio --adc-decimation 1'
 ```
 
 `make pgo` replaces the selected PGO build directories. Host-tuned binaries may
@@ -399,10 +399,7 @@ clock observe the exact simulated time; the dispatch clock and event queue move
 only at the span boundary, so interrupt and SysTick phase are unchanged. The
 span stops before the next instruction when an interrupt becomes pending or an
 earlier event was scheduled, and the memory bus performs the real peripheral
-access with the reversible trap flags bypassed. This is exact: the six-board
-PER network reproduces identical instruction and cycle counts against a
-capsule-disabled reference. It is currently performance-neutral on that
-workload, since MMIO declines were not the bottleneck.
+access with the reversible trap flags bypassed.
 
 Unsupported or declined work retains checked execution. Execution must honor
 event, SysTick, interrupt, and instruction-budget boundaries; no optimization may

@@ -7,7 +7,7 @@ This roadmap lists deliberate gaps; it is not a release schedule.
 ## Near-term priorities
 
 1. **Broaden instruction tests.** Add execution cases for implemented VFP, DSP, and
-   addressing forms that currently have decode-only or acceptance-only evidence.
+   addressing forms that currently have decode-only evidence.
 2. **Deepen peripheral behavior.** EXTI/SYSCFG routing and USART/SPI DMA requests
    are now modelled (see peripheral coverage); prioritize remaining register
    semantics exercised by real firmware, especially watchdog reset integration
@@ -16,9 +16,8 @@ This roadmap lists deliberate gaps; it is not a release schedule.
    UsageFault, BusFault, and HardFault escalation while retaining clear diagnostics.
 4. **Measure scheduler changes.** Benchmark scheduler changes across representative
    workloads and preserve exact traces and modeled instruction/cycle counts.
-5. **Automate compatibility evidence.** Run the external firmware decoder audit and smoke
-   matrix in an environment where the firmware artifacts and ARM tools are
-   available.
+5. **Broaden firmware validation.** Run the standalone decoder audit against
+   representative ARM ELFs and turn uncovered behavior into focused tests.
 
 ## Micro-JIT framework optimization priorities
 

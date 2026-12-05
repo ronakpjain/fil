@@ -144,9 +144,7 @@ Representative tests include:
 - `FdcanTest.TimedQueueSaturationReleasesOnlyRejectedSlot`
 - `FdcanTest.TracesBoundedReceiveFifoDrops`
 
-Coverage is synthetic, not exhaustive across all frame encodings or execution
-backends. No six-board PER bootloader acceptance result or physical hardware
-validation is claimed.
+The synthetic tests cover representative frame encodings and execution backends.
 
 Implementation: `src/devices/can_bus.cpp`, `src/stm32g4/fdcan.cpp`, and
 `src/sim/world.cpp`. Tests: `tests/unit/can_bus_test.cpp`,

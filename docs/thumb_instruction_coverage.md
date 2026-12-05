@@ -5,7 +5,6 @@ This document describes the decoder and executor currently in this repository. I
 ## Coverage labels
 
 - **Unit covered** means representative encodings and semantics are exercised by the required CPU tests.
-- **Acceptance exercised** means the subset is also exercised by the real `g4_testing` one-second run.
 - **Implemented** means code exists, but every encoding and architectural corner case does not necessarily have a dedicated test.
 
 ## 16-bit Thumb families
@@ -50,16 +49,15 @@ The core implements architectural PC reads, Thumb-target validation, APSR N/Z/C/
 
 At board level, SVC enters exception 11, pending SysTick/PendSV/NVIC exceptions vector through VTOR, and `BX`, `POP`, or `LDM` with a recognized EXC_RETURN restores a frame. Basic integer frames and extended frames containing S0-S15 plus FPSCR are unit covered. `CONTROL.FPCA` is claimed automatically on FP register-file access when `FPCCR.ASPEN` is set (reset leaves `FPCCR` clear, matching silicon; firmware opts in explicitly). With `FPCCR.LSPEN`, entry reserves the FP area and defers pushing until handler code first touches the FP file (`VMRS` excluded), and returns skip the unread area; a nested entry while one reservation is pending stacks eagerly. Lazy multi-level nesting beyond that, `FPCCR.LSPACT` reads, and FPU gating via `CPACR` are not modeled. FreeRTOS-style manual S16-S31 transfers are covered separately by VSTM/VLDM.
 
-The optional firmware audit runs `tools/audit_per_instructions.sh` over all configured
-external ELFs when Bash, `jq`, and `arm-none-eabi-objdump` are available. It uses
+The standalone `tools/audit_instructions.sh` accepts ARM ELF files. It uses
 `arm-none-eabi-objdump -d` as the code/data boundary and
 checks that `fil disasm-window` agrees on instruction address, raw halfwords, width,
 and supported status. The JSON report records per-ELF counts, input hashes, and tool
 versions; it does not treat instructions absent from those binaries as covered.
 
 The audit intentionally avoids mnemonic-alias and operand normalization, so it
-complements rather than replaces execution tests. See [Testing](testing.md) for the
-CTest setup and standalone validation workflow.
+complements rather than replaces execution tests. See the
+[firmware instruction audit](testing.md#firmware-instruction-audit) for usage.
 
 ## Intentional simplifications
 

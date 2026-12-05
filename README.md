@@ -73,18 +73,17 @@ Run the committed hardware-comparison fixture; it needs no external firmware:
 ./build/fil run tests/fixtures/config/hardware_compare_board.json --duration 1us
 ```
 
-Run the bundled sensor firmware or, if you have the external PER firmware,
-the six-board vehicle network:
+Run the bundled sensor firmware as a standalone board or as two nodes on a CAN
+network:
 
 ```bash
 ./build/fil run configs/boards/sensor_node.json --duration 100ms --strict-mmio
-./build/fil run configs/networks/per_vehicle.json --duration 1s \
+./build/fil run configs/networks/sensor_network.json --duration 1s \
   --quantum 1024 --strict-mmio
 ```
 
-The PER board and network configurations reference external firmware images.
-`make benchmark` instead generates synthetic fixtures and requires no external
-firmware. See [CLI options](docs/options.md) for commands, controls, and
+Both examples use the committed sensor ELF. `make benchmark` runs the synthetic
+timing workload. See [CLI options](docs/options.md) for commands, controls, and
 defaults.
 
 Watch a live network, serve it over TCP, or attach a debugger:
@@ -175,7 +174,7 @@ execution.
 | `tests/` | Hermetic unit and CLI tests, synthetic firmware sources, and committed ELF fixtures. |
 | `configs/` | Checked-in MCU, board, network, and stimulus configurations. |
 | `examples/sensor_node/` | Self-contained STM32G4 sensor firmware and DBC used by the desktop console. |
-| `tools/` | Fixture generation, benchmarks, peripheral coverage checks, and PER firmware audit/fetch scripts. |
+| `tools/` | Fixture generation, benchmarks, peripheral coverage checks, and the standalone instruction audit. |
 | `docs/` | Architecture, CLI, configuration, peripheral, verification, and performance references. |
 
 ## Documentation
@@ -196,7 +195,7 @@ With Doxygen installed, `make docs` builds the HTML reference in `docs/html/`.
 Build and test changes locally, then open a pull request. See
 [CONTRIBUTING.md](CONTRIBUTING.md) for prerequisites, code conventions, test
 expectations, and commit guidance. The [testing guide](docs/testing.md) covers
-focused CTest runs, sanitizers, coverage, external firmware acceptance, and
+focused CTest runs, sanitizers, coverage, firmware instruction audits, and
 fixture regeneration.
 
 ## License

@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "name": "sensor_node_peer",
+  "mcu": "../mcus/stm32g474retx.json",
+  "elf": "../../examples/sensor_node/sensor_node.elf",
+  "adc": {
+    "ADC1": {
+      "channels": {
+        "1": {"type": "constant", "value": 2048}
+      }
+    }
+  },
+  "can": {
+    "FDCAN1": {"bus": "sensors"}
+  }
+}

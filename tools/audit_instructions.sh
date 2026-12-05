@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Audit every instruction recognized by objdump against fil's Thumb decoder.
+# Audit Thumb instructions in ARM ELF files against fil's decoder.
 set -uo pipefail
 shopt -s nocasematch
 

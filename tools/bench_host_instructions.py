@@ -242,7 +242,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--binary", required=True, type=Path)
     parser.add_argument("--baseline", type=Path)
-    parser.add_argument("--network", type=Path, default=Path("configs/networks/per_vehicle.json"))
+    parser.add_argument("--network", type=Path, default=Path("configs/networks/sensor_network.json"))
     parser.add_argument("--duration-ms", type=positive_int, default=100)
     parser.add_argument("--output-dir", type=Path, required=True,
                         help="directory for profiles, stdout, stderr and report.json")

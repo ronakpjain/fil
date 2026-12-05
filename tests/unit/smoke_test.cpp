@@ -71,7 +71,7 @@ TEST(SmokeTest, DebugCommandValidatesItsInputs) {
     }
     {
         const std::string network = (std::filesystem::path(FIL_SOURCE_DIR)
-            / "configs/networks/per_vehicle.json").string();
+            / "configs/networks/sensor_network.json").string();
         std::ostringstream out;
         std::ostringstream err;
         const std::string_view args[] = {"debug", network};

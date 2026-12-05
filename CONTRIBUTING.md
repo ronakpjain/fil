@@ -49,7 +49,7 @@ ctest --test-dir build -R '^fil\.cli_' --output-on-failure
 ```
 
 See the [testing guide](docs/testing.md) for sanitizer details, coverage,
-external firmware acceptance, and fixture regeneration.
+firmware instruction audits, and fixture regeneration.
 
 ## Code conventions
 
@@ -85,9 +85,6 @@ external firmware acceptance, and fixture regeneration.
 - Committed ELF fixtures are regenerated only through `make firmware-tests`
   (alias `make fixtures`), which requires `arm-none-eabi-gcc`. Review binary
   changes carefully and commit them only when their sources changed.
-- Optional PER acceptance tests are registered by
-  `tests/cmake/register_per_tests.cmake` and are documented in the
-  [testing guide](docs/testing.md#external-firmware-acceptance).
 
 ## Documentation
 

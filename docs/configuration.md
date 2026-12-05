@@ -98,22 +98,23 @@ A network declares CAN buses by string ID and a stable board order:
 ```json
 {
   "schema_version": 1,
-  "name": "per_vehicle",
+  "name": "sensor_network",
   "buses": {
-    "0": {"type": "can", "bitrate": 500000},
-    "1": {"type": "can", "bitrate": 500000}
+    "sensors": {"type": "can", "bitrate": 500000}
   },
   "boards": [
-    "../boards/dashboard.json",
-    "../boards/main_module.json"
-  ],
-  "stimuli": ["../stimuli/startup.json"]
+    "../boards/sensor_node.json",
+    "../boards/sensor_node_peer.json"
+  ]
 }
 ```
 
-For the PER networks, SuperDBC bus ID `"0"` maps to VCAN and `"1"` maps to MCAN; these IDs are used as string keys in network configs and as string values in board attachments and CAN stimuli/expectations. At least one board is required. Only `type: "can"` is supported, bitrate must be nonzero, board names must be unique, and every board CAN attachment must name a declared bus. Board array order is the deterministic round-robin scheduling order. CAN buses default to `timing: "timed"`, arbitrating classic CAN sender-head requests on the world's shared event loop using the configured bitrate; e.g. `{"type":"can","bitrate":500000,"queue_capacity":256}`. `timing` accepts `timed` (`timed_fifo` remains a deprecated input alias) or the explicit `immediate` mode; `queue_capacity` bounds queued plus in-flight requests and defaults to 256. Equal arbitration keys use stable admission order; same-ID physical error/retransmission behavior and CAN-FD timed submissions are not modeled. Set `timing: "immediate"` for synchronous delivery when needed.
+Bus IDs are string keys in network configs and string values in board attachments and CAN stimuli/expectations. At least one board is required. Only `type: "can"` is supported, bitrate must be nonzero, board names must be unique, and every board CAN attachment must name a declared bus. Board array order is the deterministic round-robin scheduling order. CAN buses default to `timing: "timed"`, arbitrating classic CAN sender-head requests on the world's shared event loop using the configured bitrate; e.g. `{"type":"can","bitrate":500000,"queue_capacity":256}`. `timing` accepts `timed` (`timed_fifo` remains a deprecated input alias) or the explicit `immediate` mode; `queue_capacity` bounds queued plus in-flight requests and defaults to 256. Equal arbitration keys use stable admission order; same-ID physical error/retransmission behavior and CAN-FD timed submissions are not modeled. Set `timing: "immediate"` for synchronous delivery when needed.
 
-The repository provides `configs/networks/per_vehicle.json` for application firmware and `configs/networks/per_vehicle_bootloaders.json` for bootloader firmware. The bootloader board configs use vector base `0x08000000`; application configs use `0x08008000`. These ELF paths target an external firmware checkout and must exist to run the networks.
+`configs/networks/sensor_network.json` connects two instances of the
+[bundled sensor firmware](../examples/sensor_node/README.md) to the `sensors`
+bus. Both nodes use the same ELF but have independent input sources and device
+state.
 
 ## Stimulus scripts
 
@@ -124,10 +125,10 @@ A network's optional `stimuli` array contains paths to versioned JSON stimulus s
   "schema_version": 1,
   "name": "startup",
   "events": [
-    {"type":"gpio", "at_ms":0, "board":"main_module", "pin":"PB9", "value":true},
-    {"type":"adc", "at_ms":0, "board":"dashboard", "instance":"ADC1", "channel":9, "value":650},
-    {"type":"can", "at_ms":500, "repeat":{"every_ms":500,"count":5}, "bus":"1", "id":"0x231", "data":[0,41,0,0]},
-    {"type":"usart", "at_ms":100, "board":"dashboard", "instance":"USART1", "bytes":[72,105]}
+    {"type":"gpio", "at_ms":0, "board":"sensor_node", "pin":"PA1", "value":true},
+    {"type":"adc", "at_ms":0, "board":"sensor_node", "instance":"ADC1", "channel":1, "value":650},
+    {"type":"can", "at_ms":500, "repeat":{"every_ms":500,"count":5}, "bus":"sensors", "id":"0x231", "data":[0,41,0,0]},
+    {"type":"usart", "at_ms":100, "board":"sensor_node", "instance":"USART1", "bytes":[72,105]}
   ]
 }
 ```
@@ -148,8 +149,8 @@ Two expectation kinds are supported:
 
 ```json
 "expect": [
-  {"type":"can", "bus":"vehicle", "id":"0x321", "data":[1,2], "at_ms":20, "window_ms":10},
-  {"type":"gpio", "board":"dashboard", "pin":"PB14", "value":true, "at_ms":20, "window_ms":10}
+  {"type":"can", "bus":"sensors", "id":"0x321", "data":[1,2], "at_ms":20, "window_ms":10},
+  {"type":"gpio", "board":"sensor_node", "pin":"PA5", "value":true, "at_ms":20, "window_ms":10}
 ]
 ```
 
@@ -157,7 +158,7 @@ Expectation input records (`can_tx`, `gpio_output`) are internally recorded whil
 
 `run` prints each expectation in a dedicated block after the run summary, failures first, using `[FAIL]`/`[INCOMPLETE]`/`[pass]` markers, and exits nonzero for unmet checks. When a stimulus script contains expectations, both `run` and `watch` emit lifecycle trace records: `expectation_pending`, then exactly one of `expectation_pass`, `expectation_fail`, or `expectation_incomplete`. Each record includes stable, unique `check_id` (`stimulus/<stimulus_index>/<script>/expect/<expect_index>`), where `stimulus_index` is the zero-based position in the network config's `stimuli` array; this distinguishes repeated attachments and different scripts with the same name. Records also include script/index, the expected target and inclusive window timestamps, and for passes the matched record fields and time. A match is emitted as soon as the relevant record is observed.
 
-Select lifecycle events in the existing live watch trace with, for example, `--trace-type expectation_pending --trace-type expectation_pass --trace-type expectation_fail --trace-type expectation_incomplete` (`--live-filter` remains an alias). Expectation input records are retained internally while checks are active even if they are not selected for display. Existing trace JSONL serialization carries these same event records. The future DAQ integration should consume FIL trace/results as a dedicated FIL transport; it is independent of the existing HIL engine. `inspect-config` accepts stimulus-script files directly. For a complete example, see `configs/networks/per_vehicle_ready_to_drive.json` and `configs/stimuli/per_car_ready_to_drive.json`; this script combines GPIO input changes with CAN feedback injected on a separate bus.
+Select lifecycle events in the live watch trace with, for example, `--trace-type expectation_pending --trace-type expectation_pass --trace-type expectation_fail --trace-type expectation_incomplete` (`--live-filter` remains an alias). Expectation input records are retained internally while checks are active even if they are not selected for display. Trace JSONL serialization carries these same event records. `inspect-config` accepts stimulus-script files directly.
 
 ## Inspection and execution
 
@@ -165,9 +166,8 @@ Validate and print a normalized summary without starting emulation:
 
 ```bash
 ./build/fil inspect-config configs/mcus/stm32g474retx.json
-./build/fil inspect-config configs/boards/g4_testing.json
-./build/fil inspect-config configs/networks/per_vehicle.json
-./build/fil inspect-config configs/networks/per_vehicle_bootloaders.json
+./build/fil inspect-config configs/boards/sensor_node.json
+./build/fil inspect-config configs/networks/sensor_network.json
 ./build/fil inspect-elf path/to/firmware.elf
 ./build/fil disasm-window path/to/firmware.elf --addr 0x08001234 --count 32
 ```
@@ -175,17 +175,17 @@ Validate and print a normalized summary without starting emulation:
 CLI options override run defaults without modifying JSON:
 
 ```bash
-./build/fil run configs/boards/g4_testing.json \
+./build/fil run configs/boards/sensor_node.json \
   --duration 1s \
   --instruction-budget 50000000 \
   --strict-mmio
 
-./build/fil run configs/networks/per_vehicle.json \
+./build/fil run configs/networks/sensor_network.json \
   --duration 100ms \
   --instruction-budget 5000000 \
   --quantum 1024 \
-  --inject-can vcan@5:0x123:0102 \
-  --inject-can vcan@20:0x456:aabb
+  --inject-can sensors@5:0x123:0102 \
+  --inject-can sensors@20:0x456:aabb
 ```
 
 For a network, `--duration` is a shared simulated-time deadline and
