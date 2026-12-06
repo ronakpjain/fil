@@ -575,11 +575,43 @@ public:
      * @brief Erases one flash page through the installed memory backing.
      *
      * The callback receives the absolute page base address and its size in
-     * bytes. Returning an error leaves the flash status without EOP set.
+     * bytes. Returning an error sets a modeled operation-error flag instead of
+     * EOP.
      */
     using PageEraseCallback = std::function<Result<void>(std::uint32_t page_base, std::uint32_t page_size)>;
+    /** @brief Observes an option-byte reload with the freshly applied OPTR image. */
+    using OptionReloadCallback = std::function<void(std::uint32_t option_bits)>;
 
     explicit FlashPeripheral(sim::EventLoop* event_loop = nullptr, sim::TraceRecorder* trace = nullptr);
+
+    /** @brief Busy interval used for erase/program operations (default 1 ms). */
+    void setOperationDuration(sim::SimTimeNs duration_ns) noexcept {
+        operation_duration_ns_ = duration_ns;
+    }
+    [[nodiscard]] sim::SimTimeNs operationDuration() const noexcept {
+        return operation_duration_ns_;
+    }
+    /** @brief True while FLASH_SR.BSY is set. */
+    [[nodiscard]] bool busy() const noexcept;
+
+    /** @brief Last option image applied by an option-byte reload. */
+    [[nodiscard]] std::uint32_t optionBytes() const noexcept { return option_bits_; }
+    [[nodiscard]] std::uint64_t optionReloadCount() const noexcept {
+        return option_reload_count_;
+    }
+    /** @brief Installs a callback invoked whenever OBL applies an option image. */
+    void setOptionReloadCallback(OptionReloadCallback callback);
+
+    /**
+     * @brief Injects a single-bit ECC correction or double-bit detection event.
+     *
+     * Sets FLASH_ECCR.ECCx (and ADDR_ECC) exactly as a data read would, so
+     * firmware error handlers and ECC interrupt routing can be tested.
+     */
+    void injectEccError(std::uint32_t address, bool double_error = false);
+    [[nodiscard]] bool eccCorrectionFlag() const noexcept;
+    [[nodiscard]] bool eccDoubleErrorFlag() const noexcept;
+    [[nodiscard]] std::uint32_t eccErrorAddress() const noexcept;
 
     /**
      * @brief Programmed FLASH_ACR.LATENCY, even when below the HCLK requirement.
@@ -643,6 +675,7 @@ public:
     ) noexcept {
         flash_base_ = flash_base;
         page_size_ = page_size;
+        single_bank_size_ = bank_size;
         bank_size_ = bank_size;
     }
 
@@ -663,8 +696,18 @@ protected:
 private:
     /** @brief Position in the RM0440 two-write unlock sequence for KEYR/OPTKEYR. */
     enum class KeySequence : std::uint8_t { idle, first_key_seen };
+    /** @brief In-flight operation owned by the single FLASH state machine. */
+    enum class Operation : std::uint8_t { none, erase, program, option_program };
 
-    void performPageErase(std::uint32_t control);
+    /** @brief Starts an erase/program busy interval (or completes synchronously). */
+    void startOperation(Operation operation, std::uint32_t control);
+    /** @brief Applies the backing effect, updates SR and drops BSY. */
+    void completeOperation();
+    void cancelOperation() noexcept;
+    /** @brief Applies OPTR boot/protection/DBANK fields and notifies observers. */
+    void applyOptionBytes();
+    /** @brief Recomputes the single FLASH interrupt line from SR/CR/ECCR. */
+    void updateInterruptLevel();
     /** @brief Advances one key write; true when the second key completes the sequence. */
     static bool advanceKeySequence(
         KeySequence& sequence,
@@ -678,21 +721,116 @@ private:
     std::uint32_t acr_{0};
     std::uint64_t acr_generation_{1};
     PageEraseCallback page_erase_callback_;
+    OptionReloadCallback option_reload_callback_;
     std::uint32_t flash_base_{0x08000000U};
     std::uint32_t page_size_{4096U};
     std::uint32_t bank_size_{512U * 1024U};
+    std::uint32_t single_bank_size_{512U * 1024U};
+    std::uint32_t option_bits_{0xFFAFF8AAU};
+    std::uint64_t option_reload_count_{0U};
+    sim::ScheduledEvent operation_event_;
+    sim::SimTimeNs operation_duration_ns_{1'000'000U};
+    Operation operation_{Operation::none};
+    std::uint32_t operation_control_{0U};
 };
 
-/** @brief Permissive power-control register model. */
+/** @brief Deterministic power-control, low-power and wakeup model. */
 class PwrPeripheral final : public RegisterPeripheral {
 public:
+    /** @brief Deep-sleep destination selected by CR1.LPMS. */
+    enum class LowPowerMode : std::uint8_t {
+        stop0,
+        stop1,
+        standby,
+        shutdown,
+    };
+    /** @brief Modeled wakeup producers mapped onto SR1 wakeup flags. */
+    enum class WakeupSource : std::uint8_t {
+        wakeup_pin1,
+        wakeup_pin2,
+        wakeup_pin3,
+        wakeup_pin4,
+        wakeup_pin5,
+        rtc,
+        usart,
+        exti,
+        internal,
+    };
+    using WakeupCallback = std::function<void(WakeupSource, sim::SimTimeNs time_ns)>;
+    using PowerModeCallback = std::function<void(LowPowerMode mode, bool entered)>;
+
     explicit PwrPeripheral(sim::EventLoop* event_loop = nullptr, sim::TraceRecorder* trace = nullptr);
+
+    /** @brief Voltage-scaling completion delay used with a connected event loop. */
+    void setVoltageScalingDelay(sim::SimTimeNs delay_ns) noexcept {
+        voltage_scaling_delay_ns_ = delay_ns;
+    }
+    /** @brief Low-power regulator wakeup delay used with a connected event loop. */
+    void setRegulatorWakeupDelay(sim::SimTimeNs delay_ns) noexcept {
+        regulator_wakeup_delay_ns_ = delay_ns;
+    }
+
+    [[nodiscard]] LowPowerMode configuredLowPowerMode() const noexcept;
+    [[nodiscard]] bool inLowPower() const noexcept { return low_power_; }
+    /** @brief Enters the mode selected by CR1.LPMS through the device state machine. */
+    bool enterLowPower();
+    /** @brief Injects an enabled wakeup event; returns true when it woke the device. */
+    bool wake(WakeupSource source);
+    /** @brief Drives a WKUP pin level and detects the configured active edge. */
+    bool setWakeupPinLevel(std::uint32_t pin, bool high);
+    /** @brief Sets the internal wakeup line (RTC, USART, EXTI aggregation, ...). */
+    bool setInternalWakeup(bool asserted);
+
+    void setWakeupCallback(WakeupCallback callback) {
+        wakeup_callback_ = std::move(callback);
+    }
+    void setPowerModeCallback(PowerModeCallback callback) {
+        power_mode_callback_ = std::move(callback);
+    }
+
+    [[nodiscard]] bool standbyFlag() const noexcept;
+    [[nodiscard]] std::uint32_t wakeupFlags() const noexcept;
 
 protected:
     [[nodiscard]] std::uint32_t loadRegister(
         std::uint32_t word_offset,
         const mem::AccessContext& context
     ) override;
+    void storeRegister(
+        std::uint32_t word_offset,
+        std::uint32_t previous,
+        std::uint32_t value,
+        std::uint32_t write_mask,
+        const mem::AccessContext& context
+    ) override;
+    void onReset() override;
+
+private:
+    /** @brief Explicit voltage/regulator transition state. */
+    enum class RegulatorState : std::uint8_t {
+        ready,
+        scaling,
+        low_power,
+        low_power_wakeup,
+    };
+
+    void setRegulatorState(RegulatorState state);
+    void beginVoltageScaling();
+    void updateWakeInterruptLevel();
+    [[nodiscard]] bool wakeupPinEnabled(std::uint32_t pin) const noexcept;
+    [[nodiscard]] bool wakeupPinActive(std::uint32_t pin, bool high) const noexcept;
+
+    sim::ScheduledEvent scaling_event_;
+    sim::ScheduledEvent regulator_event_;
+    sim::SimTimeNs voltage_scaling_delay_ns_{10'000U};
+    sim::SimTimeNs regulator_wakeup_delay_ns_{10'000U};
+    RegulatorState regulator_state_{RegulatorState::ready};
+    bool low_power_{false};
+    LowPowerMode low_power_mode_{LowPowerMode::stop0};
+    std::array<bool, 5> wakeup_pin_levels_{};
+    bool internal_wakeup_{false};
+    WakeupCallback wakeup_callback_;
+    PowerModeCallback power_mode_callback_;
 };
 
 /**
@@ -1887,6 +2025,15 @@ public:
     void setResetCallback(ResetCallback callback) { reset_callback_ = std::move(callback); }
     void setResetEnabled(bool enabled);
     [[nodiscard]] bool running() const noexcept { return state_ == State::running; }
+    /** @brief Live down-counter value derived from the reload epoch. */
+    [[nodiscard]] std::uint32_t counterValue() const noexcept;
+    [[nodiscard]] std::uint32_t window() const noexcept {
+        return registerValue(0x10U) & 0x0fffU;
+    }
+    /** @brief Counter latched when the most recent reset request was generated. */
+    [[nodiscard]] std::uint32_t lastResetCounter() const noexcept {
+        return last_reset_counter_;
+    }
 
 protected:
     [[nodiscard]] std::uint32_t loadRegister(
@@ -1912,22 +2059,30 @@ private:
     void applyKey(std::uint16_t key);
     /** @brief Transitions stopped to running, then arms the timeout. */
     void enterRunning();
-    /** @brief Re-arms the timeout only while running. */
+    /** @brief Re-arms the timeout only while running, enforcing WINR. */
     void reloadIfRunning();
     void reload();
+    /** @brief Deterministic timeout/window reset bookkeeping and observer notification. */
+    void requestReset(const char* reason);
     void cancelTimeout() noexcept { timeout_event_.cancel(); }
+    [[nodiscard]] sim::SimTimeNs timeoutDuration() const noexcept;
+    [[nodiscard]] std::uint32_t reloadTicks() const noexcept;
 
     bool reset_enabled_{false};
     State state_{State::stopped};
     UnlockState unlock_{UnlockState::locked};
     sim::ScheduledEvent timeout_event_;
     ResetCallback reset_callback_;
+    sim::SimTimeNs reload_epoch_ns_{0U};
+    std::uint32_t reload_ticks_{0U};
+    std::uint32_t last_reset_counter_{0U};
 };
 
-/** @brief Window watchdog with optional timeout reset callback. */
+/** @brief Window watchdog with live counter, window, EWI and optional reset callback. */
 class WwdgPeripheral final : public RegisterPeripheral {
 public:
     using ResetCallback = std::function<void()>;
+    using EarlyWakeupCallback = std::function<void(sim::SimTimeNs time_ns)>;
 
     explicit WwdgPeripheral(
         bool reset_enabled = false,
@@ -1939,8 +2094,22 @@ public:
 
     void setResetCallback(ResetCallback callback) { reset_callback_ = std::move(callback); }
     void setResetEnabled(bool enabled);
+    /** @brief Installs the EWI observer (also reflected on interrupt line 0). */
+    void setEarlyWakeupCallback(EarlyWakeupCallback callback) {
+        early_wakeup_callback_ = std::move(callback);
+    }
+    /** @brief Live counter value T[6:0]. */
+    [[nodiscard]] std::uint32_t counterValue() const noexcept;
+    [[nodiscard]] bool running() const noexcept { return state_ == State::running; }
+    [[nodiscard]] std::uint32_t lastResetCounter() const noexcept {
+        return last_reset_counter_;
+    }
 
 protected:
+    [[nodiscard]] std::uint32_t loadRegister(
+        std::uint32_t word_offset,
+        const mem::AccessContext& context
+    ) override;
     void storeRegister(
         std::uint32_t word_offset,
         std::uint32_t previous,
@@ -1956,17 +2125,33 @@ private:
 
     /** @brief Applies a CR write: enable starts or reloads, disable stops and cancels. */
     void applyControl(std::uint32_t value);
+    /** @brief Re-arms the reset and early-wakeup deadlines from the live counter. */
     void reload();
-    void cancelTimeout() noexcept { timeout_event_.cancel(); }
+    /** @brief Schedules EWI/reset deadlines for the current live counter. */
+    void armEvents();
+    /** @brief Common timeout/window/EWI reset path with deterministic bookkeeping. */
+    void requestReset(const char* reason);
+    void raiseEarlyWakeup();
+    void updateInterruptLevel();
+    void cancelTimeout() noexcept;
+    [[nodiscard]] sim::SimTimeNs tickPeriod() const noexcept;
+    [[nodiscard]] std::uint32_t window() const noexcept {
+        return registerValue(0x04U) & 0x7fU;
+    }
 
     bool reset_enabled_{false};
     State state_{State::stopped};
     std::uint64_t peripheral_clock_hz_{16000000};
     sim::ScheduledEvent timeout_event_;
+    sim::ScheduledEvent early_event_;
     ResetCallback reset_callback_;
+    EarlyWakeupCallback early_wakeup_callback_;
+    sim::SimTimeNs reload_epoch_ns_{0U};
+    std::uint32_t reload_counter_{0U};
+    std::uint32_t last_reset_counter_{0U};
 };
 
-/** @brief STM32G4 SYSCFG with EXTI line port routing (EXTICR1-4). */
+/** @brief STM32G4 SYSCFG with EXTI line port routing and explicit system bits. */
 class SyscfgPeripheral final : public RegisterPeripheral {
 public:
     explicit SyscfgPeripheral(

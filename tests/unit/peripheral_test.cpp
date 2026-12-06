@@ -1933,7 +1933,9 @@ TEST(PeripheralTest, TimerCapturePrescalerFilterAndOvercapture) {
                   & (1U << 1U), 0U) << "short pulse is filtered";
     filtered.setCaptureInput(0U, true);
     filtered.setCaptureInput(0U, true);
-    EXPECT_EQ(filtered.channelState(0).captured, 1U);
+    filtered.setCaptureInput(0U, true);
+    EXPECT_EQ(filtered.channelState(0).captured, 1U)
+        << "IC1F=0010 requires four consecutive samples";
 }
 
 TEST(PeripheralTest, TimerTriggerOutputAndSameTimeCompareUpdateOrdering) {
@@ -2266,6 +2268,256 @@ TEST(PeripheralTest, DmamuxSignalsOverrunUntilClearedAndAcknowledgementReopens) 
 
 // RM0440 §6.4.1/§6.4.6: a VOS change sets SR2.VOSF only until the regulator
 // reaches the requested range; forbidden encodings leave the range unchanged.
+TEST(PeripheralTest, PwrVoltageScalingFlagTracksRegulatorTiming) {
+    fil::sim::EventLoop loop;
+    fil::stm32g4::PwrPeripheral pwr(&loop);
+    constexpr auto word = fil::mem::AccessSize::word;
+    pwr.setVoltageScalingDelay(100U);
+    ASSERT_TRUE(pwr.write(0x00, word, 2U << 9U, write_context));
+    auto status = pwr.read(0x14, word, read_context);
+    ASSERT_TRUE(status);
+    EXPECT_NE(status.value() & (1U << 10U), 0U) << "VOSF set during the transition";
+    ASSERT_EQ(loop.runDueEvents(99U).events_executed, 0U);
+    EXPECT_NE(pwr.read(0x14, word, read_context).value() & (1U << 10U), 0U);
+    ASSERT_EQ(loop.runDueEvents(100U).events_executed, 1U);
+    EXPECT_EQ(pwr.read(0x14, word, read_context).value() & (1U << 10U), 0U);
+
+    ASSERT_TRUE(pwr.write(0x00, word, 3U << 9U, write_context));
+    EXPECT_EQ(pwr.read(0x00, word, read_context).value() & (3U << 9U), 2U << 9U)
+        << "VOS=11 is forbidden and leaves Range 2 programmed";
+    EXPECT_EQ(pwr.read(0x08, word, read_context).value(), 1U << 15U)
+        << "CR3.EIWUL has its documented reset value";
+}
+
+// RM0440 §6.3.6: LPR switches the regulator to low-power mode and REGLPF stays
+// set until the main regulator has restarted.
+TEST(PeripheralTest, PwrLowPowerRegulatorEntryAndWakeDelay) {
+    fil::sim::EventLoop loop;
+    fil::stm32g4::PwrPeripheral pwr(&loop);
+    constexpr auto word = fil::mem::AccessSize::word;
+    pwr.setRegulatorWakeupDelay(200U);
+    constexpr std::uint32_t lpr = 1U << 14U;
+    ASSERT_TRUE(pwr.write(0x00, word, lpr | (1U << 9U), write_context));
+    EXPECT_NE(pwr.read(0x14, word, read_context).value() & (1U << 9U), 0U)
+        << "REGLPF set while in low-power run";
+
+    ASSERT_TRUE(pwr.write(0x00, word, 1U << 9U, write_context));
+    EXPECT_NE(pwr.read(0x14, word, read_context).value() & (1U << 9U), 0U)
+        << "REGLPF remains set during wakeup";
+    ASSERT_EQ(loop.runDueEvents(199U).events_executed, 0U);
+    ASSERT_EQ(loop.runDueEvents(200U).events_executed, 1U);
+    EXPECT_EQ(pwr.read(0x14, word, read_context).value() & (1U << 9U), 0U)
+        << "REGLPF clears when the main regulator is ready";
+}
+
+// RM0440 §6.3.7–8/§6.4.3–7: enabled wakeup pins and the internal line wake
+// Stop/Standby according to CR4 polarity and latch SR1 flags until SCR clears.
+TEST(PeripheralTest, PwrWakeupSourcesModeStateAndFlags) {
+    fil::sim::EventLoop loop;
+    fil::stm32g4::PwrPeripheral pwr(&loop);
+    constexpr auto word = fil::mem::AccessSize::word;
+    std::uint32_t wakes = 0U;
+    std::uint32_t exits = 0U;
+    fil::stm32g4::PwrPeripheral::WakeupSource last_source{};
+    std::vector<fil::stm32g4::PwrPeripheral::LowPowerMode> entered_modes;
+    pwr.setWakeupCallback([&](const auto source, const auto) {
+        ++wakes;
+        last_source = source;
+    });
+    pwr.setPowerModeCallback([&](const auto mode, const bool entered) {
+        if (entered) entered_modes.push_back(mode);
+        else ++exits;
+    });
+
+    ASSERT_TRUE(pwr.write(0x08, word, (1U << 15U) | 1U, write_context)); // EWUP1
+    ASSERT_TRUE(pwr.write(0x00, word, (1U << 9U) | 3U, write_context));  // Standby
+    EXPECT_EQ(pwr.configuredLowPowerMode(),
+              fil::stm32g4::PwrPeripheral::LowPowerMode::standby);
+    ASSERT_TRUE(pwr.enterLowPower());
+    EXPECT_TRUE(pwr.inLowPower());
+    EXPECT_TRUE(pwr.standbyFlag()) << "entering Standby sets SBF";
+    ASSERT_EQ(entered_modes.size(), 1U);
+    EXPECT_EQ(entered_modes.front(),
+              fil::stm32g4::PwrPeripheral::LowPowerMode::standby);
+
+    EXPECT_FALSE(pwr.setWakeupPinLevel(2U, true)) << "WKUP2 is disabled";
+    EXPECT_EQ(pwr.wakeupFlags(), 0U);
+    EXPECT_TRUE(pwr.setWakeupPinLevel(1U, true));
+    EXPECT_FALSE(pwr.inLowPower());
+    EXPECT_TRUE(pwr.standbyFlag()) << "SBF remains until SCR clears it";
+    EXPECT_EQ(pwr.wakeupFlags(), 1U);
+    EXPECT_EQ(wakes, 1U);
+    EXPECT_EQ(exits, 1U);
+    EXPECT_EQ(last_source, fil::stm32g4::PwrPeripheral::WakeupSource::wakeup_pin1);
+
+    ASSERT_TRUE(pwr.write(0x18, word, 1U | (1U << 8U), write_context)); // CWUF1|CSBF
+    EXPECT_EQ(pwr.wakeupFlags(), 0U);
+    EXPECT_FALSE(pwr.standbyFlag());
+
+    // Falling-edge polarity on WKUP1.
+    ASSERT_TRUE(pwr.write(0x0c, word, 1U, write_context));
+    ASSERT_TRUE(pwr.enterLowPower());
+    EXPECT_FALSE(pwr.setWakeupPinLevel(1U, true));
+    EXPECT_TRUE(pwr.inLowPower());
+    EXPECT_TRUE(pwr.setWakeupPinLevel(1U, false));
+    EXPECT_FALSE(pwr.inLowPower());
+
+    // The internal wakeup line (RTC/USART/EXTI aggregation) uses WUFI.
+    ASSERT_TRUE(pwr.write(0x00, word, 1U << 9U, write_context)); // Stop 0
+    ASSERT_TRUE(pwr.enterLowPower());
+    EXPECT_TRUE(pwr.setInternalWakeup(true));
+    EXPECT_FALSE(pwr.inLowPower());
+    EXPECT_NE(pwr.wakeupFlags(), 0U);
+    EXPECT_NE(pwr.read(0x10, word, read_context).value() & (1U << 15U), 0U);
+    EXPECT_FALSE(pwr.setInternalWakeup(false));
+    EXPECT_EQ(pwr.read(0x10, word, read_context).value() & (1U << 15U), 0U)
+        << "WUFI drops when internal wakeup sources clear";
+}
+
+// RM0440 §35.3.5/§35.4.3–4: refreshing before WINR opens is a reset event;
+// refreshing after it rearms the exact nominal timeout.
+TEST(PeripheralTest, IwdgWindowRefreshOrdersResetAndReload) {
+    fil::sim::EventLoop loop;
+    fil::stm32g4::IwdgPeripheral watchdog(true, &loop);
+    std::uint32_t resets = 0U;
+    watchdog.setResetCallback([&]() { ++resets; });
+    constexpr auto word = fil::mem::AccessSize::word;
+
+    ASSERT_TRUE(watchdog.write(0x00, word, 0x5555U, write_context));
+    ASSERT_TRUE(watchdog.write(0x04, word, 0U, write_context)); // /4
+    ASSERT_TRUE(watchdog.write(0x08, word, 0x0fU, write_context));
+    ASSERT_TRUE(watchdog.write(0x10, word, 0x05U, write_context));
+    ASSERT_TRUE(watchdog.write(0x00, word, 0xccccU, write_context));
+    EXPECT_TRUE(watchdog.running());
+    EXPECT_EQ(watchdog.counterValue(), 0x0fU);
+    EXPECT_EQ(watchdog.window(), 0x05U);
+
+    // 16 ticks at 32 kHz / 4 = 2 ms; refreshing at t=0 is before the window.
+    ASSERT_TRUE(watchdog.write(0x00, word, 0xaaaaU, write_context));
+    EXPECT_FALSE(watchdog.running());
+    EXPECT_EQ(resets, 1U);
+    EXPECT_EQ(watchdog.lastResetCounter(), 0x0fU);
+
+    fil::sim::EventLoop refresh_loop;
+    fil::stm32g4::IwdgPeripheral refreshed(true, &refresh_loop);
+    std::uint32_t refresh_resets = 0U;
+    refreshed.setResetCallback([&]() { ++refresh_resets; });
+    ASSERT_TRUE(refreshed.write(0x00, word, 0x5555U, write_context));
+    ASSERT_TRUE(refreshed.write(0x04, word, 0U, write_context));
+    ASSERT_TRUE(refreshed.write(0x08, word, 0x0fU, write_context));
+    ASSERT_TRUE(refreshed.write(0x10, word, 0x05U, write_context));
+    ASSERT_TRUE(refreshed.write(0x00, word, 0xccccU, write_context));
+    ASSERT_EQ(refresh_loop.runDueEvents(1'500'000U).events_executed, 0U);
+    EXPECT_LE(refreshed.counterValue(), refreshed.window())
+        << "counter has entered the refresh window";
+    ASSERT_TRUE(refreshed.write(0x00, word, 0xaaaaU, write_context));
+    EXPECT_TRUE(refreshed.running());
+    EXPECT_EQ(refresh_resets, 0U);
+    ASSERT_EQ(refresh_loop.runDueEvents(3'499'999U).events_executed, 0U);
+    ASSERT_EQ(refresh_loop.runDueEvents(3'500'000U).events_executed, 1U);
+    EXPECT_EQ(refresh_resets, 1U);
+    EXPECT_FALSE(refreshed.running());
+}
+
+// RM0440 §36.3.2–4/§36.4/§36.5: EWI fires when T[6:0] reaches 0x40, before
+// the 0x3F reset, and SR.EWIF is level-routed and clearable by writing zero.
+TEST(PeripheralTest, WwdgEarlyWakeupPrecedesResetAndClears) {
+    fil::sim::EventLoop loop;
+    fil::stm32g4::WwdgPeripheral watchdog(true, 16'000'000U, &loop);
+    constexpr auto word = fil::mem::AccessSize::word;
+    constexpr std::uint64_t period = 512'000U; // 4096 * WDGTB(2) / 16 MHz
+    std::uint32_t resets = 0U;
+    std::uint32_t early = 0U;
+    bool asserted = false;
+    watchdog.setResetCallback([&]() { ++resets; });
+    watchdog.setEarlyWakeupCallback([&](const fil::sim::SimTimeNs) { ++early; });
+    watchdog.setInterruptLevelCallback([&](std::uint32_t line, const bool level) {
+        if (line != 0U) return;
+        asserted = level;
+    });
+
+    // W[6:0]=0x20, WDGTB=/2, EWI enabled.
+    ASSERT_TRUE(watchdog.write(0x04, word, 0x20U | (1U << 7U) | (1U << 9U), write_context));
+    ASSERT_TRUE(watchdog.write(0x00, word, (1U << 7U) | 0x42U, write_context));
+
+    ASSERT_EQ(loop.runDueEvents(period).events_executed, 0U);
+    EXPECT_EQ(watchdog.counterValue(), 0x41U)
+        << "CR read exposes the live down-counter";
+    ASSERT_EQ(loop.runDueEvents(2U * period - 1U).events_executed, 0U);
+    ASSERT_EQ(loop.runDueEvents(2U * period).events_executed, 1U);
+    EXPECT_EQ(early, 1U);
+    EXPECT_TRUE(asserted) << "EWI raises the WWDG interrupt line";
+    EXPECT_NE(watchdog.read(0x08, word, read_context).value() & 1U, 0U);
+    EXPECT_EQ(resets, 0U) << "early wakeup is not a timeout";
+
+    ASSERT_TRUE(watchdog.write(0x08, word, 0U, write_context));
+    EXPECT_FALSE(asserted) << "writing zero clears EWIF";
+
+    ASSERT_EQ(loop.runDueEvents(3U * period).events_executed, 1U);
+    EXPECT_EQ(resets, 1U);
+    EXPECT_FALSE(watchdog.running());
+    EXPECT_EQ(watchdog.lastResetCounter(), 0x3fU);
+}
+
+// RM0440 §36.3.3: refreshing while T[6:0] is still above the window value
+// causes an immediate reset; the window opens as the counter decrements.
+TEST(PeripheralTest, WwdgRefreshOutsideWindowResetsImmediately) {
+    fil::sim::EventLoop loop;
+    fil::stm32g4::WwdgPeripheral watchdog(true, 16'000'000U, &loop);
+    constexpr auto word = fil::mem::AccessSize::word;
+    std::uint32_t resets = 0U;
+    watchdog.setResetCallback([&]() { ++resets; });
+
+    ASSERT_TRUE(watchdog.write(0x04, word, 0x20U | (1U << 7U), write_context));
+    ASSERT_TRUE(watchdog.write(0x00, word, (1U << 7U) | 0x7fU, write_context));
+    ASSERT_TRUE(watchdog.write(0x00, word, (1U << 7U) | 0x7fU, write_context));
+    EXPECT_EQ(resets, 1U) << "refresh at 0x7f is above window 0x20";
+    EXPECT_FALSE(watchdog.running());
+    EXPECT_EQ(watchdog.lastResetCounter(), 0x7fU);
+
+    fil::sim::EventLoop allowed_loop;
+    fil::stm32g4::WwdgPeripheral allowed(true, 16'000'000U, &allowed_loop);
+    std::uint32_t allowed_resets = 0U;
+    allowed.setResetCallback([&]() { ++allowed_resets; });
+    ASSERT_TRUE(allowed.write(0x04, word, 0x40U | (1U << 7U), write_context));
+    ASSERT_TRUE(allowed.write(0x00, word, (1U << 7U) | 0x42U, write_context));
+    // Two decrements from 0x42 reach 0x40, exactly the window value; the
+    // reset boundary is one period later.
+    ASSERT_EQ(allowed_loop.runDueEvents(2U * 512'000U).events_executed, 0U);
+    EXPECT_EQ(allowed.counterValue(), 0x40U);
+    ASSERT_TRUE(allowed.write(0x00, word, (1U << 7U) | 0x42U, write_context));
+    EXPECT_EQ(allowed_resets, 0U) << "refresh at the window boundary is allowed";
+    EXPECT_TRUE(allowed.running());
+}
+
+// Trace boundaries: reload, early wakeup and reset are emitted in simulated
+// time order with monotonic sequence numbers.
+TEST(PeripheralTest, WwdgTraceOrdersReloadEarlyWakeupAndReset) {
+    fil::sim::EventLoop loop;
+    fil::sim::TraceRecorder trace;
+    fil::stm32g4::WwdgPeripheral watchdog(true, 16'000'000U, &loop, &trace);
+    constexpr auto word = fil::mem::AccessSize::word;
+    ASSERT_TRUE(watchdog.write(0x04, word, 0x20U | (1U << 7U) | (1U << 9U), write_context));
+    ASSERT_TRUE(watchdog.write(0x00, word, (1U << 7U) | 0x41U, write_context));
+    ASSERT_EQ(loop.runDueEvents(2U * 512'000U).events_executed, 2U)
+        << "the early-wakeup event precedes the reset event";
+
+    std::vector<std::string> types;
+    std::vector<std::uint64_t> sequences;
+    for (const auto& record : trace.records()) {
+        if (record.source != "WWDG") continue;
+        types.push_back(record.type);
+        sequences.push_back(record.sequence);
+    }
+    ASSERT_GE(types.size(), 3U);
+    EXPECT_EQ(types[0], "watchdog_reload");
+    EXPECT_EQ(types[1], "watchdog_early_wakeup");
+    EXPECT_EQ(types[2], "watchdog_timeout");
+    for (std::size_t index = 1U; index < sequences.size(); ++index) {
+        EXPECT_LT(sequences[index - 1U], sequences[index]);
+    }
+}
+
 } // namespace
 
 /** @brief Runs STM32G4 peripheral foundation unit tests. */

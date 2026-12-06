@@ -212,8 +212,9 @@ TEST(WatchdogBoardTest, RestartsFromLiveFlashAndRetainsScheduledExternalEvents) 
     EXPECT_NE(memory.read32(0x40021094U).value() & (1U << 29U), 0U);
 
     const auto& records = board.trace().records();
-    ASSERT_GE(records.size(), 2U);
-    EXPECT_EQ(records[records.size() - 2U].type, "watchdog_timeout");
+    ASSERT_GE(records.size(), 3U);
+    EXPECT_EQ(records[records.size() - 3U].type, "watchdog_timeout");
+    EXPECT_EQ(records[records.size() - 2U].type, "reset_cause");
     EXPECT_EQ(records.back().type, "watchdog_reset");
     EXPECT_EQ(records.back().time_ns, timeout);
     static_cast<void>(board.eventLoop().runDueEvents(timeout + 200U));

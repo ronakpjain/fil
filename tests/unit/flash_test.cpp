@@ -225,6 +225,12 @@ TEST(FlashIntegrationTest, RoutesEraseThroughStm32G4) {
             .write(0x00022014U, fil::mem::AccessSize::word, per | strt, write_context)
             .hasValue())
         << "routes a page-erase start";
+    const auto busy =
+        mcu.value()->router().read(0x00022010U, fil::mem::AccessSize::word, read_context);
+    EXPECT_TRUE(busy && (busy.value() & (1U << 16U)) != 0U)
+        << "integrated FLASH_SR reports BSY while the erase interval runs";
+    ASSERT_EQ(events.runDueEvents(mcu.value()->flash().operationDuration()).events_executed, 1U)
+        << "the erase completion deadline runs on the shared event loop";
     const auto status =
         mcu.value()->router().read(0x00022010U, fil::mem::AccessSize::word, read_context);
     EXPECT_TRUE(status && (status.value() & (1U << 0U)) != 0U)
@@ -313,6 +319,154 @@ TEST(FlashPeripheralTest, EraseFailureClearsBusyWithoutReportingEopAndLockedPart
     const auto locked_before = flash.read(0x14, word, read_context).value();
     ASSERT_TRUE(flash.write(0x14, byte, 0U, write_context));
     EXPECT_EQ(flash.read(0x14, word, read_context).value(), locked_before);
+}
+
+// RM0440 §3.5.6, §3.7.5–6: erase holds BSY for a deterministic interval,
+// then sets EOP and raises the shared FLASH interrupt when EOPIE is set.
+TEST(FlashPeripheralTest, TimedEraseReportsBusyEopAndInterrupt) {
+    fil::sim::EventLoop loop;
+    fil::sim::TraceRecorder trace;
+    fil::mem::MemoryBus memory;
+    ASSERT_TRUE(memory.mapFlash(0x08000000U, 8U * 1024U, "flash", true).hasValue());
+
+    fil::stm32g4::FlashPeripheral flash(&loop, &trace);
+    attachEraseToMemory(flash, memory, 0x08000000U, 4096U, 8U * 1024U);
+    ASSERT_TRUE(memory.write32(0x08000000U, 0xa5a5a5a5U).hasValue());
+    ASSERT_TRUE(memory.write32(0x08001000U, 0x5a5a5a5aU).hasValue());
+
+    bool asserted = false;
+    std::uint32_t assertions = 0U;
+    flash.setInterruptLevelCallback([&](std::uint32_t line, const bool level) {
+        if (line != 0U) return;
+        if (level && !asserted) ++assertions;
+        asserted = level;
+    });
+    unlockFlash(flash);
+
+    constexpr std::uint32_t per = 1U << 1U;
+    constexpr std::uint32_t strt = 1U << 16U;
+    constexpr std::uint32_t eopie = 1U << 24U;
+    const auto duration = flash.operationDuration();
+    ASSERT_GT(duration, 0U);
+    ASSERT_TRUE(flash.write(
+        flash_cr, fil::mem::AccessSize::word, per | strt | eopie, write_context
+    ).hasValue());
+
+    auto status = flash.read(flash_sr, fil::mem::AccessSize::word, read_context);
+    ASSERT_TRUE(status);
+    EXPECT_NE(status.value() & (1U << 16U), 0U) << "BSY is observable while erasing";
+    EXPECT_EQ(status.value() & 1U, 0U) << "EOP is not set before the interval ends";
+    EXPECT_TRUE(flash.busy());
+
+    ASSERT_EQ(loop.runDueEvents(duration - 1U).events_executed, 0U);
+    EXPECT_TRUE(flash.busy()) << "operation is still busy one nanosecond early";
+    ASSERT_EQ(loop.runDueEvents(duration).events_executed, 1U);
+    EXPECT_FALSE(flash.busy());
+
+    status = flash.read(flash_sr, fil::mem::AccessSize::word, read_context);
+    ASSERT_TRUE(status);
+    EXPECT_NE(status.value() & 1U, 0U) << "completion sets EOP";
+    EXPECT_EQ(status.value() & (1U << 16U), 0U) << "completion clears BSY";
+    EXPECT_TRUE(asserted && assertions == 1U) << "EOPIE raises the FLASH interrupt";
+    const auto erased = memory.read32(0x08000000U);
+    EXPECT_TRUE(erased && erased.value() == 0xffffffffU);
+    const auto neighbor = memory.read32(0x08001000U);
+    EXPECT_TRUE(neighbor && neighbor.value() == 0x5a5a5a5aU)
+        << "neighbor page is preserved";
+
+    ASSERT_TRUE(flash.write(flash_sr, fil::mem::AccessSize::word, 1U, write_context));
+    EXPECT_FALSE(asserted) << "clearing EOP deasserts the level-derived interrupt";
+}
+
+// RM0440 §3.7.5: an attached-backing failure reports OPERR, clears BSY and
+// raises the error interrupt instead of pretending EOP succeeded.
+TEST(FlashPeripheralTest, TimedEraseFailureSetsOperrAndErrorInterrupt) {
+    fil::sim::EventLoop loop;
+    fil::stm32g4::FlashPeripheral flash(&loop);
+    flash.setPageEraseCallback([](std::uint32_t, std::uint32_t) {
+        return fil::Error{fil::ErrorCategory::runtime, "backing erase failed", {}};
+    });
+    bool asserted = false;
+    flash.setInterruptLevelCallback([&](std::uint32_t, const bool level) {
+        asserted = level;
+    });
+    unlockFlash(flash);
+
+    constexpr std::uint32_t per = 1U << 1U;
+    constexpr std::uint32_t strt = 1U << 16U;
+    constexpr std::uint32_t errie = 1U << 25U;
+    ASSERT_TRUE(flash.write(
+        flash_cr, fil::mem::AccessSize::word, per | strt | errie, write_context
+    ).hasValue());
+    ASSERT_TRUE(flash.busy());
+    ASSERT_EQ(loop.runDueEvents(flash.operationDuration()).events_executed, 1U);
+    EXPECT_FALSE(flash.busy());
+
+    const auto status = flash.read(flash_sr, fil::mem::AccessSize::word, read_context);
+    ASSERT_TRUE(status);
+    EXPECT_EQ(status.value() & 1U, 0U) << "failure must not report EOP";
+    EXPECT_NE(status.value() & (1U << 1U), 0U) << "failure sets OPERR";
+    EXPECT_TRUE(asserted) << "ERRIE raises the FLASH interrupt";
+
+    ASSERT_TRUE(flash.write(flash_sr, fil::mem::AccessSize::word, 1U << 1U, write_context));
+    EXPECT_FALSE(asserted) << "clearing OPERR deasserts the error interrupt";
+}
+
+// RM0440 §3.7.8: an option-byte reload applies OPTR bits and DBANK geometry.
+TEST(FlashPeripheralTest, OptionByteReloadAppliesBootAndBankBits) {
+    fil::stm32g4::FlashPeripheral flash;
+    constexpr auto word = fil::mem::AccessSize::word;
+    constexpr std::uint32_t dbank = 1U << 22U;
+    constexpr std::uint32_t obl_launch = 1U << 27U;
+    flash.setEraseGeometry(0x08000000U, 4096U, 128U * 1024U);
+    ASSERT_EQ(flash.bankSize(), 128U * 1024U);
+    ASSERT_EQ(flash.optionBytes() & dbank, 0U) << "single-bank reset image";
+
+    std::uint32_t observed = 0U;
+    flash.setOptionReloadCallback([&](const std::uint32_t bits) { observed = bits; });
+
+    // Unlock both main and option control.
+    unlockFlash(flash);
+    ASSERT_TRUE(flash.write(0x0c, word, 0x08192a3bU, write_context));
+    ASSERT_TRUE(flash.write(0x0c, word, 0x4c5d6e7fU, write_context));
+    const auto reset_bits = flash.optionBytes();
+    ASSERT_TRUE(flash.write(0x20, word, reset_bits | dbank, write_context));
+    ASSERT_TRUE(flash.write(0x14, word, obl_launch, write_context));
+
+    EXPECT_EQ(flash.optionReloadCount(), 1U);
+    EXPECT_EQ(observed, reset_bits | dbank);
+    EXPECT_NE(flash.optionBytes() & dbank, 0U);
+    EXPECT_EQ(flash.bankSize(), 64U * 1024U) << "DBANK splits the configured bank";
+
+    ASSERT_TRUE(flash.write(0x14, word, obl_launch, write_context));
+    EXPECT_EQ(flash.optionReloadCount(), 2U);
+    EXPECT_EQ(flash.bankSize(), 64U * 1024U) << "reload without an OPTR rewrite is stable";
+}
+
+// RM0440 §3.7.7: ECC status flags are injectable and drive the FLASH interrupt
+// through ECCIE; writing one clears the corresponding flag.
+TEST(FlashPeripheralTest, EccInjectionSetsStatusAndGatesInterrupt) {
+    fil::stm32g4::FlashPeripheral flash;
+    constexpr auto word = fil::mem::AccessSize::word;
+    bool asserted = false;
+    flash.setInterruptLevelCallback([&](std::uint32_t, const bool level) {
+        asserted = level;
+    });
+    flash.injectEccError(flash.flashBase() + 0x1234U);
+    EXPECT_TRUE(flash.eccCorrectionFlag());
+    EXPECT_FALSE(flash.eccDoubleErrorFlag());
+    EXPECT_EQ(flash.eccErrorAddress(), flash.flashBase() + 0x1234U);
+    EXPECT_FALSE(asserted) << "ECCCIE is clear after reset";
+
+    ASSERT_TRUE(flash.write(0x18, word, 1U << 24U, write_context));
+    EXPECT_TRUE(asserted) << "ECCCIE raises the FLASH interrupt";
+    ASSERT_TRUE(flash.write(0x18, word, 1U << 30U, write_context));
+    EXPECT_FALSE(flash.eccCorrectionFlag());
+    EXPECT_FALSE(asserted) << "writing one clears ECCC and drops the interrupt";
+
+    flash.injectEccError(flash.flashBase() + 0x40U, true);
+    EXPECT_TRUE(flash.eccDoubleErrorFlag());
+    EXPECT_TRUE(asserted) << "double-bit detection also reports through the FLASH line";
 }
 
 } // namespace
