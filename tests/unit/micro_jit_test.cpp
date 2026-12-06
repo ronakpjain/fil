@@ -30,6 +30,7 @@ using fil::cpu::MicroBlock;
 using fil::cpu::MicroFunction;
 using fil::cpu::MicroInst;
 using fil::cpu::MicroOp;
+using fil::cpu::Condition;
 using fil::cpu::ExtendKind;
 using fil::cpu::ShiftType;
 using fil::cpu::MicroJit;
@@ -559,7 +560,7 @@ TEST(MicroJitEmitterTest, TerminalBranch) {
     checkProgram({0xBF00U, 0xBF00U, 0xE000U}, 5U);
 }
 
-TEST(MicroJitEmitterTest, EachCompileOwnsDistinctCodeWithoutReuseLookup) {
+TEST(MicroJitEmitterTest, IdenticalBlocksReuseImmutableKernelAndCountCompilationsOnce) {
     if (!MicroJit::hostSupported()) GTEST_SKIP() << "no micro-jit emitter on this host";
     std::vector<MicroSource> sources{
         MicroSource{*fil::cpu::decode16(0x2001U), kFlash, 2U},
@@ -569,6 +570,7 @@ TEST(MicroJitEmitterTest, EachCompileOwnsDistinctCodeWithoutReuseLookup) {
     ASSERT_TRUE(fil::cpu::buildMicroBlock(sources, original).ok);
     std::string error;
     auto jit = MicroJit::create(error); ASSERT_TRUE(jit) << error;
+    EXPECT_EQ(jit->kernelCacheStats().capacity, MicroJit::kernel_cache_capacity);
 
     const MicroFunction first = jit->compile(original, error);
     ASSERT_NE(first, nullptr) << error;
@@ -576,9 +578,9 @@ TEST(MicroJitEmitterTest, EachCompileOwnsDistinctCodeWithoutReuseLookup) {
     EXPECT_EQ(jit->compilations(), 1U);
     const auto second = jit->compile(original, error);
     ASSERT_NE(second, nullptr) << error;
-    EXPECT_NE(second, first);
-    EXPECT_EQ(jit->compilations(), 2U);
-    EXPECT_GT(jit->bytesEmitted(), first_bytes);
+    EXPECT_EQ(second, first) << "identical exact-key blocks reuse the immutable kernel";
+    EXPECT_EQ(jit->compilations(), 1U);
+    EXPECT_EQ(jit->bytesEmitted(), first_bytes);
     CpuState first_state, second_state;
     first(&first_state, 2U);
     second(&second_state, 2U);
@@ -587,7 +589,7 @@ TEST(MicroJitEmitterTest, EachCompileOwnsDistinctCodeWithoutReuseLookup) {
     MicroBlock changed_operand = original;
     ++changed_operand.ops[0].imm;
     ASSERT_NE(jit->compile(changed_operand, error), nullptr) << error;
-    EXPECT_EQ(jit->compilations(), 3U);
+    EXPECT_EQ(jit->compilations(), 2U);
     EXPECT_GT(jit->bytesEmitted(), first_bytes);
 
     MicroBlock changed_pc = original;
@@ -595,7 +597,92 @@ TEST(MicroJitEmitterTest, EachCompileOwnsDistinctCodeWithoutReuseLookup) {
     changed_pc.ops[0].pc += 2U;
     changed_pc.ops[1].pc += 2U;
     ASSERT_NE(jit->compile(changed_pc, error), nullptr) << error;
-    EXPECT_EQ(jit->compilations(), 4U);
+    EXPECT_EQ(jit->compilations(), 3U);
+
+    const auto stats = jit->kernelCacheStats();
+    EXPECT_EQ(stats.lookups, 4U);
+    EXPECT_EQ(stats.hits, 1U);
+    EXPECT_EQ(stats.misses, 3U);
+    EXPECT_EQ(stats.insertions, 3U);
+    EXPECT_EQ(stats.evictions, 0U);
+    EXPECT_EQ(stats.entries, 3U);
+}
+
+TEST(MicroJitEmitterTest, FingerprintNarrowsCandidatesButExactBlockComparisonDecides) {
+    const auto sources = decodeProgram({0x2001U, 0x2102U});
+    MicroBlock original;
+    ASSERT_TRUE(fil::cpu::buildMicroBlock({sources.data(), sources.size()}, original).ok);
+    EXPECT_EQ(fil::cpu::microBlockFingerprint(original),
+        fil::cpu::microBlockFingerprint(original));
+    EXPECT_TRUE(fil::cpu::sameMicroBlock(original, original));
+
+    MicroBlock changed = original;
+    changed.ops[1].imm ^= 1U;
+    EXPECT_NE(fil::cpu::microBlockFingerprint(original),
+        fil::cpu::microBlockFingerprint(changed));
+    EXPECT_FALSE(fil::cpu::sameMicroBlock(original, changed));
+    // A fingerprint match alone is never sufficient: every executable field
+    // participates in the structural comparison.
+    changed = original;
+    changed.ops[0].condition = fil::cpu::Condition::eq;
+    EXPECT_FALSE(fil::cpu::sameMicroBlock(original, changed));
+    changed = original;
+    changed.ops[1].pc += 2U;
+    EXPECT_FALSE(fil::cpu::sameMicroBlock(original, changed));
+    changed = original;
+    changed.entry_pc += 2U;
+    EXPECT_FALSE(fil::cpu::sameMicroBlock(original, changed));
+}
+
+TEST(MicroJitEmitterTest, KernelCacheEvictsLeastRecentlyUsedMetadataOnly) {
+    if (!MicroJit::hostSupported()) GTEST_SKIP() << "no micro-jit emitter on this host";
+    std::string error;
+    auto jit = MicroJit::create(error); ASSERT_TRUE(jit) << error;
+    const auto blockFor = [](const std::uint32_t value) {
+        MicroBlock block;
+        block.entry_pc = kFlash;
+        MicroInst inst;
+        inst.op = MicroOp::mov_imm;
+        inst.rd = 0U;
+        inst.imm = value;
+        inst.pc = kFlash;
+        inst.size = 2U;
+        block.ops.push_back(inst);
+        return block;
+    };
+    const auto capacity = MicroJit::kernel_cache_capacity;
+    for (std::size_t i = 0U; i < capacity; ++i) {
+        ASSERT_NE(jit->compile(blockFor(static_cast<std::uint32_t>(i)), error), nullptr)
+            << "i=" << i << ": " << error;
+    }
+    auto stats = jit->kernelCacheStats();
+    EXPECT_EQ(stats.entries, capacity);
+    EXPECT_EQ(stats.evictions, 0U);
+    EXPECT_EQ(jit->compilations(), capacity);
+
+    // Touching entry 0 makes entry 1 the least recently used candidate.
+    const auto retained = jit->compile(blockFor(0U), error);
+    ASSERT_NE(retained, nullptr) << error;
+    EXPECT_EQ(jit->compilations(), capacity);
+
+    ASSERT_NE(jit->compile(blockFor(static_cast<std::uint32_t>(capacity)), error), nullptr)
+        << error;
+    stats = jit->kernelCacheStats();
+    EXPECT_EQ(stats.entries, capacity);
+    EXPECT_EQ(stats.evictions, 1U);
+    EXPECT_EQ(jit->compilations(), capacity + 1U);
+
+    const auto still_cached = jit->compile(blockFor(0U), error);
+    ASSERT_NE(still_cached, nullptr) << error;
+    EXPECT_EQ(still_cached, retained);
+    EXPECT_EQ(jit->compilations(), capacity + 1U);
+
+    // Entry 1 was evicted, so this request must emit a fresh kernel.
+    ASSERT_NE(jit->compile(blockFor(1U), error), nullptr) << error;
+    EXPECT_EQ(jit->compilations(), capacity + 2U);
+    stats = jit->kernelCacheStats();
+    EXPECT_EQ(stats.evictions, 2U);
+    EXPECT_EQ(stats.entries, capacity);
 }
 
 TEST(MicroJitEmitterTest, PrefixExitsCommitPrecisely) {
@@ -921,6 +1008,237 @@ TEST(MicroJitEmitterTest, AllConditionsMatchInterpreterAndReportFailed) {
             if (::testing::Test::HasFailure()) {
                 ADD_FAILURE() << "cond=" << cond << " flags=" << flags;
                 return;
+            }
+        }
+    }
+}
+
+TEST(MicroJitEmitterTest, RandomizedSemanticBlocksMatchReferenceInterpreterAtEveryPrefix) {
+    if (!MicroJit::hostSupported()) GTEST_SKIP() << "no micro-jit emitter on this host";
+    std::mt19937_64 rng(0x5eed1234U);
+    const auto reg = [&]() { return static_cast<std::uint8_t>(rng() % 13U); };
+    const auto bit = [&]() { return (rng() & 1U) != 0U; };
+    // Stay inside the emitter's admitted shifted-register encodings: LSL 0..31,
+    // LSR/ASR 1..32, ROR 0..31, RRX exactly one bit.
+    const auto shift_amount = [&](const ShiftType type) -> std::uint8_t {
+        switch (type) {
+        case ShiftType::lsl:
+        case ShiftType::ror:
+            return static_cast<std::uint8_t>(rng() % 32U);
+        case ShiftType::lsr:
+        case ShiftType::asr:
+            return static_cast<std::uint8_t>(1U + rng() % 32U);
+        default:
+            return 1U;
+        }
+    };
+
+    const auto append = [&](MicroBlock& block, MicroInst inst) {
+        inst.pc = kFlash + static_cast<std::uint32_t>(2U * block.ops.size());
+        inst.size = 2U;
+        block.ops.push_back(inst);
+    };
+    for (std::uint32_t block_index = 0U; block_index < 64U; ++block_index) {
+        MicroBlock block;
+        block.entry_pc = kFlash;
+        const std::size_t count = 2U + static_cast<std::size_t>(rng() % 7U);
+        for (std::size_t i = 0U; i < count; ++i) {
+            MicroInst inst;
+            switch (rng() % 21U) {
+            case 0U:
+                inst.op = MicroOp::mov_imm;
+                inst.rd = reg();
+                inst.imm = static_cast<std::uint32_t>(rng());
+                inst.carry_valid = bit();
+                inst.carry = bit();
+                inst.set_flags = bit();
+                break;
+            case 1U:
+                inst.op = MicroOp::mov_reg;
+                inst.rd = reg();
+                inst.rm = reg();
+                inst.set_flags = bit();
+                break;
+            case 2U:
+                inst.op = MicroOp::add_imm;
+                inst.rd = reg();
+                inst.rn = reg();
+                inst.imm = static_cast<std::uint32_t>(rng());
+                inst.set_flags = bit();
+                break;
+            case 3U:
+                inst.op = MicroOp::sub_imm;
+                inst.rd = reg();
+                inst.rn = reg();
+                inst.imm = static_cast<std::uint32_t>(rng());
+                inst.set_flags = bit();
+                break;
+            case 4U:
+                inst.op = MicroOp::add_reg;
+                inst.rd = reg();
+                inst.rn = reg();
+                inst.rm = reg();
+                inst.set_flags = bit();
+                break;
+            case 5U:
+                inst.op = MicroOp::sub_reg;
+                inst.rd = reg();
+                inst.rn = reg();
+                inst.rm = reg();
+                inst.set_flags = bit();
+                break;
+            case 6U:
+                inst.op = static_cast<MicroOp>(
+                    static_cast<std::uint8_t>(MicroOp::and_reg)
+                    + static_cast<std::uint8_t>(rng() % 4U));
+                inst.rd = reg();
+                inst.rn = reg();
+                inst.rm = reg();
+                inst.set_flags = bit();
+                break;
+            case 7U:
+                inst.op = MicroOp::cmp_imm;
+                inst.rn = reg();
+                inst.imm = static_cast<std::uint32_t>(rng());
+                inst.set_flags = true;
+                break;
+            case 8U:
+                inst.op = bit() ? MicroOp::cmp_reg : MicroOp::cmn_reg;
+                inst.rn = reg();
+                inst.rm = reg();
+                inst.shift = static_cast<ShiftType>(rng() % 5U);
+                inst.shift_amount = shift_amount(inst.shift);
+                inst.set_flags = true;
+                break;
+            case 9U:
+                inst.op = MicroOp::tst_reg;
+                inst.rn = reg();
+                inst.rm = reg();
+                inst.set_flags = true;
+                break;
+            case 10U:
+                inst.op = bit() ? MicroOp::add_shift : MicroOp::sub_shift;
+                inst.rd = reg();
+                inst.rn = reg();
+                inst.rm = reg();
+                inst.shift = static_cast<ShiftType>(rng() % 5U);
+                inst.shift_amount = shift_amount(inst.shift);
+                inst.set_flags = bit();
+                break;
+            case 11U: {
+                inst.shift = static_cast<ShiftType>(rng() % 5U);
+                inst.op = static_cast<MicroOp>(
+                    static_cast<std::uint8_t>(MicroOp::lsl)
+                    + static_cast<std::uint8_t>(inst.shift));
+                inst.rd = reg();
+                inst.rm = reg();
+                inst.shift_immediate = inst.op == MicroOp::rrx ? true : bit();
+                inst.shift_amount = shift_amount(inst.shift);
+                if (!inst.shift_immediate) inst.rn = reg();
+                inst.set_flags = bit();
+                break;
+            }
+            case 12U: {
+                inst.op = MicroOp::extend;
+                inst.rd = reg();
+                inst.rm = reg();
+                inst.extend_kind = static_cast<ExtendKind>(rng() % 4U);
+                inst.imm = static_cast<std::uint32_t>((rng() % 4U) * 8U);
+                break;
+            }
+            case 13U: {
+                inst.op = MicroOp::ubfx;
+                inst.rd = reg();
+                inst.rn = reg();
+                const std::uint32_t width = 1U + static_cast<std::uint32_t>(rng() % 32U);
+                const std::uint32_t lsb = static_cast<std::uint32_t>(rng() % (33U - width));
+                inst.imm = width;
+                inst.shift_amount = static_cast<std::uint8_t>(lsb);
+                break;
+            }
+            case 14U:
+                inst.op = MicroOp::movw;
+                inst.rd = reg();
+                inst.imm = static_cast<std::uint32_t>(rng() & 0xffffU);
+                break;
+            case 15U:
+                inst.op = MicroOp::movt;
+                inst.rd = reg();
+                inst.imm = static_cast<std::uint32_t>(rng() & 0xffffU);
+                break;
+            case 16U:
+                inst.op = MicroOp::cmn_imm;
+                inst.rn = reg();
+                inst.imm = static_cast<std::uint32_t>(rng());
+                inst.set_flags = true;
+                break;
+            case 17U:
+                inst.op = bit() ? MicroOp::cbz : MicroOp::cbnz;
+                inst.rn = reg();
+                inst.imm = static_cast<std::uint32_t>((rng() % 8U) * 2U);
+                break;
+            case 18U:
+                inst.op = MicroOp::b_cond;
+                inst.condition = static_cast<Condition>(rng() % 14U);
+                inst.branch_offset = static_cast<std::int32_t>((rng() % 8U) * 2U);
+                break;
+            case 19U:
+                inst.op = MicroOp::nop;
+                break;
+            default:
+                inst.op = MicroOp::sub_shift;
+                inst.rd = reg();
+                inst.rn = reg();
+                inst.rm = reg();
+                inst.shift = ShiftType::rrx;
+                inst.shift_amount = 1U;
+                inst.set_flags = bit();
+                break;
+            }
+            append(block, inst);
+        }
+        // Half the blocks end in a terminal call or branch to exercise precise
+        // LR handling and taken-exit masks on the full path.
+        if (bit()) {
+            append(block, MicroInst{.op = bit() ? MicroOp::bl : MicroOp::b,
+                .branch_offset = static_cast<std::int32_t>((rng() % 8U) * 2U)});
+            block.ends_with_branch = true;
+        }
+
+        std::string error;
+        auto jit = MicroJit::create(error); ASSERT_TRUE(jit) << error;
+        const auto function = jit->compile(block, error);
+        ASSERT_NE(function, nullptr) << error;
+        for (std::uint32_t trial = 0U; trial < 8U; ++trial) {
+            CpuState initial;
+            for (std::size_t r = 0U; r < initial.r.size(); ++r)
+                initial.r[r] = static_cast<std::uint32_t>(rng());
+            initial.xpsr = (1U << 24U) | 0x000f0000U | (1U << 27U)
+                | (static_cast<std::uint32_t>(rng() & 0xFU) << 28U);
+            initial.r[15] = kFlash;
+            initial.thumb = true;
+            for (std::size_t limit = 0U; limit <= block.ops.size() + 1U; ++limit) {
+                SCOPED_TRACE(::testing::Message() << "block=" << block_index
+                    << " trial=" << trial << " limit=" << limit);
+                fil::cpu::MicroCpu reference;
+                for (std::size_t r = 0U; r < reference.r.size(); ++r)
+                    reference.r[r] = initial.r[r];
+                reference.lr = initial.r[14];
+                reference.pc = initial.r[15];
+                reference.xpsr = initial.xpsr;
+                const auto reference_retired =
+                    fil::cpu::interpretMicroOps(block.ops, reference, limit);
+
+                CpuState actual = initial;
+                const auto outcome = function(&actual, limit);
+                const auto actual_retired =
+                    static_cast<std::size_t>(outcome & 0xffffffffU);
+                EXPECT_EQ(actual_retired, reference_retired);
+                for (std::size_t r = 0U; r < reference.r.size(); ++r)
+                    EXPECT_EQ(actual.r[r], reference.r[r]) << "r" << r;
+                EXPECT_EQ(actual.r[14], reference.lr);
+                EXPECT_EQ(actual.r[15], reference.pc);
+                EXPECT_EQ(actual.xpsr, reference.xpsr);
             }
         }
     }

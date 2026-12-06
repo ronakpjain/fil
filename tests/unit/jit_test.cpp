@@ -1838,7 +1838,27 @@ TEST(JitTest, BudgetedReversiblePrefixDebitsExactCommittedCosts) {
     EXPECT_EQ(stored.value(), cpu.state().r[0]);
 }
 
-TEST(JitTest, PerformanceAdmissionPreservesStateAndRechecksEachCompilation) {
+TEST(JitTest, CompilationWaitsForSustainedReuseBeforeAdmissionCalibration) {
+    if (!fil::cpu::MicroJit::hostSupported()) GTEST_SKIP() << "no native emitter";
+    auto bus = basicBus();
+    // Two lowerable integer ops: no memory suffix and no control flow.
+    ASSERT_TRUE(bus.loadBytes(flash_base, halfwords({0x2001U, 0x2102U})));
+    fil::cpu::CortexM4 cpu(bus);
+    prepare(cpu);
+    for (std::uint32_t visit = 0U; visit < 50U; ++visit) {
+        EXPECT_FALSE(cpu.prepareJitBlock());
+        const auto stats = cpu.jitStats();
+        EXPECT_EQ(stats.micro_compilations, 0U) << "visit=" << visit;
+        EXPECT_EQ(stats.micro_admitted + stats.micro_rejected, 0U)
+            << "visit=" << visit;
+    }
+    EXPECT_TRUE(cpu.prepareJitBlock());
+    const auto admitted_stats = cpu.jitStats();
+    EXPECT_EQ(admitted_stats.micro_compilations, 1U);
+    EXPECT_EQ(admitted_stats.micro_admitted + admitted_stats.micro_rejected, 1U);
+}
+
+TEST(JitTest, PerformanceAdmissionPreservesStateAndReusesKernelAcrossInvalidation) {
     if (!fil::cpu::MicroJit::hostSupported()) GTEST_SKIP() << "no native emitter";
     auto bus = basicBus();
     const auto code = halfwords({0x4620U, 0x4681U, 0x464aU, 0xe000U});
@@ -1868,12 +1888,14 @@ TEST(JitTest, PerformanceAdmissionPreservesStateAndRechecksEachCompilation) {
     EXPECT_EQ(first.micro_instructions, 0U);
     EXPECT_EQ(first.block_executions, 0U);
     EXPECT_EQ(first.block_instructions, 0U);
-    // Recompile after code generation changes. Each compilation receives a
-    // fresh measurement without reusing a previous kernel or verdict.
+    // Executable-write invalidation rebuilds the decoded slot but the exact-key
+    // kernel cache reattaches the immutable section, so compilation count stays
+    // flat. Admission must still re-measure the candidate: a stale verdict is
+    // never reused just because the generated code was.
     ASSERT_TRUE(bus.loadBytes(flash_base, code));
     warm();
     const auto second = cpu.jitStats();
-    EXPECT_EQ(second.micro_compilations, first.micro_compilations + 1U);
+    EXPECT_EQ(second.micro_compilations, first.micro_compilations);
     EXPECT_EQ(second.micro_admitted + second.micro_rejected,
               first.micro_admitted + first.micro_rejected + 1U);
     EXPECT_GT(second.micro_admission_cost_ns, first.micro_admission_cost_ns);

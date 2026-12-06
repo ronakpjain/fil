@@ -142,6 +142,19 @@ struct MicroCpu {
 /** Static cost: one per op, branch costs 2 (taken-refill estimate). */
 [[nodiscard]] std::uint64_t microBlockCost(const MicroBlock& block) noexcept;
 
+/** Field-wise structural equality: same entry, terminal flag, ops and operands. */
+[[nodiscard]] bool sameMicroInst(const MicroInst& left, const MicroInst& right) noexcept;
+[[nodiscard]] bool sameMicroBlock(const MicroBlock& left, const MicroBlock& right) noexcept;
+
+/**
+ * @brief Stable 64-bit fingerprint of exact lowered block semantics.
+ *
+ * Hashes every field that participates in execution, including per-op PCs and
+ * sizes. A fingerprint only narrows cache candidates; reuse still requires
+ * sameMicroBlock() so a collision can never execute the wrong kernel.
+ */
+[[nodiscard]] std::uint64_t microBlockFingerprint(const MicroBlock& block) noexcept;
+
 /** Non-owning reference execution, including allocation-free single-op fallbacks. */
 std::size_t interpretMicroOps(std::span<const MicroInst> ops, MicroCpu& cpu, std::size_t max_instructions) noexcept;
 

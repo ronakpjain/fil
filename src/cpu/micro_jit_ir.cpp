@@ -380,6 +380,71 @@ std::uint64_t microBlockCost(const MicroBlock& block) noexcept {
     return cost;
 }
 
+bool sameMicroInst(const MicroInst& left, const MicroInst& right) noexcept {
+    return left.op == right.op
+        && left.rd == right.rd
+        && left.rn == right.rn
+        && left.rm == right.rm
+        && left.imm == right.imm
+        && left.condition == right.condition
+        && left.shift == right.shift
+        && left.shift_amount == right.shift_amount
+        && left.set_flags == right.set_flags
+        && left.carry_valid == right.carry_valid
+        && left.carry == right.carry
+        && left.shift_immediate == right.shift_immediate
+        && left.extend_kind == right.extend_kind
+        && left.branch_offset == right.branch_offset
+        && left.pc == right.pc
+        && left.size == right.size;
+}
+
+bool sameMicroBlock(const MicroBlock& left, const MicroBlock& right) noexcept {
+    if (left.entry_pc != right.entry_pc
+        || left.ends_with_branch != right.ends_with_branch
+        || left.ops.size() != right.ops.size()) {
+        return false;
+    }
+    for (std::size_t i = 0U; i < left.ops.size(); ++i) {
+        if (!sameMicroInst(left.ops[i], right.ops[i])) return false;
+    }
+    return true;
+}
+
+std::uint64_t microBlockFingerprint(const MicroBlock& block) noexcept {
+    constexpr std::uint64_t offset_basis = 14695981039346656037ULL;
+    constexpr std::uint64_t prime = 1099511628211ULL;
+    std::uint64_t hash = offset_basis;
+    const auto mix = [&](std::uint64_t value) noexcept {
+        for (unsigned byte = 0U; byte < 8U; ++byte) {
+            hash ^= (value >> (8U * byte)) & 0xffU;
+            hash *= prime;
+        }
+    };
+    mix(block.entry_pc);
+    mix(block.ends_with_branch ? 1U : 0U);
+    mix(block.ops.size());
+    for (const auto& op : block.ops) {
+        mix(static_cast<std::uint64_t>(op.op));
+        mix(op.rd);
+        mix(op.rn);
+        mix(op.rm);
+        mix(op.imm);
+        mix(static_cast<std::uint64_t>(op.condition));
+        mix(static_cast<std::uint64_t>(op.shift));
+        mix(op.shift_amount);
+        mix(op.set_flags ? 1U : 0U);
+        mix(op.carry_valid ? 1U : 0U);
+        mix(op.carry ? 1U : 0U);
+        mix(op.shift_immediate ? 1U : 0U);
+        mix(static_cast<std::uint64_t>(op.extend_kind));
+        mix(static_cast<std::uint32_t>(op.branch_offset));
+        mix(op.pc);
+        mix(op.size);
+    }
+    return hash;
+}
+
 std::size_t interpretMicroBlock(const MicroBlock& block, MicroCpu& cpu, std::size_t max_instructions) noexcept {
     return interpretMicroOps(block.ops, cpu, max_instructions);
 }

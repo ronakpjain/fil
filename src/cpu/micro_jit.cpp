@@ -39,6 +39,7 @@
 #include <deque>
 #include <iterator>
 #include <mutex>
+#include <vector>
 
 #if defined(FIL_MICRO_JIT_DUMP)
 #include <iomanip>
@@ -825,6 +826,50 @@ struct MicroJit::Impl {
     };
     // Own the descriptor addresses that generated trace code references.
     std::deque<TraceSection> trace_sections;
+
+    // Bounded exact-key cache of immutable micro kernels. Fingerprints narrow
+    // candidates; sameMicroBlock() remains the correctness check, so a hash
+    // collision can only cost a cache miss, never execute a mismatched kernel.
+    struct KernelCacheEntry {
+        std::uint64_t fingerprint{0};
+        std::uint64_t last_used{0};
+        MicroBlock block;
+        MicroFunction function{nullptr};
+    };
+    std::vector<KernelCacheEntry> kernel_cache;
+    std::uint64_t kernel_cache_clock{0};
+    MicroKernelCacheStats kernel_cache_stats{};
+
+    [[nodiscard]] MicroFunction cacheLookup(const MicroBlock& block) {
+        ++kernel_cache_stats.lookups;
+        const auto fingerprint = microBlockFingerprint(block);
+        for (auto& entry : kernel_cache) {
+            if (entry.fingerprint == fingerprint && sameMicroBlock(entry.block, block)) {
+                entry.last_used = ++kernel_cache_clock;
+                ++kernel_cache_stats.hits;
+                return entry.function;
+            }
+        }
+        ++kernel_cache_stats.misses;
+        return nullptr;
+    }
+
+    void cacheInsert(const MicroBlock& block, const MicroFunction function) {
+        if (kernel_cache.size() >= MicroJit::kernel_cache_capacity) {
+            const auto oldest = std::min_element(kernel_cache.begin(), kernel_cache.end(),
+                [](const KernelCacheEntry& left, const KernelCacheEntry& right) {
+                    return left.last_used < right.last_used;
+                });
+            kernel_cache.erase(oldest);
+            ++kernel_cache_stats.evictions;
+        }
+        kernel_cache.push_back(
+            KernelCacheEntry{microBlockFingerprint(block), ++kernel_cache_clock, block, function});
+        ++kernel_cache_stats.insertions;
+        kernel_cache_stats.entries = kernel_cache.size();
+        kernel_cache_stats.capacity = MicroJit::kernel_cache_capacity;
+    }
+
     std::uint8_t* base{nullptr};
     std::size_t capacity{0};
     std::size_t used{0};
@@ -1116,10 +1161,20 @@ std::unique_ptr<MicroJit> MicroJit::create(std::string& error) {
 #ifdef FIL_MICRO_JIT_NATIVE
     std::lock_guard lock(jit->impl_->mutex);
     if (!jit->impl_->ensure(error)) return nullptr;
+    jit->impl_->kernel_cache_stats.capacity = kernel_cache_capacity;
 #else
     (void)error;
 #endif
     return jit;
+}
+
+MicroKernelCacheStats MicroJit::kernelCacheStats() const noexcept {
+#ifdef FIL_MICRO_JIT_NATIVE
+    if (!impl_) return {};
+    return impl_->kernel_cache_stats;
+#else
+    return {};
+#endif
 }
 
 MicroFunction MicroJit::compile(const MicroBlock& block, std::string& error) {
@@ -1132,6 +1187,7 @@ MicroFunction MicroJit::compile(const MicroBlock& block, std::string& error) {
         return nullptr;
     }
     std::lock_guard lock(impl_->mutex);
+    if (const auto cached = impl_->cacheLookup(block)) return cached;
     const auto end = microBlockEnd(block);
 
     const std::size_t r_off = offsetof(CpuState, r);
@@ -1270,7 +1326,10 @@ MicroFunction MicroJit::compile(const MicroBlock& block, std::string& error) {
                   << std::setfill('0') << e.words[i] << std::dec << '\n';
     }
 #endif
-    return Impl::entryPoint<MicroFunction>(impl_->install(*this, std::as_bytes(std::span(e.words)), error));
+    const auto function = Impl::entryPoint<MicroFunction>(
+        impl_->install(*this, std::as_bytes(std::span(e.words)), error));
+    if (function) impl_->cacheInsert(block, function);
+    return function;
 #else
     (void)block;
     error = "micro-jit unsupported on this host";
@@ -2850,6 +2909,7 @@ MicroFunction MicroJit::compileX86(const MicroBlock& block, std::string& error) 
         return nullptr;
     }
     std::lock_guard lock(impl_->mutex);
+    if (const auto cached = impl_->cacheLookup(block)) return cached;
     const auto end = microBlockEnd(block);
 
     const Offsets o{
@@ -2928,8 +2988,10 @@ MicroFunction MicroJit::compileX86(const MicroBlock& block, std::string& error) 
     e.ret();
     if (!e.patchBranches(error)) return nullptr;
 
-    return Impl::entryPoint<MicroFunction>(
+    const auto function = Impl::entryPoint<MicroFunction>(
         impl_->install(*this, std::as_bytes(std::span(e.code.data(), e.code.size())), error));
+    if (function) impl_->cacheInsert(block, function);
+    return function;
 }
 
 #endif // FIL_MICRO_JIT_X86_64

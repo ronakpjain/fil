@@ -19,10 +19,13 @@
  *  touches only r0-r12, LR, xPSR NZCV, r15, and instruction_address.
  *  Guest N/Z/C/V ride the host flags between ops on AArch64; Q/GE/IT/ISR/T bits
  *  are preserved. On x86_64 the guest flags live in a register instead.
- *  Code lives in a bump-allocated RX arena for the CPU lifetime. Each
- *  compilation emits a distinct section; the compiler has no result-reuse
- *  lookup or eviction policy. Owned descriptors retain addresses embedded
- *  in generated code. Callers handle executable-write invalidation.
+ *  Code lives in a bump-allocated RX arena for the CPU lifetime. A bounded
+ *  exact-key cache indexes immutable kernels by a semantic fingerprint and
+ *  verifies full block equality before reuse, so an evicted decoded block can
+ *  reattach its kernel without re-emission or another RW->RX transition. LRU
+ *  eviction bounds metadata; generated sections themselves remain valid for
+ *  the compiler lifetime. Owned descriptors retain addresses embedded in
+ *  generated code. Callers still handle executable-write invalidation.
  */
 
 #include <array>
@@ -58,6 +61,17 @@ using NativeFunction = void (*)(NativeExecutionContext*);
     std::array<std::uint64_t, 5> native_ns,
     std::array<std::uint64_t, 5> handler_ns) noexcept;
 
+/** Kernel-cache accounting. Lookups are compile requests, so hits are reuse. */
+struct MicroKernelCacheStats {
+    std::uint64_t lookups{0};
+    std::uint64_t hits{0};
+    std::uint64_t misses{0};
+    std::uint64_t insertions{0};
+    std::uint64_t evictions{0};
+    std::size_t entries{0};
+    std::size_t capacity{0};
+};
+
 class MicroJit {
 public:
     ~MicroJit();
@@ -71,8 +85,16 @@ public:
 
     [[nodiscard]] static std::unique_ptr<MicroJit> create(std::string& error);
 
-    /** Compiles a block; returns nullptr (with error set) on decline/failure. */
+    /** Compiles a block; returns nullptr (with error set) on decline/failure.
+     *  Identical blocks reuse the previously emitted immutable kernel. */
     [[nodiscard]] MicroFunction compile(const MicroBlock& block, std::string& error);
+
+    /** Bounded exact-key kernel cache size (metadata entries, not arena bytes). */
+    static constexpr std::size_t kernel_cache_capacity = 256U;
+
+    /** @brief Snapshot of kernel-cache lookups/hits/evictions.
+     *  Requires no concurrent compile; MicroJit calls themselves are serialized. */
+    [[nodiscard]] MicroKernelCacheStats kernelCacheStats() const noexcept;
 
     /** Compiles straight-line integer/word-memory ops; branches decline. */
     [[nodiscard]] NativeFunction compileNative(const NativeBlock& block, std::string& error);
