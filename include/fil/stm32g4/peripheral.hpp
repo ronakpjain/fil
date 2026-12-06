@@ -745,7 +745,20 @@ struct GpioPortState {
     std::uint16_t external_mask;
 };
 
-/** @brief STM32G4 GPIO port with external-input overrides and output callbacks. */
+/**
+ * @brief Optional peripheral signal attached to one GPIO pin/alternate-function pair.
+ *
+ * `output` is polled when the pin's electrical level is resolved; a disengaged
+ * result (or an unset callback) releases the pin. `input` receives the
+ * resolved pin level while this signal is connected, so a peripheral reads
+ * exactly what an input pin would sample.
+ */
+struct GpioAfSignal {
+    std::function<std::optional<bool>(sim::SimTimeNs time_ns)> output;
+    std::function<void(bool high, sim::SimTimeNs time_ns)> input;
+};
+
+/** @brief STM32G4 GPIO port with electrical input resolution and output callbacks. */
 class GpioPeripheral final : public RegisterPeripheral {
 public:
     using OutputCallback = std::function<void(std::uint32_t pin, bool high, sim::SimTimeNs time_ns)>;
@@ -757,8 +770,13 @@ public:
         sim::TraceRecorder* trace = nullptr
     );
 
+    /** @brief Drives a pin externally (push-pull). Overrides pulls and internal output. */
     void setInput(std::uint32_t pin, bool high);
+    /** @brief Releases an external drive, returning the pin to its internal state. */
     void releaseInput(std::uint32_t pin);
+    /** @brief Marks a package pin as bonded (default) or unbonded. */
+    void setBonded(std::uint32_t pin, bool bonded);
+    [[nodiscard]] bool bonded(std::uint32_t pin) const noexcept;
     [[nodiscard]] bool output(std::uint32_t pin) const noexcept;
     /** @brief Observe the port without performing a firmware MMIO access. */
     [[nodiscard]] GpioPortState pinState() const noexcept;
@@ -768,6 +786,25 @@ public:
     void setRetainTransitions(bool retain) noexcept { retain_transitions_ = retain; }
     [[nodiscard]] const std::vector<GpioTransition>& transitions() const noexcept { return transitions_; }
     void clearTransitions() noexcept { transitions_.clear(); }
+
+    /**
+     * @brief Attaches a peripheral signal to a pin and AF number.
+     *
+     * The signal only drives/samples the pin while MODER selects alternate
+     * function mode and AFR selects that AF number. Reattaching replaces the
+     * previous signal for the pair.
+     */
+    void attachAlternateFunction(std::uint32_t pin, std::uint8_t af, GpioAfSignal signal);
+    void detachAlternateFunction(std::uint32_t pin, std::uint8_t af);
+    /** @brief AF number currently connected through MODER/AFR, if any. */
+    [[nodiscard]] std::optional<std::uint8_t> activeAlternateFunction(std::uint32_t pin) const noexcept;
+    /** @brief Re-samples one pin's attached AF output and refreshes edges/input sinks. */
+    void refreshPin(std::uint32_t pin);
+    void refreshAllPins();
+
+    /** @brief Number of times external and internal drivers entered conflict. */
+    [[nodiscard]] std::uint32_t contentionCount(std::uint32_t pin) const noexcept;
+    [[nodiscard]] std::uint32_t contentionCount() const noexcept;
 
 protected:
     [[nodiscard]] std::uint32_t loadRegister(
@@ -781,17 +818,45 @@ protected:
         std::uint32_t write_mask,
         const mem::AccessContext& context
     ) override;
+    void onReset() override;
 
 private:
-    void applyOutput(std::uint32_t new_output);
+    struct PinResolution {
+        bool level{false};
+        bool internal_drive{false};
+        bool internal_level{false};
+        bool external_drive{false};
+        bool external_level{false};
+        bool contention{false};
+    };
+
+    [[nodiscard]] std::uint8_t pinMode(std::uint32_t pin) const noexcept;
+    [[nodiscard]] std::uint8_t pinAlternateFunction(std::uint32_t pin) const noexcept;
+    [[nodiscard]] std::uint32_t afKey(std::uint32_t pin, std::uint8_t af) const noexcept;
+    [[nodiscard]] const GpioAfSignal* afSignal(std::uint32_t pin, std::uint8_t af) const noexcept;
+    [[nodiscard]] PinResolution resolvePin(std::uint32_t pin) const noexcept;
+    [[nodiscard]] std::int8_t requestedOutputLevel(std::uint32_t pin) const noexcept;
     [[nodiscard]] std::uint32_t inputValue() const noexcept;
+    void updateAfConnections();
+    void recomputePins(bool emit_events);
 
     std::uint16_t external_input_mask_{0};
     std::uint16_t external_input_value_{0};
+    std::uint16_t unbonded_mask_{0};
     OutputCallback output_callback_;
     EdgeCallback edge_callback_;
     bool retain_transitions_{true};
     std::vector<GpioTransition> transitions_;
+
+    std::map<std::uint32_t, GpioAfSignal> af_signals_;
+    std::array<bool, 16> af_connected_{};
+    std::array<std::uint8_t, 16> af_numbers_{};
+    std::array<std::int8_t, 16> af_input_levels_{};
+    std::array<std::int8_t, 16> output_levels_{};
+    std::array<bool, 16> contention_active_{};
+    std::array<std::uint32_t, 16> contention_counts_{};
+    std::uint32_t last_inputs_{0};
+    bool recomputing_{false};
 };
 
 struct UsartTxByte {
@@ -1824,11 +1889,39 @@ public:
 
     /** @brief Returns 0-6 (PA-PG) for an EXTI line, or -1 when unroutable. */
     [[nodiscard]] std::int32_t portForLine(std::uint32_t line) const noexcept;
+    /** @brief MEMRMP.MEM_MODE memory-remap selector. */
+    [[nodiscard]] std::uint32_t memoryRemap() const noexcept;
+    /** @brief MEMRMP.FB_MODE flash-bank swap selection. */
+    [[nodiscard]] bool flashBankMode() const noexcept;
+    /** @brief CFGR2 lock bits (CLL, SPL, PVDL, ECCL), set-only until reset. */
+    [[nodiscard]] std::uint32_t config2Locks() const noexcept;
+    /** @brief CCM SRAM write-protection pages from SWPR and SWPR2. */
+    [[nodiscard]] std::uint32_t sram2WriteProtection() const noexcept;
+    [[nodiscard]] std::uint32_t sram2WriteProtection2() const noexcept;
+
+protected:
+    void storeRegister(
+        std::uint32_t word_offset,
+        std::uint32_t previous,
+        std::uint32_t value,
+        std::uint32_t write_mask,
+        const mem::AccessContext& context
+    ) override;
+    void onReset() override;
+
+private:
+    bool swpr_unlocked_{false};
 };
 
 /** @brief STM32G4 EXTI with rising/falling edge triggers and NVIC lines. */
 class ExtiPeripheral final : public RegisterPeripheral {
 public:
+    /** @brief Total modeled EXTI lines: bank-1 lines 0-31 and bank-2 lines 32-39. */
+    static constexpr std::uint32_t lineCount = 40U;
+    /** @brief First bank-2 line; registers IMR2..PR2 start here. */
+    static constexpr std::uint32_t secondBankFirstLine = 32U;
+    using EventCallback = std::function<void(std::uint32_t line, sim::SimTimeNs time_ns)>;
+
     explicit ExtiPeripheral(
         std::string name = "EXTI",
         sim::EventLoop* event_loop = nullptr,
@@ -1839,6 +1932,14 @@ public:
     void setSyscfg(const SyscfgPeripheral* syscfg) noexcept { syscfg_ = syscfg; }
     /** @brief Notifies EXTI of a GPIO pin level (port 0-6 for A-G, pin 0-15). */
     void notifyGpioEdge(std::uint32_t port, std::uint32_t pin, bool high);
+    /** @brief Notifies EXTI of an internal line level (bank-1 lines 16-31, bank-2 32-39). */
+    void notifyLine(std::uint32_t line, bool high);
+    /** @brief True when the line is latched in PR and enabled in the matching IMR. */
+    [[nodiscard]] bool linePending(std::uint32_t line) const noexcept;
+    /** @brief Event-mode latch: bit N for line N, set only by EMR-enabled edges. */
+    [[nodiscard]] std::uint64_t eventLatch() const noexcept { return event_latch_; }
+    void clearEventLatch(std::uint64_t mask) noexcept;
+    void setEventCallback(EventCallback callback) { event_callback_ = std::move(callback); }
 
 protected:
     void storeRegister(
@@ -1860,7 +1961,6 @@ private:
     };
     /** @brief External events applied to a line's explicit state. */
     enum class LineEvent : std::uint8_t { request, cleared, mask, unmask };
-    static constexpr std::uint32_t tracked_lines = 16U;
 
     /** @brief Applies one event to a line, switching on its current state. */
     void transitionLine(std::uint32_t line, LineEvent event) noexcept;
@@ -1868,9 +1968,20 @@ private:
     void resyncPendingLines() noexcept;
     void updateInterruptLevels();
     [[nodiscard]] bool linePendingEnabled(std::uint32_t line) const noexcept;
+    [[nodiscard]] static std::uint32_t bankRegisterOffset(
+        std::uint32_t line,
+        std::uint32_t first_bank_offset,
+        std::uint32_t second_bank_offset
+    ) noexcept;
+    [[nodiscard]] static std::uint32_t lineBit(std::uint32_t line) noexcept;
+    [[nodiscard]] std::uint32_t pendingRegisterValue(std::uint32_t line) const noexcept;
+    [[nodiscard]] std::uint32_t maskRegisterValue(std::uint32_t line) const noexcept;
+    void latchEvent(std::uint32_t line);
 
     const SyscfgPeripheral* syscfg_{nullptr};
-    std::array<LineState, tracked_lines> line_state_{};
+    std::array<LineState, lineCount> line_state_{};
+    std::uint64_t event_latch_{0U};
+    EventCallback event_callback_;
 };
 
 using TimPeripheral = TimerPeripheral;

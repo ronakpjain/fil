@@ -18,10 +18,12 @@ add_executable(fil_tests
     unit/effect_summary_test.cpp
     unit/forward_execution_test.cpp
     unit/exceptions_test.cpp
+    unit/exti_bank2_event_test.cpp
     unit/fdcan_test.cpp
     unit/crc_test.cpp
     unit/flash_test.cpp
     unit/gdb_server_test.cpp
+    unit/gpio_electrical_test.cpp
     unit/hard_float_firmware_test.cpp
     unit/hardware_comparison_test.cpp
     unit/hrtim_test.cpp
@@ -44,6 +46,7 @@ add_executable(fil_tests
     unit/startup_runtime_test.cpp
     unit/stimulus_test.cpp
     unit/stm32g4_test.cpp
+    unit/syscfg_features_test.cpp
     unit/timing_test.cpp
     unit/trace_test.cpp
     unit/usart_timing_test.cpp
