@@ -98,10 +98,18 @@ void DmaPeripheral::setTiming(const DmaTiming timing) {
 }
 
 void DmaPeripheral::setClockHz(const std::uint64_t hclk_hz, const std::uint64_t pclk_hz) {
+    if (timing_.hclk_hz == hclk_hz && timing_.pclk_hz == pclk_hz) return;
     auto timing = timing_;
     timing.hclk_hz = hclk_hz;
     timing.pclk_hz = pclk_hz;
     setTiming(timing);
+}
+
+void DmaPeripheral::setClockGateEnabled(const bool enabled) {
+    if (clock_gate_enabled_ == enabled) return;
+    clock_gate_enabled_ = enabled;
+    if (enabled) scheduleNextBeat();
+    else cancelPendingBeats();
 }
 
 void DmaPeripheral::runDue(const sim::SimTimeNs now) {
@@ -147,7 +155,7 @@ bool DmaPeripheral::ownerLocalAdcTransferSafe(
 }
 
 bool DmaPeripheral::request(const std::uint32_t channel) {
-    if (channel == 0U || channel > channel_count_) {
+    if (!clock_gate_enabled_ || channel == 0U || channel > channel_count_) {
         return false;
     }
     const std::uint32_t base = first_channel + (channel - 1U) * channel_stride;
@@ -334,11 +342,15 @@ std::uint32_t DmaPeripheral::beatCycles(const std::uint32_t channel) const {
 
     const auto legCycles = [this](
         const std::uint32_t address, const std::uint32_t width, const mem::AccessType type
-    ) -> std::uint32_t {
+    ) -> std::uint64_t {
         if (memory_ == nullptr) return 1U;
-        return memory_->accessCost(
+        const auto cost = memory_->accessCost(
             address, accessSizeForWidth(width), type, mem::Master::dma
-        ).busCycles();
+        );
+        if (cost.bridge_cycles == 0U || timing_.pclk_hz == 0U) return cost.busCycles();
+        const auto ratio = timing_.hclk_hz / timing_.pclk_hz + (timing_.hclk_hz % timing_.pclk_hz != 0U);
+        const auto bridge = std::clamp<std::uint64_t>(ratio, 1U, UINT32_MAX);
+        return 1U + cost.wait_states + bridge * cost.bridge_cycles;
     };
     std::uint64_t cycles = legCycles(source_address, source_width, mem::AccessType::data_read)
         + legCycles(destination_address, destination_width, mem::AccessType::data_write);
@@ -354,18 +366,12 @@ std::uint32_t DmaPeripheral::beatCycles(const std::uint32_t channel) const {
 
 sim::SimTimeNs DmaPeripheral::durationForCycles(const std::uint32_t cycles) const noexcept {
     if (cycles == 0U || timing_.hclk_hz == 0U) return 0U;
-    const long double duration = std::ceil(
-        static_cast<long double>(cycles) * 1000000000.0L
-        / static_cast<long double>(timing_.hclk_hz)
-    );
-    if (duration >= static_cast<long double>(std::numeric_limits<sim::SimTimeNs>::max())) {
-        return std::numeric_limits<sim::SimTimeNs>::max();
-    }
-    return std::max<sim::SimTimeNs>(static_cast<sim::SimTimeNs>(duration), 1U);
+    const auto numerator = static_cast<std::uint64_t>(cycles) * 1'000'000'000U;
+    return numerator / timing_.hclk_hz + (numerator % timing_.hclk_hz != 0U);
 }
 
 void DmaPeripheral::scheduleNextBeat() {
-    if (!timingEnabled() || eventLoop() == nullptr || pending_requests_ == 0U) {
+    if (!clock_gate_enabled_ || !timingEnabled() || eventLoop() == nullptr || pending_requests_ == 0U) {
         if (pending_requests_ == 0U) cancelPendingBeats();
         return;
     }
@@ -385,13 +391,18 @@ void DmaPeripheral::scheduleNextBeat() {
         if (pending_requests_ == 0U) cancelPendingBeats();
         return;
     }
-    std::uint32_t cycles = beatCycles(channel);
+    std::uint64_t cycles = beatCycles(channel);
     const std::uint16_t bit = static_cast<std::uint16_t>(1U << (channel - 1U));
     if ((setup_pending_ & bit) != 0U) {
-        cycles += timing_.setup_cycles + timing_.burst_overhead_cycles;
-        setup_pending_ &= static_cast<std::uint16_t>(~bit);
+        cycles += static_cast<std::uint64_t>(timing_.setup_cycles) + timing_.burst_overhead_cycles;
     }
-    next_deadline_ = dmaTime() + durationForCycles(cycles);
+    const auto now = dmaTime();
+    const auto duration = durationForCycles(static_cast<std::uint32_t>(
+        std::min<std::uint64_t>(cycles, std::numeric_limits<std::uint32_t>::max())));
+    if (duration > std::numeric_limits<sim::SimTimeNs>::max() - now) {
+        return;
+    }
+    next_deadline_ = now + duration;
     static_cast<void>(beat_event_.scheduleAt(*next_deadline_, [this]() {
         next_deadline_.reset();
         serviceArbitratedBeat();
@@ -399,10 +410,11 @@ void DmaPeripheral::scheduleNextBeat() {
 }
 
 void DmaPeripheral::serviceArbitratedBeat() {
-    if (!timingEnabled() || eventLoop() == nullptr) return;
+    if (!clock_gate_enabled_ || !timingEnabled() || eventLoop() == nullptr) return;
     const std::uint32_t channel = selectPendingChannel();
     if (channel == 0U) return;
     const std::uint16_t bit = static_cast<std::uint16_t>(1U << (channel - 1U));
+    setup_pending_ &= static_cast<std::uint16_t>(~bit);
     pending_requests_ &= ~static_cast<std::uint32_t>(bit);
     last_arbitrated_channel_ = channel % channel_count_;
     runChannelRequest(channel);

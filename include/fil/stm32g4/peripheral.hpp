@@ -2100,7 +2100,7 @@ struct DmaTransfer {
  */
 struct DmaTiming {
     std::uint64_t hclk_hz{0};                 ///< AHB clock; zero selects immediate mode.
-    std::uint64_t pclk_hz{0};                 ///< APB clock used by diagnostics.
+    std::uint64_t pclk_hz{0};                 ///< APB clock used for bridge cycles.
     std::uint32_t setup_cycles{1};            ///< One-time latency before each burst.
     std::uint32_t burst_overhead_cycles{0};   ///< Additional one-time burst overhead.
     std::uint32_t flash_hold_cycles{0};       ///< Extra cycles per flash beat.
@@ -2154,6 +2154,8 @@ public:
     void setTiming(DmaTiming timing);
     /** @brief Updates AHB/APB rates and reschedules any pending beat. */
     void setClockHz(std::uint64_t hclk_hz, std::uint64_t pclk_hz);
+    /** @brief Pauses or resumes pending requests without changing channel registers. */
+    void setClockGateEnabled(bool enabled);
     void setFlashHoldCycles(std::uint32_t cycles) noexcept {
         timing_.flash_hold_cycles = cycles;
         reschedulePendingBeats();
@@ -2239,6 +2241,7 @@ private:
     std::uint32_t pending_requests_{0};
     std::uint16_t setup_pending_{0};
     bool round_robin_{false};
+    bool clock_gate_enabled_{true};
     std::uint32_t last_arbitrated_channel_{0};
     std::optional<sim::SimTimeNs> forced_now_;
 };

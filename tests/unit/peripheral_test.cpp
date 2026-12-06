@@ -2446,6 +2446,12 @@ TEST(PeripheralTest, DmaTimedBeatsFollowBusCostAndClockChanges) {
         << "the APB bridge adds one cycle to the 32-bit destination beat";
     ASSERT_EQ(loop.runDueEvents(before_apb + 40U).events_executed, 1U);
     EXPECT_EQ(apb.transferLog().front().time_ns, before_apb + 40U);
+    ASSERT_TRUE(apb.write(0x0cU, word, 1U, write_context));
+    ASSERT_TRUE(apb.write(0x08U, word, 1U | (1U << 4U) | (2U << 8U) | (2U << 10U),
+                          write_context));
+    apb.setClockHz(100'000'000U, 25'000'000U);
+    ASSERT_TRUE(apb.request(1U));
+    EXPECT_EQ(apb.nextDeadline(), before_apb + 40U + 70U);
 }
 
 TEST(PeripheralTest, DmaTimedBusFaultSetsTransferErrorAndStopsTheBurst) {
