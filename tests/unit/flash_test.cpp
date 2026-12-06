@@ -469,4 +469,158 @@ TEST(FlashPeripheralTest, EccInjectionSetsStatusAndGatesInterrupt) {
     EXPECT_TRUE(asserted) << "double-bit detection also reports through the FLASH line";
 }
 
+// RM0440 §3.3.6/§3.5.3: PG programming requires the low word followed by the
+// high word; the callback runs only at the scheduled doubleword completion.
+TEST(FlashPeripheralTest, ProgramsWordPairAtScheduledCompletion) {
+    fil::sim::EventLoop loop;
+    fil::stm32g4::FlashPeripheral flash(&loop);
+    constexpr auto word = fil::mem::AccessSize::word;
+    constexpr std::uint32_t pg = 1U << 0U;
+    struct Program { std::uint32_t address; std::uint64_t data; };
+    std::vector<Program> programs;
+    flash.setProgramCallback([&](const std::uint32_t address, const std::uint64_t data) {
+        programs.push_back({address, data});
+        return fil::Result<void>{};
+    });
+
+    unlockFlash(flash);
+    ASSERT_TRUE(flash.write(flash_cr, word, pg, write_context));
+    ASSERT_FALSE(flash.busy());
+
+    flash.programData(0x08000010U, word, 0xc0000001U);
+    EXPECT_FALSE(flash.busy()) << "one word only stages; it does not start programming";
+    EXPECT_TRUE(programs.empty());
+
+    flash.programData(0x08000014U, word, 0xa0000002U);
+    EXPECT_TRUE(flash.busy());
+    EXPECT_EQ(loop.runDueEvents(flash.operationDuration() - 1U).events_executed, 0U);
+    EXPECT_TRUE(programs.empty()) << "callback waits for the busy interval";
+    ASSERT_EQ(loop.runDueEvents(flash.operationDuration()).events_executed, 1U);
+    ASSERT_EQ(programs.size(), 1U);
+    EXPECT_EQ(programs.front().address, 0x08000010U);
+    EXPECT_EQ(programs.front().data, 0xa0000002c0000001ULL)
+        << "staged words assemble little-endian";
+
+    const auto status = flash.read(flash_sr, fil::mem::AccessSize::word, read_context);
+    ASSERT_TRUE(status);
+    EXPECT_NE(status.value() & 1U, 0U);
+    EXPECT_EQ(status.value() & (1U << 16U), 0U);
+}
+
+// A naturally aligned doubleword access is accepted as one programming op.
+TEST(FlashPeripheralTest, ProgramsAlignedDoublewordDirectly) {
+    fil::sim::EventLoop loop;
+    fil::stm32g4::FlashPeripheral flash(&loop);
+    constexpr auto word = fil::mem::AccessSize::word;
+    constexpr auto doubleword = fil::mem::AccessSize::doubleword;
+    std::uint32_t address = 0U;
+    std::uint64_t data = 0U;
+    flash.setProgramCallback([&](const std::uint32_t a, const std::uint64_t d) {
+        address = a;
+        data = d;
+        return fil::Result<void>{};
+    });
+    unlockFlash(flash);
+    ASSERT_TRUE(flash.write(flash_cr, word, 1U << 0U, write_context));
+
+    flash.programData(0x08000020U, doubleword, 0x1122334455667788ULL);
+    EXPECT_TRUE(flash.busy());
+    ASSERT_EQ(loop.runDueEvents(flash.operationDuration()).events_executed, 1U);
+    EXPECT_EQ(address, 0x08000020U);
+    EXPECT_EQ(data, 0x1122334455667788ULL);
+}
+
+// Programming validation: lock/PG, size, alignment and ordered-pair errors set
+// the corresponding SR flags without starting a busy operation.
+TEST(FlashPeripheralTest, ProgramValidationSetsSequenceAlignmentAndSizeFlags) {
+    constexpr auto word = fil::mem::AccessSize::word;
+    constexpr auto half = fil::mem::AccessSize::halfword;
+    constexpr auto doubleword = fil::mem::AccessSize::doubleword;
+    constexpr std::uint32_t err_wrperr = 1U << 4U;
+    constexpr std::uint32_t err_pgaerr = 1U << 5U;
+    constexpr std::uint32_t err_sizerr = 1U << 6U;
+    constexpr std::uint32_t err_pgserr = 1U << 7U;
+    auto callback_count = 0U;
+    const auto callback = [&](std::uint32_t, std::uint64_t) {
+        ++callback_count;
+        return fil::Result<void>{};
+    };
+
+    {
+        fil::stm32g4::FlashPeripheral locked;
+        locked.setProgramCallback(callback);
+        locked.programData(0x08000000U, word, 0U);
+        EXPECT_NE(locked.peekRegister(flash_sr) & err_wrperr, 0U);
+        EXPECT_FALSE(locked.busy());
+    }
+    {
+        fil::stm32g4::FlashPeripheral flash;
+        flash.setProgramCallback(callback);
+        unlockFlash(flash);
+        flash.programData(0x08000000U, word, 0U);
+        EXPECT_NE(flash.peekRegister(flash_sr) & err_pgserr, 0U)
+            << "PG must be set before data writes";
+
+        ASSERT_TRUE(flash.write(flash_cr, word, 1U << 0U, write_context));
+        flash.programData(0x08000004U, word, 0U);
+        EXPECT_NE(flash.peekRegister(flash_sr) & err_pgserr, 0U)
+            << "high word without a staged low word";
+        ASSERT_TRUE(flash.write(flash_sr, word, err_pgserr, write_context));
+
+        flash.programData(0x08000002U, word, 0U);
+        EXPECT_NE(flash.peekRegister(flash_sr) & err_pgaerr, 0U)
+            << "misaligned 32-bit programming data";
+        ASSERT_TRUE(flash.write(flash_sr, word, err_pgaerr, write_context));
+
+        flash.programData(0x08000004U, doubleword, 0U);
+        EXPECT_NE(flash.peekRegister(flash_sr) & err_pgaerr, 0U)
+            << "misaligned 64-bit programming data";
+        ASSERT_TRUE(flash.write(flash_sr, word, err_pgaerr, write_context));
+
+        flash.programData(0x08000000U, half, 0U);
+        EXPECT_NE(flash.peekRegister(flash_sr) & err_sizerr, 0U)
+            << "byte/halfword programming is not a doubleword sequence";
+
+        ASSERT_TRUE(flash.write(flash_sr, word, err_sizerr, write_context));
+        flash.programData(0x08000000U, word, 0x11111111U);
+        flash.programData(0x08000008U, word, 0x22222222U);
+        EXPECT_NE(flash.peekRegister(flash_sr) & err_pgserr, 0U)
+            << "high word must directly follow the staged low word";
+        EXPECT_FALSE(flash.busy());
+        EXPECT_EQ(callback_count, 0U);
+    }
+}
+
+// A failed backing program reports PROGERR, clears BSY and raises ERRIE.
+TEST(FlashPeripheralTest, ProgramCallbackFailureReportsProgerr) {
+    fil::sim::EventLoop loop;
+    fil::stm32g4::FlashPeripheral flash(&loop);
+    constexpr auto word = fil::mem::AccessSize::word;
+    constexpr auto doubleword = fil::mem::AccessSize::doubleword;
+    bool asserted = false;
+    flash.setInterruptLevelCallback([&](std::uint32_t line, const bool level) {
+        if (line == 0U) asserted = level;
+    });
+    flash.setProgramCallback([](std::uint32_t, std::uint64_t) {
+        return fil::Error{fil::ErrorCategory::runtime, "program failed", {}};
+    });
+    unlockFlash(flash);
+    ASSERT_TRUE(flash.write(
+        flash_cr, word, (1U << 0U) | (1U << 25U), write_context
+    ));
+
+    flash.programData(0x08000000U, doubleword, 0xdeadbeefcafebabeULL);
+    ASSERT_TRUE(flash.busy());
+    ASSERT_EQ(loop.runDueEvents(flash.operationDuration()).events_executed, 1U);
+    EXPECT_FALSE(flash.busy());
+
+    const auto status = flash.read(flash_sr, fil::mem::AccessSize::word, read_context);
+    ASSERT_TRUE(status);
+    EXPECT_EQ(status.value() & 1U, 0U) << "failure does not report EOP";
+    EXPECT_NE(status.value() & (1U << 3U), 0U) << "failure sets PROGERR";
+    EXPECT_TRUE(asserted) << "ERRIE raises the FLASH error interrupt";
+    ASSERT_TRUE(flash.write(flash_sr, word, 1U << 3U, write_context));
+    EXPECT_FALSE(asserted);
+}
+
 } // namespace

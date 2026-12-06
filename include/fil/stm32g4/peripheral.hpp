@@ -579,6 +579,15 @@ public:
      * EOP.
      */
     using PageEraseCallback = std::function<Result<void>(std::uint32_t page_base, std::uint32_t page_size)>;
+    /**
+     * @brief Programs one aligned 64-bit flash doubleword at operation completion.
+     *
+     * @param address 8-byte aligned absolute address.
+     * @param data Little-endian doubleword assembled from the staged low/high
+     *             words, or supplied directly by an aligned 64-bit access.
+     * Returning an error sets FLASH_SR.PROGERR and suppresses EOP.
+     */
+    using ProgramCallback = std::function<Result<void>(std::uint32_t address, std::uint64_t data)>;
     /** @brief Observes an option-byte reload with the freshly applied OPTR image. */
     using OptionReloadCallback = std::function<void(std::uint32_t option_bits)>;
 
@@ -601,6 +610,19 @@ public:
     }
     /** @brief Installs a callback invoked whenever OBL applies an option image. */
     void setOptionReloadCallback(OptionReloadCallback callback);
+
+    /** @brief Installs the backing callback that programs one flash doubleword. */
+    void setProgramCallback(ProgramCallback callback);
+
+    /**
+     * @brief Feeds a CPU data write targeting mapped flash into the FLASH state machine.
+     *
+     * Programming requires unlocked FLASH_CR with PG set. A 32-bit access must
+     * be the low word followed by the high word at base+4; an aligned 64-bit
+     * access is accepted directly. The callback runs only when the scheduled
+     * programming interval completes.
+     */
+    void programData(std::uint32_t address, mem::AccessSize size, std::uint64_t value);
 
     /**
      * @brief Injects a single-bit ECC correction or double-bit detection event.
@@ -698,12 +720,19 @@ private:
     enum class KeySequence : std::uint8_t { idle, first_key_seen };
     /** @brief In-flight operation owned by the single FLASH state machine. */
     enum class Operation : std::uint8_t { none, erase, program, option_program };
+    /** @brief Ordered 32-bit staging state for one doubleword programming operation. */
+    enum class ProgramStage : std::uint8_t { idle, low_word };
 
     /** @brief Starts an erase/program busy interval (or completes synchronously). */
     void startOperation(Operation operation, std::uint32_t control);
     /** @brief Applies the backing effect, updates SR and drops BSY. */
     void completeOperation();
     void cancelOperation() noexcept;
+    /** @brief Starts a data-backed program of one aligned doubleword. */
+    void beginProgram(std::uint32_t address, std::uint64_t data);
+    /** @brief Records a programming validation/sequence error and clears staging. */
+    void rejectProgram(std::uint32_t error_bit, const char* reason, std::uint32_t address);
+    void clearProgramStage() noexcept;
     /** @brief Applies OPTR boot/protection/DBANK fields and notifies observers. */
     void applyOptionBytes();
     /** @brief Recomputes the single FLASH interrupt line from SR/CR/ECCR. */
@@ -721,7 +750,14 @@ private:
     std::uint32_t acr_{0};
     std::uint64_t acr_generation_{1};
     PageEraseCallback page_erase_callback_;
+    ProgramCallback program_callback_;
     OptionReloadCallback option_reload_callback_;
+    ProgramStage program_stage_{ProgramStage::idle};
+    std::uint32_t staged_program_address_{0U};
+    std::uint32_t staged_low_word_{0U};
+    std::uint32_t program_address_{0U};
+    std::uint64_t program_data_{0U};
+    bool program_has_data_{false};
     std::uint32_t flash_base_{0x08000000U};
     std::uint32_t page_size_{4096U};
     std::uint32_t bank_size_{512U * 1024U};

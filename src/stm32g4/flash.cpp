@@ -93,6 +93,132 @@ void FlashPeripheral::setOptionReloadCallback(OptionReloadCallback callback) {
     option_reload_callback_ = std::move(callback);
 }
 
+void FlashPeripheral::setProgramCallback(ProgramCallback callback) {
+    program_callback_ = std::move(callback);
+}
+
+void FlashPeripheral::clearProgramStage() noexcept {
+    program_stage_ = ProgramStage::idle;
+    staged_program_address_ = 0U;
+    staged_low_word_ = 0U;
+}
+
+void FlashPeripheral::rejectProgram(
+    const std::uint32_t error_bit,
+    const char* const reason,
+    const std::uint32_t address
+) {
+    clearProgramStage();
+    setRegister(sr, registerValue(sr) | error_bit);
+    traceEvent(
+        "flash_program_error",
+        {
+            {"address", hexValue(address)},
+            {"reason", reason == nullptr ? "invalid" : reason},
+            {"status", hexValue(registerValue(sr))},
+        }
+    );
+    updateInterruptLevel();
+}
+
+void FlashPeripheral::beginProgram(
+    const std::uint32_t address,
+    const std::uint64_t data
+) {
+    clearProgramStage();
+    program_address_ = address & ~7U;
+    program_data_ = data;
+    program_has_data_ = true;
+    traceEvent(
+        "flash_program_staged",
+        {
+            {"address", hexValue(program_address_)},
+            {"data", hexValue(program_data_)},
+        }
+    );
+    startOperation(Operation::program, registerValue(cr));
+}
+
+void FlashPeripheral::programData(
+    const std::uint32_t address,
+    const mem::AccessSize size,
+    const std::uint64_t value
+) {
+    if (operation_ != Operation::none) {
+        traceEvent(
+            "flash_program_ignored",
+            {
+                {"address", hexValue(address)},
+                {"reason", "busy"},
+            }
+        );
+        return;
+    }
+    if ((registerValue(cr) & lock) != 0U) {
+        rejectProgram(wrperr, "locked", address);
+        return;
+    }
+    if ((registerValue(cr) & pg) == 0U) {
+        rejectProgram(pgserr, "pg_clear", address);
+        return;
+    }
+
+    if (size == mem::AccessSize::word) {
+        if ((address & 3U) != 0U) {
+            rejectProgram(pgaerr, "misaligned_word", address);
+            return;
+        }
+        const std::uint32_t doubleword_address = address & ~7U;
+        const std::uint32_t offset = address & 7U;
+        if (offset == 0U) {
+            if (program_stage_ != ProgramStage::idle) {
+                rejectProgram(pgserr, "duplicate_low_word", address);
+                return;
+            }
+            program_stage_ = ProgramStage::low_word;
+            staged_program_address_ = doubleword_address;
+            staged_low_word_ = static_cast<std::uint32_t>(value);
+            traceEvent(
+                "flash_program_low_word",
+                {
+                    {"address", hexValue(address)},
+                    {"data", hexValue(staged_low_word_)},
+                }
+            );
+            return;
+        }
+        if (offset == 4U) {
+            if (program_stage_ != ProgramStage::low_word
+                || staged_program_address_ != doubleword_address) {
+                rejectProgram(pgserr, "high_word_without_low", address);
+                return;
+            }
+            const std::uint64_t data =
+                static_cast<std::uint64_t>(staged_low_word_)
+                | (static_cast<std::uint64_t>(static_cast<std::uint32_t>(value)) << 32U);
+            beginProgram(doubleword_address, data);
+            return;
+        }
+        rejectProgram(pgaerr, "word_offset", address);
+        return;
+    }
+
+    if (size == mem::AccessSize::doubleword) {
+        if ((address & 7U) != 0U) {
+            rejectProgram(pgaerr, "misaligned_doubleword", address);
+            return;
+        }
+        if (program_stage_ != ProgramStage::idle) {
+            rejectProgram(pgserr, "doubleword_after_low_word", address);
+            return;
+        }
+        beginProgram(address, value);
+        return;
+    }
+
+    rejectProgram(sizerr, "unsupported_size", address);
+}
+
 bool FlashPeripheral::busy() const noexcept {
     return (registerValue(sr) & busy_bit) != 0U;
 }
@@ -194,6 +320,10 @@ void FlashPeripheral::storeRegister(
     } else if (word_offset == cr) {
         // STRT/OPTSTRT/OBL_LAUNCH are self-clearing command strobes.
         setRegister(cr, value & ~self_clearing_control);
+        if ((value & pg) == 0U && operation_ == Operation::none) {
+            // Leaving program mode discards any half-staged doubleword.
+            clearProgramStage();
+        }
         if ((value & strt) != 0U && operation_ == Operation::none) {
             if ((value & per) != 0U) {
                 startOperation(Operation::erase, value);
@@ -248,8 +378,14 @@ void FlashPeripheral::completeOperation() {
     if (operation_ == Operation::none) return;
     const Operation operation = operation_;
     const std::uint32_t control = operation_control_;
+    const std::uint32_t program_address = program_address_;
+    const std::uint64_t program_data = program_data_;
+    const bool program_has_data = program_has_data_;
     operation_ = Operation::none;
     operation_control_ = 0U;
+    program_address_ = 0U;
+    program_data_ = 0U;
+    program_has_data_ = false;
 
     bool succeeded = true;
     if (operation == Operation::erase && page_erase_callback_) {
@@ -258,6 +394,10 @@ void FlashPeripheral::completeOperation() {
         const std::uint32_t page_base =
             flash_base_ + bank * bank_size_ + page * page_size_;
         succeeded = static_cast<bool>(page_erase_callback_(page_base, page_size_));
+    } else if (operation == Operation::program
+        && program_has_data
+        && program_callback_) {
+        succeeded = static_cast<bool>(program_callback_(program_address, program_data));
     }
 
     std::uint32_t status = registerValue(sr) & ~busy_bit;
@@ -266,7 +406,7 @@ void FlashPeripheral::completeOperation() {
         status &= ~error_mask;
     } else {
         status &= ~eop;
-        status |= operr;
+        status |= operation == Operation::program ? progerr : operr;
     }
     setRegister(sr, status);
 
@@ -283,11 +423,20 @@ void FlashPeripheral::completeOperation() {
                 {"success", succeeded ? "1" : "0"},
             }
         );
+    } else if (operation == Operation::program) {
+        traceEvent(
+            "flash_program_complete",
+            {
+                {"address", hexValue(program_address)},
+                {"data", hexValue(program_data)},
+                {"success", succeeded ? "1" : "0"},
+            }
+        );
     } else {
         traceEvent(
             "flash_operation_complete",
             {
-                {"operation", operation == Operation::program ? "program" : "option_program"},
+                {"operation", "option_program"},
                 {"success", succeeded ? "1" : "0"},
             }
         );
@@ -299,6 +448,10 @@ void FlashPeripheral::cancelOperation() noexcept {
     operation_event_.cancel();
     operation_ = Operation::none;
     operation_control_ = 0U;
+    program_address_ = 0U;
+    program_data_ = 0U;
+    program_has_data_ = false;
+    clearProgramStage();
 }
 
 void FlashPeripheral::applyOptionBytes() {
