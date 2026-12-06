@@ -35,6 +35,7 @@ add_executable(fil_tests
     unit/monitor_test.cpp
     unit/network_protocol_test.cpp
     unit/peripheral_test.cpp
+    unit/rcc_clock_test.cpp
     unit/scheduler_tick_test.cpp
     unit/smoke_test.cpp
     unit/startup_runtime_test.cpp

@@ -326,8 +326,56 @@ private:
     std::vector<PeripheralAccess> accesses_;
 };
 
+/** @brief One computed RCC clock-domain rate delivered to subscribers. */
+struct ClockDomain {
+    std::string name;
+    std::uint64_t hz{0};
+    bool enabled{false};
+};
+
+/** @brief One source/divider node in the RCC clock graph. */
+struct ClockNode {
+    std::string name;
+    std::uint64_t hz{0};
+    bool enabled{false};
+    std::vector<ClockNode*> consumers;
+};
+
+/** @brief Structured rejection of invalid RCC clock programming. */
+struct ClockDiagnostic {
+    std::uint32_t offset{0};
+    std::uint32_t value{0};
+    std::string reason;
+};
+
+/** @brief Reset cause recorded in RCC_CSR by a board restart path. */
+enum class ResetCause : std::uint8_t {
+    watchdog,
+    window_watchdog,
+    software,
+    pin,
+    brownout,
+    low_power,
+    option_byte,
+};
+
 class RccPeripheral final : public RegisterPeripheral {
 public:
+    using ClockDomainCallback = std::function<void(const ClockDomain&)>;
+    using ClockGateCallback = std::function<void(bool enabled)>;
+    using PeripheralResetCallback = std::function<void()>;
+    using ClockDiagnosticCallback = std::function<void(const ClockDiagnostic&)>;
+
+    /** @brief Deterministic oscillator/PLL startup delays; zero preserves immediate readiness. */
+    struct OscillatorStartupDelays {
+        sim::SimTimeNs hsi{0};
+        sim::SimTimeNs hse{0};
+        sim::SimTimeNs pll{0};
+        sim::SimTimeNs lsi{0};
+        sim::SimTimeNs lse{0};
+        sim::SimTimeNs hsi48{0};
+    };
+
     explicit RccPeripheral(
         bool hse_present = true,
         std::uint64_t hse_hz = 8000000,
@@ -337,12 +385,86 @@ public:
 
     [[nodiscard]] std::uint64_t systemClockHz() const noexcept { return system_clock_hz_; }
     [[nodiscard]] std::uint64_t hclkHz() const noexcept { return hclk_hz_; }
+
+    /** @brief Legacy notification used by timers before the named clock graph existed. */
     void setClockChangedCallback(std::function<void(std::uint64_t)> callback);
     /** Reports HCLK and independently gated ADC12/ADC345 kernel clocks. */
     void setAdcClockChangedCallback(
         std::function<void(std::uint64_t, std::uint64_t, std::uint64_t, bool, bool, bool)> callback
     );
     void setAdcResetChangedCallback(std::function<void(bool, bool)> callback);
+
+    /** @brief Observes every named-domain rate/enable transition. */
+    void setClockDomainChangedCallback(ClockDomainCallback callback);
+    /** @brief Subscribes one named domain and immediately reports its current value. */
+    void subscribeClockDomain(std::string_view name, ClockDomainCallback callback);
+    /** @brief Looks up a computed domain; unknown names report a disabled zero rate. */
+    [[nodiscard]] ClockDomain clockDomain(std::string_view name) const;
+    [[nodiscard]] const std::vector<ClockDomain>& clockDomains() const noexcept {
+        return clock_domains_;
+    }
+
+    /** @brief Looks up one graph node (case-insensitive) or null when unknown. */
+    [[nodiscard]] const ClockNode* clockNode(std::string_view name) const noexcept;
+    [[nodiscard]] const std::array<ClockNode, 15>& clockNodes() const noexcept {
+        return clock_nodes_;
+    }
+
+    /**
+     * @brief Observes one RCC gate bit and immediately reports its current state.
+     *
+     * The register offsets are RCC-relative (AHB1/2/3ENR, APB1ENR1/2, APB2ENR).
+     */
+    void subscribeClockGate(
+        std::string_view name,
+        std::uint32_t enable_register,
+        std::uint32_t enable_bit,
+        ClockGateCallback callback
+    );
+
+    /**
+     * @brief Calls back on the rising edge of one RCC reset bit.
+     *
+     * The register offsets are RCC-relative (AHB1/2/3RSTR, APB1RSTR1/2,
+     * APB2RSTR). Only the selected peripheral/group is reset by the subscriber.
+     */
+    void subscribePeripheralReset(
+        std::string_view name,
+        std::uint32_t reset_register,
+        std::uint32_t reset_bit,
+        PeripheralResetCallback callback
+    );
+
+    [[nodiscard]] bool clockGateEnabled(
+        std::uint32_t enable_register,
+        std::uint32_t enable_bit
+    ) const noexcept;
+    [[nodiscard]] bool resetAsserted(
+        std::uint32_t reset_register,
+        std::uint32_t reset_bit
+    ) const noexcept;
+
+    /** @brief Sets IWDGRSTF (false) or WWDGRSTF (true) after a board restart. */
+    void setWatchdogResetCause(bool window);
+    /** @brief Sets one CSR reset-cause flag without disturbing the others. */
+    void setResetCause(ResetCause cause);
+    /** @brief Reads the modeled CSR reset-cause flag mask. */
+    [[nodiscard]] std::uint32_t resetCauseFlags() const noexcept;
+
+    void setOscillatorStartupDelays(const OscillatorStartupDelays& delays) noexcept {
+        startup_delays_ = delays;
+    }
+    [[nodiscard]] const OscillatorStartupDelays& oscillatorStartupDelays() const noexcept {
+        return startup_delays_;
+    }
+
+    /** @brief Simulates HSE loss for CSS tests and board-level fault injection. */
+    void setHsePresent(bool present);
+
+    [[nodiscard]] const std::optional<ClockDiagnostic>& lastClockDiagnostic() const noexcept {
+        return last_clock_diagnostic_;
+    }
+    void setClockDiagnosticCallback(ClockDiagnosticCallback callback);
 
 protected:
     void storeRegister(
@@ -355,12 +477,61 @@ protected:
     void onReset() override;
 
 private:
+    enum class Oscillator : std::uint8_t {
+        hsi,
+        hse,
+        pll,
+        lsi,
+        lse,
+        hsi48,
+    };
+
+    struct ClockSubscription {
+        std::string name;
+        ClockDomainCallback callback;
+    };
+
+    struct GateSubscription {
+        std::string name;
+        std::uint32_t enable_register{0};
+        std::uint32_t enable_bit{0};
+        ClockGateCallback callback;
+        bool last_enabled{false};
+    };
+
+    struct ResetSubscription {
+        std::string name;
+        std::uint32_t reset_register{0};
+        std::uint32_t reset_bit{0};
+        PeripheralResetCallback callback;
+    };
+
     void updateClockReadyBits();
     void updateSystemClock();
     void updateAdcClocks(bool force_callback = false);
     void updateAdcResets();
+    void recomputeClockGraph();
+    void updateClockGates(std::uint32_t word_offset, std::uint32_t value);
+    void updatePeripheralResets(std::uint32_t word_offset, std::uint32_t previous, std::uint32_t value);
+    void applyCsrWrite(std::uint32_t previous, std::uint32_t value, std::uint32_t write_mask);
+    void updateOscillatorTransitions(std::uint32_t word_offset, std::uint32_t previous, std::uint32_t value);
+    void setOscillatorEnabled(Oscillator oscillator, bool enabled);
+    void setOscillatorReady(Oscillator oscillator, bool ready);
+    [[nodiscard]] bool oscillatorReady(Oscillator oscillator) const noexcept;
+    [[nodiscard]] sim::ScheduledEvent& oscillatorEvent(Oscillator oscillator) noexcept;
+    void cancelOscillatorEvent(Oscillator oscillator) noexcept;
+    [[nodiscard]] const char* oscillatorName(Oscillator oscillator) const noexcept;
+    [[nodiscard]] bool pllConfigurationValid(std::string& reason) const;
+    void diagnoseClock(std::uint32_t offset, std::uint32_t value, std::string reason);
     [[nodiscard]] std::uint64_t pllClockHz() const noexcept;
+    [[nodiscard]] std::uint64_t pllQClockHz() const noexcept;
     [[nodiscard]] std::uint64_t hclkClockHz() const noexcept;
+    [[nodiscard]] std::uint64_t apbClockHz(std::uint32_t ppre_field) const noexcept;
+    [[nodiscard]] std::uint64_t timerClockHz(std::uint32_t ppre_field) const noexcept;
+    [[nodiscard]] std::uint64_t usartClockHz(std::uint32_t instance) const noexcept;
+    [[nodiscard]] std::uint64_t fdcanClockHz() const noexcept;
+    [[nodiscard]] std::uint64_t usbClockHz() const noexcept;
+    [[nodiscard]] std::uint64_t rtcClockHz() const noexcept;
     [[nodiscard]] std::uint64_t adcKernelClockHz(std::uint32_t selector) const noexcept;
 
     bool hse_present_{true};
@@ -372,6 +543,27 @@ private:
     bool adc12_enabled_{false};
     bool adc345_enabled_{false};
     bool hpre_div1_allowed_{true};
+    bool hsi_ready_{true};
+    bool hse_ready_{false};
+    bool pll_ready_{false};
+    bool lsi_ready_{false};
+    bool lse_ready_{false};
+    bool hsi48_ready_{false};
+    OscillatorStartupDelays startup_delays_{};
+    sim::ScheduledEvent hsi_ready_event_;
+    sim::ScheduledEvent hse_ready_event_;
+    sim::ScheduledEvent pll_ready_event_;
+    sim::ScheduledEvent lsi_ready_event_;
+    sim::ScheduledEvent lse_ready_event_;
+    sim::ScheduledEvent hsi48_ready_event_;
+    std::array<ClockNode, 15> clock_nodes_{};
+    std::vector<ClockDomain> clock_domains_;
+    std::vector<ClockSubscription> clock_subscriptions_;
+    ClockDomainCallback clock_domain_changed_;
+    std::vector<GateSubscription> gate_subscriptions_;
+    std::vector<ResetSubscription> reset_subscriptions_;
+    std::optional<ClockDiagnostic> last_clock_diagnostic_;
+    ClockDiagnosticCallback clock_diagnostic_callback_;
     std::function<void(std::uint64_t)> clock_changed_;
     std::function<void(std::uint64_t, std::uint64_t, std::uint64_t, bool, bool, bool)> adc_clock_changed_;
     std::function<void(bool, bool)> adc_reset_changed_;

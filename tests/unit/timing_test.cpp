@@ -209,6 +209,7 @@ TEST(WatchdogBoardTest, RestartsFromLiveFlashAndRetainsScheduledExternalEvents) 
     EXPECT_EQ(board.cpu().state().r[0], 42U);
     EXPECT_EQ(board.cpu().state().r[1], 0U);
     EXPECT_EQ(board.cpu().state().r[15], 0x08000102U);
+    EXPECT_NE(memory.read32(0x40021094U).value() & (1U << 29U), 0U);
 
     const auto& records = board.trace().records();
     ASSERT_GE(records.size(), 2U);

@@ -1863,10 +1863,11 @@ std::optional<Board::BoundaryStop> Board::settleInstructionBoundarySlow() {
         // the ELF or dropping external stimuli in the EventLoop.
         system_->reset(image_.vectorBase());
         peripherals_->reset();
+        const bool window = *watchdog == stm32g4::WatchdogReset::window;
+        peripherals_->rcc().setWatchdogResetCause(window);
         if (const auto restarted = resetCore(true); !restarted) {
             return BoundaryStop{BoardStopReason::architectural_fault, restarted.error().message};
         }
-        const bool window = *watchdog == stm32g4::WatchdogReset::window;
         trace_->record(event_loop_->now(), config_.name, "watchdog_reset",
             {{"source", window ? "WWDG" : "IWDG"}});
         return std::nullopt;
