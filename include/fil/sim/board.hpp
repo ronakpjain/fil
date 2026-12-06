@@ -25,6 +25,11 @@ namespace fil::cortexm {
 class ExceptionController;
 class SystemControl;
 }
+namespace fil::debug {
+class ItmStimulus;
+class ItmStimulusPorts;
+class WatchpointController;
+}
 namespace fil::stm32g4 {
 class Stm32G4;
 }
@@ -88,6 +93,7 @@ struct BoardRunOptions {
     std::uint64_t spin_threshold{1'000'000};     ///< Logical instructions in a repeated exact-state loop.
     bool enable_jit{true};                       ///< Native compilation, enabled by default.
     std::uint32_t adc_decimation{1}; ///< Keep 1 of N continuous ADC scans; higher skips side effects.
+    debug::WatchpointController* watchpoint_controller{nullptr}; ///< Optional value-aware access observer.
 };
 
 /** @brief Matched data access reported by a watchpoint stop. */
@@ -345,6 +351,7 @@ public:
     [[nodiscard]] const elf::ElfImage& image() const noexcept { return image_; }
     [[nodiscard]] EventLoop& eventLoop() noexcept { return *event_loop_; }
     [[nodiscard]] TraceRecorder& trace() noexcept { return *trace_; }
+    [[nodiscard]] debug::ItmStimulus& itm() noexcept { return *itm_; }
     [[nodiscard]] stm32g4::Stm32G4& peripherals() noexcept { return *peripherals_; }
     [[nodiscard]] const config::BoardConfig& config() const noexcept { return config_; }
 
@@ -517,6 +524,8 @@ private:
     EventLoop* event_loop_{nullptr};
     TraceRecorder* trace_{nullptr};
     std::unique_ptr<cortexm::SystemControl> system_;
+    std::unique_ptr<debug::ItmStimulus> itm_;
+    std::unique_ptr<debug::ItmStimulusPorts> itm_ports_;
     std::unique_ptr<stm32g4::Stm32G4> peripherals_;
     mem::MemoryBus memory_;
     std::unique_ptr<cpu::CortexM4> cpu_;

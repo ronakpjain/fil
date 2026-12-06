@@ -1,4 +1,5 @@
 #include "fil/cortexm/system_control.hpp"
+#include "fil/debug/itm.hpp"
 
 #include <bit>
 #include <cstdint>
@@ -39,6 +40,8 @@ void SystemControl::reset(const std::uint32_t vector_base) {
     bfar_ = 0;
     cpacr_ = 0;
     demcr_ = 0;
+    itm_trace_enable_ = 0;
+    itm_trace_control_ = 0;
     // Silicon reset leaves ASPEN/LSPEN clear; firmware opts into automatic
     // FPCA tracking and lazy FP stacking with an explicit FPCCR write.
     fpccr_ = 0;
@@ -310,6 +313,8 @@ std::uint32_t SystemControl::readWord(const std::uint32_t offset) {
     if (offset == 0xed38U) return bfar_;
     if (offset == 0xed88U) return cpacr_;
     if (offset == 0xedfcU) return demcr_;
+    if (offset == 0x0e00U) return itm_trace_enable_;
+    if (offset == 0x0e80U) return itm_trace_control_;
     if (offset == 0xef34U) return fpccr_;
     return 0;
 }
@@ -384,8 +389,16 @@ void SystemControl::writeWord(
     else if (offset == 0xed38U) bfar_ = merge(bfar_);
     else if (offset == 0xed88U) cpacr_ = merge(cpacr_);
     else if (offset == 0xedfcU) demcr_ = merge(demcr_);
+    else if (offset == 0x0e00U && itm_ports_ != nullptr) itm_trace_enable_ = merge(itm_trace_enable_);
+    else if (offset == 0x0e80U && itm_ports_ != nullptr) itm_trace_control_ = merge(itm_trace_control_);
     else if (offset == 0xef34U) fpccr_ = merge(fpccr_);
     if (mutates_external_pending) refreshPendingSummary();
+}
+
+bool SystemControl::itmPortEnabled(const std::uint32_t offset) const noexcept {
+    constexpr std::uint32_t trace_enable = 1U << 24U;
+    return (demcr_ & trace_enable) != 0U && (itm_trace_control_ & 1U) != 0U
+        && (itm_trace_enable_ & (1U << (offset / 4U))) != 0U;
 }
 
 mem::MemoryResult<std::uint64_t> SystemControl::read(
@@ -394,8 +407,13 @@ mem::MemoryResult<std::uint64_t> SystemControl::read(
     const mem::AccessContext& context
 ) {
     const std::uint32_t width = mem::byteCount(size);
-    if (width > 4U || (offset & 3U) + width > 4U || offset > 0x000fffffU - (width - 1U)) {
+    if (!mem::validAccessSize(size) || width > 4U || (offset & 3U) + width > 4U
+        || offset > 0x000fffffU - (width - 1U)) {
         return accessFault(offset, size, context, "unsupported or cross-register system-control read");
+    }
+    if (itm_ports_ != nullptr && offset < debug::ItmStimulusPorts::aperture_size) {
+        if (!itmPortEnabled(offset)) return std::uint64_t{0};
+        return itm_ports_->read(offset, size, context);
     }
     const std::uint32_t lane = offset & 3U;
     const std::uint32_t value = readWord(offset & ~3U);
@@ -410,8 +428,13 @@ mem::MemoryResult<std::uint64_t> SystemControl::write(
     const mem::AccessContext& context
 ) {
     const std::uint32_t width = mem::byteCount(size);
-    if (width > 4U || (offset & 3U) + width > 4U || offset > 0x000fffffU - (width - 1U)) {
+    if (!mem::validAccessSize(size) || width > 4U || (offset & 3U) + width > 4U
+        || offset > 0x000fffffU - (width - 1U)) {
         return accessFault(offset, size, context, "unsupported or cross-register system-control write");
+    }
+    if (itm_ports_ != nullptr && offset < debug::ItmStimulusPorts::aperture_size) {
+        if (!itmPortEnabled(offset)) return std::uint64_t{0};
+        return itm_ports_->write(offset, size, value, context);
     }
     const std::uint32_t shift = (offset & 3U) * 8U;
     const std::uint32_t mask =

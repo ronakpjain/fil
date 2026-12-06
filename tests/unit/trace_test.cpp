@@ -1,8 +1,10 @@
 #include "fil/sim/trace.hpp"
+#include "fil/debug/itm.hpp"
 
 #include <cstdint>
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <string>
 #include <thread>
 #include <vector>
@@ -105,6 +107,124 @@ TEST(TraceRecorderTest, ObserverRecordSurvivesRecursiveAppend) {
     ASSERT_EQ(trace.records().size(), 1025U);
     EXPECT_EQ(trace.records().front().source, "outer");
     EXPECT_EQ(trace.records().front().type, "start");
+}
+
+TEST(ItmTest, CoalescesStimulusRunsAndRecordsTimestampedTrace) {
+    fil::sim::TraceRecorder trace;
+    fil::debug::ItmStimulus itm("cpu.itm", &trace);
+    const std::uint8_t continuation[]{0x42U, 0x43U};
+
+    ASSERT_TRUE(itm.write(3U, 0x41U, 100U).hasValue());
+    ASSERT_TRUE(itm.write(3U, std::span<const std::uint8_t>(continuation), 100U).hasValue());
+    ASSERT_TRUE(itm.write(3U, 0x44U, 101U).hasValue());
+    ASSERT_TRUE(itm.write(4U, 0x45U, 101U).hasValue());
+
+    const auto runs = itm.take_itm();
+    ASSERT_EQ(runs.size(), 3U);
+    EXPECT_EQ(runs[0].port, 3U);
+    EXPECT_EQ(runs[0].time_ns, 100U);
+    EXPECT_EQ(runs[0].bytes, (std::vector<std::uint8_t>{0x41U, 0x42U, 0x43U}));
+    EXPECT_EQ(runs[0].packet_count, 2U);
+    EXPECT_DOUBLE_EQ(runs[0].seconds(), 100.0 / 1'000'000'000.0);
+    EXPECT_EQ(runs[1].bytes, (std::vector<std::uint8_t>{0x44U}));
+    EXPECT_EQ(runs[2].port, 4U);
+    EXPECT_TRUE(itm.empty());
+
+    ASSERT_EQ(trace.records().size(), 4U);
+    EXPECT_EQ(trace.records()[0].type, "itm");
+    EXPECT_EQ(trace.records()[0].source, "cpu.itm");
+    EXPECT_EQ(trace.records()[0].time_ns, 100U);
+    const auto data = std::find_if(trace.records()[0].fields.begin(),
+        trace.records()[0].fields.end(), [](const auto& field) { return field.first == "data"; });
+    ASSERT_NE(data, trace.records()[0].fields.end());
+    EXPECT_EQ(data->second, "41");
+}
+
+TEST(ItmTest, EncodesAndDecodesContinuationPackets) {
+    const std::vector<std::uint8_t> payload{1U, 2U, 3U, 4U, 5U};
+    const auto framed = fil::debug::ItmStimulus::encode(7U, payload);
+    ASSERT_TRUE(framed.hasValue());
+    ASSERT_FALSE(framed.value().empty());
+    // Five bytes become a four-byte packet plus a one-byte continuation.
+    EXPECT_EQ(framed.value().front(), static_cast<std::uint8_t>((7U << 3U) | 0x03U));
+    EXPECT_EQ(framed.value().back(), 5U);
+
+    fil::debug::ItmStimulus itm;
+    const auto consumed = itm.decode(framed.value(), 200U);
+    ASSERT_TRUE(consumed.hasValue());
+    EXPECT_EQ(consumed.value(), framed.value().size());
+    ASSERT_EQ(itm.runs().size(), 1U);
+    EXPECT_EQ(itm.runs()[0].port, 7U);
+    EXPECT_EQ(itm.runs()[0].bytes, payload);
+    EXPECT_EQ(itm.runs()[0].packet_count, 2U);
+
+    const auto empty = fil::debug::ItmStimulus::encode(32U, payload);
+    EXPECT_FALSE(empty.hasValue()) << "ports above 31 are explicit errors";
+}
+
+TEST(ItmTest, RejectsTruncatedAndMalformedSwoPackets) {
+    fil::debug::ItmStimulus itm;
+    const std::uint8_t truncated[]{0x0aU, 0x33U}; // 2-byte port 1 packet missing one byte
+    const auto short_packet = itm.decode(truncated, 0U);
+    EXPECT_FALSE(short_packet.hasValue());
+    EXPECT_NE(short_packet.error().message.find("truncated"), std::string::npos);
+
+    const std::uint8_t malformed[]{0x04U, 0x00U};
+    const auto bad_header = itm.decode(malformed, 0U);
+    EXPECT_FALSE(bad_header.hasValue());
+    EXPECT_NE(bad_header.error().message.find("malformed"), std::string::npos);
+}
+
+TEST(ItmTest, SwoDecoderBuffersPacketsAcrossTransportChunks) {
+    const std::vector<std::uint8_t> payload{0xaaU, 0xbbU, 0xccU};
+    const auto framed = fil::debug::ItmStimulus::encode(2U, payload);
+    ASSERT_TRUE(framed.hasValue());
+
+    fil::debug::ItmStimulus itm;
+    fil::debug::SwoDecoder decoder(itm);
+    const auto first = decoder.push(
+        std::span<const std::uint8_t>(framed.value().data(), 1U), 10U);
+    ASSERT_TRUE(first.hasValue());
+    EXPECT_EQ(decoder.pendingBytes(), 1U);
+    EXPECT_TRUE(itm.empty());
+
+    const auto second = decoder.push(
+        std::span<const std::uint8_t>(framed.value().data() + 1U, framed.value().size() - 1U),
+        11U);
+    ASSERT_TRUE(second.hasValue());
+    EXPECT_EQ(decoder.pendingBytes(), 0U);
+    ASSERT_EQ(itm.runs().size(), 1U);
+    EXPECT_EQ(itm.runs()[0].time_ns, 11U);
+    EXPECT_EQ(itm.runs()[0].bytes, payload);
+}
+
+TEST(ItmTest, MmioPortsEmitAccessWidthBytesAndFaultUnsupportedOffsets) {
+    fil::sim::EventLoop loop;
+    static_cast<void>(loop.advanceBy(123U));
+    fil::debug::ItmStimulus itm;
+    fil::debug::ItmStimulusPorts ports(itm, &loop);
+    const fil::mem::AccessContext context{fil::mem::AccessType::data_write, 0U};
+
+    ASSERT_TRUE(ports.write(0U, fil::mem::AccessSize::byte, 0x41U, context).hasValue());
+    ASSERT_TRUE(ports.write(4U, fil::mem::AccessSize::halfword, 0x4241U, context).hasValue());
+    ASSERT_TRUE(ports.write(8U, fil::mem::AccessSize::word, 0x44434241U, context).hasValue());
+    EXPECT_TRUE(ports.read(0U, fil::mem::AccessSize::word, context).hasValue());
+
+    const auto runs = itm.takeItm();
+    ASSERT_EQ(runs.size(), 3U);
+    EXPECT_EQ(runs[0].time_ns, 123U);
+    EXPECT_EQ(runs[0].bytes, (std::vector<std::uint8_t>{0x41U}));
+    EXPECT_EQ(runs[1].port, 1U);
+    EXPECT_EQ(runs[1].bytes, (std::vector<std::uint8_t>{0x41U, 0x42U}));
+    EXPECT_EQ(runs[2].port, 2U);
+    EXPECT_EQ(runs[2].bytes, (std::vector<std::uint8_t>{0x41U, 0x42U, 0x43U, 0x44U}));
+
+    EXPECT_FALSE(ports.write(0x80U, fil::mem::AccessSize::word, 1U, context).hasValue())
+        << "unsupported ITM registers fault explicitly";
+    EXPECT_FALSE(ports.write(3U, fil::mem::AccessSize::halfword, 1U, context).hasValue())
+        << "an access may not cross a stimulus-port word";
+    EXPECT_FALSE(ports.write(0U, fil::mem::AccessSize::doubleword, 1U, context).hasValue())
+        << "ITM ports accept at most one 32-bit word";
 }
 
 } // namespace

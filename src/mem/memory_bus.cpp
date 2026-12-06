@@ -512,11 +512,6 @@ MemoryResult<std::uint64_t> MemoryBus::read(
                 region->info.name, "MMIO access requires coordinator synchronization"
             );
         }
-        if (access_watch_log_enabled_ && context.pc != 0U) {
-            access_watch_log_.push_back(
-                {address, static_cast<std::uint8_t>(width), false}
-            );
-        }
         ++side_effect_generation_;
         ++mmio_generation_;
         auto result = region->device->read(offset, size, context);
@@ -526,6 +521,10 @@ MemoryResult<std::uint64_t> MemoryBus::read(
         if (result) {
             result.value() &= accessWidthMask(size);
             chargeCpuData(address, size, context);
+            if (watchingGuest(context) && context.type == AccessType::data_read) {
+                access_watch_log_.push_back({address, static_cast<std::uint8_t>(width), false,
+                    context.pc, result.value(), result.value()});
+            }
         }
         return result;
     }
@@ -538,6 +537,9 @@ MemoryResult<std::uint64_t> MemoryBus::read(
     std::uint64_t value = 0;
     for (std::uint32_t index = 0; index < width; ++index) {
         value |= static_cast<std::uint64_t>(region->bytes[offset + index]) << (index * 8U);
+    }
+    if (watchingGuest(context) && context.type == AccessType::data_read) {
+        access_watch_log_.push_back({address, static_cast<std::uint8_t>(width), false, context.pc, value, value});
     }
     return value;
 }
@@ -597,10 +599,12 @@ MemoryResult<std::uint64_t> MemoryBus::write(
                 region->info.name, "MMIO access requires coordinator synchronization"
             );
         }
-        if (access_watch_log_enabled_ && context.pc != 0U) {
-            access_watch_log_.push_back(
-                {address, static_cast<std::uint8_t>(width), true}
-            );
+        const bool watch = watchingGuest(context);
+        std::optional<std::uint64_t> old_value;
+        if (watch && width <= 4U && (offset & 3U) + width <= 4U) {
+            if (const auto* word = region->device->directReadWord(offset & ~3U)) {
+                old_value = (*word >> ((offset & 3U) * 8U)) & accessWidthMask(size);
+            }
         }
         ++side_effect_generation_;
         ++mmio_generation_;
@@ -611,11 +615,16 @@ MemoryResult<std::uint64_t> MemoryBus::write(
             result.fault().region = region->info.name;
         }
         if (result) chargeCpuData(address, size, context);
+        if (result && watch) {
+            access_watch_log_.push_back({address, static_cast<std::uint8_t>(width), true,
+                context.pc, old_value, value & accessWidthMask(size)});
+        }
         return result;
     }
 
     addStoreFootprint(address, width, context);
     chargeCpuData(address, size, context);
+    if (watchingGuest(context)) recordBackedWatchWrite(*region, address, width, value, context);
     storeBackedBytes(*region, address, width, value, context.pc == 0U);
     if (region->info.executable) {
         ++execution_generation_;
@@ -759,6 +768,9 @@ bool MemoryBus::tryFastRead32(
     chargeCpuData(address, AccessSize::word, context);
     const std::size_t offset = address - region->info.base;
     value_out = loadBackedWord(region->bytes.data() + offset);
+    if (watchingGuest(context) && context.type == AccessType::data_read) {
+        access_watch_log_.push_back({address, 4U, false, context.pc, value_out, value_out});
+    }
     return true;
 }
 
@@ -775,6 +787,7 @@ bool MemoryBus::tryFastWrite32(
     }
     addStoreFootprint(address, sizeof(value), context);
     chargeCpuData(address, AccessSize::word, context);
+    if (watchingGuest(context)) recordBackedWatchWrite(*region, address, 4U, value, context);
     const std::size_t offset = address - region->info.base;
     if (!storeBackedWord(*region, offset, value, context.pc == 0U))
         storeBackedBytes(*region, address, sizeof(value), value, context.pc == 0U);
@@ -819,6 +832,9 @@ bool MemoryBus::tryFastRead(
         value = detail::decodeLittleEndianBytes(region->bytes.data() + offset, width);
     }
     value_out = value;
+    if (watchingGuest(context) && context.type == AccessType::data_read) {
+        access_watch_log_.push_back({address, static_cast<std::uint8_t>(width), false, context.pc, value, value});
+    }
     return true;
 }
 
@@ -838,6 +854,7 @@ bool MemoryBus::tryFastWrite(
     }
     addStoreFootprint(address, width, context);
     chargeCpuData(address, size, context);
+    if (watchingGuest(context)) recordBackedWatchWrite(*region, address, width, value, context);
     const std::size_t offset = address - region->info.base;
     if (width != sizeof(std::uint32_t)
         || !storeBackedWord(*region, offset, static_cast<std::uint32_t>(value), context.pc == 0U)) {
@@ -862,8 +879,7 @@ bool MemoryBus::tryFastReadWords(
     }
     const bool footprint = read_footprint_tracking_
         && context.type == AccessType::data_read && context.pc != 0U;
-    const bool log_reads = access_watch_log_enabled_
-        && context.type == AccessType::data_read && context.pc != 0U;
+    const bool log_reads = watchingGuest(context) && context.type == AccessType::data_read;
     const std::size_t base = address - region->info.base;
     if constexpr (std::endian::native == std::endian::little) {
         if (!footprint && !log_reads) {
@@ -872,8 +888,12 @@ bool MemoryBus::tryFastReadWords(
         }
     }
     for (std::uint32_t w = 0U; w < count; ++w) {
-        if (footprint || log_reads) addAccessFootprint(address + w * 4U, 4U);
+        const auto word_address = address + w * 4U;
+        if (footprint) addAccessFootprint(word_address, 4U);
         values_out[w] = loadBackedWord(region->bytes.data() + base + w * 4U);
+        if (log_reads) {
+            access_watch_log_.push_back({word_address, 4U, false, context.pc, values_out[w], values_out[w]});
+        }
     }
     return true;
 }
@@ -887,7 +907,8 @@ bool MemoryBus::directReadWindow(
     const std::uint32_t probe, const std::uint8_t** const base,
     std::uint32_t* const begin, std::uint32_t* const size
 ) const noexcept {
-    if (read_footprint_tracking_ || base == nullptr || begin == nullptr || size == nullptr) {
+    if (read_footprint_tracking_ || access_watch_log_enabled_
+        || base == nullptr || begin == nullptr || size == nullptr) {
         return false;
     }
     const Region* const region = find(probe);
@@ -907,7 +928,8 @@ bool MemoryBus::directReadWindow(const std::uint32_t probe, DirectReadWindow& ou
 
 bool MemoryBus::directWriteWindow(const std::uint32_t probe, DirectWriteWindow& out) noexcept {
     if constexpr (std::endian::native != std::endian::little) return false;
-    if (read_footprint_tracking_ || store_footprint_tracking_ || write_journal_tracking_) return false;
+    if (read_footprint_tracking_ || store_footprint_tracking_ || write_journal_tracking_
+        || access_watch_log_enabled_) return false;
     auto* const region = find(probe);
     if (region == nullptr || !region->nonExecutableRam() || !region->info.writable) return false;
     out = {region->bytes.data(), region->info.base, region->info.size,
@@ -932,9 +954,11 @@ bool MemoryBus::tryFastWriteWords(
     }
     addStoreFootprint(address, static_cast<std::uint32_t>(span), context);
     const std::size_t base = address - region->info.base;
+    const bool log_writes = watchingGuest(context);
     for (std::uint32_t w = 0U; w < count; ++w) {
         const std::uint32_t value = values[w];
         const std::size_t offset = base + w * 4U;
+        if (log_writes) recordBackedWatchWrite(*region, address + w * 4U, 4U, value, context);
         if (storeBackedWord(*region, offset, value, context.pc == 0U)) continue;
         storeBackedBytes(*region, address + w * 4U, 4U, value, context.pc == 0U);
     }
@@ -998,11 +1022,6 @@ void MemoryBus::addReadFootprint(
 void MemoryBus::addAccessFootprint(
     const std::uint32_t address, const std::uint32_t width
 ) const noexcept {
-    if (access_watch_log_enabled_ && width != 0U) {
-        access_watch_log_.push_back(
-            {address, static_cast<std::uint8_t>(std::min<std::uint32_t>(width, 8U)), false}
-        );
-    }
     if (!read_footprint_tracking_ || width == 0U) return;
     // Dominant case: an aligned access within one word marks only that
     // word, skipping the span loop and 64-bit end arithmetic.
@@ -1022,17 +1041,21 @@ void MemoryBus::addStoreFootprint(
     const AccessContext& context
 ) noexcept {
     if (context.pc == 0U || width == 0U) return;
-    if (access_watch_log_enabled_) {
-        access_watch_log_.push_back(
-            {address, static_cast<std::uint8_t>(std::min<std::uint32_t>(width, 8U)), true}
-        );
-    }
     if (!store_footprint_tracking_) return;
     const std::uint32_t first_word = address & ~std::uint32_t{3U};
     const std::uint64_t end = static_cast<std::uint64_t>(address) + width;
     for (std::uint64_t word = first_word; word < end; word += 4U) {
         addReadFootprint(read_footprint_, static_cast<std::uint32_t>(word));
     }
+}
+
+void MemoryBus::recordBackedWatchWrite(
+    const Region& region, const std::uint32_t address, const std::uint32_t width,
+    const std::uint64_t value, const AccessContext& context
+) noexcept {
+    const auto old = detail::decodeLittleEndianBytes(region.bytes.data() + (address - region.info.base), width);
+    access_watch_log_.push_back({address, static_cast<std::uint8_t>(width), true, context.pc,
+        old, value & accessWidthMask(static_cast<AccessSize>(width))});
 }
 
 bool MemoryBus::footprintContains(

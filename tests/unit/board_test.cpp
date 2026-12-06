@@ -1,4 +1,5 @@
 #include "fil/sim/board.hpp"
+#include "fil/debug/itm.hpp"
 #include "fil/sim/world.hpp"
 #include "../fixture_support.hpp"
 #include "fil/stm32g4/stm32g4.hpp"
@@ -29,6 +30,32 @@ TEST(BoardTest, RunsBoardToBreakpoint) {
         << "runs fixture firmware to BKPT";
     EXPECT_TRUE(result.instructions == 3) << "counts fixture instructions deterministically";
     EXPECT_TRUE(result.time_ns > 0) << "advances simulated board time from CPU cycles";
+}
+
+TEST(BoardTest, FirmwareItmWriteEmitsTimestampedStimulusOnPort31) {
+    auto loaded = fil::sim::Board::load(fixtureBoard(), true);
+    ASSERT_TRUE(loaded);
+    auto& board = *loaded.value();
+    auto& state = board.cpu().state();
+    state.r[0] = 0x4241U;
+    state.r[1] = 0xe000007cU;
+    ASSERT_TRUE(board.memory().write8(state.r[1], 0xffU)); // Disabled stimulus is ignored.
+    EXPECT_TRUE(board.itm().empty());
+    ASSERT_TRUE(board.memory().write32(0xe000edfcU, 1U << 24U)); // DEMCR.TRCENA
+    ASSERT_TRUE(board.memory().write32(0xe0000e80U, 1U)); // ITM_TCR.ITMENA
+    ASSERT_TRUE(board.memory().write32(0xe0000e00U, 1U << 31U)); // ITM_TER port 31
+    ASSERT_TRUE(board.memory().write16(state.r[15], 0x8008U)); // STRH r0, [r1]
+    fil::sim::BoardRunOptions options;
+    options.max_instructions = 1;
+    options.duration_ns = 0;
+    EXPECT_EQ(board.run(options).instructions, 1U);
+
+    const auto runs = board.itm().takeItm();
+    ASSERT_EQ(runs.size(), 1U);
+    EXPECT_EQ(runs.front().port, 31U);
+    EXPECT_EQ(runs.front().time_ns, 0U);
+    EXPECT_EQ(runs.front().bytes, (std::vector<std::uint8_t>{0x41U, 0x42U}));
+    EXPECT_TRUE(board.itm().takeItm().empty());
 }
 
 bool installIdleLoop(fil::sim::Board& board) {

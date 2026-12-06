@@ -11,6 +11,8 @@
 #include <optional>
 #include <string_view>
 
+namespace fil::debug { class ItmStimulusPorts; }
+
 namespace fil::cortexm {
 
 /** @brief Architecturally visible exception numbers used by Cortex-M firmware. */
@@ -42,6 +44,7 @@ public:
 
     /** @brief Restores all registers and pending/active state to reset values. */
     void reset(std::uint32_t vector_base);
+    void attachItm(debug::ItmStimulusPorts& ports) noexcept { itm_ports_ = &ports; }
 
     /** @brief Advances SysTick and DWT by a deterministic number of CPU cycles. */
     void advanceCycles(std::uint64_t cycles);
@@ -143,6 +146,7 @@ public:
     [[nodiscard]] std::string_view name() const noexcept override { return "cortexm-system"; }
 
 private:
+    [[nodiscard]] bool itmPortEnabled(std::uint32_t offset) const noexcept;
     [[nodiscard]] std::uint32_t readWord(std::uint32_t aligned_offset);
     void writeWord(std::uint32_t aligned_offset, std::uint32_t value, std::uint32_t lane_mask);
     [[nodiscard]] static mem::BusFault accessFault(
@@ -168,6 +172,7 @@ private:
     bool systick_count_flag_{false};
 
     std::uint32_t vtor_{0x08000000U};
+    debug::ItmStimulusPorts* itm_ports_{nullptr};
     std::uint32_t aircr_{0};
     std::uint32_t scr_{0};
     std::uint32_t ccr_{0x00000200U};
@@ -178,6 +183,8 @@ private:
     std::uint32_t bfar_{0};
     std::uint32_t cpacr_{0};
     std::uint32_t demcr_{0};
+    std::uint32_t itm_trace_enable_{0};
+    std::uint32_t itm_trace_control_{0};
     std::uint32_t fpccr_{0xc0000000U};
     std::uint32_t dwt_ctrl_{0};
     std::uint32_t dwt_cyccnt_{0};

@@ -5,6 +5,8 @@
 #include "fil/cpu/decoder.hpp"
 #include "fil/cortexm/exceptions.hpp"
 #include "fil/cortexm/system_control.hpp"
+#include "fil/debug/itm.hpp"
+#include "fil/debug/watchpoints.hpp"
 #include "fil/mem/mcu_map.hpp"
 #include "fil/stm32g4/stm32g4.hpp"
 
@@ -221,6 +223,9 @@ Result<std::unique_ptr<Board>> Board::load(
 
 Result<void> Board::initialize(const bool strict_mmio) {
     system_ = std::make_unique<cortexm::SystemControl>(image_.vectorBase());
+    itm_ = std::make_unique<debug::ItmStimulus>(config_.name + ".itm", trace_);
+    itm_ports_ = std::make_unique<debug::ItmStimulusPorts>(*itm_, event_loop_);
+    system_->attachItm(*itm_ports_);
     auto peripherals = stm32g4::Stm32G4::create(
         *event_loop_, *trace_, *system_, true, mcu_config_.hse_hz
     );
@@ -234,6 +239,7 @@ Result<void> Board::initialize(const bool strict_mmio) {
 Result<void> Board::reset() {
     if (!system_ || !peripherals_) return runtimeError("board reset before peripheral initialization");
     if (owned_event_loop_) event_loop_->clear();
+    itm_->clear();
     system_->reset(image_.vectorBase());
     peripherals_->reset();
     auto mapped = mem::buildMcuMemoryMap(
@@ -418,7 +424,7 @@ std::optional<Board::PredictedCost> Board::peekPredictedCost() const noexcept {
 Board::PredictedBlockCosts Board::peekPredictedBlockCosts(
     const std::size_t max_instructions, const std::optional<SimTimeNs> deadline) {
     PredictedBlockCosts costs{};
-    if (max_instructions == 0U || blockBoundaryPending()) return costs;
+    if (data_bus_timing_enabled_ || max_instructions == 0U || blockBoundaryPending()) return costs;
     const auto append_exact_single = [&] {
         const auto predicted = peekPredictedCost();
         if (!predicted || predicted->frequency == 0U) return;
@@ -2301,8 +2307,16 @@ BoardRunResult Board::run(const BoardRunOptions& options) {
     const SimTimeNs deadline = options.duration_ns == 0U
         ? 0U : saturatingAdd(event_loop_->now(), options.duration_ns);
 
-    AccessWatchGuard access_watch(memory_, !options.watchpoints.empty());
+    auto* const watchpoint_controller = options.watchpoint_controller;
+    const bool watch_accesses_enabled = !options.watchpoints.empty()
+        || (watchpoint_controller != nullptr && !watchpoint_controller->empty());
+    AccessWatchGuard access_watch(memory_, watch_accesses_enabled);
     while (aggregate.instructions < options.max_instructions) {
+        if (watchpoint_controller != nullptr && watchpoint_controller->stopped()) {
+            aggregate.reason = BoardStopReason::watchpoint;
+            aggregate.message = "watchpoint controller is stopped";
+            break;
+        }
         if (peripherals_->resetRequested()) {
             if (const auto boundary = settleInstructionBoundarySlow()) {
                 aggregate.reason = boundary->reason;
@@ -2331,7 +2345,7 @@ BoardRunResult Board::run(const BoardRunOptions& options) {
         // Spin diagnosis and requested stop addresses are exact single-step
         // work, so skip block preparation and preview admission for them.
         const bool exact_stops = options.stop_address.has_value()
-            || !options.breakpoints.empty() || !options.watchpoints.empty()
+            || !options.breakpoints.empty() || watch_accesses_enabled
             || options.detect_spin;
         const std::size_t jit_limit = exact_stops
             ? 1U : static_cast<std::size_t>(std::min<std::uint64_t>(
@@ -2340,7 +2354,7 @@ BoardRunResult Board::run(const BoardRunOptions& options) {
                                     : cpu::CortexM4::JitStepOutcome::max_block));
         const auto limit_time = deadline == 0U
             ? std::nullopt : std::optional<SimTimeNs>{deadline};
-        if (!options.watchpoints.empty()) memory_.clearAccessWatchLog();
+        if (watch_accesses_enabled) memory_.clearAccessWatchLog();
         span_accounted_cycles_ = 0U;
         const bool native_owner = owner_slice_active_ && jit_ok && !exact_stops;
         const auto native = native_owner
@@ -2377,19 +2391,29 @@ BoardRunResult Board::run(const BoardRunOptions& options) {
         // Entries before this point belong to the retired instruction; any
         // later entries come from exception entry/return settling and must not
         // fire a watchpoint.
-        const auto watch_accesses = options.watchpoints.empty()
-            ? std::span<const mem::MemoryBus::AccessWatchEntry>{}
-            : std::span<const mem::MemoryBus::AccessWatchEntry>{
-                memory_.accessWatchLog().data(),
-                memory_.accessWatchLog().size()
-            };
+        const auto watch_count = watch_accesses_enabled ? memory_.accessWatchLog().size() : 0U;
         if (auto boundary = settleInstructionBoundary()) {
             aggregate.reason = boundary->reason;
             aggregate.message = std::move(boundary->message);
             break;
         }
-        if (!options.watchpoints.empty()) {
-            if (const auto hit = watchpointHit(options.watchpoints, watch_accesses)) {
+        if (watch_count != 0U) {
+            const auto accesses = memory_.accessWatchLog().first(watch_count);
+            auto hit = watchpointHit(options.watchpoints, accesses);
+            if (watchpoint_controller != nullptr) {
+                for (const auto& access : accesses) {
+                    const auto trigger = watchpoint_controller->observe({
+                        event_loop_->now(), access.pc, access.address, access.width, access.write,
+                        access.old_value, access.value,
+                    });
+                    if (!trigger) continue;
+                    debug::recordWatchpoint(*trace_, config_.name, *trigger);
+                    if (!trigger->stopped) continue;
+                    if (!hit) hit = WatchpointStop{trigger->address, trigger->write};
+                    break;
+                }
+            }
+            if (hit) {
                 aggregate.reason = BoardStopReason::watchpoint;
                 aggregate.watchpoint = *hit;
                 aggregate.message = std::string("watchpoint hit at ")

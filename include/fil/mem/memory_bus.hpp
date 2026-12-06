@@ -546,6 +546,9 @@ public:
         std::uint32_t address{0}; ///< First accessed byte.
         std::uint8_t width{0};    ///< Access width in bytes.
         bool write{false};        ///< True for stores, false for loads.
+        std::uint32_t pc{0};
+        std::optional<std::uint64_t> old_value;
+        std::uint64_t value{0};
     };
 
     /**
@@ -688,6 +691,14 @@ private:
     );
     [[nodiscard]] Result<void> addRegion(std::unique_ptr<Region> region);
     [[nodiscard]] const Region* find(std::uint32_t address) const;
+    [[nodiscard]] bool watchingGuest(const AccessContext& context) const noexcept {
+        return access_watch_log_enabled_ && context.type != AccessType::debug
+            && (context.cpu_data_access || context.pc != 0U);
+    }
+    void recordBackedWatchWrite(
+        const Region& region, std::uint32_t address, std::uint32_t width,
+        std::uint64_t value, const AccessContext& context
+    ) noexcept;
     void chargeCpuData(
         std::uint32_t address, AccessSize size, const AccessContext& context
     ) const noexcept;
