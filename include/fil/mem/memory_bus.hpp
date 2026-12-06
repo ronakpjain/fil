@@ -221,6 +221,22 @@ public:
         MemoryBus& bus_;
         bool previous_;
     };
+
+    /** @brief Collects extra blocking cycles for one checked CPU instruction. */
+    class DataTimingScope {
+    public:
+        explicit DataTimingScope(MemoryBus& bus) noexcept;
+        ~DataTimingScope();
+        DataTimingScope(const DataTimingScope&) = delete;
+        DataTimingScope& operator=(const DataTimingScope&) = delete;
+
+        [[nodiscard]] std::uint32_t cycles() const noexcept { return cycles_; }
+
+    private:
+        MemoryBus& bus_;
+        std::uint32_t* previous_;
+        std::uint32_t cycles_{0};
+    };
     /** @brief Constructs an empty address map. */
     MemoryBus();
 
@@ -672,6 +688,9 @@ private:
     );
     [[nodiscard]] Result<void> addRegion(std::unique_ptr<Region> region);
     [[nodiscard]] const Region* find(std::uint32_t address) const;
+    void chargeCpuData(
+        std::uint32_t address, AccessSize size, const AccessContext& context
+    ) const noexcept;
     [[nodiscard]] Region* find(std::uint32_t address);
 
     std::vector<std::unique_ptr<Region>> regions_;
@@ -718,6 +737,7 @@ private:
     mutable std::vector<AccessWatchEntry> access_watch_log_;
     bool access_watch_log_enabled_{false};
     std::uint8_t flash_data_latency_{0};
+    std::uint32_t* cpu_data_cycles_{nullptr};
     bool store_footprint_tracking_{false};
     bool trap_shared_mmio_{false};
     bool trap_all_mmio_{false};

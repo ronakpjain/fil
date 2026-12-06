@@ -58,6 +58,7 @@ enum class BusFaultReason {
 struct AccessContext {
     AccessType type{AccessType::data_read}; ///< Access purpose and permission class.
     std::uint32_t pc{0};                   ///< CPU instruction address causing the access.
+    bool cpu_data_access{false};           ///< Access belongs to an executing CPU instruction.
 };
 
 /** @brief Structured target bus fault suitable for architectural fault handling. */

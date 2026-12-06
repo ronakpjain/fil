@@ -279,6 +279,9 @@ public:
     /** @brief Rebuilds reset memory and resets CPU/system/peripheral state. */
     [[nodiscard]] Result<void> reset();
 
+    /** @brief Charge data-bus stalls during checked execution. Set between runs. */
+    void setDataBusTimingEnabled(bool enabled) noexcept { data_bus_timing_enabled_ = enabled; }
+
     /**
      * @brief Runs until a configured boundary or architectural failure.
      *
@@ -524,6 +527,7 @@ private:
     std::uint64_t program_execution_generation_{0U};
     std::unique_ptr<cortexm::ExceptionController> exceptions_;
     std::uint64_t time_fraction_{0};
+    bool data_bus_timing_enabled_{false};
     std::array<LoopObservation, 256> loop_observations_{};
     // Bounded to the most recently certified natural period.
     std::shared_ptr<const IdempotentPeriodCertificate> idempotent_period_cache_;

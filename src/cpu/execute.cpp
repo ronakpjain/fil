@@ -227,7 +227,7 @@ StopReason CortexM4::execute(
         // first handler-mode FP access (VMRS excluded by the predicate).
         if (state_.inHandlerMode() && state_.fp_lazy_active) {
             const mem::AccessContext context{
-                mem::AccessType::data_write, state_.currentInstrAddr()
+                mem::AccessType::data_write, state_.currentInstrAddr(), true
             };
             for (std::uint32_t index = 0U; index < 16U; ++index) {
                 auto written = memory_.write32(
@@ -401,7 +401,7 @@ StopReason CortexM4::execute(
     case InstrKind::ldr: {
         const auto [address, writeback] = detail::singleTransferAddress(state_, instruction);
         const mem::AccessContext context{
-            mem::AccessType::data_read, state_.currentInstrAddr()
+            mem::AccessType::data_read, state_.currentInstrAddr(), true
         };
         const auto result = memory_.read32(address, context);
         if (!result) return failBus(result.fault(), "word load failed");
@@ -432,7 +432,7 @@ StopReason CortexM4::execute(
         const auto [address, writeback] = detail::singleTransferAddress(state_, instruction);
         const mem::AccessContext context{
             isStore(instruction.kind) ? mem::AccessType::data_write : mem::AccessType::data_read,
-            state_.currentInstrAddr(),
+            state_.currentInstrAddr(), true,
         };
 
         if (isStore(instruction.kind)) {
@@ -478,7 +478,7 @@ StopReason CortexM4::execute(
             detail::indexedAddress(instruction, state_.readRegister(instruction.rn), instruction.imm);
         const mem::AccessContext context{
             load ? mem::AccessType::data_read : mem::AccessType::data_write,
-            state_.currentInstrAddr(),
+            state_.currentInstrAddr(), true,
         };
         if (load) {
             const auto first = memory_.read32(address, context);
@@ -509,7 +509,7 @@ StopReason CortexM4::execute(
         const auto [start, writeback] = detail::registerListAddress(state_, instruction, count);
         const mem::AccessContext context{
             load ? mem::AccessType::data_read : mem::AccessType::data_write,
-            state_.currentInstrAddr(),
+            state_.currentInstrAddr(), true,
         };
         std::array<std::uint32_t, 16> loaded{};
         std::uint32_t address = start;
@@ -568,7 +568,7 @@ StopReason CortexM4::execute(
         const std::uint32_t address = base
             + (instruction.kind == InstrKind::tbh ? offset * 2U : offset);
         const mem::AccessContext context{
-            mem::AccessType::data_read, state_.currentInstrAddr()
+            mem::AccessType::data_read, state_.currentInstrAddr(), true
         };
         std::uint32_t entry = 0U;
         if (instruction.kind == InstrKind::tbb) {
@@ -604,7 +604,7 @@ StopReason CortexM4::execute(
         const std::uint32_t words = instruction.fp_double ? 2U : 1U;
         const mem::AccessContext context{
             load ? mem::AccessType::data_read : mem::AccessType::data_write,
-            state_.currentInstrAddr(),
+            state_.currentInstrAddr(), true,
         };
         for (std::uint32_t word = 0; word < words; ++word) {
             const auto fp_register = static_cast<std::size_t>(instruction.rd) + word;
@@ -727,7 +727,7 @@ StopReason CortexM4::execute(
             ? original_base - count * 4U : original_base;
         const mem::AccessContext context{
             load ? mem::AccessType::data_read : mem::AccessType::data_write,
-            state_.currentInstrAddr(),
+            state_.currentInstrAddr(), true,
         };
         std::uint32_t address = start;
         for (std::uint32_t offset = 0; offset < count; ++offset) {

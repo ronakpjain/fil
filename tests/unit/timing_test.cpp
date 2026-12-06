@@ -142,6 +142,43 @@ TEST(RealTimingTest, SplitImageCostsFiveCyclesForThreeInstructions) {
     EXPECT_EQ(result.time_ns, 312U);
 }
 
+TEST(RealTimingTest, DataBusTimingAddsBlockingStallsSeparatelyFromFetch) {
+    fil::config::BoardConfig config;
+    config.name = "data-timing";
+    config.mcu_path = std::filesystem::path(FIL_SOURCE_DIR) / "configs/mcus/stm32g474retx.json";
+    config.elf_path = std::filesystem::path(FIL_SOURCE_DIR) / "tests/fixtures/elf/split_image.elf";
+    config.vector_base = 0x08000000U;
+    auto loaded = fil::sim::Board::load(config, true);
+    ASSERT_TRUE(loaded);
+    auto& board = *loaded.value();
+    board.setDataBusTimingEnabled(true);
+    fil::sim::BoardRunOptions options;
+    options.max_instructions = 1U;
+    options.duration_ns = 0U;
+
+    struct Case {
+        std::uint32_t address;
+        bool store;
+        std::uint64_t data_stalls;
+    };
+    for (const auto [address, store, data_stalls] : {
+             Case{0x20000000U, false, 0U}, Case{0x20000001U, false, 1U},
+             Case{0x08000000U, false, 4U}, Case{0x40000024U, false, 1U},
+             Case{0x40000024U, true, 0U},
+         }) {
+        SCOPED_TRACE(address);
+        ASSERT_TRUE(board.reset());
+        auto& state = board.cpu().state();
+        state.r[1] = address;
+        // LDR/STR r0, [r1], each costing two pipeline cycles.
+        ASSERT_TRUE(board.memory().write16(state.r[15], store ? 0x6008U : 0x6808U));
+        ASSERT_TRUE(board.memory().write32(0x40022000U, 4U));
+        const auto result = board.run(options);
+        EXPECT_EQ(result.instructions, 1U);
+        EXPECT_EQ(result.cycles, 2U + 4U + data_stalls);
+    }
+}
+
 TEST(RealTimingTest, Pll170MHzProgramRequiresFourWaitStates) {
     fil::config::BoardConfig config;
     config.name = "real-timing-pll";

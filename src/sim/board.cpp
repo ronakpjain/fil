@@ -290,22 +290,30 @@ cpu::FastStepResult Board::stepWithFetchTiming(
     const std::size_t max_instructions, const bool block_prevalidated) {
     // Keep the exact single-instruction scheduler path out of the block
     // preview's large metadata frame.
-    if (max_instructions == 1U) return stepSingleWithFetchTiming(allow_jit_block);
+    if (max_instructions == 1U || data_bus_timing_enabled_) {
+        return stepSingleWithFetchTiming(allow_jit_block);
+    }
     return stepBlockWithFetchTiming(
         allow_jit_block, deadline, max_instructions, block_prevalidated);
 }
 
 cpu::FastStepResult Board::stepSingleWithFetchTiming(const bool allow_jit) {
-    auto result = allow_jit ? cpu_->stepJitFast() : cpu_->stepFast();
-    if (result.instructions == 0U || result.instruction_size == 0U) return result;
     const auto& flash = peripherals_->flash();
+    std::optional<mem::MemoryBus::DataTimingScope> data_timing;
+    if (data_bus_timing_enabled_) {
+        memory_.setFlashDataLatency(static_cast<std::uint8_t>(flash.waitStates()));
+        data_timing.emplace(memory_);
+    }
+    auto result = allow_jit && !data_timing ? cpu_->stepJitFast() : cpu_->stepFast();
+    if (result.instructions == 0U || result.instruction_size == 0U) return result;
     const bool sequential = have_last_fetch_
         && result.instruction_address == last_fetch_end_;
     last_fetch_end_ = result.instruction_address + result.instruction_size;
     have_last_fetch_ = true;
     const std::uint32_t stall = flash.fetchStallCycles(
         result.instruction_address, sequential);
-    result.cycles = static_cast<std::uint16_t>(result.cycles + stall);
+    const auto data_stall = data_timing ? data_timing->cycles() : 0U;
+    result.cycles = static_cast<std::uint16_t>(result.cycles + stall + data_stall);
     return result;
 }
 
@@ -375,6 +383,7 @@ cpu::FastStepResult Board::stepBlockWithFetchTiming(
 }
 
 std::optional<Board::PredictedCost> Board::peekPredictedCost() const noexcept {
+    if (data_bus_timing_enabled_) return std::nullopt;
     const std::uint64_t frequency = peripherals_->rcc().systemClockHz();
     if (frequency == 0U) return std::nullopt;
     std::uint16_t pipeline = 0U;
@@ -468,7 +477,7 @@ Board::PredictedBlockCosts Board::peekPredictedBlockCosts(
 
 std::optional<Board::DeferredPurePrefix> Board::prepareDeferredPurePrefix(
     const std::size_t max_instructions, const std::optional<SimTimeNs> deadline) {
-    if (max_instructions < 2U || blockBoundaryPending()) return std::nullopt;
+    if (data_bus_timing_enabled_ || max_instructions < 2U || blockBoundaryPending()) return std::nullopt;
     cpu::CortexM4::JitBlockPreview preview{};
     if (!cpu_->prepareAndPeekExactJitBlock(
             std::min(max_instructions, cpu::CortexM4::JitStepOutcome::max_block), preview)
@@ -802,6 +811,7 @@ bool Board::prepareReversibleRamPrefix(ReversibleRamPrefix& prefix,
     const bool allow_single_prefix, const bool owner_local_barrier_installed,
     const bool cache_only) {
     prefix.count = 0U;
+    if (data_bus_timing_enabled_) return false;
     prefix.memoized_count = 0U;
     prefix.compressed_period = false;
     prefix.period_length = 0U;
@@ -2170,7 +2180,7 @@ bool Board::nativeCheckedStep(cpu::NativeRegionContext* const context) noexcept 
 
 std::optional<cpu::FastStepResult> Board::stepNativeLocal(
     const std::size_t max_instructions, const std::optional<SimTimeNs> deadline) {
-    if (max_instructions < 2U || blockBoundaryPending()) return std::nullopt;
+    if (data_bus_timing_enabled_ || max_instructions < 2U || blockBoundaryPending()) return std::nullopt;
     prepareNativePrograms();
     const auto start = cpu_->state().r[15];
     cpu::NativeRegionFunction function = nullptr;

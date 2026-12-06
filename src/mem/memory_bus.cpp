@@ -442,6 +442,21 @@ AccessCost MemoryBus::accessCost(
     return cost;
 }
 
+MemoryBus::DataTimingScope::DataTimingScope(MemoryBus& bus) noexcept
+    : bus_(bus), previous_(std::exchange(bus_.cpu_data_cycles_, &cycles_)) {}
+
+MemoryBus::DataTimingScope::~DataTimingScope() {
+    bus_.cpu_data_cycles_ = previous_;
+}
+
+void MemoryBus::chargeCpuData(
+    const std::uint32_t address, const AccessSize size, const AccessContext& context
+) const noexcept {
+    if (cpu_data_cycles_ == nullptr || !context.cpu_data_access) return;
+    const auto cost = accessCost(address, size, context.type, Master::cpu);
+    if (!cost.posted) *cpu_data_cycles_ += cost.wait_states + cost.bridge_cycles;
+}
+
 MemoryResult<std::uint64_t> MemoryBus::read(
     const std::uint32_t address,
     const AccessSize size,
@@ -510,6 +525,7 @@ MemoryResult<std::uint64_t> MemoryBus::read(
         }
         if (result) {
             result.value() &= accessWidthMask(size);
+            chargeCpuData(address, size, context);
         }
         return result;
     }
@@ -517,6 +533,7 @@ MemoryResult<std::uint64_t> MemoryBus::read(
     if (context.type == AccessType::data_read && context.pc != 0U) {
         addAccessFootprint(address, width);
     }
+    chargeCpuData(address, size, context);
     const std::size_t offset = address - region->info.base;
     std::uint64_t value = 0;
     for (std::uint32_t index = 0; index < width; ++index) {
@@ -593,10 +610,12 @@ MemoryResult<std::uint64_t> MemoryBus::write(
         if (!result && result.fault().region.empty()) {
             result.fault().region = region->info.name;
         }
+        if (result) chargeCpuData(address, size, context);
         return result;
     }
 
     addStoreFootprint(address, width, context);
+    chargeCpuData(address, size, context);
     storeBackedBytes(*region, address, width, value, context.pc == 0U);
     if (region->info.executable) {
         ++execution_generation_;
@@ -737,6 +756,7 @@ bool MemoryBus::tryFastRead32(
     if (context.type == AccessType::data_read && context.pc != 0U) {
         addAccessFootprint(address, sizeof(std::uint32_t));
     }
+    chargeCpuData(address, AccessSize::word, context);
     const std::size_t offset = address - region->info.base;
     value_out = loadBackedWord(region->bytes.data() + offset);
     return true;
@@ -754,6 +774,7 @@ bool MemoryBus::tryFastWrite32(
         return false;
     }
     addStoreFootprint(address, sizeof(value), context);
+    chargeCpuData(address, AccessSize::word, context);
     const std::size_t offset = address - region->info.base;
     if (!storeBackedWord(*region, offset, value, context.pc == 0U))
         storeBackedBytes(*region, address, sizeof(value), value, context.pc == 0U);
@@ -788,6 +809,7 @@ bool MemoryBus::tryFastRead(
     if (context.type == AccessType::data_read && context.pc != 0U) {
         addAccessFootprint(address, width);
     }
+    chargeCpuData(address, size, context);
     const std::size_t offset = address - region->info.base;
     std::uint64_t value = 0U;
     if constexpr (std::endian::native == std::endian::little) {
@@ -815,6 +837,7 @@ bool MemoryBus::tryFastWrite(
         return false;
     }
     addStoreFootprint(address, width, context);
+    chargeCpuData(address, size, context);
     const std::size_t offset = address - region->info.base;
     if (width != sizeof(std::uint32_t)
         || !storeBackedWord(*region, offset, static_cast<std::uint32_t>(value), context.pc == 0U)) {
