@@ -4,6 +4,7 @@
 
 #include <array>
 #include <bit>
+#include <cassert>
 #include <charconv>
 #include <cmath>
 #include <cstdint>
@@ -186,14 +187,17 @@ void Stm32G4::wireInterrupts() {
     std::uint32_t source = 0U;
     const auto connect = [this, &source](RegisterPeripheral& peripheral, const auto irqs,
                                        const bool device_local = false) {
-        const std::uint32_t source_bit = std::uint32_t{1} << source++;
+        assert(source < 64U);
+        const auto source_bit = std::uint64_t{1} << source++;
         auto callback = [this, irqs, source_bit](const std::uint32_t line, const bool asserted) {
             if (line >= irqs.size()) return;
             const std::uint16_t irq = irqs[line];
             auto& sources = irq_sources_[irq];
+            const bool was_asserted = sources != 0U;
             if (asserted) sources |= source_bit;
             else sources &= ~source_bit;
-            system_.setInterruptLine(irq, sources != 0U);
+            const bool is_asserted = sources != 0U;
+            if (is_asserted != was_asserted) system_.setInterruptLine(irq, is_asserted);
         };
         if (device_local) peripheral.setDeviceLocalInterruptLevelCallback(std::move(callback));
         else peripheral.setInterruptLevelCallback(std::move(callback));

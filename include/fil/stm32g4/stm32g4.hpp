@@ -118,7 +118,7 @@ private:
 
     cortexm::SystemControl& system_;
     mem::MmioRouter router_;
-    std::array<std::uint32_t, 240> irq_sources_{};
+    std::array<std::uint64_t, 240> irq_sources_{};
     std::array<std::uint64_t, 2> dma_interrupt_generations_{};
     mem::MemoryBus* memory_{nullptr};
 
