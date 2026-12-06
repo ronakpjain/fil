@@ -78,6 +78,164 @@ struct AdcDmaRig : fil::test::SimulationRig {
     }
 };
 
+TEST(Stm32G4Test, TimerPwmDrivesSelectedGpioAlternateFunction) {
+    fil::test::SimulationRig rig;
+    auto mcu = fil::stm32g4::Stm32G4::create(rig.events, rig.trace, rig.system);
+    ASSERT_TRUE(mcu);
+    auto& router = mcu.value()->router();
+    constexpr auto word = fil::mem::AccessSize::word;
+    constexpr std::uint32_t gpioa = 0x08000000U;
+    ASSERT_TRUE(router.write(0x2104cU, word, 1U, {})); // GPIOA clock
+    ASSERT_TRUE(router.write(0x21058U, word, 1U, {})); // TIM2 clock
+    ASSERT_TRUE(router.write(gpioa + 0x20U, word, 1U, {})); // PA0 AF1 = TIM2_CH1
+    ASSERT_TRUE(router.write(gpioa, word, 2U, {})); // PA0 alternate-function mode
+    ASSERT_TRUE(router.write(0x2cU, word, 3U, {})); // ARR
+    ASSERT_TRUE(router.write(0x34U, word, 2U, {})); // CCR1
+    ASSERT_TRUE(router.write(0x18U, word, 6U << 4U, {})); // PWM1
+    ASSERT_TRUE(router.write(0x20U, word, 1U, {})); // CC1E
+    ASSERT_TRUE(router.write(0x00U, word, 1U, {})); // CEN
+    EXPECT_EQ(router.read(gpioa + 0x10U, word, {}).value() & 1U, 1U);
+    static_cast<void>(rig.events.runDueEvents(125U));
+    EXPECT_EQ(router.read(gpioa + 0x10U, word, {}).value() & 1U, 0U);
+    static_cast<void>(rig.events.runDueEvents(250U));
+    EXPECT_EQ(router.read(gpioa + 0x10U, word, {}).value() & 1U, 1U);
+
+    ASSERT_TRUE(router.write(gpioa + 0x20U, word, 0U, {})); // Disconnect TIM2
+    EXPECT_EQ(router.read(gpioa + 0x10U, word, {}).value() & 1U, 0U);
+}
+
+TEST(Stm32G4Test, UsartTxWaveformAppearsOnTheSelectedAlternateFunction) {
+    fil::test::SimulationRig rig;
+    auto mcu = fil::stm32g4::Stm32G4::create(rig.events, rig.trace, rig.system);
+    ASSERT_TRUE(mcu);
+    auto& router = mcu.value()->router();
+    constexpr auto word = fil::mem::AccessSize::word;
+    constexpr std::uint32_t gpioa = 0x08000000U;
+    constexpr std::uint32_t usart1 = 0x13800U;
+    const auto tx_high = [&] { return (router.read(gpioa + 0x10U, word, {}).value() & (1U << 9U)) != 0U; };
+    ASSERT_TRUE(router.write(0x21060U, word, 1U << 14U, {})); // USART1 clock
+    ASSERT_TRUE(router.write(usart1 + 0x0cU, word, 16U, {})); // 1 Mbaud at 16 MHz
+    ASSERT_TRUE(router.write(usart1, word, 1U | (1U << 3U), {})); // UE, TE
+    ASSERT_TRUE(router.write(gpioa + 0x24U, word, 7U << 4U, {})); // PA9 AF7
+    ASSERT_TRUE(router.write(gpioa, word, 2U << 18U, {})); // PA9 alternate function
+    EXPECT_TRUE(tx_high());
+    ASSERT_TRUE(router.write(usart1 + 0x28U, word, 0x55U, {}));
+    EXPECT_FALSE(tx_high()); // Start bit
+    static_cast<void>(rig.events.runDueEvents(1000U));
+    EXPECT_TRUE(tx_high()); // First data bit
+    ASSERT_TRUE(router.write(gpioa + 0x24U, word, 0U, {}));
+    EXPECT_FALSE(tx_high()); // AF0 releases the pin
+}
+
+TEST(Stm32G4Test, ApbClockDividerGateAndResetAffectOnlyWiredTimers) {
+    fil::test::SimulationRig rig;
+    auto mcu = fil::stm32g4::Stm32G4::create(rig.events, rig.trace, rig.system);
+    ASSERT_TRUE(mcu);
+    auto& router = mcu.value()->router();
+    constexpr auto word = fil::mem::AccessSize::word;
+    ASSERT_TRUE(router.write(0x21058U, word, 3U, {})); // TIM2EN, TIM3EN
+    ASSERT_TRUE(router.write(0x0000U, word, 1U, {})); // TIM2 CEN
+    ASSERT_TRUE(router.write(0x0400U, word, 1U, {})); // TIM3 CEN
+    static_cast<void>(rig.events.runDueEvents(1'000U));
+    EXPECT_EQ(router.read(0x0024U, word, {}).value(), 16U);
+    EXPECT_EQ(router.read(0x0424U, word, {}).value(), 16U);
+
+    ASSERT_TRUE(router.write(0x21008U, word, (5U << 8U) | 1U, {})); // HSI, APB1 / 4, timer ×2
+    static_cast<void>(rig.events.runDueEvents(2'000U));
+    EXPECT_EQ(router.read(0x0024U, word, {}).value(), 24U);
+    EXPECT_EQ(router.read(0x0424U, word, {}).value(), 24U);
+
+    ASSERT_TRUE(router.write(0x21058U, word, 2U, {})); // Stop TIM2 clock
+    static_cast<void>(rig.events.runDueEvents(3'000U));
+    EXPECT_EQ(router.read(0x0024U, word, {}).value(), 24U);
+    EXPECT_EQ(router.read(0x0424U, word, {}).value(), 32U);
+    ASSERT_TRUE(router.write(0x21038U, word, 1U, {})); // Reset TIM2 only
+    EXPECT_EQ(router.read(0x0024U, word, {}).value(), 0U);
+    EXPECT_EQ(router.read(0x0424U, word, {}).value(), 32U);
+}
+
+TEST(Stm32G4Test, QueuedTimerTriggerStartsArmedAdcAtTheUpdateTimestamp) {
+    fil::test::SimulationRig rig;
+    auto mcu = createAdcMcu(rig.events, rig.trace, rig.system);
+    ASSERT_TRUE(mcu);
+    auto& router = mcu.value()->router();
+    auto& adc = *mcu.value()->adc("ADC1");
+    constexpr auto word = fil::mem::AccessSize::word;
+    ASSERT_TRUE(router.write(0x21058U, word, 1U << 4U, {})); // TIM6 clock
+    ASSERT_TRUE(router.write(0x1004U, word, 2U << 4U, {})); // MMS = update
+    adc.setConversionDelay(100U);
+    adc.setSampleHistoryEnabled(true);
+    ASSERT_TRUE(adc.write(0x0cU, word, (13U << 5U) | (1U << 10U), {})); // TIM6_TRGO rising
+    ASSERT_TRUE(adc.write(0x08U, word, 1U, {}));
+    static_cast<void>(rig.events.runDueEvents(10'000U));
+    ASSERT_TRUE(adc.write(0x08U, word, 1U | (1U << 2U), {})); // Arm ADSTART
+    EXPECT_FALSE(rig.events.nextScheduledTime());
+    ASSERT_TRUE(router.write(0x1014U, word, 1U, {})); // UG
+    EXPECT_EQ(rig.events.nextScheduledTime(), 10'000U);
+    EXPECT_TRUE(adc.samples().empty());
+    static_cast<void>(rig.events.runDueEvents(10'099U));
+    EXPECT_TRUE(adc.samples().empty());
+    static_cast<void>(rig.events.runDueEvents(10'100U));
+    ASSERT_EQ(adc.samples().size(), 1U);
+    EXPECT_EQ(adc.samples().front().time_ns, 10'100U);
+}
+
+TEST(Stm32G4Test, TimerUpdateQueuesTimedDmaAndResumesAfterItsGateOpens) {
+    fil::test::SimulationRig rig;
+    fil::mem::MemoryBus memory;
+    auto mcu = fil::stm32g4::Stm32G4::create(rig.events, rig.trace, rig.system);
+    ASSERT_TRUE(mcu);
+    constexpr auto word = fil::mem::AccessSize::word;
+    constexpr std::uint32_t ram = 0x20000000U;
+    auto& router = mcu.value()->router();
+    ASSERT_TRUE(memory.mapRam(ram, 0x100U, "ram"));
+    ASSERT_TRUE(memory.mapMmio(0x40000000U, 0x20000000U, router, "peripherals"));
+    mcu.value()->attachMemory(memory);
+    ASSERT_TRUE(router.write(0x21048U, word, 1U, {})); // DMA1 clock
+    ASSERT_TRUE(router.write(0x20800U, word, 60U, {})); // TIM2_UP request
+    ASSERT_TRUE(router.write(0x2000cU, word, 1U, {})); // CNDTR
+    ASSERT_TRUE(router.write(0x20010U, word, 0x4000002cU, {})); // TIM2 ARR
+    ASSERT_TRUE(router.write(0x20014U, word, ram, {})); // CMAR
+    ASSERT_TRUE(router.write(0x20008U, word, (2U << 10U) | (2U << 8U) | 1U, {}));
+    ASSERT_TRUE(router.write(0x2cU, word, 0x77U, {})); // ARR
+    ASSERT_TRUE(router.write(0x0cU, word, 1U << 8U, {})); // DIER.UDE
+    ASSERT_TRUE(router.write(0x14U, word, 1U, {})); // EGR.UG
+    EXPECT_EQ(memory.read32(ram).value(), 0U);
+    static_cast<void>(rig.events.runDueEvents(100U));
+    EXPECT_EQ(rig.events.nextScheduledTime(), 250U);
+    ASSERT_TRUE(router.write(0x21048U, word, 0U, {}));
+    static_cast<void>(rig.events.runDueEvents(1000U));
+    EXPECT_EQ(memory.read32(ram).value(), 0U);
+    ASSERT_TRUE(router.write(0x21048U, word, 1U, {}));
+    static_cast<void>(rig.events.runDueEvents(1250U));
+    EXPECT_EQ(memory.read32(ram).value(), 0x77U);
+    EXPECT_EQ(router.read(0x2000cU, word, {}).value(), 0U);
+}
+
+TEST(Stm32G4Test, FlashProgramsMappedBackingOnlyAfterTheBusyInterval) {
+    fil::test::SimulationRig rig;
+    fil::mem::MemoryBus memory;
+    auto mcu = fil::stm32g4::Stm32G4::create(rig.events, rig.trace, rig.system);
+    ASSERT_TRUE(mcu);
+    constexpr auto word = fil::mem::AccessSize::word;
+    constexpr std::uint32_t flash_base = 0x08000000U;
+    ASSERT_TRUE(memory.mapFlash(flash_base, 4096U, "flash"));
+    mcu.value()->attachMemory(memory);
+    auto& flash = mcu.value()->flash();
+    flash.setOperationDuration(100U);
+    constexpr fil::mem::AccessContext guest{fil::mem::AccessType::data_write, 0x08000100U, true};
+    ASSERT_TRUE(flash.write(0x08U, word, 0x45670123U, guest));
+    ASSERT_TRUE(flash.write(0x08U, word, 0xcdef89abU, guest));
+    ASSERT_TRUE(flash.write(0x14U, word, 1U, guest)); // PG
+    ASSERT_TRUE(memory.write32(flash_base, 0x55667788U, guest));
+    ASSERT_TRUE(memory.write32(flash_base + 4U, 0x11223344U, guest));
+    EXPECT_TRUE(flash.busy());
+    EXPECT_EQ(memory.read64(flash_base).value(), UINT64_MAX);
+    static_cast<void>(rig.events.runDueEvents(100U));
+    EXPECT_FALSE(flash.busy());
+    EXPECT_EQ(memory.read64(flash_base).value(), 0x1122334455667788ULL);
+}
+
 TEST(Stm32G4Test, AdcCommonCkmodeClocksSeparateGroupsAndHonorsPartialCcrWrites) {
     fil::sim::EventLoop events;
     fil::sim::TraceRecorder trace;
