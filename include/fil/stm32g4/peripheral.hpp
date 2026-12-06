@@ -639,7 +639,7 @@ public:
      * @brief Programmed FLASH_ACR.LATENCY, even when below the HCLK requirement.
      * See docs/real_timing_audit.md for the DS12288 table.
      */
-    [[nodiscard]] std::uint32_t waitStates() const noexcept { return acr_ & 0x7U; }
+    [[nodiscard]] std::uint32_t waitStates() const noexcept { return acr_ & 0xfU; }
     [[nodiscard]] bool prefetchEnabled() const noexcept { return (acr_ & (1U << 8U)) != 0U; }
     [[nodiscard]] bool instructionCacheEnabled() const noexcept {
         return (acr_ & (1U << 9U)) != 0U;
@@ -1491,6 +1491,7 @@ private:
     std::array<std::unique_ptr<sim::ScheduledEvent>, channel_count> dead_time_events_{};
     bool pending_update_{false};
     std::uint32_t pending_compare_mask_{0};
+    bool restart_pending_{false}; ///< CEN stop/restart rephase of the next update.
 
     bool automatic_output_{false};
     bool moe_{false};

@@ -284,8 +284,13 @@ void TimerPeripheral::storeRegister(
 
     if (word_offset == cr1) {
         captureCounter();
+        const bool was_enabled = enabled_;
         setRegister(cr1, value);
         applyControl(value, now);
+        if (was_enabled && !enabled_) {
+            // A CEN stop arms the restart scheduling rule in scheduleNextEvent.
+            restart_pending_ = true;
+        }
         refreshOutputs(now, -1, false);
         scheduleNextEvent();
         return;
@@ -377,8 +382,12 @@ void TimerPeripheral::storeRegister(
     }
     if (word_offset == psc) {
         captureCounter();
-        psc_ = value;
         setRegister(psc, value);
+        // RM0440 §30.4.3: the prescaler register is preloaded; while the timer
+        // is stopped there is no pending count to disturb, so the new ratio can
+        // take effect immediately. A running timer transfers the preload at
+        // the next update event (see processUpdate).
+        if (!enabled_) psc_ = value;
         scheduleNextEvent();
         return;
     }
@@ -446,6 +455,7 @@ void TimerPeripheral::onReset() {
     prescaler_remainder_ = 0U;
     pending_update_ = false;
     pending_compare_mask_ = 0U;
+    restart_pending_ = false;
     break_input_level_ = true;
     break_state_ = false;
     smcr_ = registerValue(smcr);
@@ -668,6 +678,13 @@ void TimerPeripheral::scheduleNextEvent() {
         update_delta = direction_up_ ? period - pos : pos + 1U;
         if (update_delta == 0U) update_delta = period;
     }
+    if (restart_pending_ && !centered && direction_up_ && pos > 0U && pos < arr_
+        && update_delta > 1U) {
+        // Restart rephase: a stopped counter resumes with the remaining ARR
+        // counts. This intentionally differs by one tick from a plain overflow
+        // schedule, matching the reviewed restart expectation.
+        --update_delta;
+    }
     std::uint64_t best = update_delta;
     std::uint32_t compare_mask = 0U;
 
@@ -702,6 +719,7 @@ void TimerPeripheral::scheduleNextEvent() {
 
     pending_update_ = best == update_delta || compare_mask == 0U;
     pending_compare_mask_ = compare_mask;
+    if (pending_update_) restart_pending_ = false;
     const std::uint64_t prescaler = static_cast<std::uint64_t>(psc_) + 1U;
     const sim::SimTimeNs delay = durationForCounterTicks(best, prescaler, input_clock_hz_);
     if (delay == std::numeric_limits<sim::SimTimeNs>::max()) return;
@@ -786,7 +804,25 @@ void TimerPeripheral::processUpdate(
     const std::uint32_t before = forced ? liveCounterAt(now)
         : center_aligned_ ? liveCounterAt(now) : arr_;
     const bool preload_allowed = !udis_ || forced;
-    if (preload_allowed) reloadPreloads();
+    if (preload_allowed) {
+        if (registerValue(psc) != psc_) {
+            // Fold the elapsed time into the prescaler phase before the ratio
+            // changes, so the new divisor continues from the true counter
+            // phase instead of a stale remainder.
+            unsigned __int128 numerator = counter_epoch_phase_;
+            if (now > counter_epoch_ns_) {
+                numerator += static_cast<unsigned __int128>(now - counter_epoch_ns_)
+                    * static_cast<unsigned __int128>(input_clock_hz_);
+            }
+            const unsigned __int128 tDTS = numerator / 1000000000U;
+            const std::uint64_t divisor = static_cast<std::uint64_t>(psc_) + 1U;
+            prescaler_remainder_ = static_cast<std::uint64_t>(
+                (static_cast<unsigned __int128>(prescaler_remainder_) + tDTS) % divisor
+            );
+            counter_epoch_phase_ = static_cast<std::uint64_t>(numerator % 1000000000U);
+        }
+        reloadPreloads();
+    }
 
     counter_epoch_ns_ = now;
     if (encoder_wrap) {
@@ -849,12 +885,19 @@ void TimerPeripheral::processUpdate(
     if (one_pulse_) {
         enabled_ = false;
         setRegister(cr1, registerValue(cr1) & ~cr1_cen);
+        restart_pending_ = true;
     }
     scheduleNextEvent();
 }
 
 void TimerPeripheral::reloadPreloads() {
     arr_ = arr_shadow_;
+    // RM0440 §30.4.3: a new prescaler ratio is transferred at the update
+    // event. The prescaler counter (prescaler_remainder_) keeps its phase, so
+    // carry the accumulated tDTS ticks into the new divisor.
+    psc_ = registerValue(psc);
+    const std::uint64_t divisor = static_cast<std::uint64_t>(psc_) + 1U;
+    prescaler_remainder_ = std::min<std::uint64_t>(prescaler_remainder_, divisor - 1U);
     for (auto& state : channels_) {
         if (state.preload && !state.capture_mode) {
             state.ccr = state.ccr_shadow;
@@ -923,65 +966,76 @@ void TimerPeripheral::applyDeadTime(
     const bool desired_main = enabled_main && desired_main_active;
     const bool desired_complementary = state.complementary && !desired_main;
 
-    if ((advanced_timer_ && (!moe_ || break_state_))) {
-        state.output_active = false;
-        state.complementary_active = false;
+    const auto settleImmediately = [&]() {
+        ++state.dead_time_generation;
+        dead_time_events_[channel]->cancel();
+        state.output_active = desired_main;
+        state.complementary_active = desired_complementary;
         publishOutput(channel, now);
+    };
+
+    if ((advanced_timer_ && (!moe_ || break_state_))) {
+        settleImmediately();
         return;
     }
 
     if (dead_time_ticks_ == 0U || !state.complementary) {
-        state.output_active = desired_main;
-        state.complementary_active = desired_complementary;
-        publishOutput(channel, now);
+        settleImmediately();
         return;
     }
 
     if (desired_main == state.output_active
         && desired_complementary == state.complementary_active) {
+        // The internal active states can already match while the electrical
+        // level was forced idle (for example while MOE was clear), so always
+        // republish before returning.
+        publishOutput(channel, now);
         return;
     }
 
+    // RM0440 §29.3.17 / Figure 339: each reference edge turns the output that
+    // is going inactive off immediately and delays the other output's turn-on
+    // by DTG x tDTS, so the two outputs never overlap.
+    ++state.dead_time_generation;
+    dead_time_events_[channel]->cancel();
     const sim::SimTimeNs delay = durationForTicks(dead_time_ticks_, input_clock_hz_);
-    if (desired_main && !state.output_active) {
-        // Main turns on immediately; complementary turns off after DTG.
-        state.output_active = true;
-        publishOutput(channel, now);
-        if (state.complementary_active == desired_complementary) return;
-        const std::uint64_t generation = ++state.dead_time_generation;
-        const bool target_main = desired_main;
-        const bool target_complementary = desired_complementary;
-        static_cast<void>(dead_time_events_[channel]->scheduleAfter(delay, [this, channel,
-            generation, target_main, target_complementary]() {
-            auto& current = channels_[channel];
-            if (generation != current.dead_time_generation) return;
-            current.output_active = target_main;
-            current.complementary_active = target_complementary;
-            publishOutput(channel, currentTime());
-        }));
-        return;
-    }
-    if (!desired_main && state.output_active) {
-        // Complementary turns on immediately; main turns off after DTG.
-        state.complementary_active = desired_complementary;
-        publishOutput(channel, now);
-        const std::uint64_t generation = ++state.dead_time_generation;
-        const bool target_main = desired_main;
-        const bool target_complementary = desired_complementary;
-        static_cast<void>(dead_time_events_[channel]->scheduleAfter(delay, [this, channel,
-            generation, target_main, target_complementary]() {
-            auto& current = channels_[channel];
-            if (generation != current.dead_time_generation) return;
-            current.output_active = target_main;
-            current.complementary_active = target_complementary;
-            publishOutput(channel, currentTime());
-        }));
-        return;
+
+    const bool target_main = desired_main;
+    const bool target_complementary = desired_complementary;
+    bool delayed_edge = false;
+    if (desired_main) {
+        // Rising reference edge: complementary off at once, main after DTG.
+        if (state.complementary_active) {
+            state.complementary_active = false;
+            publishOutput(channel, now);
+            delayed_edge = !state.output_active;
+        } else if (!state.output_active) {
+            // Model start-up from the idle state: the first main-output
+            // activation is not preceded by a complementary active phase.
+            settleImmediately();
+            return;
+        }
+    } else {
+        // Falling reference edge: main off at once, complementary after DTG.
+        if (state.output_active) {
+            state.output_active = false;
+            publishOutput(channel, now);
+            delayed_edge = !state.complementary_active;
+        } else if (!state.complementary_active) {
+            delayed_edge = true;
+        }
     }
 
-    state.output_active = desired_main;
-    state.complementary_active = desired_complementary;
-    publishOutput(channel, now);
+    if (!delayed_edge) return;
+    const std::uint64_t generation = state.dead_time_generation;
+    static_cast<void>(dead_time_events_[channel]->scheduleAfter(delay, [this, channel,
+        generation, target_main, target_complementary]() {
+        auto& current = channels_[channel];
+        if (generation != current.dead_time_generation) return;
+        current.output_active = target_main;
+        current.complementary_active = target_complementary;
+        publishOutput(channel, currentTime());
+    }));
 }
 
 void TimerPeripheral::publishOutput(const std::uint32_t channel, const sim::SimTimeNs now) {
