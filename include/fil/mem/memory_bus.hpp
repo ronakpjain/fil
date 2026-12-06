@@ -232,6 +232,14 @@ public:
     MemoryBus(MemoryBus&&) noexcept;
     MemoryBus& operator=(MemoryBus&&) noexcept;
 
+    /** @brief Estimates data access timing without accessing device or cache state. */
+    [[nodiscard]] AccessCost accessCost(
+        std::uint32_t address, AccessSize size, AccessType type, Master master
+    ) const;
+
+    /** @brief Configures flash data wait states on a cache miss. */
+    void setFlashDataLatency(std::uint8_t wait_states) noexcept { flash_data_latency_ = wait_states; }
+
     /** @brief Maps zero-initialized RAM. */
     [[nodiscard]] Result<void> mapRam(
         std::uint32_t base, std::uint32_t size, std::string name, bool executable = false
@@ -709,6 +717,7 @@ private:
     bool read_footprint_tracking_{true};
     mutable std::vector<AccessWatchEntry> access_watch_log_;
     bool access_watch_log_enabled_{false};
+    std::uint8_t flash_data_latency_{0};
     bool store_footprint_tracking_{false};
     bool trap_shared_mmio_{false};
     bool trap_all_mmio_{false};

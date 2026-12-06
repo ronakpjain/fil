@@ -27,6 +27,20 @@ enum class AccessSize : std::uint8_t {
     doubleword = 8 ///< 64-bit operation.
 };
 
+/** @brief Requester of a timed bus transaction. */
+enum class Master { cpu, dma };
+
+/** @brief Extra bus cycles beyond the first beat of a transaction. */
+struct AccessCost {
+    std::uint32_t wait_states{0};
+    std::uint32_t bridge_cycles{0};
+    bool posted{false};
+
+    [[nodiscard]] constexpr std::uint32_t busCycles() const noexcept {
+        return 1U + wait_states + bridge_cycles;
+    }
+};
+
 /** @brief Reason a memory bus access could not complete. */
 enum class BusFaultReason {
     address_overflow, ///< Address plus width wrapped target address space.

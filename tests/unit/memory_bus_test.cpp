@@ -88,6 +88,35 @@ fil::mem::MemoryBus basicBus() {
     return bus;
 }
 
+TEST(MemoryBusTest, DataCostsResolveAliasesAndDistinguishBusWidthsAndMasters) {
+    using namespace fil::mem;
+    MemoryBus memory;
+    RecordingMmio apb, ahb;
+    ASSERT_TRUE(memory.mapFlash(0x08000000U, 32U, "flash"));
+    ASSERT_TRUE(memory.mapAlias(0U, 0x08000000U, 32U, "boot"));
+    ASSERT_TRUE(memory.mapRam(0x20000000U, 32U, "sram"));
+    ASSERT_TRUE(memory.mapMmio(0x40000000U, 32U, apb, "apb"));
+    ASSERT_TRUE(memory.mapMmio(0x40020000U, 32U, ahb, "ahb"));
+    memory.setFlashDataLatency(4U);
+
+    for (const auto master : {Master::cpu, Master::dma}) {
+        EXPECT_EQ(memory.accessCost(0x08000000U, AccessSize::word, AccessType::data_read, master)
+                      .busCycles(), 5U);
+        EXPECT_EQ(memory.accessCost(0U, AccessSize::doubleword, AccessType::data_read, master)
+                      .busCycles(), 10U);
+        EXPECT_EQ(memory.accessCost(0U, AccessSize::word, AccessType::instruction_fetch, master)
+                      .wait_states, 0U);
+        EXPECT_EQ(memory.accessCost(0x20000003U, AccessSize::halfword, AccessType::data_read, master)
+                      .busCycles(), 2U);
+        EXPECT_EQ(memory.accessCost(0x40020000U, AccessSize::word, AccessType::data_read, master)
+                      .bridge_cycles, 0U);
+        const auto write = memory.accessCost(0x40000000U, AccessSize::word, AccessType::data_write, master);
+        EXPECT_EQ(write.bridge_cycles, 1U);
+        EXPECT_EQ(write.posted, master == Master::cpu);
+    }
+    EXPECT_EQ(apb.read_count + apb.write_count + ahb.read_count + ahb.write_count, 0);
+}
+
 /** @brief Bulk outputs and read dependencies match sequential checked words. */
 TEST(MemoryBusTest, BulkReadMatchesWordReadsAcrossTrackingWidthsAndAlignment) {
     constexpr std::uint32_t base = 0x20000000U;

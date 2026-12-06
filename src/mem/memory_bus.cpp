@@ -412,6 +412,36 @@ bool MemoryBus::directMmioWriteWord(const std::uint32_t address, DirectMmioWrite
     return true;
 }
 
+AccessCost MemoryBus::accessCost(
+    std::uint32_t address, const AccessSize size, const AccessType type, const Master master
+) const {
+    // Fetch costs are accounted separately by the instruction-side timing model.
+    if (!validAccessSize(size) || (type != AccessType::data_read && type != AccessType::data_write)) {
+        return {};
+    }
+
+    const auto width = byteCount(size);
+    const Region* region = find(address);
+    for (std::uint32_t depth = 0; region != nullptr && region->info.kind == RegionKind::alias; ++depth) {
+        if (depth == maximum_alias_depth || !region->containsRange(address, width)) return {};
+        address = region->alias_target + (address - region->info.base);
+        region = find(address);
+    }
+    if (region == nullptr || !region->containsRange(address, width)) return {};
+
+    const auto beats = ((address & 3U) + width + 3U) / 4U;
+    AccessCost cost{beats - 1U};
+    if (region->info.kind == RegionKind::flash) {
+        cost.wait_states += beats * flash_data_latency_;
+    } else if (region->info.kind == RegionKind::mmio
+               && address >= 0x40000000U && address < 0x40020000U) {
+        // STM32G4 APB1/APB2 window. AHB peripherals start at 0x40020000.
+        cost.bridge_cycles = beats;
+        cost.posted = master == Master::cpu && type == AccessType::data_write;
+    }
+    return cost;
+}
+
 MemoryResult<std::uint64_t> MemoryBus::read(
     const std::uint32_t address,
     const AccessSize size,
