@@ -39,6 +39,11 @@ constexpr std::uint32_t txeie = 1U << 7U;
 constexpr std::uint32_t rx_dma = 1U << 0U;
 constexpr std::uint32_t tx_dma = 1U << 1U;
 
+// Internal latch stored in the unused high bits of the DR register image:
+// RM0440 §42.5.10 clears OVR only after a DR read followed by an SR read.
+// DR holds at most 16 data bits, so bit 31 is free for model bookkeeping.
+constexpr std::uint32_t ovr_ack_armed = 1U << 31U;
+
 std::uint32_t frameByteCount(const std::uint32_t write_mask) noexcept {
     return (write_mask & 0xffff0000U) != 0U ? 4U
         : (write_mask & 0xffffff00U) != 0U ? 2U
@@ -72,9 +77,11 @@ mem::MemoryResult<std::uint64_t> SpiPeripheral::read(
         value |= static_cast<std::uint64_t>(receive_bytes_.front()) << (index * 8U);
         receive_bytes_.pop_front();
     }
-    setRegister(dr, static_cast<std::uint32_t>(value));
-    // A complete DR read acknowledges any previous overrun.
-    setRegister(sr, registerValue(sr) & ~ovr);
+    // RM0440 §42.5.10: a DR read only arms the OVR-clear sequence; the
+    // following SR read performs the clear. Latch the read in the DR image.
+    const bool overrun_pending = (registerValue(sr) & ovr) != 0U;
+    setRegister(dr, static_cast<std::uint32_t>(value)
+        | (overrun_pending ? ovr_ack_armed : 0U));
     updateStatus();
     signalRequests();
     return value;
@@ -200,6 +207,14 @@ std::uint32_t SpiPeripheral::loadRegister(
     const mem::AccessContext& context
 ) {
     static_cast<void>(context);
+    if (word_offset == sr) {
+        // RM0440 §42.5.10: OVR is cleared by a DR read followed by an SR read.
+        const bool armed = (registerValue(dr) & ovr_ack_armed) != 0U;
+        if (armed && (registerValue(sr) & ovr) != 0U) {
+            setRegister(sr, registerValue(sr) & ~ovr);
+            setRegister(dr, registerValue(dr) & ~ovr_ack_armed);
+        }
+    }
     updateStatus();
     return registerValue(word_offset);
 }
@@ -258,6 +273,7 @@ void SpiPeripheral::onReset() {
     pause_start_ns_ = 0U;
     setRegister(rxcrcr, 0U);
     setRegister(txcrcr, 0U);
+    setRegister(dr, 0U);
     setRegister(sr, txe);
     updateNss(false);
 }
@@ -285,6 +301,7 @@ void SpiPeripheral::transferWord(const std::uint32_t value, const std::uint32_t 
     }
     if (receive_bytes_.size() + received.size() > fifo_depth_) {
         setRegister(sr, registerValue(sr) | ovr);
+        setRegister(dr, registerValue(dr) & ~ovr_ack_armed);
         const std::size_t room = receive_bytes_.size() < fifo_depth_
             ? fifo_depth_ - receive_bytes_.size()
             : 0U;
@@ -421,6 +438,7 @@ void SpiPeripheral::completeFrame(const sim::SimTimeNs now) {
     }
     if (receive_bytes_.size() + received.size() > fifo_depth_) {
         setRegister(sr, registerValue(sr) | ovr);
+        setRegister(dr, registerValue(dr) & ~ovr_ack_armed);
         const std::size_t room = receive_bytes_.size() < fifo_depth_
             ? fifo_depth_ - receive_bytes_.size()
             : 0U;

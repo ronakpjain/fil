@@ -226,8 +226,8 @@ inline void packHalfwords(CpuState& state, const DecodedInstruction& op) noexcep
             state.readRegister(op.rm), op.shift_type, op.shift_amount,
             carryFlag(state)).value);
     const std::uint32_t value = op.add
-        ? (state.readRegister(op.rn) & 0x0000ffffU) | (shifted & 0xffff0000U)
-        : (state.readRegister(op.rn) & 0xffff0000U) | (shifted & 0x0000ffffU);
+        ? (state.readRegister(op.rn) & 0xffff0000U) | (shifted & 0x0000ffffU)
+        : (state.readRegister(op.rn) & 0x0000ffffU) | (shifted & 0xffff0000U);
     state.writeRegister(op.rd, value);
 }
 
@@ -306,6 +306,7 @@ inline void parallelAddSubtract(CpuState& state, const DecodedInstruction& op) n
                 const std::int32_t result = subtract
                     ? signed_a - signed_b : signed_a + signed_b;
                 value |= (static_cast<std::uint32_t>(result) & 0xffU) << shift;
+                // A7.7.122: GE[i] is set iff the full-precision signed sum >= 0.
                 setGeLane(state, lane, result >= 0);
             }
         }

@@ -46,8 +46,11 @@ constexpr std::uint32_t add10 = 1U << 11U;
 constexpr std::uint32_t start_bit = 1U << 13U;
 constexpr std::uint32_t stop_bit = 1U << 14U;
 constexpr std::uint32_t nack_bit = 1U << 15U;
-constexpr std::uint32_t reload_bit = 1U << 16U;
-constexpr std::uint32_t autoend_bit = 1U << 17U;
+// RM0440 §41.7.2: NBYTES is bits 23:16, RELOAD is bit 24 and AUTOEND bit 25.
+constexpr std::uint32_t nbytes_shift = 16U;
+constexpr std::uint32_t nbytes_mask = 0xffU << nbytes_shift;
+constexpr std::uint32_t reload_bit = 1U << 24U;
+constexpr std::uint32_t autoend_bit = 1U << 25U;
 
 constexpr std::uint32_t error_flags = berr | arlo | ovr | pecerr | timeout;
 
@@ -238,7 +241,10 @@ void I2cPeripheral::storeRegister(
         signalInterrupts();
         signalDmaRequests();
     } else if (word_offset == txdr) {
-        if ((state_ == State::write_wait || state_ == State::address_wait) &&
+        const std::uint32_t nbytes = (registerValue(cr2) & nbytes_mask) >> nbytes_shift;
+        const bool transfer_room = nbytes != 0U && write_buffer_.size() < nbytes;
+        if (transfer_room &&
+            (state_ == State::write_wait || state_ == State::address_wait) &&
             !current_read_) {
             write_buffer_.push_back(static_cast<std::uint8_t>(value & 0xffU));
             setRegister(isr, registerValue(isr) & ~(txe | txis));
@@ -403,6 +409,9 @@ void I2cPeripheral::completeAddressPhase(const sim::SimTimeNs now) {
             signalDmaRequests();
             return;
         }
+        // RM0440 §41.7.2: NBYTES bounds the number of received bytes.
+        const std::uint32_t nbytes = (registerValue(cr2) & nbytes_mask) >> nbytes_shift;
+        if (pending_read_.size() > nbytes) pending_read_.resize(nbytes);
     }
 
     setRegister(isr, (registerValue(isr) | addr) |
@@ -440,7 +449,10 @@ void I2cPeripheral::completeWritePhase(const sim::SimTimeNs now) {
 
     const std::uint8_t byte = write_buffer_.empty() ? 0U : write_buffer_.back();
     traceEvent("i2c_write", {{"byte", std::to_string(byte)}});
-    if (stop_pending_ || (autoend_ && !reload_)) {
+    // RM0440 §41.7.2/§41.7.3: AUTOEND only generates STOP after NBYTES bytes.
+    const std::uint32_t nbytes = (registerValue(cr2) & nbytes_mask) >> nbytes_shift;
+    const bool nbytes_complete = write_buffer_.size() >= nbytes;
+    if (stop_pending_ || (autoend_ && !reload_ && nbytes_complete)) {
         scheduleStop(now);
         return;
     }

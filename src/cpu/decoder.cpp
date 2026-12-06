@@ -278,6 +278,8 @@ struct ExpandedImmediate {
         if (raw == 0xbf20U) return base16(raw, InstrKind::wfe);
         if (raw == 0xbf30U) return base16(raw, InstrKind::wfi);
         if (raw == 0xbf40U) return base16(raw, InstrKind::sev);
+        // A7.7.263: YIELD is a valid hint with NOP-like execution.
+        if (raw == 0xbf10U) return base16(raw, InstrKind::nop);
         const auto mask = static_cast<std::uint8_t>(raw & 0x0fU);
         const auto first_condition = static_cast<std::uint8_t>((raw >> 4U) & 0x0fU);
         if (mask == 0U) {
@@ -865,24 +867,6 @@ struct ExpandedImmediate {
     return result;
 }
 
-[[nodiscard]] std::optional<DecodedInstruction> decodeBlxImmediate(
-    const std::uint16_t first,
-    const std::uint16_t second
-) {
-    if ((second & 0x0001U) != 0U) return std::nullopt;
-    auto result = base32(first, second, InstrKind::blx, OperandForm::immediate);
-    const std::uint32_t s = (first >> 10U) & 1U;
-    const std::uint32_t j1 = (second >> 13U) & 1U;
-    const std::uint32_t j2 = (second >> 11U) & 1U;
-    const std::uint32_t i1 = (~(j1 ^ s)) & 1U;
-    const std::uint32_t i2 = (~(j2 ^ s)) & 1U;
-    const std::uint32_t encoded = (s << 24U) | (i1 << 23U) | (i2 << 22U)
-        | (static_cast<std::uint32_t>(first & 0x03ffU) << 12U)
-        | (static_cast<std::uint32_t>(second & 0x07feU) << 1U);
-    result.branch_offset = signExtend<25>(encoded);
-    return result;
-}
-
 [[nodiscard]] std::optional<DecodedInstruction> decodeMrs(
     const std::uint16_t first,
     const std::uint16_t second
@@ -1328,6 +1312,14 @@ struct ExpandedImmediate {
         if (normalized_first == 0xeebdU && unary_shape == 0x0ac0U) {
             kind = InstrKind::vcvt_s32_f32;
         }
+        // A7.7.228: the R suffix selects FPSCR.RMode; without it the
+        // conversion always rounds toward zero.
+        if (normalized_first == 0xeebcU && unary_shape == 0x0a40U) {
+            kind = InstrKind::vcvtr_u32_f32;
+        }
+        if (normalized_first == 0xeebdU && unary_shape == 0x0a40U) {
+            kind = InstrKind::vcvtr_s32_f32;
+        }
         if (kind != InstrKind::undefined) {
             auto result = base32(first, second, kind, OperandForm::register_value);
             result.rd = vfpSd(first, second);
@@ -1391,7 +1383,7 @@ constexpr std::array<DecodePattern16, 18> patterns16 = {{
     {0xf800U, 0xe000U, decodeUnconditionalBranch},
 }};
 
-constexpr std::array<DecodePattern32, 48> patterns32 = {{
+constexpr std::array<DecodePattern32, 47> patterns32 = {{
     {0xfbf08000U, 0xf2000000U, decodeAddSubWideImmediate},
     {0xfbf08000U, 0xf2a00000U, decodeAddSubWideImmediate},
     {0xfbf08000U, 0xf2400000U, decodeMovWide},
@@ -1399,7 +1391,6 @@ constexpr std::array<DecodePattern32, 48> patterns32 = {{
     {0xff408000U, 0xf3000000U, decodeSaturate},
     {0xfff08020U, 0xf3400000U, decodeSbfx},
     {0xfa008000U, 0xf0000000U, decodeDataProcessingImmediate},
-    {0xf800d001U, 0xf000c000U, decodeBlxImmediate},
     {0xf800d000U, 0xf0008000U, decodeBranchOrSystem},
     {0xf800d000U, 0xf0009000U, decodeBranchWide},
     {0xf800d000U, 0xf000d000U, decodeBranchWide},

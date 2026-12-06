@@ -196,6 +196,9 @@ enum class InstrKind : std::uint8_t {
     clrex,
     vmsr,
     vmrs_core,
+    // VCVTR variants use FPSCR.RMode; the non-R VCVT kinds above truncate.
+    vcvtr_s32_f32,
+    vcvtr_u32_f32,
 };
 
 /** @brief Decoder output with operands normalized for instruction handlers. */

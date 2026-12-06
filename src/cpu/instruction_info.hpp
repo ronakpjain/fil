@@ -164,16 +164,19 @@ inline constexpr auto instruction_specs = [] {
         {clrex, "clrex", {1, system}},
         {vmsr, "vmsr", {2, fp_status}},
         {vmrs_core, "vmrs", {2, fp_status}},
+        {vcvtr_s32_f32, "vcvtr.s32.f32", {2, fp_register}},
+        {vcvtr_u32_f32, "vcvtr.u32.f32", {2, fp_register}},
     });
 }();
 
-// VMRS accesses FPSCR, not the FP register file. Keep this hot interpreter
-// check a range comparison and verify that it agrees with the table below.
+// VMRS accesses FPSCR, not the FP register file. Keep the hot interpreter
+// check cheap while covering the appended VCVTR kinds.
 [[nodiscard]] constexpr bool isFpRegisterAccess(const InstrKind kind) noexcept {
-    return kind >= InstrKind::vstm && kind <= InstrKind::vsqrt;
+    return (kind >= InstrKind::vstm && kind <= InstrKind::vsqrt)
+        || kind == InstrKind::vcvtr_s32_f32 || kind == InstrKind::vcvtr_u32_f32;
 }
 
-static_assert(instruction_specs.size() == static_cast<std::size_t>(InstrKind::vmrs_core) + 1U);
+static_assert(instruction_specs.size() == static_cast<std::size_t>(InstrKind::vcvtr_u32_f32) + 1U);
 static_assert([] {
     for (std::size_t i = 0; i < instruction_specs.size(); ++i) {
         const auto& spec = instruction_specs[i];

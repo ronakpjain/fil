@@ -133,15 +133,23 @@ template <typename Operation>
     }
 }
 
+// A7.7.228: VCVT (no R suffix) always truncates; VCVTR applies FPSCR.RMode.
+[[nodiscard]] double convertTowardInteger(
+    const double value, const std::uint32_t fpscr_value, const bool use_fpscr_rounding
+) noexcept {
+    return use_fpscr_rounding ? roundTowardInteger(value, fpscr_value) : std::trunc(value);
+}
 
 [[nodiscard]] std::uint32_t floatToSignedIntegerBits(
-    const float value, const std::uint32_t fpscr_value, std::uint32_t& flags
+    const float value, const std::uint32_t fpscr_value, const bool use_fpscr_rounding,
+    std::uint32_t& flags
 ) noexcept {
     if (!std::isfinite(value)) {
         flags |= fpscr::ioc;
         return 0x80000000U;
     }
-    const double rounded = roundTowardInteger(static_cast<double>(value), fpscr_value);
+    const double rounded = convertTowardInteger(
+        static_cast<double>(value), fpscr_value, use_fpscr_rounding);
     if (rounded < static_cast<double>(std::numeric_limits<std::int32_t>::min())
         || rounded > static_cast<double>(std::numeric_limits<std::int32_t>::max())) {
         flags |= fpscr::ioc;
@@ -151,14 +159,16 @@ template <typename Operation>
 }
 
 [[nodiscard]] std::uint32_t floatToUnsignedIntegerBits(
-    const float value, const std::uint32_t fpscr_value, std::uint32_t& flags
+    const float value, const std::uint32_t fpscr_value, const bool use_fpscr_rounding,
+    std::uint32_t& flags
 ) noexcept {
     if (!std::isfinite(value)) {
         flags |= fpscr::ioc;
         return value < 0.0F || std::isnan(value)
             ? 0U : std::numeric_limits<std::uint32_t>::max();
     }
-    const double rounded = roundTowardInteger(static_cast<double>(value), fpscr_value);
+    const double rounded = convertTowardInteger(
+        static_cast<double>(value), fpscr_value, use_fpscr_rounding);
     if (rounded <= 0.0) {
         if (rounded < 0.0) flags |= fpscr::ioc;
         return 0U;
@@ -898,7 +908,7 @@ StopReason CortexM4::execute(
     case InstrKind::vcvt_s32_f32: {
         std::uint32_t flags = 0U;
         const std::uint32_t bits = floatToSignedIntegerBits(
-            state_.s[instruction.rm], state_.fpscr, flags);
+            state_.s[instruction.rm], state_.fpscr, false, flags);
         state_.fpscr |= flags;
         state_.s[instruction.rd] = std::bit_cast<float>(bits);
         return StopReason::step_complete;
@@ -906,7 +916,23 @@ StopReason CortexM4::execute(
     case InstrKind::vcvt_u32_f32: {
         std::uint32_t flags = 0U;
         const std::uint32_t bits = floatToUnsignedIntegerBits(
-            state_.s[instruction.rm], state_.fpscr, flags);
+            state_.s[instruction.rm], state_.fpscr, false, flags);
+        state_.fpscr |= flags;
+        state_.s[instruction.rd] = std::bit_cast<float>(bits);
+        return StopReason::step_complete;
+    }
+    case InstrKind::vcvtr_s32_f32: {
+        std::uint32_t flags = 0U;
+        const std::uint32_t bits = floatToSignedIntegerBits(
+            state_.s[instruction.rm], state_.fpscr, true, flags);
+        state_.fpscr |= flags;
+        state_.s[instruction.rd] = std::bit_cast<float>(bits);
+        return StopReason::step_complete;
+    }
+    case InstrKind::vcvtr_u32_f32: {
+        std::uint32_t flags = 0U;
+        const std::uint32_t bits = floatToUnsignedIntegerBits(
+            state_.s[instruction.rm], state_.fpscr, true, flags);
         state_.fpscr |= flags;
         state_.s[instruction.rd] = std::bit_cast<float>(bits);
         return StopReason::step_complete;
