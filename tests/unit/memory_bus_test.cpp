@@ -88,6 +88,29 @@ fil::mem::MemoryBus basicBus() {
     return bus;
 }
 
+TEST(MemoryBusTest, GuestFlashStoresUseTheProgrammingHookWithoutMutatingBacking) {
+    using namespace fil::mem;
+    MemoryBus memory;
+    ASSERT_TRUE(memory.mapFlash(0x08000000U, 32U, "flash"));
+    ASSERT_TRUE(memory.mapAlias(0U, 0x08000000U, 32U, "boot"));
+    unsigned writes = 0U;
+    memory.setFlashProgramHook([&](auto address, auto size, auto value) {
+        EXPECT_EQ(address, 0x08000004U);
+        EXPECT_EQ(size, AccessSize::word);
+        EXPECT_EQ(value, 0x12345678U);
+        ++writes;
+    });
+    const AccessContext guest{AccessType::data_write, 0U, true};
+    EXPECT_FALSE(memory.tryFastWrite32(0x08000004U, 0x12345678U, guest));
+    ASSERT_TRUE(memory.write32(4U, 0x12345678U, guest));
+    EXPECT_EQ(writes, 1U);
+    EXPECT_EQ(memory.read32(4U).value(), 0xffffffffU);
+
+    ASSERT_TRUE(memory.write32(4U, 0x12345678U, {AccessType::debug}));
+    EXPECT_EQ(writes, 1U);
+    EXPECT_EQ(memory.read32(0x08000004U).value(), 0x12345678U);
+}
+
 TEST(MemoryBusTest, DataCostsResolveAliasesAndDistinguishBusWidthsAndMasters) {
     using namespace fil::mem;
     MemoryBus memory;

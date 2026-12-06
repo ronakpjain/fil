@@ -12,8 +12,10 @@
 #include <cassert>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <limits>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
 #include <utility>
@@ -255,6 +257,10 @@ public:
 
     /** @brief Configures flash data wait states on a cache miss. */
     void setFlashDataLatency(std::uint8_t wait_states) noexcept { flash_data_latency_ = wait_states; }
+
+    using FlashProgramHook = std::function<void(std::uint32_t, AccessSize, std::uint64_t)>;
+    /** @brief Delegates guest stores; host/debugger writes still access the backing. */
+    void setFlashProgramHook(FlashProgramHook hook) { flash_program_hook_ = std::move(hook); }
 
     /** @brief Maps zero-initialized RAM. */
     [[nodiscard]] Result<void> mapRam(
@@ -691,6 +697,7 @@ private:
     );
     [[nodiscard]] Result<void> addRegion(std::unique_ptr<Region> region);
     [[nodiscard]] const Region* find(std::uint32_t address) const;
+    [[nodiscard]] bool interceptsFlashStore(const Region& region, const AccessContext& context) const noexcept;
     [[nodiscard]] bool watchingGuest(const AccessContext& context) const noexcept {
         return access_watch_log_enabled_ && context.type != AccessType::debug
             && (context.cpu_data_access || context.pc != 0U);
@@ -748,6 +755,7 @@ private:
     mutable std::vector<AccessWatchEntry> access_watch_log_;
     bool access_watch_log_enabled_{false};
     std::uint8_t flash_data_latency_{0};
+    FlashProgramHook flash_program_hook_;
     std::uint32_t* cpu_data_cycles_{nullptr};
     bool store_footprint_tracking_{false};
     bool trap_shared_mmio_{false};

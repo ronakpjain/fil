@@ -457,6 +457,11 @@ void MemoryBus::chargeCpuData(
     if (!cost.posted) *cpu_data_cycles_ += cost.wait_states + cost.bridge_cycles;
 }
 
+bool MemoryBus::interceptsFlashStore(const Region& region, const AccessContext& context) const noexcept {
+    return flash_program_hook_ && region.info.kind == RegionKind::flash
+        && context.type == AccessType::data_write && (context.cpu_data_access || context.pc != 0U);
+}
+
 MemoryResult<std::uint64_t> MemoryBus::read(
     const std::uint32_t address,
     const AccessSize size,
@@ -625,6 +630,11 @@ MemoryResult<std::uint64_t> MemoryBus::write(
     addStoreFootprint(address, width, context);
     chargeCpuData(address, size, context);
     if (watchingGuest(context)) recordBackedWatchWrite(*region, address, width, value, context);
+    if (interceptsFlashStore(*region, context)) {
+        ++side_effect_generation_;
+        flash_program_hook_(address, size, value & accessWidthMask(size));
+        return std::uint64_t{0};
+    }
     storeBackedBytes(*region, address, width, value, context.pc == 0U);
     if (region->info.executable) {
         ++execution_generation_;
@@ -782,7 +792,7 @@ bool MemoryBus::tryFastWrite32(
 ) noexcept {
     Region* region = find(address);
     if (region == nullptr || !region->canWriteBacked(address, sizeof(value),
-            reversible_ram_only_ || require_nonexecutable_ram)) {
+            reversible_ram_only_ || require_nonexecutable_ram) || interceptsFlashStore(*region, context)) {
         return false;
     }
     addStoreFootprint(address, sizeof(value), context);
@@ -849,7 +859,7 @@ bool MemoryBus::tryFastWrite(
     if (width != 1U && width != 2U && width != 4U) return false;
     Region* region = find(address);
     if (region == nullptr || !region->canWriteBacked(address, width,
-            reversible_ram_only_ || require_nonexecutable_ram)) {
+            reversible_ram_only_ || require_nonexecutable_ram) || interceptsFlashStore(*region, context)) {
         return false;
     }
     addStoreFootprint(address, width, context);
@@ -949,7 +959,7 @@ bool MemoryBus::tryFastWriteWords(
     if (span > std::numeric_limits<std::uint32_t>::max()) return false;
     Region* region = find(address);
     if (region == nullptr || !region->canWriteBacked(address, static_cast<std::uint32_t>(span),
-            reversible_ram_only_ || require_nonexecutable_ram)) {
+            reversible_ram_only_ || require_nonexecutable_ram) || interceptsFlashStore(*region, context)) {
         return false;
     }
     addStoreFootprint(address, static_cast<std::uint32_t>(span), context);
