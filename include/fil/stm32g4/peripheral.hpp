@@ -1269,6 +1269,26 @@ enum class TimerChannelMode : std::uint8_t {
 /** @brief Active-level selection from CCER.CCxP/CCxNP. */
 enum class TimerPolarity : std::uint8_t { ActiveHigh, ActiveLow };
 
+/** @brief Timer DMA request source; the board maps this to a DMAMUX request ID. */
+enum class TimerDmaRequest : std::uint8_t {
+    Update = 0,
+    Compare1,
+    Compare2,
+    Compare3,
+    Compare4,
+    Commutation,
+    Trigger,
+};
+
+/**
+ * @brief Interrupt line layout.
+ *
+ * Combined keeps every source on line 0 for compatibility with one-line board
+ * wiring. SplitAdvanced places break/update/trigger/commutation on line 0 and
+ * capture/compare on line 1, matching advanced-timer BRK/UP/TRG/COM and CC IRQs.
+ */
+enum class TimerIrqLayout : std::uint8_t { Combined, SplitAdvanced };
+
 /** @brief Per-channel compare, capture, preload and output state. */
 struct TimerChannelState {
     bool enabled = false;
@@ -1341,6 +1361,7 @@ public:
     using TriggerCallback = std::function<void(std::uint32_t source, sim::SimTimeNs time_ns)>;
     using OutputCallback = std::function<void(
         std::uint32_t channel, bool complementary, bool high, sim::SimTimeNs time_ns)>;
+    using DmaRequestCallback = std::function<void(TimerDmaRequest request, sim::SimTimeNs time_ns)>;
 
     explicit TimerPeripheral(
         std::string name = "TIM",
@@ -1358,6 +1379,11 @@ public:
     void setCaptureCallback(CaptureCallback callback);
     void setTriggerCallback(TriggerCallback callback);
     void setOutputCallback(OutputCallback callback);
+    /** @brief Observes DIER-enabled timer DMA requests; the board maps these to DMAMUX IDs. */
+    void setDmaRequestCallback(DmaRequestCallback callback);
+    /** @brief Selects combined (default) or split advanced-timer interrupt lines. */
+    void setIrqLayout(TimerIrqLayout layout);
+    [[nodiscard]] TimerIrqLayout irqLayout() const noexcept { return irq_layout_; }
     void setRetainUpdates(bool retain) noexcept { retain_updates_ = retain; }
     [[nodiscard]] const std::vector<TimerUpdate>& updates() const noexcept { return updates_; }
 
@@ -1368,15 +1394,26 @@ public:
     [[nodiscard]] bool channelOutput(std::uint32_t channel) const noexcept;
     /** @brief Published complementary output electrical level. */
     [[nodiscard]] bool complementaryOutput(std::uint32_t channel) const noexcept;
-    [[nodiscard]] bool outputEnabled() const noexcept { return moe_; }
+    [[nodiscard]] bool outputEnabled() const noexcept {
+        return advanced_timer_ ? moe_ : true;
+    }
     [[nodiscard]] bool breakActive() const noexcept { return break_state_; }
+    [[nodiscard]] bool isAdvancedTimer() const noexcept { return advanced_timer_; }
 
     /** @brief Drives one timer input capture pin, running edge detect/filter/prescaler. */
     void setCaptureInput(std::uint32_t channel, bool high);
     /** @brief Drives the break input; polarity comes from BDTR.BKP. */
     void setBreakInput(bool high);
-    /** @brief Drives the selected external trigger input (SMCR.TS path). */
+    /** @brief Drives the selected external trigger input (SMCR.TS=ETRF). */
     void setExternalTriggerInput(bool high);
+    /**
+     * @brief Drives one internal TRGI source level.
+     *
+     * Source numbers follow RM0440 TS: 0..3 = ITR0..ITR3, 4 = TI1F_ED,
+     * 5 = TI1FP1, 6 = TI2FP2, 7 = ETRF. Only the source selected by SMCR.TS
+     * affects the slave-mode state machine.
+     */
+    void setInternalTriggerInput(std::uint32_t source, bool high);
 
 protected:
     [[nodiscard]] std::uint32_t loadRegister(
@@ -1404,7 +1441,7 @@ private:
     void cancelTimerEvents() noexcept;
     void handleTimerEvent();
     void processCompare(std::uint32_t channel, sim::SimTimeNs now);
-    void processUpdate(bool forced, sim::SimTimeNs now);
+    void processUpdate(bool forced, sim::SimTimeNs now, bool encoder_wrap = false);
     void reloadPreloads();
     void refreshChannelConfig();
     void refreshInterruptLevel();
@@ -1419,11 +1456,20 @@ private:
     void doCapture(std::uint32_t channel, sim::SimTimeNs now);
     [[nodiscard]] bool compareEligible(std::uint32_t channel) const noexcept;
     void applyExternalClockEdge(sim::SimTimeNs now);
+    [[nodiscard]] bool encoderMode() const noexcept;
+    void resetEncoderState() noexcept;
+    void handleEncoderEdge(std::uint32_t channel, bool effective_high, sim::SimTimeNs now);
+    void advanceEncoder(std::int32_t delta, sim::SimTimeNs now);
+    void setTriggerInputLevel(std::uint32_t source, bool high, sim::SimTimeNs now);
+    void handleSelectedTrigger(bool high, bool rising, sim::SimTimeNs now);
+    void emitDmaRequest(TimerDmaRequest request, sim::SimTimeNs now);
 
     std::uint64_t input_clock_hz_{16000000};
+    bool advanced_timer_{false};
     bool enabled_{false};
     bool one_pulse_{false};
     bool direction_up_{true};
+    bool counting_up_{true};
     bool center_aligned_{false};
     bool arpe_{false};
     bool udis_{false};
@@ -1459,7 +1505,15 @@ private:
 
     // SMCR/trigger input path.
     std::uint32_t smcr_{0};
-    bool external_trigger_level_{false};
+    std::array<bool, 8> trigger_inputs_{};
+    bool selected_trigger_level_{false};
+
+    // Quadrature encoder input state.
+    bool encoder_initialized_{false};
+    bool encoder_ti1_level_{false};
+    bool encoder_ti2_level_{false};
+
+    TimerIrqLayout irq_layout_{TimerIrqLayout::Combined};
 
     InterruptCallback interrupt_callback_;
     UpdateCallback update_callback_;
@@ -1467,6 +1521,7 @@ private:
     CaptureCallback capture_callback_;
     TriggerCallback trigger_callback_;
     OutputCallback output_callback_;
+    DmaRequestCallback dma_request_callback_;
     bool retain_updates_{true};
     std::vector<TimerUpdate> updates_;
 };
