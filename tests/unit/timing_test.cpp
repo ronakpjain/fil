@@ -179,6 +179,46 @@ TEST(RealTimingTest, DataBusTimingAddsBlockingStallsSeparatelyFromFetch) {
     }
 }
 
+TEST(WatchdogBoardTest, RestartsFromLiveFlashAndRetainsScheduledExternalEvents) {
+    fil::config::BoardConfig config;
+    config.name = "watchdog-restart";
+    config.mcu_path = std::filesystem::path(FIL_SOURCE_DIR) / "configs/mcus/stm32g474retx.json";
+    config.elf_path = std::filesystem::path(FIL_SOURCE_DIR) / "tests/fixtures/elf/split_image.elf";
+    config.vector_base = 0x08000000U;
+    auto loaded = fil::sim::Board::load(config, true);
+    ASSERT_TRUE(loaded);
+    auto& board = *loaded.value();
+    board.peripherals().setWatchdogResetEnabled(true);
+    auto& memory = board.memory();
+    ASSERT_TRUE(memory.write32(0x08000004U, 0x08000101U));
+    ASSERT_TRUE(memory.write16(0x08000100U, 0x202aU)); // MOVS r0, #42
+    board.cpu().state().r[1] = 0xffffffffU;
+
+    ASSERT_TRUE(memory.write32(0x40003000U, 0x5555U));
+    ASSERT_TRUE(memory.write32(0x40003008U, 0U));
+    ASSERT_TRUE(memory.write32(0x40003000U, 0xccccU));
+    bool external_event_ran = false;
+    constexpr fil::sim::SimTimeNs timeout = 125'000U;
+    static_cast<void>(board.eventLoop().scheduleAt(timeout + 200U, [&] { external_event_ran = true; }));
+    static_cast<void>(board.eventLoop().runDueEvents(timeout));
+
+    fil::sim::BoardRunOptions options;
+    options.max_instructions = 1U;
+    options.duration_ns = 0U;
+    EXPECT_EQ(board.run(options).instructions, 1U);
+    EXPECT_EQ(board.cpu().state().r[0], 42U);
+    EXPECT_EQ(board.cpu().state().r[1], 0U);
+    EXPECT_EQ(board.cpu().state().r[15], 0x08000102U);
+
+    const auto& records = board.trace().records();
+    ASSERT_GE(records.size(), 2U);
+    EXPECT_EQ(records[records.size() - 2U].type, "watchdog_timeout");
+    EXPECT_EQ(records.back().type, "watchdog_reset");
+    EXPECT_EQ(records.back().time_ns, timeout);
+    static_cast<void>(board.eventLoop().runDueEvents(timeout + 200U));
+    EXPECT_TRUE(external_event_ran);
+}
+
 TEST(RealTimingTest, Pll170MHzProgramRequiresFourWaitStates) {
     fil::config::BoardConfig config;
     config.name = "real-timing-pll";

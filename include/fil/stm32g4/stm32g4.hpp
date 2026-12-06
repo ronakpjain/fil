@@ -14,6 +14,7 @@
 #include <cstdint>
 #include <memory>
 #include <fstream>
+#include <optional>
 #include <string_view>
 #include <vector>
 
@@ -25,6 +26,8 @@ class MemoryBus;
 }
 
 namespace fil::stm32g4 {
+
+enum class WatchdogReset { independent, window };
 
 /**
  * @brief Owns and routes the peripheral models for one STM32G474 instance.
@@ -90,8 +93,11 @@ public:
     [[nodiscard]] FdcanPeripheral* fdcan(std::string_view name) noexcept;
     [[nodiscard]] SyscfgPeripheral& syscfg() noexcept { return syscfg_; }
     [[nodiscard]] ExtiPeripheral& exti() noexcept { return exti_; }
-    [[nodiscard]] bool resetRequested() const noexcept { return reset_requested_; }
+    /** @brief Enables MCU restarts requested by either guest watchdog. */
+    void setWatchdogResetEnabled(bool enabled);
+    [[nodiscard]] bool resetRequested() const noexcept { return watchdog_reset_.has_value(); }
     [[nodiscard]] bool consumeResetRequest() noexcept;
+    [[nodiscard]] std::optional<WatchdogReset> takeWatchdogResetRequest() noexcept;
 
 private:
     Stm32G4(
@@ -145,7 +151,7 @@ private:
     std::vector<std::unique_ptr<FdcanPeripheral>> fdcan_;
     std::vector<std::unique_ptr<std::ofstream>> usart_tx_files_;
     bool mapped_{false};
-    bool reset_requested_{false};
+    std::optional<WatchdogReset> watchdog_reset_;
 };
 
 } // namespace fil::stm32g4

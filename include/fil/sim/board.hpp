@@ -409,6 +409,7 @@ private:
         TraceRecorder* shared_trace
     );
     [[nodiscard]] Result<void> initialize(bool strict_mmio);
+    [[nodiscard]] Result<void> resetCore(bool use_live_vectors);
     [[nodiscard]] SimTimeNs accountCycles(std::uint64_t cycles);
     [[nodiscard]] SimTimeNs advanceTime(std::uint64_t cycles);
     /**

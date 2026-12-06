@@ -240,17 +240,33 @@ Result<void> Board::reset() {
         mcu_config_, image_, {peripherals_->mmio(), *system_}
     );
     if (!mapped) return mapped.error();
-    native_programs_ = {};
-    native_program_count_ = 0U;
-    program_compiler_.reset();
-    program_execution_generation_ = 0U;
     memory_ = std::move(mapped).value();
     peripherals_->attachMemory(memory_);
     auto configured = peripherals_->configure(config_);
     if (!configured) return configured.error();
+    return resetCore(false);
+}
+
+Result<void> Board::resetCore(const bool use_live_vectors) {
+    native_programs_ = {};
+    native_program_count_ = 0U;
+    program_compiler_.reset();
+    program_execution_generation_ = 0U;
     cpu_ = std::make_unique<cpu::CortexM4>(memory_);
     cpu_->setSystemControl(system_.get());
     if (!cpu_->reset(image_)) return runtimeError("CPU rejected validated reset vectors");
+    if (use_live_vectors) {
+        const mem::AccessContext debug_read{mem::AccessType::debug};
+        const auto sp = memory_.read32(image_.vectorBase(), debug_read);
+        const auto pc = memory_.read32(image_.vectorBase() + 4U, debug_read);
+        if (!sp || !pc || (pc.value() & 1U) == 0U) {
+            cpu_->state().halted = true;
+            return runtimeError("CPU rejected live reset vectors");
+        }
+        auto& state = cpu_->state();
+        state.msp = state.r[13] = sp.value();
+        state.instruction_address = state.r[15] = pc.value() & ~std::uint32_t{1};
+    }
     exceptions_ = std::make_unique<cortexm::ExceptionController>(memory_, *system_);
     time_fraction_ = 0;
     loop_observations_ = {};
@@ -1842,6 +1858,20 @@ std::optional<Board::BoundaryStop> Board::settleInstructionBoundary() {
 __attribute__((noinline))
 #endif
 std::optional<Board::BoundaryStop> Board::settleInstructionBoundarySlow() {
+    if (const auto watchdog = peripherals_->takeWatchdogResetRequest()) {
+        // A guest restart resets the core and peripherals without reloading
+        // the ELF or dropping external stimuli in the EventLoop.
+        system_->reset(image_.vectorBase());
+        peripherals_->reset();
+        if (const auto restarted = resetCore(true); !restarted) {
+            return BoundaryStop{BoardStopReason::architectural_fault, restarted.error().message};
+        }
+        const bool window = *watchdog == stm32g4::WatchdogReset::window;
+        trace_->record(event_loop_->now(), config_.name, "watchdog_reset",
+            {{"source", window ? "WWDG" : "IWDG"}});
+        return std::nullopt;
+    }
+
     if (cpu_->state().pending_exc_return) {
         const std::uint32_t exc_return = *cpu_->state().pending_exc_return;
         cpu_->state().pending_exc_return.reset();
@@ -1883,9 +1913,9 @@ std::optional<Board::BoundaryStop> Board::settleInstructionBoundarySlow() {
             invalidateLoopObservations();
         }
     }
-    if (system_->consumeResetRequest() || peripherals_->consumeResetRequest()) {
+    if (system_->consumeResetRequest()) {
         return BoundaryStop{
-            BoardStopReason::reset_requested, "firmware or watchdog requested reset"
+            BoardStopReason::reset_requested, "firmware requested reset"
         };
     }
     return std::nullopt;
@@ -2272,6 +2302,13 @@ BoardRunResult Board::run(const BoardRunOptions& options) {
 
     AccessWatchGuard access_watch(memory_, !options.watchpoints.empty());
     while (aggregate.instructions < options.max_instructions) {
+        if (peripherals_->resetRequested()) {
+            if (const auto boundary = settleInstructionBoundarySlow()) {
+                aggregate.reason = boundary->reason;
+                aggregate.message = boundary->message;
+                break;
+            }
+        }
         const std::uint32_t pc = cpu_->state().r[15];
         if (options.stop_address && pc == (*options.stop_address & ~1U)) {
             aggregate.reason = BoardStopReason::target_reached;

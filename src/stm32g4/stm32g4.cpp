@@ -266,8 +266,12 @@ void Stm32G4::wireInterrupts() {
         adc_common_[0]->setGroupReset(adc12_reset);
         adc_common_[1]->setGroupReset(adc345_reset);
     });
-    iwdg_.setResetCallback([this] { reset_requested_ = true; });
-    wwdg_.setResetCallback([this] { reset_requested_ = true; });
+    iwdg_.setResetCallback([this] {
+        if (!watchdog_reset_) watchdog_reset_ = WatchdogReset::independent;
+    });
+    wwdg_.setResetCallback([this] {
+        if (!watchdog_reset_) watchdog_reset_ = WatchdogReset::window;
+    });
 }
 
 void Stm32G4::serviceDmaRequest(const std::uint8_t request) {
@@ -524,13 +528,20 @@ void Stm32G4::reset() {
     for (auto& device : spi_) device->reset();
     fdcan_message_ram_.reset();
     for (auto& device : fdcan_) device->reset();
-    reset_requested_ = false;
+    watchdog_reset_.reset();
+}
+
+void Stm32G4::setWatchdogResetEnabled(const bool enabled) {
+    iwdg_.setResetEnabled(enabled);
+    wwdg_.setResetEnabled(enabled);
 }
 
 bool Stm32G4::consumeResetRequest() noexcept {
-    const bool requested = reset_requested_;
-    reset_requested_ = false;
-    return requested;
+    return takeWatchdogResetRequest().has_value();
+}
+
+std::optional<WatchdogReset> Stm32G4::takeWatchdogResetRequest() noexcept {
+    return std::exchange(watchdog_reset_, std::nullopt);
 }
 
 } // namespace fil::stm32g4
