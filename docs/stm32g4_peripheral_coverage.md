@@ -62,6 +62,15 @@ that backing are **not** proof that a particular hardware register permits them.
 `PeripheralTest.StoresRegistersAndUnknownMmio` checks lenient sparse storage and
 strict unknown-MMIO failure; these are simulator policies, not RM0440 features.
 
+The register layer can configure per-word write-one-to-clear/set masks,
+read-only/read-as-zero masks and reserved-bit diagnostics, plus optional
+per-word read/write callbacks. `PeripheralTest.RegisterLayerMasksPreserveUnwrittenLanes`
+checks those masks preserve unwritten byte lanes, including a halfword write to
+`CCR1`, and `PeripheralTest.RegisterLayerDeterministicWidthOffsetFuzz` cross-checks
+every access width and offset against a reference model. This is a shared
+modeling contract: it does not imply that any specific hardware register uses
+these masks or that reserved-bit diagnostics are architectural faults.
+
 ## Implemented device behavior
 
 | Device | Implemented and tested semantics | Intentional simplifications or gaps |

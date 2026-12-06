@@ -16,6 +16,7 @@
 #include <deque>
 #include <functional>
 #include <map>
+#include <memory>
 #include <optional>
 #include <span>
 #include <string>
@@ -25,14 +26,57 @@
 namespace fil::stm32g4 {
 
 /**
+ * @brief Per-word access policy for the generic register bank.
+ *
+ * Masks are disjoint in normal use. When they overlap, read-as-zero and
+ * read-only writes win over write-one-to-clear and write-one-to-set, and
+ * write-one-to-set wins over write-one-to-clear. Reserved bits are diagnostic
+ * only; combine them with read-only/read-as-zero when hardware ignores them.
+ */
+struct RegisterAccess {
+    std::uint32_t writable{0xffffffffU};    ///< Bits eligible for ordinary writes.
+    std::uint32_t write_one_to_clear{0};    ///< Written ones clear these bits.
+    std::uint32_t write_one_to_set{0};      ///< Written ones set these bits.
+    std::uint32_t read_only{0};             ///< Writes are ignored; reads unchanged.
+    std::uint32_t read_as_zero{0};          ///< Writes are ignored; reads return zero.
+    std::uint32_t reserved{0};              ///< Written ones emit a diagnostic.
+};
+
+/** @brief Diagnostic snapshot for a write that touched reserved register bits. */
+struct ReservedRegisterWrite {
+    sim::SimTimeNs time_ns{0};
+    std::uint32_t offset{0};
+    std::uint32_t previous{0};
+    std::uint32_t value{0};
+    std::uint32_t write_mask{0};
+    std::uint32_t reserved_mask{0};
+    std::uint32_t pc{0};
+};
+
+/**
  * @brief Reusable little-endian 32-bit register-block MMIO implementation.
  *
  * Accesses of every MemoryBus width are merged at byte granularity. Derived
  * peripherals override per-word hooks only for registers with side effects.
+ * Per-word access policies and optional callbacks provide W1C/W1S, read-only,
+ * read-as-zero, reserved-bit diagnostics and clear-on-read behavior without a
+ * subclass for each register.
  */
 class RegisterPeripheral : public mem::MmioDevice {
 public:
     using InterruptLevelCallback = std::function<void(std::uint32_t line, bool asserted)>;
+    using RegisterWriteHook = std::function<void(
+        std::uint32_t word_offset,
+        std::uint32_t previous,
+        std::uint32_t value,
+        std::uint32_t write_mask,
+        const mem::AccessContext& context
+    )>;
+    using RegisterReadHook = std::function<std::uint32_t(
+        std::uint32_t word_offset,
+        std::uint32_t value,
+        const mem::AccessContext& context
+    )>;
 
     RegisterPeripheral(
         std::string name,
@@ -69,11 +113,57 @@ public:
     /** @brief Reads stored state without invoking device side effects. */
     [[nodiscard]] std::uint32_t peekRegister(std::uint32_t word_offset) const noexcept;
 
+    /** @brief Replaces the access policy for one aligned register word. */
+    void configureRegister(std::uint32_t word_offset, RegisterAccess access) noexcept;
+    /** @brief Gets one register's policy, or the permissive default when out of range. */
+    [[nodiscard]] RegisterAccess registerAccess(std::uint32_t word_offset) const noexcept;
+    /** @brief Restricts ordinary writes to the selected bits. */
+    void setWritableMask(std::uint32_t word_offset, std::uint32_t mask) noexcept;
+    /** @brief Marks bits that a written one clears (write-one-to-clear). */
+    void setWriteOneToClearMask(std::uint32_t word_offset, std::uint32_t mask) noexcept;
+    /** @brief Marks bits that a written one sets (write-one-to-set). */
+    void setWriteOneToSetMask(std::uint32_t word_offset, std::uint32_t mask) noexcept;
+    /** @brief Marks bits whose writes are ignored while reads stay unchanged. */
+    void setReadOnlyMask(std::uint32_t word_offset, std::uint32_t mask) noexcept;
+    /** @brief Marks bits that read as zero and ignore writes. */
+    void setReadAsZeroMask(std::uint32_t word_offset, std::uint32_t mask) noexcept;
+    /** @brief Marks bits that emit a trace diagnostic when written as one. */
+    void setReservedMask(std::uint32_t word_offset, std::uint32_t mask) noexcept;
+
+    /**
+     * @brief Installs an optional per-word write callback.
+     *
+     * The callback runs after generic storage and storeRegister(), observes the
+     * final stored value, and may perform side effects. A derived peripheral may
+     * also call its protected setRegister() to override the stored value.
+     */
+    void setRegisterWriteHook(std::uint32_t word_offset, RegisterWriteHook hook);
+    /** @brief Installs an optional per-word read callback that returns the exposed value. */
+    void setRegisterReadHook(std::uint32_t word_offset, RegisterReadHook hook);
+    void clearRegisterWriteHook(std::uint32_t word_offset) noexcept;
+    void clearRegisterReadHook(std::uint32_t word_offset) noexcept;
+
+    /** @brief Number of writes that touched reserved bits since the last reset of diagnostics. */
+    [[nodiscard]] std::uint64_t reservedWriteCount() const noexcept {
+        return reserved_write_count_;
+    }
+    /** @brief Most recent reserved-bit write diagnostic, when one has occurred. */
+    [[nodiscard]] const std::optional<ReservedRegisterWrite>& lastReservedWrite() const noexcept {
+        return last_reserved_write_;
+    }
+    void clearReservedWriteDiagnostics() noexcept {
+        reserved_write_count_ = 0U;
+        last_reserved_write_.reset();
+    }
+
     /** @brief Replaces the recorder used by future side-effect traces. */
     void setTraceRecorder(sim::TraceRecorder* trace) noexcept { trace_ = trace; }
 
     /** @brief Observes level-sensitive interrupt requests, one callback per changed line. */
     void setInterruptLevelCallback(InterruptLevelCallback callback);
+    [[nodiscard]] bool irqLevel(std::uint32_t line) const noexcept {
+        return line < interrupt_levels_.size() && interrupt_levels_[line];
+    }
     /** Install internal IRQ wiring that only updates interrupt-controller state.
      * It must not throw, schedule events, access CPU state or invoke observers.
      * Installing an ordinary callback revokes this permission.
@@ -142,11 +232,31 @@ private:
         std::string message
     ) const;
 
+    [[nodiscard]] bool validRegisterOffset(std::uint32_t word_offset) const noexcept;
+    [[nodiscard]] std::uint32_t applyReadPolicy(
+        std::uint32_t word_offset,
+        std::uint32_t value,
+        const mem::AccessContext& context
+    );
+    void diagnoseReservedWrite(
+        std::uint32_t word_offset,
+        std::uint32_t previous,
+        std::uint32_t written,
+        std::uint32_t write_mask,
+        std::uint32_t reserved_mask,
+        const mem::AccessContext& context
+    );
+
     std::string name_;
     std::string trace_source_;
     std::uint32_t block_size_{0};
     InlineBuffer<std::uint32_t, 64U> registers_;
     InlineBuffer<std::uint32_t, 64U> reset_values_;
+    InlineBuffer<RegisterAccess, 64U> register_access_;
+    std::map<std::uint32_t, std::shared_ptr<const RegisterWriteHook>> write_hooks_;
+    std::map<std::uint32_t, std::shared_ptr<const RegisterReadHook>> read_hooks_;
+    std::uint64_t reserved_write_count_{0U};
+    std::optional<ReservedRegisterWrite> last_reserved_write_;
     sim::EventLoop* event_loop_{nullptr};
     sim::TraceRecorder* trace_{nullptr};
     std::bitset<8U> interrupt_levels_{};

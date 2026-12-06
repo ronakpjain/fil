@@ -1508,6 +1508,242 @@ TEST(PeripheralTest, DmamuxRequestSelectorAndReadOnlyClearStatus) {
     EXPECT_EQ(mux.peekRegister(0x80), 0U);
 }
 
+class ExposedRegisterPeripheral final : public fil::stm32g4::RegisterPeripheral {
+public:
+    using RegisterPeripheral::RegisterPeripheral;
+    using RegisterPeripheral::setRegister;
+    using RegisterPeripheral::setResetValue;
+};
+
+TEST(PeripheralTest, RegisterLayerMasksPreserveUnwrittenLanes) {
+    ExposedRegisterPeripheral device("register-masks", 32U);
+    device.setResetValue(0x00U, 0x1234abcdU);
+    device.setResetValue(0x04U, 0x00000000U);
+    device.setResetValue(0x08U, 0x12345678U);
+    device.setResetValue(0x0cU, 0x12345678U);
+    device.setResetValue(0x10U, 0xaaaa5555U);
+    device.reset();
+
+    // A 16-bit write to CCR1 must merge only its low half.
+    device.setWriteOneToClearMask(0x00U, 0x0000ffffU);
+    ASSERT_TRUE(device.write(0x00U, fil::mem::AccessSize::halfword, 0xffffU, write_context));
+    EXPECT_EQ(device.peekRegister(0x00U), 0x12340000U);
+    ASSERT_TRUE(device.write(0x01U, fil::mem::AccessSize::byte, 0x00U, write_context));
+    EXPECT_EQ(device.peekRegister(0x00U), 0x12340000U)
+        << "a zero write-one-to-clear lane is a no-op";
+
+    device.setWriteOneToSetMask(0x04U, 0x000000ffU);
+    ASSERT_TRUE(device.write(0x04U, fil::mem::AccessSize::halfword, 0x00f0U, write_context));
+    ASSERT_TRUE(device.write(0x05U, fil::mem::AccessSize::byte, 0x0fU, write_context));
+    EXPECT_EQ(device.peekRegister(0x04U), 0x00000ff0U);
+
+    device.setReadOnlyMask(0x08U, 0xffffffffU);
+    ASSERT_TRUE(device.write(0x08U, fil::mem::AccessSize::word, 0xffffffffU, write_context));
+    EXPECT_EQ(device.peekRegister(0x08U), 0x12345678U);
+    EXPECT_EQ(device.read(0x08U, fil::mem::AccessSize::word, read_context).value(),
+              0x12345678U);
+
+    device.setReadAsZeroMask(0x0cU, 0xffff0000U);
+    ASSERT_TRUE(device.write(0x0cU, fil::mem::AccessSize::word, 0xffffffffU, write_context));
+    EXPECT_EQ(device.peekRegister(0x0cU), 0x1234ffffU)
+        << "read-as-zero bits ignore writes while ordinary bits still update";
+    EXPECT_EQ(device.read(0x0cU, fil::mem::AccessSize::word, read_context).value(),
+              0x0000ffffU);
+
+    device.setWritableMask(0x10U, 0x000000ffU);
+    ASSERT_TRUE(device.write(0x10U, fil::mem::AccessSize::word, 0U, write_context));
+    EXPECT_EQ(device.peekRegister(0x10U), 0xaaaa5500U);
+}
+
+TEST(PeripheralTest, RegisterLayerHooksObserveFinalStateAndSupportClearOnRead) {
+    ExposedRegisterPeripheral device("register-hooks", 8U);
+    device.setResetValue(0x00U, 0x11223344U);
+    device.setResetValue(0x04U, 0x55667788U);
+    device.reset();
+
+    struct WriteCall {
+        std::uint32_t offset;
+        std::uint32_t previous;
+        std::uint32_t value;
+        std::uint32_t mask;
+        std::uint32_t pc;
+    };
+    std::vector<WriteCall> writes;
+    device.setRegisterWriteHook(
+        0x00U,
+        [&](const std::uint32_t offset, const std::uint32_t previous,
+            const std::uint32_t value, const std::uint32_t mask,
+            const fil::mem::AccessContext& context) {
+            writes.push_back({offset, previous, value, mask, context.pc});
+            device.setRegister(0x04U, value ^ previous);
+        }
+    );
+    fil::mem::AccessContext context{fil::mem::AccessType::data_write, 0x08000123U};
+    ASSERT_TRUE(device.write(0x00U, fil::mem::AccessSize::halfword, 0xabcdU, context));
+    ASSERT_EQ(writes.size(), 1U);
+    EXPECT_EQ(writes[0].offset, 0x00U);
+    EXPECT_EQ(writes[0].previous, 0x11223344U);
+    EXPECT_EQ(writes[0].value, 0x1122abcdU);
+    EXPECT_EQ(writes[0].mask, 0x0000ffffU);
+    EXPECT_EQ(writes[0].pc, 0x08000123U);
+    EXPECT_EQ(device.peekRegister(0x04U), 0x1122abcdU ^ 0x11223344U);
+
+    device.setRegisterReadHook(
+        0x00U,
+        [&](const std::uint32_t offset, const std::uint32_t value,
+            const fil::mem::AccessContext&) {
+            device.setRegister(offset, 0U);
+            return value | 0x80000000U;
+        }
+    );
+    EXPECT_EQ(device.read(0x00U, fil::mem::AccessSize::word, read_context).value(),
+              0x1122abcdU | 0x80000000U);
+    EXPECT_EQ(device.peekRegister(0x00U), 0U);
+    EXPECT_EQ(device.read(0x00U, fil::mem::AccessSize::word, read_context).value(),
+              0x80000000U);
+    device.clearRegisterReadHook(0x00U);
+    ASSERT_TRUE(device.write(0x00U, fil::mem::AccessSize::word, 0x01020304U, write_context));
+    EXPECT_EQ(device.read(0x00U, fil::mem::AccessSize::word, read_context).value(),
+              0x01020304U);
+}
+
+TEST(PeripheralTest, RegisterLayerDiagnosesReservedBitWrites) {
+    fil::sim::TraceRecorder trace;
+    ExposedRegisterPeripheral device("register-reserved", 32U, nullptr, &trace);
+    device.setReservedMask(0x00U, 0x0000f0f0U);
+
+    fil::mem::AccessContext context{fil::mem::AccessType::data_write, 0x08000400U};
+    ASSERT_TRUE(device.write(0x00U, fil::mem::AccessSize::word, 0x00005010U, context));
+    ASSERT_EQ(device.reservedWriteCount(), 1U);
+    ASSERT_TRUE(device.lastReservedWrite().has_value());
+    const auto& diagnostic = *device.lastReservedWrite();
+    EXPECT_EQ(diagnostic.offset, 0x00U);
+    EXPECT_EQ(diagnostic.value, 0x00005010U);
+    EXPECT_EQ(diagnostic.write_mask, 0xffffffffU);
+    EXPECT_EQ(diagnostic.reserved_mask, 0x0000f0f0U);
+    EXPECT_EQ(diagnostic.pc, 0x08000400U);
+    ASSERT_EQ(trace.records().size(), 1U);
+    EXPECT_EQ(trace.records().front().type, "register_reserved_write");
+
+    ASSERT_TRUE(device.write(0x00U, fil::mem::AccessSize::byte, 0x0fU, context));
+    EXPECT_EQ(device.reservedWriteCount(), 1U) << "non-reserved writes stay quiet";
+
+    ASSERT_TRUE(device.write(0x01U, fil::mem::AccessSize::byte, 0x10U, context));
+    EXPECT_EQ(device.reservedWriteCount(), 2U);
+    ASSERT_TRUE(device.lastReservedWrite().has_value());
+    EXPECT_EQ(device.lastReservedWrite()->offset, 0x00U);
+    EXPECT_EQ(device.lastReservedWrite()->value, 0x00001000U)
+        << "subword writes keep their byte lane position";
+    EXPECT_EQ(device.lastReservedWrite()->write_mask, 0x0000ff00U);
+
+    device.clearReservedWriteDiagnostics();
+    EXPECT_EQ(device.reservedWriteCount(), 0U);
+    EXPECT_FALSE(device.lastReservedWrite().has_value());
+}
+
+TEST(PeripheralTest, RegisterLayerDeterministicWidthOffsetFuzz) {
+    constexpr std::uint32_t block_size = 64U;
+    constexpr std::uint32_t word_count = block_size / 4U;
+    constexpr std::array<fil::mem::AccessSize, 4> sizes{
+        fil::mem::AccessSize::byte,
+        fil::mem::AccessSize::halfword,
+        fil::mem::AccessSize::word,
+        fil::mem::AccessSize::doubleword,
+    };
+
+    ExposedRegisterPeripheral device("register-fuzz", block_size);
+    std::array<std::uint32_t, word_count> reset_values{};
+    std::array<fil::stm32g4::RegisterAccess, word_count> policies{};
+    std::uint64_t seed = 0x9e3779b97f4a7c15ULL;
+    const auto next = [&]() {
+        seed = seed * 6364136223846793005ULL + 1442695040888963407ULL;
+        return seed;
+    };
+
+    for (std::uint32_t word = 0U; word < word_count; ++word) {
+        reset_values[word] = static_cast<std::uint32_t>(next() >> 32U);
+        device.setResetValue(word * 4U, reset_values[word]);
+
+        auto& access = policies[word];
+        access.read_as_zero = static_cast<std::uint32_t>(next() >> 32U);
+        access.read_only = static_cast<std::uint32_t>(next() >> 32U) & ~access.read_as_zero;
+        access.write_one_to_clear = static_cast<std::uint32_t>(next() >> 32U)
+            & ~(access.read_as_zero | access.read_only);
+        access.write_one_to_set = static_cast<std::uint32_t>(next() >> 32U)
+            & ~(access.read_as_zero | access.read_only | access.write_one_to_clear);
+        access.writable = ~(access.read_as_zero | access.read_only
+            | access.write_one_to_clear | access.write_one_to_set);
+        device.configureRegister(word * 4U, access);
+    }
+    device.reset();
+
+    const auto referenceWord = [](const std::uint32_t previous, const std::uint32_t written,
+                                  const std::uint32_t mask,
+                                  const fil::stm32g4::RegisterAccess& access) {
+        const auto in_lane = written & mask;
+        auto next = (previous & ~(access.writable & mask)) | (in_lane & access.writable);
+        next &= ~(in_lane & access.write_one_to_clear);
+        next |= in_lane & access.write_one_to_set;
+        return next;
+    };
+
+    std::array<std::uint32_t, word_count> expected = reset_values;
+    for (std::uint32_t iteration = 0U; iteration < 8192U; ++iteration) {
+        const auto size = sizes[next() % sizes.size()];
+        const std::uint32_t width = fil::mem::byteCount(size);
+        const std::uint32_t max_offset = block_size - width;
+        const std::uint32_t offset = static_cast<std::uint32_t>(next() % (max_offset + 1U));
+        const std::uint64_t value = next() & fil::mem::accessWidthMask(size);
+
+        ASSERT_TRUE(device.write(offset, size, value, write_context))
+            << "iteration=" << iteration << " offset=" << offset << " width=" << width;
+        for (std::uint32_t word = offset / 4U; word <= (offset + width - 1U) / 4U; ++word) {
+            const std::uint32_t word_start = word * 4U;
+            const std::uint32_t start = std::max(offset, word_start);
+            const std::uint32_t end = std::min(offset + width, word_start + 4U);
+            const std::uint32_t lane_bytes = end - start;
+            const std::uint32_t low_mask = lane_bytes == 4U
+                ? 0xffffffffU : (std::uint32_t{1U} << (lane_bytes * 8U)) - 1U;
+            const std::uint32_t shift = (start - word_start) * 8U;
+            const std::uint32_t lane_mask = low_mask << shift;
+            const std::uint32_t written = static_cast<std::uint32_t>(
+                value >> ((start - offset) * 8U)) & low_mask;
+            expected[word] = referenceWord(
+                expected[word], written << shift, lane_mask, policies[word]
+            );
+        }
+        for (std::uint32_t word = 0U; word < word_count; ++word) {
+            ASSERT_EQ(device.peekRegister(word * 4U), expected[word])
+                << "iteration=" << iteration << " word=" << word
+                << " offset=" << offset << " width=" << width;
+        }
+
+        std::uint64_t expected_read = 0U;
+        for (std::uint32_t byte = 0U; byte < width; ++byte) {
+            const std::uint32_t address = offset + byte;
+            const std::uint32_t word = address / 4U;
+            const auto visible = expected[word] & ~policies[word].read_as_zero;
+            const auto lane = static_cast<std::uint8_t>(
+                (visible >> ((address % 4U) * 8U)) & 0xffU
+            );
+            expected_read |= static_cast<std::uint64_t>(lane) << (byte * 8U);
+        }
+        const auto result = device.read(offset, size, read_context);
+        ASSERT_TRUE(result) << "iteration=" << iteration;
+        EXPECT_EQ(result.value(), expected_read)
+            << "iteration=" << iteration << " offset=" << offset << " width=" << width;
+
+        if ((iteration % 257U) == 256U) {
+            device.reset();
+            expected = reset_values;
+            for (std::uint32_t word = 0U; word < word_count; ++word) {
+                ASSERT_EQ(device.peekRegister(word * 4U), expected[word])
+                    << "reset iteration=" << iteration << " word=" << word;
+            }
+        }
+    }
+}
+
 } // namespace
 
 /** @brief Runs STM32G4 peripheral foundation unit tests. */

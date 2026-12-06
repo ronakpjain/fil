@@ -38,6 +38,7 @@ RegisterPeripheral::RegisterPeripheral(
     block_size_(register_block_size),
     registers_((static_cast<std::size_t>(register_block_size) + 3U) / 4U),
     reset_values_(registers_.size()),
+    register_access_(registers_.size()),
     event_loop_(event_loop),
     trace_(trace) {
     if (block_size_ == 0) {
@@ -96,16 +97,19 @@ mem::MemoryResult<std::uint64_t> RegisterPeripheral::read(
         return accessFault(offset, size, context, "peripheral register read is outside the register block");
     }
 
-    if (width == 4U && (offset & 3U) == 0U) return loadRegister(offset, context);
+    if (width == 4U && (offset & 3U) == 0U) {
+        return applyReadPolicy(offset, loadRegister(offset, context), context);
+    }
     std::uint64_t value = 0U;
     for (std::uint32_t consumed = 0U; consumed < width;) {
         const auto address = offset + consumed;
+        const auto word_offset = address & ~std::uint32_t{3U};
         const auto shift = (address & 3U) * 8U;
         const auto count = std::min(width - consumed, 4U - (address & 3U));
         const auto mask = (std::uint64_t{1U} << (count * 8U)) - 1U;
         // Walk contiguous words once, in architectural order. Read-to-clear
         // registers are never reloaded for subsequent byte lanes.
-        const auto word = loadRegister(address & ~std::uint32_t{3U}, context);
+        const auto word = applyReadPolicy(word_offset, loadRegister(word_offset, context), context);
         value |= ((static_cast<std::uint64_t>(word) >> shift) & mask) << (consumed * 8U);
         consumed += count;
     }
@@ -125,10 +129,38 @@ mem::MemoryResult<std::uint64_t> RegisterPeripheral::write(
 
     const auto store = [&](const std::uint32_t word_offset, const std::uint32_t bits,
         const std::uint32_t mask) {
-        const auto previous = registers_[word_offset / 4U];
-        const auto merged = (previous & ~mask) | (bits & mask);
-        registers_[word_offset / 4U] = merged;
+        const auto index = word_offset / 4U;
+        const auto previous = registers_[index];
+        const auto access = register_access_[index];
+        const auto written = bits & mask;
+
+        if ((written & access.reserved) != 0U) {
+            diagnoseReservedWrite(
+                word_offset, previous, written, mask, access.reserved, context
+            );
+        }
+
+        // Read-as-zero and read-only bits are write-blocked. They also take
+        // precedence over W1C/W1S configuration on the same bit.
+        const auto blocked = access.read_only | access.read_as_zero;
+        const auto write_one_to_clear = access.write_one_to_clear & ~blocked;
+        const auto write_one_to_set = access.write_one_to_set & ~blocked;
+        const auto ordinary = access.writable & ~(blocked | write_one_to_clear | write_one_to_set);
+
+        auto merged = (previous & ~(ordinary & mask)) | (written & ordinary);
+        merged &= ~(written & write_one_to_clear);
+        merged |= written & write_one_to_set;
+
+        registers_[index] = merged;
         storeRegister(word_offset, previous, merged, mask, context);
+
+        if (!write_hooks_.empty()) {
+            const auto hook = write_hooks_.find(word_offset);
+            if (hook != write_hooks_.end()) {
+                const auto callback = hook->second;
+                (*callback)(word_offset, previous, registers_[index], mask, context);
+            }
+        }
     };
     if (width == 4U && (offset & 3U) == 0U) {
         store(offset, static_cast<std::uint32_t>(value), UINT32_MAX);
@@ -157,6 +189,148 @@ void RegisterPeripheral::reset() {
 
 std::uint32_t RegisterPeripheral::peekRegister(const std::uint32_t word_offset) const noexcept {
     return registerValue(word_offset);
+}
+
+bool RegisterPeripheral::validRegisterOffset(const std::uint32_t word_offset) const noexcept {
+    return (word_offset & 3U) == 0U && word_offset < block_size_;
+}
+
+void RegisterPeripheral::configureRegister(
+    const std::uint32_t word_offset,
+    const RegisterAccess access
+) noexcept {
+    if (validRegisterOffset(word_offset)) {
+        register_access_[word_offset / 4U] = access;
+    }
+}
+
+RegisterAccess RegisterPeripheral::registerAccess(const std::uint32_t word_offset) const noexcept {
+    if (!validRegisterOffset(word_offset)) return {};
+    return register_access_[word_offset / 4U];
+}
+
+void RegisterPeripheral::setWritableMask(
+    const std::uint32_t word_offset,
+    const std::uint32_t mask
+) noexcept {
+    if (!validRegisterOffset(word_offset)) return;
+    register_access_[word_offset / 4U].writable = mask;
+}
+
+void RegisterPeripheral::setWriteOneToClearMask(
+    const std::uint32_t word_offset,
+    const std::uint32_t mask
+) noexcept {
+    if (!validRegisterOffset(word_offset)) return;
+    register_access_[word_offset / 4U].write_one_to_clear = mask;
+}
+
+void RegisterPeripheral::setWriteOneToSetMask(
+    const std::uint32_t word_offset,
+    const std::uint32_t mask
+) noexcept {
+    if (!validRegisterOffset(word_offset)) return;
+    register_access_[word_offset / 4U].write_one_to_set = mask;
+}
+
+void RegisterPeripheral::setReadOnlyMask(
+    const std::uint32_t word_offset,
+    const std::uint32_t mask
+) noexcept {
+    if (!validRegisterOffset(word_offset)) return;
+    register_access_[word_offset / 4U].read_only = mask;
+}
+
+void RegisterPeripheral::setReadAsZeroMask(
+    const std::uint32_t word_offset,
+    const std::uint32_t mask
+) noexcept {
+    if (!validRegisterOffset(word_offset)) return;
+    register_access_[word_offset / 4U].read_as_zero = mask;
+}
+
+void RegisterPeripheral::setReservedMask(
+    const std::uint32_t word_offset,
+    const std::uint32_t mask
+) noexcept {
+    if (!validRegisterOffset(word_offset)) return;
+    register_access_[word_offset / 4U].reserved = mask;
+}
+
+void RegisterPeripheral::setRegisterWriteHook(
+    const std::uint32_t word_offset,
+    RegisterWriteHook hook
+) {
+    if (!validRegisterOffset(word_offset)) return;
+    if (hook) write_hooks_[word_offset] = std::make_shared<const RegisterWriteHook>(std::move(hook));
+    else clearRegisterWriteHook(word_offset);
+}
+
+void RegisterPeripheral::setRegisterReadHook(
+    const std::uint32_t word_offset,
+    RegisterReadHook hook
+) {
+    if (!validRegisterOffset(word_offset)) return;
+    if (hook) read_hooks_[word_offset] = std::make_shared<const RegisterReadHook>(std::move(hook));
+    else clearRegisterReadHook(word_offset);
+}
+
+void RegisterPeripheral::clearRegisterWriteHook(const std::uint32_t word_offset) noexcept {
+    write_hooks_.erase(word_offset);
+}
+
+void RegisterPeripheral::clearRegisterReadHook(const std::uint32_t word_offset) noexcept {
+    read_hooks_.erase(word_offset);
+}
+
+std::uint32_t RegisterPeripheral::applyReadPolicy(
+    const std::uint32_t word_offset,
+    std::uint32_t value,
+    const mem::AccessContext& context
+) {
+    if (!read_hooks_.empty()) {
+        const auto hook = read_hooks_.find(word_offset);
+        if (hook != read_hooks_.end()) {
+            const auto callback = hook->second;
+            value = (*callback)(word_offset, value, context);
+        }
+    }
+    if (validRegisterOffset(word_offset)) {
+        value &= ~register_access_[word_offset / 4U].read_as_zero;
+    }
+    return value;
+}
+
+void RegisterPeripheral::diagnoseReservedWrite(
+    const std::uint32_t word_offset,
+    const std::uint32_t previous,
+    const std::uint32_t written,
+    const std::uint32_t write_mask,
+    const std::uint32_t reserved_mask,
+    const mem::AccessContext& context
+) {
+    ++reserved_write_count_;
+    last_reserved_write_ = ReservedRegisterWrite{
+        currentTime(),
+        word_offset,
+        previous,
+        written,
+        write_mask,
+        reserved_mask,
+        context.pc,
+    };
+    if (!tracePasses("register_reserved_write")) return;
+    traceEvent(
+        "register_reserved_write",
+        {
+            {"offset", hexValue(word_offset)},
+            {"previous", hexValue(previous)},
+            {"value", hexValue(written)},
+            {"write_mask", hexValue(write_mask)},
+            {"reserved", hexValue(written & reserved_mask)},
+            {"pc", hexValue(context.pc)},
+        }
+    );
 }
 
 const std::uint32_t* RegisterPeripheral::registerStorage(const std::uint32_t word_offset) const noexcept {
