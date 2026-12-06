@@ -1675,6 +1675,23 @@ struct DmaTransfer {
     bool success{false};
 };
 
+/**
+ * @brief Optional connection of the DMA engine to the simulated bus clock.
+ *
+ * A zero @ref hclk_hz keeps the legacy immediate, request-to-completion model.
+ * Once nonzero, requests become pending beats serviced by the event loop. Each
+ * beat costs one AHB cycle plus the MemoryBus access cost of both legs, the
+ * configured flash hold cycles and any board-supplied contention penalty.
+ */
+struct DmaTiming {
+    std::uint64_t hclk_hz{0};                 ///< AHB clock; zero selects immediate mode.
+    std::uint64_t pclk_hz{0};                 ///< APB clock used by diagnostics.
+    std::uint32_t setup_cycles{1};            ///< One-time latency before each burst.
+    std::uint32_t burst_overhead_cycles{0};   ///< Additional one-time burst overhead.
+    std::uint32_t flash_hold_cycles{0};       ///< Extra cycles per flash beat.
+    std::uint32_t contention_cycles{0};       ///< Board-supplied per-beat arbitration penalty.
+};
+
 /** @brief STM32G4 DMA controller with request-driven channel progress. */
 class DmaPeripheral final : public RegisterPeripheral {
 public:
@@ -1686,6 +1703,7 @@ public:
     }
     using InterruptCallback = std::function<void(std::uint32_t channel)>;
     using EnableCallback = std::function<void(std::uint32_t channel)>;
+    using BeatCallback = std::function<void(std::uint32_t channel)>;
 
     explicit DmaPeripheral(
         std::string name = "DMA",
@@ -1697,6 +1715,8 @@ public:
 
     void setMemory(mem::MemoryBus* memory) noexcept { memory_ = memory; }
     void setInterruptCallback(InterruptCallback callback);
+    /** @brief Observes each accepted beat, after flags and addresses are updated. */
+    void setBeatCallback(BeatCallback callback) { beat_callback_ = std::move(callback); }
     /** @brief Certifies this channel's next ADC peripheral-to-RAM halfword transfer. */
     [[nodiscard]] bool ownerLocalAdcTransferSafe(
         std::uint32_t channel, const mem::MemoryBus* expected_bus, std::uint32_t expected_source,
@@ -1704,10 +1724,40 @@ public:
     ) const;
     void setEnableCallback(EnableCallback callback) { enable_callback_ = std::move(callback); }
     void setTransferHistoryEnabled(bool enabled) noexcept { transfer_history_enabled_ = enabled; }
-    /** @brief Services one peripheral request for an already-enabled channel. */
+    /**
+     * @brief Queues one peripheral request for an already-enabled channel.
+     *
+     * In immediate mode the beat completes before returning. In timed mode the
+     * request stays pending until the arbiter grants it, and the return value
+     * only reports that the request was accepted.
+     */
     [[nodiscard]] bool request(std::uint32_t channel);
     [[nodiscard]] std::uint32_t channelCount() const noexcept { return channel_count_; }
     [[nodiscard]] const std::vector<DmaTransfer>& transferLog() const noexcept { return transfers_; }
+
+    /** @brief Installs bus-clock timing; a zero HCLK restores immediate transfers. */
+    void setTiming(DmaTiming timing);
+    /** @brief Updates AHB/APB rates and reschedules any pending beat. */
+    void setClockHz(std::uint64_t hclk_hz, std::uint64_t pclk_hz);
+    void setFlashHoldCycles(std::uint32_t cycles) noexcept {
+        timing_.flash_hold_cycles = cycles;
+        reschedulePendingBeats();
+    }
+    void setContentionCycles(std::uint32_t cycles) noexcept {
+        timing_.contention_cycles = cycles;
+        reschedulePendingBeats();
+    }
+    [[nodiscard]] DmaTiming timing() const noexcept { return timing_; }
+    [[nodiscard]] bool timingEnabled() const noexcept { return timing_.hclk_hz != 0U; }
+    /** @brief Earliest pending beat timestamp, if timed mode has queued work. */
+    [[nodiscard]] std::optional<sim::SimTimeNs> nextDeadline() const noexcept {
+        return next_deadline_;
+    }
+    /** @brief Services every pending beat whose deadline is at or before @p now. */
+    void runDue(sim::SimTimeNs now);
+    [[nodiscard]] std::uint32_t pendingRequests() const noexcept { return pending_requests_; }
+    /** @brief Enables rotating equal-priority arbitration (simulation option). */
+    void setRoundRobinArbitration(bool enabled) noexcept { round_robin_ = enabled; }
 
 protected:
     void storeRegister(
@@ -1747,14 +1797,35 @@ private:
     /** @brief Clears completed/failed states once their respective flag is gone. */
     void refreshStoppedChannelStates() noexcept;
 
+    /** @brief Arbiter selects one pending channel by priority then index. */
+    [[nodiscard]] std::uint32_t selectPendingChannel() const noexcept;
+    /** @brief Computes bus cycles for one beat of @p channel. */
+    [[nodiscard]] std::uint32_t beatCycles(std::uint32_t channel) const;
+    [[nodiscard]] sim::SimTimeNs durationForCycles(std::uint32_t cycles) const noexcept;
+    void scheduleNextBeat();
+    void serviceArbitratedBeat();
+    void cancelPendingBeats() noexcept;
+    void reschedulePendingBeats();
+    [[nodiscard]] sim::SimTimeNs dmaTime() const noexcept;
+
     std::uint32_t channel_count_{7};
     mem::MemoryBus* memory_{nullptr};
     InterruptCallback interrupt_callback_;
     EnableCallback enable_callback_;
+    BeatCallback beat_callback_;
     std::array<std::uint32_t, 8> reload_counts_{};
     std::array<ChannelState, 8> channel_state_{};
     bool transfer_history_enabled_{true};
     std::vector<DmaTransfer> transfers_;
+
+    DmaTiming timing_;
+    sim::ScheduledEvent beat_event_;
+    std::optional<sim::SimTimeNs> next_deadline_;
+    std::uint32_t pending_requests_{0};
+    std::uint16_t setup_pending_{0};
+    bool round_robin_{false};
+    std::uint32_t last_arbitrated_channel_{0};
+    std::optional<sim::SimTimeNs> forced_now_;
 };
 
 /** @brief Register-backed STM32G4 DMAMUX request selector. */
@@ -1770,6 +1841,20 @@ public:
     [[nodiscard]] std::uint8_t requestForChannel(std::uint32_t channel) const noexcept;
     [[nodiscard]] std::uint64_t routingGeneration() const noexcept { return routing_generation_; }
 
+    /**
+     * @brief Records a request arrival for overrun detection.
+     *
+     * A second arrival before @ref acknowledgeRequest sets the channel's SOFx
+     * bit, matching the DMAMUX overrun flag. Returns false for an unknown
+     * channel.
+     */
+    [[nodiscard]] bool signalRequest(std::uint32_t channel);
+    /** @brief Marks the channel's pending request as serviced. */
+    void acknowledgeRequest(std::uint32_t channel) noexcept;
+    [[nodiscard]] bool requestPending(std::uint32_t channel) const noexcept;
+    [[nodiscard]] bool overrun(std::uint32_t channel) const noexcept;
+    [[nodiscard]] std::uint32_t overrunFlags() const noexcept { return overrun_flags_; }
+
 protected:
     void storeRegister(
         std::uint32_t word_offset,
@@ -1778,13 +1863,16 @@ protected:
         std::uint32_t write_mask,
         const mem::AccessContext& context
     ) override;
+    void onReset() override;
 
 private:
     std::uint32_t channel_count_{16};
     std::uint64_t routing_generation_{1U};
+    std::uint32_t overrun_flags_{0};
+    std::array<bool, 16> request_pending_{};
 };
 
-/** @brief Independent watchdog with key reload and optional reset callback. */
+/** @brief Independent watchdog with key reload, window and optional reset callback. */
 class IwdgPeripheral final : public RegisterPeripheral {
 public:
     using ResetCallback = std::function<void()>;

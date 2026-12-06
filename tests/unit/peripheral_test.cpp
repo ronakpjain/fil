@@ -2026,6 +2026,246 @@ TEST(PeripheralTest, TimerRepetitionCounterDirectionDownAndArrPreload) {
         << "ARR preload extends the next period";
 }
 
+TEST(PeripheralTest, DmaHalfAndFullFlagsFollowExactTransferBoundaries) {
+    fil::mem::MemoryBus bus;
+    ASSERT_TRUE(bus.mapRam(0x20000000U, 0x100U, "dma-half-boundaries"));
+    for (std::uint32_t index = 0; index < 4U; ++index) {
+        ASSERT_TRUE(bus.write8(0x20000000U + index, static_cast<std::uint8_t>(0x10U + index)));
+    }
+    fil::stm32g4::DmaPeripheral dma("DMA1", 1U, &bus);
+    std::vector<std::uint32_t> interrupts;
+    dma.setInterruptCallback([&](const std::uint32_t channel) { interrupts.push_back(channel); });
+    std::vector<bool> levels;
+    dma.setInterruptLevelCallback([&](const std::uint32_t line, const bool asserted) {
+        if (line == 0U) levels.push_back(asserted);
+    });
+    constexpr auto word = fil::mem::AccessSize::word;
+    ASSERT_TRUE(dma.write(0x0cU, word, 4U, write_context));
+    ASSERT_TRUE(dma.write(0x10U, word, 0x20000040U, write_context));
+    ASSERT_TRUE(dma.write(0x14U, word, 0x20000000U, write_context));
+    const std::uint32_t control = 1U | (1U << 1U) | (1U << 2U) | (1U << 4U)
+        | (1U << 6U) | (1U << 7U);
+    ASSERT_TRUE(dma.write(0x08U, word, control, write_context));
+
+    ASSERT_TRUE(dma.request(1U));
+    EXPECT_EQ(dma.peekRegister(0U) & 0x0fU, 0x0U) << "no flag before half transfer";
+    ASSERT_TRUE(dma.request(1U));
+    EXPECT_EQ(dma.peekRegister(0U) & 0x0fU, 0x5U) << "HTIF at half of an even count";
+    EXPECT_EQ(interrupts, (std::vector<std::uint32_t>{1U}));
+    EXPECT_EQ(levels, (std::vector<bool>{false, true}));
+    ASSERT_TRUE(dma.request(1U));
+    EXPECT_EQ(dma.peekRegister(0U) & 0x0fU, 0x5U) << "HTIF is not re-pulsed per beat";
+    ASSERT_TRUE(dma.request(1U));
+    EXPECT_EQ(dma.peekRegister(0U) & 0x0fU, 0x7U) << "TCIF joins the still-set HTIF";
+    EXPECT_EQ(interrupts, (std::vector<std::uint32_t>{1U, 1U}));
+    EXPECT_EQ(dma.peekRegister(0x08U) & 1U, 0U) << "normal completion disables the channel";
+    EXPECT_EQ(bus.read8(0x20000040U).value(), 0x10U);
+    EXPECT_EQ(bus.read8(0x20000043U).value(), 0x13U);
+
+    ASSERT_TRUE(dma.write(0x04U, word, 1U << 2U, write_context));
+    EXPECT_EQ(dma.peekRegister(0U) & 0x0fU, 0x3U);
+    EXPECT_EQ(levels, (std::vector<bool>{false, true}))
+        << "TCIF keeps the level asserted after HTIF is cleared";
+    ASSERT_TRUE(dma.write(0x04U, word, 1U << 1U, write_context));
+    EXPECT_EQ(dma.peekRegister(0U) & 0x0fU, 0x0U);
+    EXPECT_EQ(levels, (std::vector<bool>{false, true, false}));
+
+    // An odd count reaches half at ceil(total/2), matching CNDTR == total/2.
+    fil::stm32g4::DmaPeripheral odd("DMA1-ODD", 1U, &bus);
+    ASSERT_TRUE(odd.write(0x0cU, word, 3U, write_context));
+    ASSERT_TRUE(odd.write(0x10U, word, 0x20000050U, write_context));
+    ASSERT_TRUE(odd.write(0x14U, word, 0x20000000U, write_context));
+    ASSERT_TRUE(odd.write(0x08U, word, 1U | (1U << 4U) | (1U << 6U) | (1U << 7U),
+                          write_context));
+    ASSERT_TRUE(odd.request(1U));
+    EXPECT_EQ(odd.peekRegister(0U) & 0x0eU, 0x0U);
+    ASSERT_TRUE(odd.request(1U));
+    EXPECT_EQ(odd.peekRegister(0U) & 0x0eU, 0x4U)
+        << "three items cross half when two have completed";
+    ASSERT_TRUE(odd.request(1U));
+    EXPECT_EQ(odd.peekRegister(0U) & 0x0eU, 0x6U);
+}
+
+TEST(PeripheralTest, DmaQueuedRequestsArbitrateByPriorityThenChannelIndex) {
+    fil::sim::EventLoop loop;
+    fil::mem::MemoryBus bus;
+    ASSERT_TRUE(bus.mapRam(0x20000000U, 0x100U, "dma-arbitration"));
+    fil::stm32g4::DmaPeripheral dma("DMA1", 4U, &bus, &loop);
+    fil::stm32g4::DmaTiming timing;
+    timing.hclk_hz = 1'000'000'000U; // one cycle per simulated nanosecond
+    timing.setup_cycles = 0U;
+    dma.setTiming(timing);
+
+    constexpr auto word = fil::mem::AccessSize::word;
+    const auto configure = [&](const std::uint32_t channel, const std::uint32_t priority) {
+        const std::uint32_t base = 0x08U + (channel - 1U) * 0x14U;
+        const std::uint32_t source = 0x20000000U + channel * 4U;
+        const std::uint32_t destination = 0x20000080U + channel * 4U;
+        ASSERT_TRUE(dma.write(base + 4U, word, 1U, write_context));
+        ASSERT_TRUE(dma.write(base + 8U, word, destination, write_context));
+        ASSERT_TRUE(dma.write(base + 12U, word, source, write_context));
+        ASSERT_TRUE(dma.write(base, word, 1U | (1U << 4U) | (priority << 12U),
+                              write_context));
+    };
+    configure(1U, 0U); // low
+    configure(2U, 2U); // high
+    configure(3U, 1U); // medium
+    configure(4U, 2U); // high, lower priority than channel 2 by index
+    ASSERT_TRUE(dma.request(1U));
+    ASSERT_TRUE(dma.request(2U));
+    ASSERT_TRUE(dma.request(3U));
+    ASSERT_TRUE(dma.request(4U));
+    EXPECT_EQ(dma.nextDeadline(), std::optional<fil::sim::SimTimeNs>{2U});
+    ASSERT_EQ(loop.runDueEvents(100U).events_executed, 4U);
+    ASSERT_EQ(dma.transferLog().size(), 4U);
+    EXPECT_EQ(dma.transferLog()[0].channel, 2U);
+    EXPECT_EQ(dma.transferLog()[1].channel, 4U);
+    EXPECT_EQ(dma.transferLog()[2].channel, 3U);
+    EXPECT_EQ(dma.transferLog()[3].channel, 1U);
+    EXPECT_EQ(dma.transferLog()[0].time_ns, 2U);
+    EXPECT_EQ(dma.transferLog()[3].time_ns, 8U);
+
+    // Optional rotating arbitration changes only equal-priority tie breaking.
+    fil::sim::EventLoop round_loop;
+    fil::stm32g4::DmaPeripheral round("DMA1-RR", 4U, &bus, &round_loop);
+    round.setTiming(timing);
+    round.setRoundRobinArbitration(true);
+    bool rearmed = false;
+    round.setBeatCallback([&](const std::uint32_t channel) {
+        if (channel == 1U && !rearmed) {
+            rearmed = true;
+            ASSERT_TRUE(round.request(1U));
+        }
+    });
+    const auto configure_round = [&](const std::uint32_t channel, const std::uint32_t count) {
+        const std::uint32_t base = 0x08U + (channel - 1U) * 0x14U;
+        ASSERT_TRUE(round.write(base + 4U, word, count, write_context));
+        ASSERT_TRUE(round.write(base + 8U, word, 0x20000080U + channel * 4U, write_context));
+        ASSERT_TRUE(round.write(base + 12U, word, 0x20000000U + channel * 4U, write_context));
+        ASSERT_TRUE(round.write(base, word, 1U | (1U << 4U) | (2U << 12U),
+                                write_context));
+    };
+    configure_round(1U, 2U);
+    configure_round(4U, 1U);
+    ASSERT_TRUE(round.request(1U));
+    ASSERT_TRUE(round.request(4U));
+    ASSERT_EQ(round_loop.runDueEvents(100U).events_executed, 3U);
+    ASSERT_EQ(round.transferLog().size(), 3U);
+    EXPECT_EQ(round.transferLog()[0].channel, 1U);
+    EXPECT_EQ(round.transferLog()[1].channel, 4U)
+        << "equal-priority scanning resumes after the last serviced channel";
+    EXPECT_EQ(round.transferLog()[2].channel, 1U);
+}
+
+TEST(PeripheralTest, DmaTimedBeatsFollowBusCostAndClockChanges) {
+    fil::sim::EventLoop loop;
+    fil::mem::MemoryBus bus;
+    ASSERT_TRUE(bus.mapRam(0x20000000U, 0x100U, "dma-timing"));
+    fil::stm32g4::DmaPeripheral dma("DMA1", 1U, &bus, &loop);
+    fil::stm32g4::DmaTiming timing;
+    timing.hclk_hz = 100'000'000U; // ten simulated nanoseconds per cycle
+    timing.pclk_hz = 100'000'000U;
+    timing.setup_cycles = 1U;
+    dma.setTiming(timing);
+    constexpr auto word = fil::mem::AccessSize::word;
+    ASSERT_TRUE(dma.write(0x0cU, word, 1U, write_context));
+    ASSERT_TRUE(dma.write(0x10U, word, 0x20000040U, write_context));
+    ASSERT_TRUE(dma.write(0x14U, word, 0x20000000U, write_context));
+    ASSERT_TRUE(dma.write(0x08U, word, 1U | (1U << 4U), write_context));
+    ASSERT_TRUE(dma.request(1U));
+    // Setup plus one AHB read and one AHB write: three cycles at 100 MHz.
+    EXPECT_EQ(dma.nextDeadline(), std::optional<fil::sim::SimTimeNs>{30U});
+    ASSERT_EQ(loop.runDueEvents(29U).events_executed, 0U);
+    ASSERT_EQ(loop.runDueEvents(30U).events_executed, 1U);
+    ASSERT_EQ(dma.transferLog().size(), 1U);
+    EXPECT_EQ(dma.transferLog().front().time_ns, 30U);
+
+    ASSERT_TRUE(dma.write(0x0cU, word, 1U, write_context));
+    ASSERT_TRUE(dma.write(0x08U, word, 1U | (1U << 4U), write_context));
+    dma.setClockHz(200'000'000U, 200'000'000U);
+    ASSERT_TRUE(dma.request(1U));
+    EXPECT_EQ(dma.nextDeadline(), std::optional<fil::sim::SimTimeNs>{45U})
+        << "clock changes rescale the same cycle cost";
+    ASSERT_EQ(loop.runDueEvents(44U).events_executed, 0U);
+    ASSERT_EQ(loop.runDueEvents(45U).events_executed, 1U);
+    EXPECT_EQ(dma.transferLog().back().time_ns, 45U);
+
+    fil::stm32g4::DmaPeripheral apb("DMA1-APB", 1U, &bus, &loop);
+    apb.setTiming(timing);
+    fil::stm32g4::UnknownMmioDevice peripheral("apb-target", 0x40000000U);
+    ASSERT_TRUE(bus.mapMmio(0x40000000U, 0x100U, peripheral, "apb-target"));
+    ASSERT_TRUE(apb.write(0x0cU, word, 1U, write_context));
+    ASSERT_TRUE(apb.write(0x10U, word, 0x40000000U, write_context));
+    ASSERT_TRUE(apb.write(0x14U, word, 0x20000000U, write_context));
+    ASSERT_TRUE(apb.write(0x08U, word, 1U | (1U << 4U) | (2U << 8U) | (2U << 10U),
+                          write_context));
+    const auto before_apb = loop.now();
+    ASSERT_TRUE(apb.request(1U));
+    EXPECT_EQ(apb.nextDeadline(), std::optional<fil::sim::SimTimeNs>{before_apb + 40U})
+        << "the APB bridge adds one cycle to the 32-bit destination beat";
+    ASSERT_EQ(loop.runDueEvents(before_apb + 40U).events_executed, 1U);
+    EXPECT_EQ(apb.transferLog().front().time_ns, before_apb + 40U);
+}
+
+TEST(PeripheralTest, DmaTimedBusFaultSetsTransferErrorAndStopsTheBurst) {
+    fil::sim::EventLoop loop;
+    fil::mem::MemoryBus bus;
+    ASSERT_TRUE(bus.mapRam(0x20000000U, 0x100U, "dma-fault"));
+    fil::stm32g4::DmaPeripheral dma("DMA1", 1U, &bus, &loop);
+    fil::stm32g4::DmaTiming timing;
+    timing.hclk_hz = 100'000'000U;
+    timing.setup_cycles = 1U;
+    dma.setTiming(timing);
+    constexpr auto word = fil::mem::AccessSize::word;
+    ASSERT_TRUE(dma.write(0x0cU, word, 2U, write_context));
+    ASSERT_TRUE(dma.write(0x10U, word, 0x20000040U, write_context));
+    ASSERT_TRUE(dma.write(0x14U, word, 0x30000000U, write_context)); // unmapped source
+    ASSERT_TRUE(dma.write(0x08U, word, 1U | (1U << 4U) | (1U << 3U), write_context));
+    ASSERT_TRUE(dma.request(1U));
+    EXPECT_EQ(dma.pendingRequests(), 1U);
+    ASSERT_EQ(loop.runDueEvents(100U).events_executed, 1U);
+    EXPECT_NE(dma.peekRegister(0U) & (1U << 3U), 0U) << "TEIF";
+    EXPECT_EQ(dma.peekRegister(0x08U) & 1U, 0U) << "failure disables the channel";
+    EXPECT_EQ(dma.pendingRequests(), 0U);
+    ASSERT_EQ(dma.transferLog().size(), 1U);
+    EXPECT_FALSE(dma.transferLog().front().success);
+    ASSERT_EQ(loop.runDueEvents(200U).events_executed, 0U)
+        << "no remaining beats run after a transfer error";
+}
+
+TEST(PeripheralTest, DmamuxSignalsOverrunUntilClearedAndAcknowledgementReopens) {
+    fil::stm32g4::DmamuxPeripheral mux("DMAMUX", 4U);
+    constexpr auto word = fil::mem::AccessSize::word;
+    EXPECT_TRUE(mux.signalRequest(2U));
+    EXPECT_TRUE(mux.requestPending(2U));
+    EXPECT_FALSE(mux.overrun(2U));
+    EXPECT_EQ(mux.peekRegister(0x80U), 0U);
+    ASSERT_TRUE(mux.signalRequest(2U));
+    EXPECT_TRUE(mux.overrun(2U));
+    EXPECT_EQ(mux.peekRegister(0x80U), 1U << 2U);
+    ASSERT_TRUE(mux.signalRequest(3U));
+    EXPECT_FALSE(mux.overrun(3U));
+    EXPECT_EQ(mux.peekRegister(0x80U), 1U << 2U);
+    ASSERT_TRUE(mux.write(0x84U, word, 1U << 2U, write_context)); // CFR W1C
+    EXPECT_FALSE(mux.overrun(2U));
+    EXPECT_EQ(mux.peekRegister(0x80U), 0U);
+    EXPECT_TRUE(mux.requestPending(2U)) << "CFR clears only the overrun flag";
+    ASSERT_TRUE(mux.signalRequest(2U));
+    EXPECT_TRUE(mux.overrun(2U)) << "still unserviced, so a new request overruns again";
+    ASSERT_TRUE(mux.write(0x84U, word, 1U << 2U, write_context));
+    mux.acknowledgeRequest(2U);
+    EXPECT_FALSE(mux.requestPending(2U));
+    ASSERT_TRUE(mux.signalRequest(2U));
+    EXPECT_FALSE(mux.overrun(2U));
+    EXPECT_FALSE(mux.signalRequest(4U)) << "channel outside the configured count";
+    mux.reset();
+    EXPECT_FALSE(mux.requestPending(2U));
+    EXPECT_FALSE(mux.overrun(2U));
+    EXPECT_EQ(mux.peekRegister(0x80U), 0U);
+}
+
+// RM0440 §6.4.1/§6.4.6: a VOS change sets SR2.VOSF only until the regulator
+// reaches the requested range; forbidden encodings leave the range unchanged.
 } // namespace
 
 /** @brief Runs STM32G4 peripheral foundation unit tests. */
