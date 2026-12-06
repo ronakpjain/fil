@@ -497,6 +497,76 @@ TEST(CanBusTest, DeferredQueueAdmissionFailureInvokesCompletion) {
   EXPECT_EQ(bus.queuedTransmissions(), 0U);
 }
 
+TEST(CanBusTest, AccountsForRemoteAndFdWireTime) {
+  fil::devices::CanFrame classic;
+  classic.id = 0x123U;
+  classic.dlc = 8U;
+  for (std::size_t i = 0; i < 8U; ++i) classic.data[i] = 0x5aU;
+  const auto classic_bits = fil::devices::canStuffedFrameBits(classic);
+  const auto legacy_bits = fil::devices::classicCanStuffedFrameBits(classic);
+  ASSERT_TRUE(classic_bits && legacy_bits);
+  EXPECT_EQ(classic_bits.value(), legacy_bits.value())
+      << "the generic helper preserves classic-CAN accounting";
+
+  fil::devices::CanFrame remote = classic;
+  remote.remote = true;
+  const auto remote_bits = fil::devices::canStuffedFrameBits(remote);
+  ASSERT_TRUE(remote_bits);
+  EXPECT_LT(remote_bits.value(), classic_bits.value())
+      << "a remote request carries no data field";
+
+  fil::devices::CanFrame fd = classic;
+  fd.fd = true;
+  fd.brs = true;
+  fd.dlc = 15U;
+  const auto fd_bits = fil::devices::canStuffedFrameBits(fd);
+  ASSERT_TRUE(fd_bits);
+  EXPECT_GT(fd_bits.value(), classic_bits.value());
+  const auto classic_ns = fil::devices::canDurationNs(classic, 500'000U);
+  const auto fd_ns = fil::devices::canDurationNs(fd, 500'000U);
+  ASSERT_TRUE(classic_ns && fd_ns);
+  EXPECT_GT(fd_ns.value(), classic_ns.value());
+
+  fd.remote = true;
+  EXPECT_FALSE(fil::devices::validate(fd)) << "CAN-FD has no remote-frame format";
+  remote.fd = true;
+  EXPECT_FALSE(fil::devices::validate(remote));
+}
+
+TEST(CanBusTest, MissingAckRetriesUntilSenderReportsBusOff) {
+  fil::sim::EventLoop loop;
+  fil::devices::VirtualCanBus bus("error", 500'000U,
+      fil::devices::VirtualCanBus::DeliveryMode::timed, 4U);
+  bus.setEventLoop(&loop);
+  std::uint32_t attempts = 0U;
+  std::uint32_t completions = 0U;
+  const auto sender = bus.attach("sender", false, [](const auto&, auto) {});
+  const auto silent = bus.attach("silent", false, [](const auto&, auto) {});
+  ASSERT_TRUE(sender && silent);
+  bus.setNodeStateProvider(sender.value(), [] {
+    return fil::devices::VirtualCanBus::NodeState::active;
+  });
+  bus.setNodeErrorCallback(sender.value(), [&](auto error) {
+    EXPECT_EQ(error, fil::devices::VirtualCanBus::BusError::no_acknowledgement);
+    ++attempts;
+    return attempts < 3U;
+  });
+  bus.setNodeStateProvider(silent.value(), [] {
+    return fil::devices::VirtualCanBus::NodeState::error_passive;
+  });
+  fil::devices::CanFrame frame;
+  frame.id = 0x123U;
+  ASSERT_TRUE(bus.send(sender.value(), frame, 0U,
+      [&](auto, bool success) {
+        ++completions;
+        EXPECT_FALSE(success);
+      }));
+  static_cast<void>(loop.runDueEvents(100'000'000U));
+  EXPECT_EQ(attempts, 3U);
+  EXPECT_EQ(completions, 1U);
+  EXPECT_EQ(bus.queuedTransmissions(), 0U);
+}
+
 TEST(CanBusTest, ValidatesFramesAndAttachments) {
   fil::devices::VirtualCanBus bus("vehicle");
   const auto node =

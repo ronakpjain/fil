@@ -63,10 +63,11 @@ private:
     State state_;
 };
 
-/** @brief One normalized classic CAN or CAN-FD data frame. */
+/** @brief One normalized classic CAN or CAN-FD frame. */
 struct CanFrame {
     std::uint32_t id{0};     ///< 11-bit standard or 29-bit extended identifier.
     bool extended{false};    ///< Selects the 29-bit identifier format.
+    bool remote{false};      ///< Remote (RTR) request; classic CAN only.
     bool fd{false};          ///< CAN-FD frame format flag.
     bool brs{false};         ///< CAN-FD bit-rate switching flag.
     std::uint8_t dlc{0};     ///< Encoded data-length code.
@@ -89,6 +90,19 @@ struct CanFrame {
 [[nodiscard]] Result<std::uint64_t> classicCanDurationNs(const CanFrame& frame,
                                                          std::uint32_t bitrate);
 
+/** @brief Stuffed bit count for a classic or CAN-FD frame (excludes intermission). */
+[[nodiscard]] Result<std::uint32_t> canStuffedFrameBits(const CanFrame& frame);
+
+/**
+ * @brief Wire occupancy in nanoseconds for a classic or CAN-FD frame.
+ *
+ * The nominal bitrate covers arbitration; when `data_bitrate` is nonzero and
+ * the frame selects BRS, the encoded payload and CRC are costed at that rate.
+ */
+[[nodiscard]] Result<std::uint64_t> canDurationNs(const CanFrame& frame,
+                                                  std::uint32_t bitrate,
+                                                  std::uint32_t data_bitrate = 0U);
+
 /** @brief Stable record emitted for bus transmission and node reception. */
 struct CanTraceRecord {
     enum class Direction { transmit, receive, rejected } direction{Direction::transmit}; ///< Record kind.
@@ -109,11 +123,19 @@ struct CanTraceRecord {
 class VirtualCanBus {
 public:
     enum class DeliveryMode { immediate, timed, timed_fifo = timed }; // timed_fifo is a source-compatibility alias.
+    /** @brief Error-active/passive/off state supplied by a modelled node. */
+    enum class NodeState { active, error_passive, bus_off };
+    /** @brief Bus-detected transmit error reported to a modelled node. */
+    enum class BusError { no_acknowledgement };
     using CompletionCallback = std::function<void(std::uint64_t, bool)>;
     using NodeId = std::uint64_t; ///< Opaque attachment identifier.
     using ReceiveCallback = std::function<void(const CanFrame&, std::uint64_t)>;
     using TraceCallback = std::function<void(const CanTraceRecord&)>;
     using DeliveryBarrier = std::function<void(std::uint64_t)>;
+    /** @brief Returns the owning controller's current protocol state. */
+    using NodeStateProvider = std::function<NodeState()>;
+    /** @brief Handles a wire error; returning true retries the frame. */
+    using ErrorCallback = std::function<bool(BusError)>;
 
     /** @brief Creates a bus; immediate delivery is the compatibility default. */
     explicit VirtualCanBus(std::string name, std::uint32_t bitrate = 500000U,
@@ -137,6 +159,18 @@ public:
 
     /** @brief Removes an attachment; unknown IDs are harmless. */
     void detach(NodeId id) noexcept;
+
+    /**
+     * @brief Installs a protocol-state provider for a modelled controller.
+     *
+     * Without a provider, the node is an idealized legacy endpoint that always
+     * acknowledges and always receives. With one, ACK generation and receive
+     * eligibility follow CAN error-active/passive/off semantics. Strict ACK
+     * enforcement applies to timed delivery; immediate mode stays idealized.
+     */
+    void setNodeStateProvider(NodeId id, NodeStateProvider provider);
+    /** @brief Installs the wire-error handler used to grow controller error counters. */
+    void setNodeErrorCallback(NodeId id, ErrorCallback callback);
 
     /** @brief Broadcasts a frame from an attached node. */
     [[nodiscard]] Result<void> send(NodeId sender, const CanFrame& frame, std::uint64_t time_ns,
@@ -167,6 +201,8 @@ private:
         std::string name;
         bool loopback{false};
         ReceiveCallback receive;
+        NodeStateProvider state;
+        ErrorCallback error;
     };
 
     struct Transmission {
@@ -187,6 +223,9 @@ private:
 
     [[nodiscard]] Node* find(NodeId id) noexcept;
     [[nodiscard]] Result<void> submit(Transmission transmission);
+    [[nodiscard]] bool acknowledged(const Transmission& transmission) const;
+    [[nodiscard]] bool nodeReceives(const Node& node) const;
+    void failSender(NodeId sender, std::uint64_t time_ns);
     void scheduleArbitration();
     void arbitrate();
     void completeInFlight();

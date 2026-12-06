@@ -46,6 +46,14 @@ Result<void> validate(const CanFrame& frame) {
     if (frame.extended ? frame.id > 0x1fffffffU : frame.id > 0x7ffU) {
         return Error{ErrorCategory::invalid_argument, "CAN identifier exceeds selected format", std::nullopt};
     }
+    if (frame.remote && frame.fd) {
+        return Error{ErrorCategory::invalid_argument,
+                     "CAN-FD does not support remote request frames", std::nullopt};
+    }
+    if (frame.remote && frame.brs) {
+        return Error{ErrorCategory::invalid_argument,
+                     "remote request cannot enable bit-rate switching", std::nullopt};
+    }
     if (!frame.fd && frame.dlc > 8U) {
         return Error{ErrorCategory::invalid_argument, "classic CAN frame payload exceeds 8 bytes", std::nullopt};
     }
@@ -84,19 +92,21 @@ Result<std::uint32_t> classicCanStuffedFrameBits(const CanFrame& frame) {
         bits.push_back(true); // SRR
         bits.push_back(true); // IDE
         appendBits(bits, frame.id & 0x3ffffU, 18U);
-        bits.push_back(false); // RTR
+        bits.push_back(frame.remote); // RTR
         bits.push_back(false); // r1
         bits.push_back(false); // r0
     } else {
         appendBits(bits, frame.id, 11U);
-        bits.push_back(false); // RTR
+        bits.push_back(frame.remote); // RTR
         bits.push_back(false); // IDE
         bits.push_back(false); // r0
     }
     appendBits(bits, frame.dlc, 4U);
-    const std::uint8_t length = dlcToLength(frame.dlc);
-    for (std::uint32_t byte = 0; byte < length; ++byte) {
-        appendBits(bits, frame.data[byte], 8U);
+    if (!frame.remote) {
+        const std::uint8_t length = dlcToLength(frame.dlc);
+        for (std::uint32_t byte = 0; byte < length; ++byte) {
+            appendBits(bits, frame.data[byte], 8U);
+        }
     }
 
     std::uint16_t crc = 0;
@@ -140,6 +150,109 @@ Result<std::uint64_t> classicCanDurationNs(const CanFrame& frame,
     }
     const std::uint64_t numerator = occupancy_bits * 1'000'000'000ULL;
     return numerator / bitrate + (numerator % bitrate != 0U ? 1U : 0U);
+}
+
+namespace {
+
+std::uint32_t stuffedSize(const std::vector<bool>& bits) {
+    if (bits.empty()) return 0U;
+    std::uint32_t stuffed = static_cast<std::uint32_t>(bits.size());
+    bool previous = bits.front();
+    unsigned run = 1U;
+    for (std::size_t index = 1; index < bits.size(); ++index) {
+        if (bits[index] == previous) {
+            ++run;
+        } else {
+            previous = bits[index];
+            run = 1U;
+        }
+        if (run == 5U) {
+            ++stuffed;
+            previous = !previous;
+            run = 1U;
+        }
+    }
+    return stuffed;
+}
+
+struct FdBitCounts {
+    std::uint32_t total{0};
+    std::uint32_t before_data{0};
+};
+
+Result<FdBitCounts> fdBitCounts(const CanFrame& frame) {
+    auto valid = validate(frame);
+    if (!valid) return valid.error();
+    if (!frame.fd) {
+        return Error{ErrorCategory::invalid_argument,
+                     "CAN-FD duration requires a CAN-FD frame", std::nullopt};
+    }
+
+    std::vector<bool> bits;
+    bits.reserve(frame.extended ? 160U : 140U);
+    bits.push_back(false); // SOF
+    if (frame.extended) {
+        appendBits(bits, (frame.id >> 18U) & 0x7ffU, 11U);
+        bits.push_back(true); // SRR
+        bits.push_back(true); // IDE
+        appendBits(bits, frame.id & 0x3ffffU, 18U);
+        bits.push_back(false); // RTR: FD data frame
+    } else {
+        appendBits(bits, frame.id, 11U);
+        bits.push_back(false); // RTR: FD data frame
+        bits.push_back(false); // IDE
+    }
+    bits.push_back(true); // FDF
+    bits.push_back(false); // res
+    bits.push_back(frame.brs); // BRS
+    bits.push_back(false); // ESI
+    appendBits(bits, frame.dlc, 4U);
+    const std::uint32_t before_data = stuffedSize(bits);
+
+    const std::uint8_t length = dlcToLength(frame.dlc);
+    for (std::uint32_t byte = 0; byte < length; ++byte) {
+        appendBits(bits, frame.data[byte], 8U);
+    }
+    appendBits(bits, 0x0U, 17U); // CRC-17 placeholder: stuffing is data-dependent only by position.
+    return FdBitCounts{stuffedSize(bits), before_data};
+}
+
+} // namespace
+
+Result<std::uint32_t> canStuffedFrameBits(const CanFrame& frame) {
+    if (!frame.fd) return classicCanStuffedFrameBits(frame);
+    auto counts = fdBitCounts(frame);
+    if (!counts) return counts.error();
+    return counts.value().total;
+}
+
+Result<std::uint64_t> canDurationNs(const CanFrame& frame, const std::uint32_t bitrate,
+                                    const std::uint32_t data_bitrate) {
+    if (bitrate == 0U) {
+        return Error{ErrorCategory::invalid_argument, "CAN bitrate must be nonzero", std::nullopt};
+    }
+    if (!frame.fd) return classicCanDurationNs(frame, bitrate);
+    auto counts = fdBitCounts(frame);
+    if (!counts) return counts.error();
+    const std::uint32_t data_rate =
+        frame.brs && data_bitrate != 0U ? data_bitrate : bitrate;
+    const std::uint64_t nominal_bits =
+        static_cast<std::uint64_t>(counts.value().before_data) + 13U; // Tail + intermission.
+    const std::uint64_t data_bits =
+        static_cast<std::uint64_t>(counts.value().total - counts.value().before_data);
+    constexpr std::uint64_t scale = 1'000'000'000ULL;
+    if (nominal_bits > std::numeric_limits<std::uint64_t>::max() / scale
+        || data_bits > std::numeric_limits<std::uint64_t>::max() / scale) {
+        return Error{ErrorCategory::invalid_argument,
+                     "CAN frame duration overflows nanoseconds", std::nullopt};
+    }
+    const std::uint64_t nominal_ns = (nominal_bits * scale + bitrate - 1U) / bitrate;
+    const std::uint64_t data_ns = (data_bits * scale + data_rate - 1U) / data_rate;
+    if (nominal_ns > std::numeric_limits<std::uint64_t>::max() - data_ns) {
+        return Error{ErrorCategory::invalid_argument,
+                     "CAN frame duration overflows nanoseconds", std::nullopt};
+    }
+    return nominal_ns + data_ns;
 }
 
 VirtualCanBus::VirtualCanBus(std::string name, const std::uint32_t bitrate,
@@ -213,7 +326,7 @@ Result<VirtualCanBus::NodeId> VirtualCanBus::attach(
         return Error{ErrorCategory::invalid_argument, "duplicate CAN node name '" + node + "'", std::nullopt};
     }
     const NodeId id = next_node_id_++;
-    nodes_.push_back(Node{id, std::move(node), loopback, std::move(callback)});
+    nodes_.push_back(Node{id, std::move(node), loopback, std::move(callback), {}, {}});
     return id;
 }
 
@@ -227,11 +340,60 @@ void VirtualCanBus::detach(const NodeId id) noexcept {
     }), nodes_.end());
 }
 
+void VirtualCanBus::setNodeStateProvider(const NodeId id, NodeStateProvider provider) {
+    if (DeferredCanScope::active()) return;
+    if (Node* node = find(id); node != nullptr) node->state = std::move(provider);
+}
+
+void VirtualCanBus::setNodeErrorCallback(const NodeId id, ErrorCallback callback) {
+    if (DeferredCanScope::active()) return;
+    if (Node* node = find(id); node != nullptr) node->error = std::move(callback);
+}
+
 VirtualCanBus::Node* VirtualCanBus::find(const NodeId id) noexcept {
     const auto found = std::find_if(nodes_.begin(), nodes_.end(), [=](const Node& node) {
         return node.id == id;
     });
     return found == nodes_.end() ? nullptr : &*found;
+}
+
+bool VirtualCanBus::acknowledged(const Transmission& transmission) const {
+    if (!transmission.sender) return true;
+    const Node* sender = nullptr;
+    for (const Node& node : nodes_) {
+        if (node.id == *transmission.sender) {
+            sender = &node;
+            break;
+        }
+    }
+    // Legacy endpoints have no modelled protocol layer: preserve optimistic ACK.
+    if (sender == nullptr || !sender->state) return true;
+    bool any_other = false;
+    for (const Node& node : nodes_) {
+        if (node.id == *transmission.sender) continue;
+        any_other = true;
+        if (!node.state || node.state() == NodeState::active) return true;
+    }
+    // An isolated controller has no peer to acknowledge it; retain the legacy
+    // optimistic result instead of forcing every single-node bus into bus-off.
+    return !any_other;
+}
+
+bool VirtualCanBus::nodeReceives(const Node& node) const {
+    return !node.state || node.state() != NodeState::bus_off;
+}
+
+void VirtualCanBus::failSender(const NodeId sender, const std::uint64_t time_ns) {
+    std::vector<CompletionCallback> failures;
+    pending_.erase(
+        std::remove_if(pending_.begin(), pending_.end(), [&](Transmission& transmission) {
+            if (!transmission.sender || *transmission.sender != sender) return false;
+            if (transmission.completion) failures.push_back(std::move(transmission.completion));
+            return true;
+        }),
+        pending_.end()
+    );
+    for (CompletionCallback& completion : failures) completion(time_ns, false);
 }
 
 void VirtualCanBus::trace(
@@ -263,6 +425,7 @@ void VirtualCanBus::deliver(
     deliveries.reserve(nodes_.size());
     for (const Node& node : nodes_) {
         if (sender && node.id == *sender && !node.loopback) continue;
+        if (!nodeReceives(node)) continue;
         deliveries.push_back(Delivery{node.id, node.name, node.receive});
     }
     for (const Delivery& delivery : deliveries) {
@@ -292,12 +455,6 @@ Result<void> VirtualCanBus::submit(Transmission transmission) {
               transmission.sender_name, transmission.frame);
         return Error{ErrorCategory::invalid_argument, "CAN bitrate must be nonzero", std::nullopt};
     }
-    if (transmission.frame.fd) {
-        trace(CanTraceRecord::Direction::rejected, transmission.requested_ns,
-              transmission.sender_name, transmission.frame);
-        return Error{ErrorCategory::unsupported,
-                     "timed CAN bus currently supports classic CAN frames only", std::nullopt};
-    }
     if (queue_capacity_ == 0U || queuedTransmissions() >= queue_capacity_) {
         trace(CanTraceRecord::Direction::rejected, transmission.requested_ns,
               transmission.sender_name, transmission.frame);
@@ -325,15 +482,16 @@ std::vector<bool> arbitrationKey(const CanFrame& frame) {
     };
     if (!frame.extended) {
         append(frame.id, 11U);
-        key.push_back(false); // RTR: data frame
-        key.push_back(false); // IDE: standard format wins
+        key.push_back(frame.remote); // RTR: data frames dominate remote requests.
+        key.push_back(false);        // IDE: standard format wins.
     } else {
         append((frame.id >> 18U) & 0x7ffU, 11U);
         key.push_back(true); // SRR
         key.push_back(true); // IDE
         append(frame.id & 0x3ffffU, 18U);
-        key.push_back(false); // RTR: data frame
+        key.push_back(frame.remote); // RTR
     }
+    key.push_back(frame.fd); // FDF: classic frames dominate the same identifier.
     return key;
 }
 } // namespace
@@ -414,7 +572,7 @@ void VirtualCanBus::arbitrate() {
     }
     in_flight_ = std::move(pending_[*winner]);
     pending_.erase(pending_.begin() + static_cast<std::ptrdiff_t>(*winner));
-    auto bits = classicCanStuffedFrameBits(in_flight_->frame);
+    auto bits = canStuffedFrameBits(in_flight_->frame);
     if (!bits || bitrate_ == 0U) {
         Transmission failed = std::move(*in_flight_);
         in_flight_.reset();
@@ -458,6 +616,29 @@ void VirtualCanBus::completeInFlight() {
     in_flight_.reset();
     timed_state_ = TimedState::idle;
     const std::uint64_t at = event_loop_ != nullptr ? event_loop_->now() : next_start_ns_;
+    if (!acknowledged(completed)) {
+        Node* sender = completed.sender ? find(*completed.sender) : nullptr;
+        bool retry = sender != nullptr && sender->error
+            ? sender->error(BusError::no_acknowledgement)
+            : false;
+        if (sender != nullptr && sender->state
+            && sender->state() == NodeState::bus_off) {
+            retry = false;
+        }
+        if (retry) {
+            completed.requested_ns = at;
+            pending_.insert(pending_.begin(), std::move(completed));
+            scheduleArbitration();
+            return;
+        }
+        if (completed.sender) failSender(*completed.sender, at);
+        if (completed.completion
+            && (!completed.sender || find(*completed.sender) != nullptr)) {
+            completed.completion(at, false);
+        }
+        scheduleArbitration();
+        return;
+    }
     if (delivery_barrier_) delivery_barrier_(at);
     deliver(completed.frame, at, completed.sender);
     if (completed.completion
