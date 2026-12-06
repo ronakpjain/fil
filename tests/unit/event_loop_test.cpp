@@ -1,5 +1,7 @@
 #include "fil/sim/event_loop.hpp"
 #include "fil/sim/trace.hpp"
+#include "fil/stm32g4/scheduled_peripheral.hpp"
+#include "support/trace_fixture.hpp"
 
 #include <gtest/gtest.h>
 
@@ -16,6 +18,64 @@
 #include <vector>
 
 namespace {
+
+class TestScheduledPeripheral : public fil::stm32g4::ScheduledPeripheral {
+public:
+    explicit TestScheduledPeripheral(fil::sim::EventLoop& loop)
+        : ScheduledPeripheral("test", 4U, &loop) {}
+
+    using ScheduledPeripheral::scheduleAt;
+};
+
+TEST(ScheduledPeripheralTest, ReplacesDeadlineInInsertionOrderAndMatchesTraceFixture) {
+    fil::sim::EventLoop loop;
+    fil::sim::TraceRecorder trace;
+    TestScheduledPeripheral device(loop);
+    using TimedEvent = std::pair<fil::sim::SimTimeNs, std::string>;
+    std::vector<TimedEvent> events;
+    const auto mark = [&](auto time, const std::string& id) {
+        events.emplace_back(time, id);
+        trace.record(time, "test", id);
+    };
+    device.scheduleAt(4U, [&](auto time) { mark(time, "stale"); });
+    static_cast<void>(loop.scheduleAt(6U, [&] { mark(loop.now(), "peer"); }));
+    device.scheduleAt(6U, [&](auto time) {
+        EXPECT_FALSE(device.nextDeadline());
+        mark(time, "replacement");
+        device.scheduleAt(time, [&](auto nested) { mark(nested, "nested"); });
+    });
+    EXPECT_EQ(device.nextDeadline(), 6U);
+    EXPECT_EQ(loop.runDueEvents(6U).events_executed, 3U);
+    const auto expectEvents = [&](std::initializer_list<TimedEvent> expected) {
+        EXPECT_EQ(events, std::vector<TimedEvent>(expected));
+    };
+    expectEvents({{6U, "peer"}, {6U, "replacement"}, {6U, "nested"}});
+    fil::test::expectTraceFixture(trace, "scheduled_peripheral.jsonl");
+}
+
+TEST(ScheduledPeripheralTest, ResetAndDestructionInvalidateDequeuedEvents) {
+    fil::sim::EventLoop loop;
+    auto device = std::make_unique<TestScheduledPeripheral>(loop);
+    auto stale = [](auto) { ADD_FAILURE() << "stale callback executed"; };
+    device->scheduleAt(3U, stale);
+    device->scheduleAt(4U, stale);
+
+    unsigned replacement_calls = 0;
+    static_cast<void>(loop.exchangeObservationBarrier([&](auto at, auto, auto) {
+        if (at == 4U) {
+            device->reset();
+            EXPECT_FALSE(device->nextDeadline());
+            device->scheduleAt(5U, [&](auto) { ++replacement_calls; });
+        } else if (at == 6U) {
+            device.reset();
+        }
+    }));
+    EXPECT_EQ(loop.runDueEvents(5U).events_executed, 2U);
+    EXPECT_EQ(replacement_calls, 1U);
+    device->scheduleAt(6U, stale);
+    EXPECT_EQ(loop.runDueEvents(6U).events_executed, 1U);
+    EXPECT_EQ(loop.pending(), 0U);
+}
 
 TEST(EventLoopTest, OrdersEventsDeterministically) {
     fil::sim::EventLoop loop;
