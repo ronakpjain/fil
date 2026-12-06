@@ -799,13 +799,22 @@ struct UsartTxByte {
     std::uint8_t value{0};
 };
 
-/** @brief STM32G4 USART model with scripted RX and immediate ready flags. */
+/** @brief Per-byte receiver impairment applied when a scripted byte arrives. */
+enum class UsartRxError : std::uint8_t {
+    none,    ///< Clean frame.
+    parity,  ///< Parity mismatch.
+    framing, ///< Invalid stop bit.
+    noise,   ///< Noise detected while sampling.
+};
+
+/** @brief STM32G4 USART model with optional baud-derived frame timing. */
 class UsartPeripheral final : public RegisterPeripheral {
 public:
     using TxCallback = std::function<void(std::uint8_t value, sim::SimTimeNs time_ns)>;
     using RxProvider = std::function<std::optional<std::uint8_t>(sim::SimTimeNs time_ns)>;
     using InterruptCallback = std::function<void()>;
     using DmaRequestCallback = std::function<void(bool transmit)>;
+    using RtsCallback = std::function<void(bool asserted)>;
 
     explicit UsartPeripheral(
         std::string name = "USART",
@@ -816,11 +825,18 @@ public:
 
     void injectRx(std::span<const std::uint8_t> bytes);
     void injectRx(std::uint8_t byte);
+    /** @brief Injects one byte and records the requested line impairment. */
+    void injectRxWithError(std::uint8_t byte, UsartRxError error);
+    /** @brief Queues a break frame (zero data with framing error) on the receiver. */
+    void injectBreak();
+    /** @brief Applies an impairment to the next injected byte. */
+    void setRxErrorInjection(UsartRxError error) noexcept { next_rx_error_ = error; }
     void setTxCallback(TxCallback callback);
     void setRxProvider(RxProvider provider);
     void setInterruptCallback(InterruptCallback callback);
     void setDmaRequestCallback(DmaRequestCallback callback);
     void setDmaSuppress(bool suppress) noexcept { dma_suppress_ = suppress; }
+    void setRtsCallback(RtsCallback callback);
     [[nodiscard]] bool dmaTxEnabled() const noexcept { return (peekRegister(0x08) & (1U << 7U)) != 0U; }
     [[nodiscard]] bool dmaRxEnabled() const noexcept { return (peekRegister(0x08) & (1U << 6U)) != 0U; }
     [[nodiscard]] bool hasRxData() const noexcept { return !rx_queue_.empty(); }
@@ -828,6 +844,26 @@ public:
     void setRetainTxLog(bool retain) noexcept { retain_tx_log_ = retain; }
     [[nodiscard]] const std::vector<UsartTxByte>& txLog() const noexcept { return tx_log_; }
     void clearTxLog() noexcept { tx_log_.clear(); }
+
+    /** @brief Sets the peripheral clock used with BRR to derive the baud rate. */
+    void setInputClockHz(std::uint64_t frequency_hz) noexcept;
+    [[nodiscard]] std::uint64_t inputClockHz() const noexcept { return input_clock_hz_; }
+    /**
+     * @brief Overrides automatic baud timing.
+     *
+     * Without an override, timing is active when the USART is enabled and BRR
+     * is non-zero. A zero BRR keeps the historical instantaneous byte model.
+     */
+    void setBaudTimingEnabled(bool enabled) noexcept { timing_override_ = enabled; }
+    [[nodiscard]] bool baudTimingEnabled() const noexcept;
+    /** @brief Current BRR-derived baud rate, or zero when timing is unavailable. */
+    [[nodiscard]] std::uint32_t baudRate() const noexcept;
+    /** @brief Duration of one configured character frame, including start/stop. */
+    [[nodiscard]] sim::SimTimeNs frameDurationNs() const noexcept;
+    /** @brief Drives the CTS input used when CR3.CTSE is set. */
+    void setCts(bool high);
+    [[nodiscard]] bool ctsInput() const noexcept { return cts_high_; }
+    [[nodiscard]] bool rtsAsserted() const noexcept { return rts_asserted_; }
 
 protected:
     [[nodiscard]] std::uint32_t loadRegister(
@@ -849,25 +885,64 @@ private:
         disarmed, ///< No idle-line completion event is scheduled.
         armed,    ///< An idle-line completion event is scheduled.
     };
+    /** @brief One scripted receiver byte with its serial arrival deadline. */
+    struct TimedRxByte {
+        sim::SimTimeNs arrival_ns{0};
+        std::uint8_t value{0};
+        std::uint32_t error_flags{0};
+        bool is_break{false};
+    };
 
     void refillRx();
     void updateStatus();
+    void updateRts();
     void signalInterruptIfEnabled();
     void signalDmaRequests();
     void scheduleIdle();
     void cancelIdle() noexcept;
 
+    [[nodiscard]] std::uint32_t dataBits() const noexcept;
+    [[nodiscard]] std::uint32_t stopTenths() const noexcept;
+    [[nodiscard]] std::uint32_t frameTenths() const noexcept;
+    [[nodiscard]] std::uint64_t durationForTenths(std::uint32_t tenths) const noexcept;
+    [[nodiscard]] bool canTransmit() const noexcept;
+    void beginTimedTx(std::uint8_t byte, sim::SimTimeNs now);
+    void beginTimedBreak(sim::SimTimeNs now);
+    void scheduleTx(std::uint64_t at_ns);
+    void completeTimedTx(sim::SimTimeNs now);
+    void startNextTimedTx(sim::SimTimeNs now);
+    void cancelTimedTx() noexcept;
+    void emitTxByte(std::uint8_t byte, sim::SimTimeNs time_ns);
+    void enqueueTimedRx(std::uint8_t byte, std::uint32_t error_flags, bool is_break);
+    void scheduleTimedRx();
+    void deliverDueRx(sim::SimTimeNs now);
+
     std::deque<std::uint8_t> rx_queue_;
+    std::deque<TimedRxByte> rx_scheduled_;
+    std::deque<std::uint8_t> tx_queue_;
     std::vector<UsartTxByte> tx_log_;
     bool retain_tx_log_{true};
     TxCallback tx_callback_;
     RxProvider rx_provider_;
     InterruptCallback interrupt_callback_;
     DmaRequestCallback dma_request_callback_;
+    RtsCallback rts_callback_;
     bool dma_suppress_{false};
     sim::SimTimeNs idle_gap_ns_{1000000};
     sim::ScheduledEvent idle_event_;
     IdleLineState idle_state_{IdleLineState::disarmed};
+
+    std::uint64_t input_clock_hz_{16'000'000U};
+    std::optional<bool> timing_override_;
+    sim::ScheduledEvent tx_event_;
+    sim::ScheduledEvent rx_event_;
+    bool tx_shift_active_{false};
+    bool tx_break_active_{false};
+    bool break_pending_{false};
+    std::uint8_t tx_shift_byte_{0};
+    bool cts_high_{true};
+    bool rts_asserted_{false};
+    UsartRxError next_rx_error_{UsartRxError::none};
 };
 
 struct TimerUpdate {
@@ -1277,7 +1352,7 @@ struct SpiTransfer {
     std::vector<std::uint8_t> received;
 };
 
-/** @brief STM32G4 SPI model with an attachable deterministic transfer callback. */
+/** @brief STM32G4 SPI model with optional SCK/NSS timing and CRC. */
 class SpiPeripheral final : public RegisterPeripheral {
 public:
     using TransferCallback = std::function<std::vector<std::uint8_t>(
@@ -1286,6 +1361,7 @@ public:
     )>;
     using InterruptCallback = std::function<void()>;
     using DmaRequestCallback = std::function<void(bool transmit)>;
+    using NssCallback = std::function<void(bool asserted)>;
 
     explicit SpiPeripheral(
         std::string name = "SPI",
@@ -1302,12 +1378,33 @@ public:
     void setTransferCallback(TransferCallback callback);
     void setInterruptCallback(InterruptCallback callback);
     void setDmaRequestCallback(DmaRequestCallback callback);
+    void setNssCallback(NssCallback callback);
     void setEcho(bool enabled) noexcept { echo_ = enabled; }
     void setDmaSuppress(bool suppress) noexcept { dma_suppress_ = suppress; }
     [[nodiscard]] bool hasRxData() const noexcept { return !receive_bytes_.empty(); }
     void setRetainTransferLog(bool retain) noexcept { retain_transfer_log_ = retain; }
     [[nodiscard]] const std::vector<SpiTransfer>& transferLog() const noexcept { return transfers_; }
     void clearTransferLog() noexcept { transfers_.clear(); }
+
+    /** @brief Sets the PCLK used with CR1.BR for SCK timing. */
+    void setInputClockHz(std::uint64_t frequency_hz) noexcept;
+    [[nodiscard]] std::uint64_t inputClockHz() const noexcept { return input_clock_hz_; }
+    /** @brief Overrides automatic timing (active when SPE is set and PCLK is non-zero). */
+    void setTimingEnabled(bool enabled) noexcept { timing_override_ = enabled; }
+    [[nodiscard]] bool timingEnabled() const noexcept;
+    /** @brief SCK divider selected by CR1.BR (2..256), or zero when invalid. */
+    [[nodiscard]] std::uint32_t sckDivider() const noexcept;
+    [[nodiscard]] sim::SimTimeNs sckPeriodNs() const noexcept;
+    /** @brief Configures the per-direction FIFO capacity used for OVR detection. */
+    void setFifoDepth(std::uint32_t depth) noexcept { fifo_depth_ = depth == 0U ? 1U : depth; }
+    [[nodiscard]] std::uint32_t fifoDepth() const noexcept { return fifo_depth_; }
+    /** @brief Drives the external NSS input; true is deasserted (high). */
+    void setNss(bool high);
+    [[nodiscard]] bool nssAsserted() const noexcept;
+    [[nodiscard]] bool clockLevel() const noexcept {
+        return shift_active_ ? sck_level_ : (registerValue(0x00U) & (1U << 1U)) != 0U;
+    }
+    [[nodiscard]] bool busy() const noexcept { return shift_active_; }
 
 protected:
     [[nodiscard]] std::uint32_t loadRegister(
@@ -1324,18 +1421,185 @@ protected:
     void onReset() override;
 
 private:
+    struct QueuedFrame {
+        std::vector<std::uint8_t> bytes;
+    };
+
     void transferWord(std::uint32_t value, std::uint32_t write_mask);
+    void enqueueTimedWord(std::uint32_t value, std::uint32_t write_mask);
+    void startNextFrame(sim::SimTimeNs now);
+    void scheduleEdge(std::uint64_t at_ns);
+    void edgeEvent(sim::SimTimeNs now);
+    void completeFrame(sim::SimTimeNs now);
+    void cancelFrame() noexcept;
     void updateStatus();
     void signalRequests();
+    void updateNss(bool asserted);
+    [[nodiscard]] std::uint8_t crcUpdate(std::uint8_t crc, std::uint8_t byte) const noexcept;
+    [[nodiscard]] bool slaveSelected() const noexcept;
 
     std::deque<std::uint8_t> receive_bytes_;
+    std::deque<QueuedFrame> tx_frames_;
+    std::vector<std::uint8_t> shift_tx_;
+    std::vector<std::uint8_t> shift_rx_;
+    std::vector<std::uint8_t> shift_response_;
     TransferCallback transfer_callback_;
     InterruptCallback interrupt_callback_;
     DmaRequestCallback dma_request_callback_;
+    NssCallback nss_callback_;
     bool echo_{false};
     bool dma_suppress_{false};
     bool retain_transfer_log_{true};
     std::vector<SpiTransfer> transfers_;
+
+    std::uint64_t input_clock_hz_{16'000'000U};
+    std::optional<bool> timing_override_;
+    std::uint32_t fifo_depth_{4U};
+    sim::ScheduledEvent transfer_event_;
+    bool shift_active_{false};
+    bool nss_asserted_{false};
+    bool external_nss_high_{true};
+    bool sck_level_{false};
+    sim::SimTimeNs frame_start_ns_{0};
+    std::uint32_t shift_edge_{0};
+    std::uint32_t sample_bit_{0};
+    std::uint32_t tx_crc_{0};
+    std::uint32_t rx_crc_{0};
+};
+
+/** @brief One completed I2C master transaction observed by a scripted target. */
+struct I2cTransaction {
+    sim::SimTimeNs time_ns{0};
+    std::uint16_t address{0};
+    bool read{false};
+    std::vector<std::uint8_t> write_data;
+};
+
+/** @brief Scripted target response for address/read/write phases. */
+struct I2cTargetResponse {
+    bool acknowledge{true};
+    std::vector<std::uint8_t> data;
+    sim::SimTimeNs stretch_ns{0};
+};
+
+/** @brief STM32G4 I2C master/slave model with deterministic SCL timing. */
+class I2cPeripheral final : public RegisterPeripheral {
+public:
+    using InterruptCallback = std::function<void()>;
+    using DmaRequestCallback = std::function<void(bool transmit)>;
+    using TargetCallback = std::function<I2cTargetResponse(
+        std::uint16_t address,
+        bool read,
+        std::span<const std::uint8_t> write_data,
+        sim::SimTimeNs time_ns
+    )>;
+    using WriteCallback = std::function<void(std::span<const std::uint8_t> data, sim::SimTimeNs time_ns)>;
+
+    explicit I2cPeripheral(
+        std::string name = "I2C",
+        sim::EventLoop* event_loop = nullptr,
+        sim::TraceRecorder* trace = nullptr
+    );
+    ~I2cPeripheral() override;
+
+    void setInputClockHz(std::uint64_t frequency_hz) noexcept;
+    [[nodiscard]] std::uint64_t inputClockHz() const noexcept { return input_clock_hz_; }
+    /** @brief Configures the scripted target address; unset accepts any address. */
+    void setTargetAddress(std::uint16_t address, bool ten_bit = false) noexcept;
+    /** @brief Sets the persistent ACK policy for the scripted target. */
+    void setTargetAcknowledge(bool acknowledge) noexcept { target_acknowledge_ = acknowledge; }
+    void setTargetReadData(std::span<const std::uint8_t> data);
+    void clearTargetReadData() noexcept { target_read_data_.clear(); }
+    void setTargetWriteCallback(WriteCallback callback) { target_write_callback_ = std::move(callback); }
+    void setTargetCallback(TargetCallback callback) { target_callback_ = std::move(callback); }
+    /** @brief Adds a fixed clock stretch to every target byte phase. */
+    void setClockStretch(sim::SimTimeNs stretch_ns) noexcept { clock_stretch_ns_ = stretch_ns; }
+    void setInterruptCallback(InterruptCallback callback);
+    void setDmaRequestCallback(DmaRequestCallback callback);
+    void setDmaSuppress(bool suppress) noexcept { dma_suppress_ = suppress; }
+    void setRetainTransactions(bool retain) noexcept { retain_transactions_ = retain; }
+    [[nodiscard]] const std::vector<I2cTransaction>& transactions() const noexcept { return transactions_; }
+    void clearTransactions() noexcept { transactions_.clear(); }
+    [[nodiscard]] bool busy() const noexcept;
+    /** @brief SCL period derived from TIMINGR.PRESC/SCLL/SCLH and the input clock. */
+    [[nodiscard]] sim::SimTimeNs sclPeriodNs() const noexcept;
+    /** @brief Duration of one 9-clock address/data byte phase. */
+    [[nodiscard]] sim::SimTimeNs byteDurationNs() const noexcept;
+
+protected:
+    [[nodiscard]] std::uint32_t loadRegister(
+        std::uint32_t word_offset,
+        const mem::AccessContext& context
+    ) override;
+    void storeRegister(
+        std::uint32_t word_offset,
+        std::uint32_t previous,
+        std::uint32_t value,
+        std::uint32_t write_mask,
+        const mem::AccessContext& context
+    ) override;
+    void onReset() override;
+
+private:
+    enum class State : std::uint8_t {
+        idle,
+        start_phase,
+        address_phase,
+        address_wait,
+        write_phase,
+        write_wait,
+        read_phase,
+        read_wait,
+        stop_phase,
+        nack_wait,
+    };
+
+    void startTransaction(bool read, std::uint16_t address, bool ten_bit, bool autoend, bool reload);
+    void scheduleEvent(std::uint64_t at_ns);
+    void processDeadline(sim::SimTimeNs now);
+    void beginAddressPhase(sim::SimTimeNs now);
+    void completeAddressPhase(sim::SimTimeNs now);
+    void beginWritePhase(sim::SimTimeNs now);
+    void completeWritePhase(sim::SimTimeNs now);
+    void beginReadPhase(sim::SimTimeNs now);
+    void completeReadPhase(sim::SimTimeNs now);
+    void scheduleStop(sim::SimTimeNs now);
+    void finishTransaction(sim::SimTimeNs now, bool generate_stop);
+    void rememberReadData();
+    [[nodiscard]] sim::SimTimeNs takeStretch() noexcept;
+    [[nodiscard]] sim::SimTimeNs phaseDurationNs() noexcept;
+    void signalInterrupts();
+    void signalDmaRequests();
+    void updateStatus();
+    [[nodiscard]] bool targetMatches(std::uint16_t address, bool ten_bit) const noexcept;
+
+    std::uint64_t input_clock_hz_{16'000'000U};
+    sim::ScheduledEvent event_;
+    State state_{State::idle};
+    bool configured_target_{false};
+    std::uint16_t target_address_{0};
+    bool target_ten_bit_{false};
+    bool target_acknowledge_{true};
+    std::deque<std::uint8_t> target_read_data_;
+    std::vector<std::uint8_t> write_buffer_;
+    std::deque<std::uint8_t> pending_read_;
+    TargetCallback target_callback_;
+    WriteCallback target_write_callback_;
+    sim::SimTimeNs clock_stretch_ns_{0};
+    InterruptCallback interrupt_callback_;
+    DmaRequestCallback dma_request_callback_;
+    bool dma_suppress_{false};
+    bool retain_transactions_{true};
+    std::vector<I2cTransaction> transactions_;
+    bool current_read_{false};
+    std::uint16_t current_address_{0};
+    bool current_ten_bit_{false};
+    bool autoend_{false};
+    bool reload_{false};
+    bool stop_pending_{false};
+    bool nack_pending_{false};
+    bool target_nack_{false};
+    sim::SimTimeNs stretch_remaining_ns_{0};
 };
 
 struct DmaTransfer {

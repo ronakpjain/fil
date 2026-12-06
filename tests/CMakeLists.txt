@@ -25,6 +25,7 @@ add_executable(fil_tests
     unit/hard_float_firmware_test.cpp
     unit/hardware_comparison_test.cpp
     unit/hrtim_test.cpp
+    unit/i2c_test.cpp
     unit/live_gdb_test.cpp
     unit/jit_test.cpp
     unit/micro_jit_test.cpp
@@ -39,11 +40,13 @@ add_executable(fil_tests
     unit/rcc_clock_test.cpp
     unit/scheduler_tick_test.cpp
     unit/smoke_test.cpp
+    unit/spi_timing_test.cpp
     unit/startup_runtime_test.cpp
     unit/stimulus_test.cpp
     unit/stm32g4_test.cpp
     unit/timing_test.cpp
     unit/trace_test.cpp
+    unit/usart_timing_test.cpp
     unit/watchpoint_test.cpp
     unit/world_test.cpp
     unit/world_time_test.cpp

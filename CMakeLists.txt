@@ -326,6 +326,7 @@ add_library(fil_core STATIC
     src/stm32g4/fdcan.cpp
     src/stm32g4/gpio.cpp
     src/stm32g4/hrtim.cpp
+    src/stm32g4/i2c.cpp
     src/stm32g4/peripheral.cpp
     src/stm32g4/pwr.cpp
     src/stm32g4/rcc.cpp
