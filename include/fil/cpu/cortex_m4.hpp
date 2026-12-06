@@ -67,6 +67,20 @@ struct CpuState {
     std::uint8_t it_state{0};
 
     /**
+     * @brief Local exclusive monitor for LDREX/STREX.
+     *
+     * One monitor per core; a store from this core or an exception entry
+     * clears it. exclusive_size stores the access width that armed it
+     * (1/2/4 bytes) so a mismatched STREX fails.
+     */
+    bool exclusive_valid{false};
+    std::uint32_t exclusive_address{0};
+    std::uint8_t exclusive_size{0};
+
+    /** @brief Local event register consumed by WFE and set by SEV. */
+    bool event_register{false};
+
+    /**
      * @brief Pending lazy FP stacking reservation (LSPEN-style).
      *
      * Set on exception entry when the incoming task owns FP state but the
@@ -199,6 +213,17 @@ public:
     [[nodiscard]] CpuState& state() noexcept { return state_; }
     /** @brief Gets immutable architectural state. */
     [[nodiscard]] const CpuState& state() const noexcept { return state_; }
+
+    /** @brief Sets the local event register (SEV, external wake event). */
+    void setEventRegister() noexcept { state_.event_register = true; }
+    /** @brief Tests and clears the local event register. */
+    [[nodiscard]] bool consumeEventRegister() noexcept {
+        const bool set = state_.event_register;
+        state_.event_register = false;
+        return set;
+    }
+    /** @brief Clears the local exclusive monitor. */
+    void clearExclusiveMonitor() noexcept { state_.exclusive_valid = false; }
 
     /** @brief Resets the core from ELF vector metadata. */
     [[nodiscard]] bool reset(const elf::ElfImage& image) noexcept;
@@ -505,10 +530,11 @@ public:
         return jit_stats_.native_instructions;
     }
     /**
-     * @brief Provides FPCCR (ASPEN) reads for automatic CONTROL.FPCA maintenance.
-     * May remain unset (unit tests); FP ownership tracking then assumes ASPEN.
+     * @brief Provides FPCCR (ASPEN) reads and fault-status writes.
+     * May remain unset (unit tests); unit-level execution then assumes
+     * ASPEN and skips architectural fault escalation.
      */
-    void setSystemControl(const cortexm::SystemControl* system) noexcept { system_ = system; }
+    void setSystemControl(cortexm::SystemControl* system) noexcept { system_ = system; }
 
 private:
     [[nodiscard]] bool peekPipelineCycles(std::uint16_t& cycles_out, bool upper_bound) const noexcept;
@@ -535,10 +561,15 @@ private:
         const DecodedInstruction& instruction,
         DiagnosticSnapshot& diagnostic
     );
+    void raiseUsageFault(std::uint32_t cfsr_bits, std::uint32_t stacked_pc) noexcept;
+    [[nodiscard]] bool escalateStopReason(
+        StopReason reason, std::uint32_t pc, std::uint32_t instruction_size,
+        const DiagnosticSnapshot& diagnostic
+    ) noexcept;
     void capture(DiagnosticSnapshot& diagnostic) const;
 
     mem::MemoryBus& memory_;
-    const cortexm::SystemControl* system_{nullptr};
+    cortexm::SystemControl* system_{nullptr};
     CpuState state_{};
     DiagnosticSnapshot last_diagnostic_{};
 

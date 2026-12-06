@@ -9,6 +9,7 @@
 
 #include <array>
 #include <bit>
+#include <cfenv>
 #include <cmath>
 #include <cstdint>
 #include <limits>
@@ -42,23 +43,131 @@ void setNzcv(CpuState& state, const AddResult& result) noexcept {
     return static_cast<std::uint32_t>(wide);
 }
 
-[[nodiscard]] std::uint32_t floatToSignedIntegerBits(const float value) noexcept {
-    if (!std::isfinite(value)) return 0x80000000U;
-    const double truncated = std::trunc(static_cast<double>(value));
-    if (truncated < static_cast<double>(std::numeric_limits<std::int32_t>::min())
-        || truncated > static_cast<double>(std::numeric_limits<std::int32_t>::max())) {
-        return 0x80000000U;
+namespace fpscr {
+constexpr std::uint32_t ioc = 1U << 0U;
+constexpr std::uint32_t dzc = 1U << 1U;
+constexpr std::uint32_t ofc = 1U << 2U;
+constexpr std::uint32_t ufc = 1U << 3U;
+constexpr std::uint32_t ixc = 1U << 4U;
+constexpr std::uint32_t rmode_mask = 3U << 22U;
+constexpr std::uint32_t fz = 1U << 24U;
+constexpr std::uint32_t dn = 1U << 25U;
+constexpr std::uint32_t default_nan = 0x7fc00000U;
+} // namespace fpscr
+
+[[nodiscard]] int hostRounding(const std::uint32_t value) noexcept {
+    switch ((value & fpscr::rmode_mask) >> 22U) {
+    case 0U: return FE_TONEAREST;
+    case 1U: return FE_UPWARD;
+    case 2U: return FE_DOWNWARD;
+    default: return FE_TOWARDZERO;
     }
-    return std::bit_cast<std::uint32_t>(static_cast<std::int32_t>(truncated));
 }
 
-[[nodiscard]] std::uint32_t floatToUnsignedIntegerBits(const float value) noexcept {
-    if (!std::isfinite(value) || value <= 0.0F) return 0U;
-    const double truncated = std::trunc(static_cast<double>(value));
-    if (truncated >= static_cast<double>(std::numeric_limits<std::uint32_t>::max())) {
+class HostRoundingGuard {
+public:
+    explicit HostRoundingGuard(const std::uint32_t fpscr_value) noexcept
+        : previous_(std::fegetround()) {
+        const int requested = hostRounding(fpscr_value);
+        if (previous_ != requested) std::fesetround(requested);
+    }
+    ~HostRoundingGuard() {
+        if (std::fegetround() != previous_) std::fesetround(previous_);
+    }
+    HostRoundingGuard(const HostRoundingGuard&) = delete;
+    HostRoundingGuard& operator=(const HostRoundingGuard&) = delete;
+
+private:
+    int previous_;
+};
+
+[[nodiscard]] bool isSubnormal(const float value) noexcept {
+    const std::uint32_t bits = std::bit_cast<std::uint32_t>(value);
+    return (bits & 0x7f800000U) == 0U && (bits & 0x007fffffU) != 0U;
+}
+
+void accumulateHostExceptions(CpuState& state) noexcept {
+    const int raised = std::fetestexcept(FE_INVALID | FE_DIVBYZERO | FE_OVERFLOW
+        | FE_UNDERFLOW | FE_INEXACT);
+    std::uint32_t flags = 0U;
+    if ((raised & FE_INVALID) != 0) flags |= fpscr::ioc;
+    if ((raised & FE_DIVBYZERO) != 0) flags |= fpscr::dzc;
+    if ((raised & FE_OVERFLOW) != 0) flags |= fpscr::ofc;
+    if ((raised & FE_UNDERFLOW) != 0) flags |= fpscr::ufc;
+    if ((raised & FE_INEXACT) != 0) flags |= fpscr::ixc;
+    state.fpscr |= flags;
+}
+
+template <typename Operation>
+[[nodiscard]] float evaluateFloat(CpuState& state, Operation operation) {
+    const HostRoundingGuard rounding(state.fpscr);
+    std::feclearexcept(FE_INVALID | FE_DIVBYZERO | FE_OVERFLOW
+        | FE_UNDERFLOW | FE_INEXACT);
+    float result = operation();
+    accumulateHostExceptions(state);
+    std::uint32_t bits = std::bit_cast<std::uint32_t>(result);
+    if ((state.fpscr & fpscr::fz) != 0U) {
+        if (isSubnormal(result)) {
+            result = std::copysign(0.0F, result);
+            state.fpscr |= fpscr::ufc | fpscr::ixc;
+            bits = std::bit_cast<std::uint32_t>(result);
+        } else if (std::isnan(result)) {
+            // fall through to default-NaN handling below
+        }
+    }
+    if ((state.fpscr & fpscr::dn) != 0U && std::isnan(result)) {
+        bits = fpscr::default_nan;
+        result = std::bit_cast<float>(bits);
+    }
+    return result;
+}
+
+[[nodiscard]] double roundTowardInteger(
+    const double value, const std::uint32_t fpscr_value
+) noexcept {
+    switch ((fpscr_value & fpscr::rmode_mask) >> 22U) {
+    case 0U: return std::nearbyint(value);
+    case 1U: return std::ceil(value);
+    case 2U: return std::floor(value);
+    default: return std::trunc(value);
+    }
+}
+
+
+[[nodiscard]] std::uint32_t floatToSignedIntegerBits(
+    const float value, const std::uint32_t fpscr_value, std::uint32_t& flags
+) noexcept {
+    if (!std::isfinite(value)) {
+        flags |= fpscr::ioc;
+        return 0x80000000U;
+    }
+    const double rounded = roundTowardInteger(static_cast<double>(value), fpscr_value);
+    if (rounded < static_cast<double>(std::numeric_limits<std::int32_t>::min())
+        || rounded > static_cast<double>(std::numeric_limits<std::int32_t>::max())) {
+        flags |= fpscr::ioc;
+        return 0x80000000U;
+    }
+    return std::bit_cast<std::uint32_t>(static_cast<std::int32_t>(rounded));
+}
+
+[[nodiscard]] std::uint32_t floatToUnsignedIntegerBits(
+    const float value, const std::uint32_t fpscr_value, std::uint32_t& flags
+) noexcept {
+    if (!std::isfinite(value)) {
+        flags |= fpscr::ioc;
+        return value < 0.0F || std::isnan(value)
+            ? 0U : std::numeric_limits<std::uint32_t>::max();
+    }
+    const double rounded = roundTowardInteger(static_cast<double>(value), fpscr_value);
+    if (rounded <= 0.0) {
+        if (rounded < 0.0) flags |= fpscr::ioc;
+        return 0U;
+    }
+    if (rounded >= static_cast<double>(std::numeric_limits<std::uint32_t>::max())) {
+        flags |= fpscr::ioc;
         return std::numeric_limits<std::uint32_t>::max();
     }
-    return static_cast<std::uint32_t>(truncated);
+    return static_cast<std::uint32_t>(rounded);
 }
 
 } // namespace
@@ -217,6 +326,17 @@ StopReason CortexM4::execute(
         return shiftedOperand().value;
     };
 
+    const bool fpu_instruction = detail::isFpRegisterAccess(instruction.kind)
+        || instruction.kind == InstrKind::vmrs
+        || instruction.kind == InstrKind::vmrs_core
+        || instruction.kind == InstrKind::vmsr;
+    // CPACR gates CP10/CP11. With no SCB attached (unit tests) the model
+    // keeps the permissive interpreter behavior.
+    if (fpu_instruction && system_ != nullptr && !system_->fpuAccessAllowed()) {
+        raiseUsageFault(cortexm::SystemControl::cfsr_nocp, state_.currentInstrAddr());
+        return StopReason::step_complete;
+    }
+
     if (detail::isFpRegisterAccess(instruction.kind)) {
         // Hardware sets CONTROL.FPCA on any FP register-file access when
         // ASPEN is enabled (firmware relies on this instead of MSR writes).
@@ -353,6 +473,12 @@ StopReason CortexM4::execute(
     case InstrKind::smull:
         detail::multiplyWide(state_, instruction, true);
         return StopReason::step_complete;
+    case InstrKind::smlal:
+        detail::multiplyLongAccumulate(state_, instruction, true);
+        return StopReason::step_complete;
+    case InstrKind::umlal:
+        detail::multiplyLongAccumulate(state_, instruction, false);
+        return StopReason::step_complete;
     case InstrKind::udiv:
         detail::divide(state_, instruction, false);
         return StopReason::step_complete;
@@ -365,6 +491,41 @@ StopReason CortexM4::execute(
     case InstrKind::sel:
         detail::selectPackedBytes(state_, instruction);
         return StopReason::step_complete;
+    case InstrKind::sadd8:
+    case InstrKind::sadd16:
+    case InstrKind::ssub8:
+    case InstrKind::ssub16:
+    case InstrKind::uadd16:
+    case InstrKind::usub8:
+    case InstrKind::usub16:
+    case InstrKind::sasx:
+    case InstrKind::ssax:
+    case InstrKind::uasx:
+    case InstrKind::usax:
+        detail::parallelAddSubtract(state_, instruction);
+        return StopReason::step_complete;
+    case InstrKind::qadd:
+    case InstrKind::qsub:
+    case InstrKind::qdadd:
+    case InstrKind::qdsub:
+        detail::saturatedAddSubtract(state_, instruction);
+        return StopReason::step_complete;
+    case InstrKind::usad8:
+    case InstrKind::usada8: {
+        const auto sum = detail::sumAbsoluteDifferences(
+            state_.readRegister(instruction.rn), state_.readRegister(instruction.rm));
+        const std::uint32_t addend = instruction.kind == InstrKind::usada8
+            ? state_.readRegister(instruction.ra) : 0U;
+        state_.writeRegister(instruction.rd, addend + sum);
+        return StopReason::step_complete;
+    }
+    case InstrKind::ssat:
+    case InstrKind::usat:
+        detail::saturateRegister(state_, instruction);
+        return StopReason::step_complete;
+    case InstrKind::pkh:
+        detail::packHalfwords(state_, instruction);
+        return StopReason::step_complete;
     case InstrKind::clz:
         state_.writeRegister(
             instruction.rd,
@@ -374,8 +535,18 @@ StopReason CortexM4::execute(
     case InstrKind::bfc:
         detail::clearBitfield(state_, instruction);
         return StopReason::step_complete;
+    case InstrKind::bfi:
+        detail::insertBitfield(state_, instruction);
+        return StopReason::step_complete;
     case InstrKind::ubfx:
         detail::extractBitfield(state_, instruction);
+        return StopReason::step_complete;
+    case InstrKind::sbfx:
+        detail::signExtractBitfield(state_, instruction);
+        return StopReason::step_complete;
+    case InstrKind::rbit:
+        state_.writeRegister(instruction.rd,
+            detail::reverseBits(state_.readRegister(instruction.rm)));
         return StopReason::step_complete;
     case InstrKind::uxtb:
     case InstrKind::uxth:
@@ -398,6 +569,75 @@ StopReason CortexM4::execute(
         if (instruction.set_flags) setNzc(state_, result.value, result.carry);
         return StopReason::step_complete;
     }
+    case InstrKind::ldrex: {
+        const std::uint32_t address = state_.readRegister(instruction.rn);
+        const std::uint32_t width = instruction.imm;
+        if ((width == 4U && (address & 3U) != 0U)
+            || (width == 2U && (address & 1U) != 0U)) {
+            raiseUsageFault(
+                cortexm::SystemControl::cfsr_unaligned, state_.currentInstrAddr());
+            return StopReason::step_complete;
+        }
+        const mem::AccessContext context{
+            mem::AccessType::data_read, state_.currentInstrAddr(), true
+        };
+        std::uint32_t value = 0U;
+        if (width == 1U) {
+            const auto loaded = memory_.read8(address, context);
+            if (!loaded) return failBus(loaded.fault(), "exclusive byte load failed");
+            value = loaded.value();
+        } else if (width == 2U) {
+            const auto loaded = memory_.read16(address, context);
+            if (!loaded) return failBus(loaded.fault(), "exclusive halfword load failed");
+            value = loaded.value();
+        } else {
+            const auto loaded = memory_.read32(address, context);
+            if (!loaded) return failBus(loaded.fault(), "exclusive word load failed");
+            value = loaded.value();
+        }
+        state_.exclusive_valid = true;
+        state_.exclusive_address = address;
+        state_.exclusive_size = static_cast<std::uint8_t>(width);
+        state_.writeRegister(instruction.rd, value);
+        return StopReason::step_complete;
+    }
+    case InstrKind::strex: {
+        const std::uint32_t address = state_.readRegister(instruction.rn);
+        const std::uint32_t width = instruction.imm;
+        if ((width == 4U && (address & 3U) != 0U)
+            || (width == 2U && (address & 1U) != 0U)) {
+            raiseUsageFault(
+                cortexm::SystemControl::cfsr_unaligned, state_.currentInstrAddr());
+            return StopReason::step_complete;
+        }
+        const mem::AccessContext context{
+            mem::AccessType::data_write, state_.currentInstrAddr(), true
+        };
+        const bool success = state_.exclusive_valid
+            && state_.exclusive_address == address
+            && state_.exclusive_size == width;
+        if (success) {
+            const std::uint32_t value = state_.readRegister(instruction.rm);
+            if (width == 1U) {
+                const auto stored = memory_.write8(
+                    address, static_cast<std::uint8_t>(value), context);
+                if (!stored) return failBus(stored.fault(), "exclusive byte store failed");
+            } else if (width == 2U) {
+                const auto stored = memory_.write16(
+                    address, static_cast<std::uint16_t>(value), context);
+                if (!stored) return failBus(stored.fault(), "exclusive halfword store failed");
+            } else {
+                const auto stored = memory_.write32(address, value, context);
+                if (!stored) return failBus(stored.fault(), "exclusive word store failed");
+            }
+        }
+        state_.exclusive_valid = false;
+        state_.writeRegister(instruction.rd, success ? 0U : 1U);
+        return StopReason::step_complete;
+    }
+    case InstrKind::clrex:
+        state_.exclusive_valid = false;
+        return StopReason::step_complete;
     case InstrKind::ldr: {
         const auto [address, writeback] = detail::singleTransferAddress(state_, instruction);
         const mem::AccessContext context{
@@ -552,7 +792,11 @@ StopReason CortexM4::execute(
         return StopReason::step_complete;
     case InstrKind::bx:
     case InstrKind::blx: {
-        const std::uint32_t target = state_.readRegister(instruction.rm);
+        const bool immediate = instruction.kind == InstrKind::blx
+            && instruction.form == OperandForm::immediate;
+        const std::uint32_t target = immediate
+            ? (branchTarget(state_, instruction.branch_offset) | 1U)
+            : state_.readRegister(instruction.rm);
         if (instruction.kind == InstrKind::blx) state_.r[14] = state_.r[15] | 1U;
         if (instruction.kind == InstrKind::bx && isExceptionReturn(target)) {
             state_.pending_exc_return = target;
@@ -640,62 +884,101 @@ StopReason CortexM4::execute(
         const std::int32_t value = std::bit_cast<std::int32_t>(
             std::bit_cast<std::uint32_t>(state_.s[instruction.rm])
         );
-        state_.s[instruction.rd] = static_cast<float>(value);
+        state_.s[instruction.rd] = evaluateFloat(state_, [value] {
+            return static_cast<float>(value);
+        });
         return StopReason::step_complete;
     }
     case InstrKind::vcvt_f32_u32:
-        state_.s[instruction.rd] = static_cast<float>(
-            std::bit_cast<std::uint32_t>(state_.s[instruction.rm])
-        );
+        state_.s[instruction.rd] = evaluateFloat(state_, [this, &instruction] {
+            return static_cast<float>(
+                std::bit_cast<std::uint32_t>(state_.s[instruction.rm]));
+        });
         return StopReason::step_complete;
-    case InstrKind::vcvt_s32_f32:
-        state_.s[instruction.rd] = std::bit_cast<float>(
-            floatToSignedIntegerBits(state_.s[instruction.rm])
-        );
+    case InstrKind::vcvt_s32_f32: {
+        std::uint32_t flags = 0U;
+        const std::uint32_t bits = floatToSignedIntegerBits(
+            state_.s[instruction.rm], state_.fpscr, flags);
+        state_.fpscr |= flags;
+        state_.s[instruction.rd] = std::bit_cast<float>(bits);
         return StopReason::step_complete;
-    case InstrKind::vcvt_u32_f32:
-        state_.s[instruction.rd] = std::bit_cast<float>(
-            floatToUnsignedIntegerBits(state_.s[instruction.rm])
-        );
+    }
+    case InstrKind::vcvt_u32_f32: {
+        std::uint32_t flags = 0U;
+        const std::uint32_t bits = floatToUnsignedIntegerBits(
+            state_.s[instruction.rm], state_.fpscr, flags);
+        state_.fpscr |= flags;
+        state_.s[instruction.rd] = std::bit_cast<float>(bits);
         return StopReason::step_complete;
+    }
     case InstrKind::vadd:
-        state_.s[instruction.rd] = state_.s[instruction.rn] + state_.s[instruction.rm];
+        state_.s[instruction.rd] = evaluateFloat(state_, [this, &instruction] {
+            return state_.s[instruction.rn] + state_.s[instruction.rm];
+        });
         return StopReason::step_complete;
     case InstrKind::vsub:
-        state_.s[instruction.rd] = state_.s[instruction.rn] - state_.s[instruction.rm];
+        state_.s[instruction.rd] = evaluateFloat(state_, [this, &instruction] {
+            return state_.s[instruction.rn] - state_.s[instruction.rm];
+        });
         return StopReason::step_complete;
     case InstrKind::vmul:
-        state_.s[instruction.rd] = state_.s[instruction.rn] * state_.s[instruction.rm];
+        state_.s[instruction.rd] = evaluateFloat(state_, [this, &instruction] {
+            return state_.s[instruction.rn] * state_.s[instruction.rm];
+        });
         return StopReason::step_complete;
     case InstrKind::vnmul:
-        state_.s[instruction.rd] = -(state_.s[instruction.rn] * state_.s[instruction.rm]);
+        state_.s[instruction.rd] = evaluateFloat(state_, [this, &instruction] {
+            return -(state_.s[instruction.rn] * state_.s[instruction.rm]);
+        });
         return StopReason::step_complete;
     case InstrKind::vdiv:
-        state_.s[instruction.rd] = state_.s[instruction.rn] / state_.s[instruction.rm];
+        if (state_.s[instruction.rm] == 0.0F) {
+            if (state_.s[instruction.rn] == 0.0F
+                || std::isnan(state_.s[instruction.rn])) {
+                state_.fpscr |= fpscr::ioc;
+            } else {
+                state_.fpscr |= fpscr::dzc;
+            }
+        } else if (std::isinf(state_.s[instruction.rn])
+            && std::isinf(state_.s[instruction.rm])) {
+            state_.fpscr |= fpscr::ioc;
+        }
+        state_.s[instruction.rd] = evaluateFloat(state_, [this, &instruction] {
+            return state_.s[instruction.rn] / state_.s[instruction.rm];
+        });
         return StopReason::step_complete;
     case InstrKind::vfma:
-        state_.s[instruction.rd] = std::fma(
-            state_.s[instruction.rn], state_.s[instruction.rm], state_.s[instruction.rd]
-        );
+        state_.s[instruction.rd] = evaluateFloat(state_, [this, &instruction] {
+            return std::fma(state_.s[instruction.rn], state_.s[instruction.rm],
+                state_.s[instruction.rd]);
+        });
         return StopReason::step_complete;
     case InstrKind::vfms:
-        state_.s[instruction.rd] = std::fma(
-            -state_.s[instruction.rn], state_.s[instruction.rm], state_.s[instruction.rd]
-        );
+        state_.s[instruction.rd] = evaluateFloat(state_, [this, &instruction] {
+            return std::fma(-state_.s[instruction.rn], state_.s[instruction.rm],
+                state_.s[instruction.rd]);
+        });
         return StopReason::step_complete;
     case InstrKind::vfnms:
-        state_.s[instruction.rd] = std::fma(
-            state_.s[instruction.rn], state_.s[instruction.rm], -state_.s[instruction.rd]
-        );
+        state_.s[instruction.rd] = evaluateFloat(state_, [this, &instruction] {
+            return std::fma(state_.s[instruction.rn], state_.s[instruction.rm],
+                -state_.s[instruction.rd]);
+        });
         return StopReason::step_complete;
     case InstrKind::vneg:
-        state_.s[instruction.rd] = -state_.s[instruction.rm];
+        state_.s[instruction.rd] = evaluateFloat(state_, [this, &instruction] {
+            return -state_.s[instruction.rm];
+        });
         return StopReason::step_complete;
     case InstrKind::vabs:
-        state_.s[instruction.rd] = std::fabs(state_.s[instruction.rm]);
+        state_.s[instruction.rd] = evaluateFloat(state_, [this, &instruction] {
+            return std::fabs(state_.s[instruction.rm]);
+        });
         return StopReason::step_complete;
     case InstrKind::vsqrt:
-        state_.s[instruction.rd] = std::sqrt(state_.s[instruction.rm]);
+        state_.s[instruction.rd] = evaluateFloat(state_, [this, &instruction] {
+            return std::sqrt(state_.s[instruction.rm]);
+        });
         return StopReason::step_complete;
     case InstrKind::vcmp: {
         const float left = state_.s[instruction.rn];
@@ -703,7 +986,7 @@ StopReason CortexM4::execute(
             ? 0.0F : state_.s[instruction.rm];
         state_.fpscr &= 0x0fffffffU;
         if (std::isnan(left) || std::isnan(right)) {
-            state_.fpscr |= xpsr_c | xpsr_v;
+            state_.fpscr |= xpsr_c | xpsr_v | fpscr::ioc;
         } else if (left == right) {
             state_.fpscr |= xpsr_z | xpsr_c;
         } else if (left < right) {
@@ -716,6 +999,12 @@ StopReason CortexM4::execute(
     case InstrKind::vmrs:
         state_.xpsr = (state_.xpsr & ~(xpsr_n | xpsr_z | xpsr_c | xpsr_v))
             | (state_.fpscr & (xpsr_n | xpsr_z | xpsr_c | xpsr_v));
+        return StopReason::step_complete;
+    case InstrKind::vmrs_core:
+        state_.writeRegister(instruction.rd, state_.fpscr);
+        return StopReason::step_complete;
+    case InstrKind::vmsr:
+        state_.fpscr = state_.readRegister(instruction.rn);
         return StopReason::step_complete;
     case InstrKind::vstm:
     case InstrKind::vldm: {
@@ -816,9 +1105,18 @@ StopReason CortexM4::execute(
     case InstrKind::dsb:
     case InstrKind::isb:
     case InstrKind::wfi:
-    case InstrKind::wfe:
-    case InstrKind::sev:
         return StopReason::step_complete;
+    case InstrKind::sev:
+        state_.event_register = true;
+        return StopReason::step_complete;
+    case InstrKind::wfe: {
+        // A set event register lets WFE complete immediately and is
+        // consumed. Without one this single-threaded model has no scheduler
+        // wait state, so the instruction retires as a deterministic no-op;
+        // the board can set the register through setEventRegister().
+        state_.event_register = false;
+        return StopReason::step_complete;
+    }
     case InstrKind::bkpt:
         state_.halted = true;
         diagnostic.bus_fault.reset();

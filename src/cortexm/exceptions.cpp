@@ -38,6 +38,8 @@ Result<void> ExceptionController::enter(cpu::CpuState& state, const std::uint16_
         return runtimeError("invalid Cortex-M exception number");
     }
     const bool from_handler = state.inHandlerMode();
+    // Exception entry clears the local exclusive monitor (ARMv7-M).
+    state.exclusive_valid = false;
     const bool used_psp = !from_handler && (state.control & 2U) != 0;
     const bool extended_fp_frame = (state.control & 4U) != 0U;
     std::uint32_t& stack_pointer = used_psp ? state.psp : state.msp;

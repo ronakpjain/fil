@@ -1,5 +1,6 @@
 #include "fil/cpu/cortex_m4.hpp"
 
+#include "fil/cortexm/system_control.hpp"
 #include "fil/cpu/decoder.hpp"
 #include "fil/cpu/jit.hpp"
 #include "fil/cpu/micro_jit_ir.hpp"
@@ -34,6 +35,20 @@ namespace {
     const std::uint64_t left, const std::uint64_t right) noexcept {
     return right > std::numeric_limits<std::uint64_t>::max() - left
         ? std::numeric_limits<std::uint64_t>::max() : left + right;
+}
+
+[[nodiscard]] bool isStoreKind(const InstrKind kind) noexcept {
+    switch (kind) {
+    case InstrKind::str:
+    case InstrKind::strb:
+    case InstrKind::strh:
+    case InstrKind::strd:
+    case InstrKind::stm:
+    case InstrKind::push:
+        return true;
+    default:
+        return false;
+    }
 }
 
 [[nodiscard]] bool suppressImplicitFlagsInIt(const InstrKind kind) noexcept {
@@ -356,6 +371,10 @@ bool bitwiseEqual(const CpuState& left, const CpuState& right) noexcept {
         || left.halted != right.halted || left.fpscr != right.fpscr
         || left.it_state != right.it_state || left.fp_lazy_active != right.fp_lazy_active
         || left.fp_lazy_base != right.fp_lazy_base
+        || left.exclusive_valid != right.exclusive_valid
+        || left.exclusive_address != right.exclusive_address
+        || left.exclusive_size != right.exclusive_size
+        || left.event_register != right.event_register
         || left.pending_exception != right.pending_exception
         || left.pending_exc_return != right.pending_exc_return
         || left.instruction_address != right.instruction_address) {
@@ -368,6 +387,65 @@ bool RunResult::succeeded() const noexcept {
     return reason != StopReason::bus_fault
         && reason != StopReason::undefined_instruction
         && reason != StopReason::invalid_state;
+}
+
+void CortexM4::raiseUsageFault(
+    const std::uint32_t cfsr_bits, const std::uint32_t stacked_pc
+) noexcept {
+    if (system_ != nullptr) {
+        system_->setCfsrBits(cfsr_bits);
+        if (system_->usageFaultEnabled()) {
+            state_.pending_exception = 6U;
+        } else {
+            system_->setHfsrBits(cortexm::SystemControl::hfsr_forced);
+            state_.pending_exception = 3U;
+        }
+    } else {
+        // Unit tests without SCB state still observe the architectural
+        // request; the board supplies the vector/stacking.
+        state_.pending_exception = 6U;
+    }
+    state_.r[15] = stacked_pc & ~std::uint32_t{1};
+    state_.instruction_address = state_.r[15];
+    state_.halted = false;
+}
+
+bool CortexM4::escalateStopReason(
+    const StopReason reason, const std::uint32_t pc,
+    const std::uint32_t instruction_size, const DiagnosticSnapshot& diagnostic
+) noexcept {
+    if (system_ == nullptr) return false;
+    switch (reason) {
+    case StopReason::undefined_instruction:
+        raiseUsageFault(cortexm::SystemControl::cfsr_undefinstr, pc);
+        return true;
+    case StopReason::invalid_state:
+        raiseUsageFault(cortexm::SystemControl::cfsr_invstate, pc);
+        return true;
+    case StopReason::bus_fault: {
+        std::uint32_t bits = cortexm::SystemControl::cfsr_preciserr;
+        if (diagnostic.bus_fault && diagnostic.bus_fault->context.type
+            == mem::AccessType::instruction_fetch) {
+            bits = cortexm::SystemControl::cfsr_ibuserr;
+        } else if (diagnostic.bus_fault) {
+            system_->setBfar(diagnostic.bus_fault->address);
+        }
+        system_->setCfsrBits(bits);
+        if (system_->busFaultEnabled()) {
+            state_.pending_exception = 5U;
+        } else {
+            system_->setHfsrBits(cortexm::SystemControl::hfsr_forced);
+            state_.pending_exception = 3U;
+        }
+        state_.r[15] = pc & ~std::uint32_t{1};
+        state_.instruction_address = state_.r[15];
+        state_.halted = false;
+        return true;
+    }
+    default:
+        (void)instruction_size;
+        return false;
+    }
 }
 
 CortexM4::CortexM4(mem::MemoryBus& memory) : memory_(memory) {
@@ -626,6 +704,14 @@ FastStepResult CortexM4::stepFastImpl(const bool use_jit, bool fast_handler_decl
             last_diagnostic_.instruction_size = 0;
             last_diagnostic_.bus_fault = first.fault();
             last_diagnostic_.message = "instruction fetch failed";
+            if (escalateStopReason(
+                    StopReason::bus_fault, pc, 0U, last_diagnostic_)) {
+                result.reason = StopReason::step_complete;
+                result.instructions = 1U;
+                result.cycles = 1U;
+                capture(last_diagnostic_);
+                return result;
+            }
             capture(last_diagnostic_);
             return result;
         }
@@ -662,6 +748,15 @@ FastStepResult CortexM4::stepFastImpl(const bool use_jit, bool fast_handler_decl
                 last_diagnostic_.instruction_size = instruction_size;
                 last_diagnostic_.bus_fault = second.fault();
                 last_diagnostic_.message = "second instruction halfword fetch failed";
+                if (escalateStopReason(
+                        StopReason::bus_fault, pc, instruction_size,
+                        last_diagnostic_)) {
+                    result.reason = StopReason::step_complete;
+                    result.instructions = 1U;
+                    result.cycles = 1U;
+                    capture(last_diagnostic_);
+                    return result;
+                }
                 capture(last_diagnostic_);
                 return result;
             }
@@ -683,6 +778,15 @@ FastStepResult CortexM4::stepFastImpl(const bool use_jit, bool fast_handler_decl
                 pc, result.raw, instruction_size
             );
             last_diagnostic_.bus_fault.reset();
+            if (escalateStopReason(
+                    StopReason::undefined_instruction, pc, instruction_size,
+                    last_diagnostic_)) {
+                result.reason = StopReason::step_complete;
+                result.instructions = 1U;
+                result.cycles = 1U;
+                capture(last_diagnostic_);
+                return result;
+            }
             capture(last_diagnostic_);
             return result;
         }
@@ -724,6 +828,7 @@ FastStepResult CortexM4::stepFastImpl(const bool use_jit, bool fast_handler_decl
         const std::uint32_t old_instruction_address = state_.instruction_address;
         state_.instruction_address = pc;
         state_.r[15] = pc + instruction_size;
+        if (isStoreKind(decoded->kind)) state_.exclusive_valid = false;
         if (executeJitFast(*decoded, static_cast<JitFast>(instruction.jit_fast), pc)) {
             result.reason = StopReason::step_complete;
             result.instructions = 1U;
@@ -777,6 +882,7 @@ FastStepResult CortexM4::stepFastImpl(const bool use_jit, bool fast_handler_decl
 
     StopReason stop = StopReason::step_complete;
     if (condition_passed) [[likely]] {
+        if (isStoreKind(decoded->kind)) state_.exclusive_valid = false;
         bool jit_handled = false;
         if (use_jit && !was_in_it && !fast_handler_declined) {
 
@@ -825,6 +931,13 @@ FastStepResult CortexM4::stepFastImpl(const bool use_jit, bool fast_handler_decl
             state_ = *restart_state;
             result.instructions = 0;
             result.cycles = 0;
+        }
+        if (stop != StopReason::synchronization_required
+            && escalateStopReason(stop, pc, instruction_size, last_diagnostic_)) {
+            stop = StopReason::step_complete;
+            result.reason = StopReason::step_complete;
+            result.instructions = 1U;
+            result.cycles = base_cycles;
         }
         capture(last_diagnostic_);
     }
@@ -2459,6 +2572,10 @@ std::optional<CortexM4::JitStepOutcome> CortexM4::tryStepJitBlockImpl(
     const std::uint64_t generation = memory_.executionGeneration();
     const bool trapping = memory_.mmioTrapping();
     auto& slot = (*jit_blocks_)[jitBlockIndex(entry_pc)];
+    // Any committed store in the block clears the local exclusive monitor.
+    // STREX is a generic op and never compiles into a block, so clearing on
+    // entry is equivalent to clearing at the first store boundary.
+    if (slot.has_store) state_.exclusive_valid = false;
     // Execute the cached block with exact single-step semantics.
     JitStepOutcome out{};
     // Restart storage lives at function scope so all early exits can cross it.

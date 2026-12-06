@@ -134,6 +134,36 @@ inline constexpr auto instruction_specs = [] {
         {vsqrt, "vsqrt.f32", {14, fp_register}},
         {vmrs, "vmrs", {2, fp_status}},
         {bkpt, "bkpt", {1, system}},
+        {ldrex, "ldrex", {2, transfer}},
+        {strex, "strex", {2, transfer}},
+        {smlal, "smlal", {5, integer}},
+        {umlal, "umlal", {5, integer}},
+        {ssat, "ssat", {1, pc_destination}},
+        {usat, "usat", {1, pc_destination}},
+        {pkh, "pkh", {1, pc_destination}},
+        {sadd8, "sadd8", {1, integer}},
+        {sadd16, "sadd16", {1, integer}},
+        {ssub8, "ssub8", {1, integer}},
+        {ssub16, "ssub16", {1, integer}},
+        {uadd16, "uadd16", {1, integer}},
+        {usub8, "usub8", {1, integer}},
+        {usub16, "usub16", {1, integer}},
+        {sasx, "sasx", {1, integer}},
+        {ssax, "ssax", {1, integer}},
+        {uasx, "uasx", {1, integer}},
+        {usax, "usax", {1, integer}},
+        {qadd, "qadd", {1, pc_destination}},
+        {qsub, "qsub", {1, pc_destination}},
+        {qdadd, "qdadd", {1, pc_destination}},
+        {qdsub, "qdsub", {1, pc_destination}},
+        {usad8, "usad8", {1, integer}},
+        {usada8, "usada8", {1, integer}},
+        {rbit, "rbit", {1, integer}},
+        {bfi, "bfi", {1, pc_destination}},
+        {sbfx, "sbfx", {1, pc_destination}},
+        {clrex, "clrex", {1, system}},
+        {vmsr, "vmsr", {2, fp_status}},
+        {vmrs_core, "vmrs", {2, fp_status}},
     });
 }();
 
@@ -143,7 +173,7 @@ inline constexpr auto instruction_specs = [] {
     return kind >= InstrKind::vstm && kind <= InstrKind::vsqrt;
 }
 
-static_assert(instruction_specs.size() == static_cast<std::size_t>(InstrKind::bkpt) + 1U);
+static_assert(instruction_specs.size() == static_cast<std::size_t>(InstrKind::vmrs_core) + 1U);
 static_assert([] {
     for (std::size_t i = 0; i < instruction_specs.size(); ++i) {
         const auto& spec = instruction_specs[i];

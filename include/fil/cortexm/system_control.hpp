@@ -98,8 +98,63 @@ public:
     /** @brief Gets whether CP10 and CP11 are both granted full FPU access. */
     [[nodiscard]] bool fpuEnabled() const noexcept;
 
+    /** @brief Whether the interpreter may execute FP instructions (permissive until CPACR is written). */
+    [[nodiscard]] bool fpuAccessAllowed() const noexcept;
+
     /** @brief Gets SCB CCR for alignment/fault policy checks. */
     [[nodiscard]] std::uint32_t ccr() const noexcept { return ccr_; }
+
+    /** @brief Gets the Configurable Fault Status Register (CFSR). */
+    [[nodiscard]] std::uint32_t cfsr() const noexcept { return cfsr_; }
+    /** @brief Gets the HardFault Status Register (HFSR). */
+    [[nodiscard]] std::uint32_t hfsr() const noexcept { return hfsr_; }
+    /** @brief ORs architectural fault bits into CFSR. */
+    void setCfsrBits(const std::uint32_t bits) noexcept { cfsr_ |= bits; }
+    /** @brief ORs architectural fault bits into HFSR. */
+    void setHfsrBits(const std::uint32_t bits) noexcept { hfsr_ |= bits; }
+    /** @brief Records a precise bus-fault address and BFARVALID. */
+    void setBfar(const std::uint32_t address) noexcept {
+        bfar_ = address;
+        cfsr_ |= cfsr_bfarvalid;
+    }
+    /** @brief Records a memory-management fault address and MMARVALID. */
+    void setMmfar(const std::uint32_t address) noexcept {
+        mmfar_ = address;
+        cfsr_ |= cfsr_mmarvalid;
+    }
+    /** @brief True when UsageFault is enabled in SHCSR. */
+    [[nodiscard]] bool usageFaultEnabled() const noexcept {
+        return (shcsr_ & shcsr_usgfaultena) != 0U;
+    }
+    /** @brief True when BusFault is enabled in SHCSR. */
+    [[nodiscard]] bool busFaultEnabled() const noexcept {
+        return (shcsr_ & shcsr_busfaultena) != 0U;
+    }
+    /** @brief True when MemManage is enabled in SHCSR. */
+    [[nodiscard]] bool memFaultEnabled() const noexcept {
+        return (shcsr_ & shcsr_memfaultena) != 0U;
+    }
+
+    /// SHCSR fault-enable bits (ARMv7-M B3.2.13).
+    static constexpr std::uint32_t shcsr_memfaultena = 1U << 16U;
+    static constexpr std::uint32_t shcsr_busfaultena = 1U << 17U;
+    static constexpr std::uint32_t shcsr_usgfaultena = 1U << 18U;
+    /// CFSR bits used by the CPU fault-escalation path.
+    static constexpr std::uint32_t cfsr_iaccviol = 1U << 0U;
+    static constexpr std::uint32_t cfsr_mmarvalid = 1U << 7U;
+    static constexpr std::uint32_t cfsr_ibuserr = 1U << 8U;
+    static constexpr std::uint32_t cfsr_preciserr = 1U << 9U;
+    static constexpr std::uint32_t cfsr_impreciserr = 1U << 10U;
+    static constexpr std::uint32_t cfsr_bfarvalid = 1U << 15U;
+    static constexpr std::uint32_t cfsr_undefinstr = 1U << 16U;
+    static constexpr std::uint32_t cfsr_invstate = 1U << 17U;
+    static constexpr std::uint32_t cfsr_invpc = 1U << 18U;
+    static constexpr std::uint32_t cfsr_nocp = 1U << 19U;
+    static constexpr std::uint32_t cfsr_unaligned = 1U << 24U;
+    static constexpr std::uint32_t cfsr_divbyzero = 1U << 25U;
+    /// HFSR bits.
+    static constexpr std::uint32_t hfsr_vecttbl = 1U << 1U;
+    static constexpr std::uint32_t hfsr_forced = 1U << 30U;
 
     /** @brief Reads the FP context control register (ASPEN/LSPEN/LSPACT). */
     [[nodiscard]] std::uint32_t fpccr() const noexcept { return fpccr_; }
@@ -182,6 +237,7 @@ private:
     std::uint32_t mmfar_{0};
     std::uint32_t bfar_{0};
     std::uint32_t cpacr_{0};
+    bool cpacr_configured_{false};
     std::uint32_t demcr_{0};
     std::uint32_t itm_trace_enable_{0};
     std::uint32_t itm_trace_control_{0};

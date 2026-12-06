@@ -80,10 +80,10 @@ TEST(HardFloatFirmwareTest, ExecutesCompiledHardFloatFirmware) {
         EXPECT_TRUE(value && value.value() == expected_float_bits[index])
             << "compiled scalar VFP result has exact binary32 bits";
     }
-    EXPECT_TRUE(readHardFloatWord(board, "hard_signed_result") == 0xfffffff4U)
-        << "float-to-signed conversion truncates -12.75 to -12";
-    EXPECT_TRUE(readHardFloatWord(board, "hard_unsigned_result") == 255U)
-        << "float-to-unsigned conversion truncates 255.75 to 255";
+    EXPECT_TRUE(readHardFloatWord(board, "hard_signed_result") == 0xfffffff3U)
+        << "VCVT.S32.F32 uses FPSCR RMODE=RN at reset: -12.75 rounds to -13";
+    EXPECT_TRUE(readHardFloatWord(board, "hard_unsigned_result") == 256U)
+        << "VCVT.U32.F32 uses FPSCR RMODE=RN at reset: 255.75 rounds to 256";
     EXPECT_TRUE(readHardFloatWord(board, "hard_float_complete") == 0xf00dcafeU)
         << "hard-float main reaches its completion sentinel";
 }

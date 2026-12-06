@@ -162,6 +162,66 @@ TEST(DecoderTest, NormalizesThumb2DataProcessingAliasesConsistently) {
     });
 }
 
+TEST(DecoderTest, DecodesExclusiveDspBitfieldAndBranchAdditions) {
+    expectDecoded({
+        {.raw = 0xe8510f00U, .kind = ldrex, .rn = 1U, .rd = 0U, .imm = 4U},
+        {.raw = 0xe8d32f4fU, .kind = ldrex, .rn = 3U, .rd = 2U, .imm = 1U}, // LDREXB
+        {.raw = 0xe8d54f5fU, .kind = ldrex, .rn = 5U, .rd = 4U, .imm = 2U}, // LDREXH
+        {.raw = 0xe8410600U, .kind = strex, .rn = 1U, .rd = 6U, .rm = 0U, .imm = 4U},
+        {.raw = 0xe8c32f47U, .kind = strex, .rn = 3U, .rd = 7U, .rm = 2U, .imm = 1U},
+        {.raw = 0xe8c54f58U, .kind = strex, .rn = 5U, .rd = 8U, .rm = 4U, .imm = 2U},
+        {0xf3bf8f2fU, clrex},
+        {.raw = 0xfbc20103U, .kind = smlal, .rn = 2U, .rm = 3U, .rd = 0U, .ra = 1U},
+        {.raw = 0xfbe64507U, .kind = umlal, .rn = 6U, .rm = 7U, .rd = 4U, .ra = 5U},
+        {.raw = 0xf301000fU, .kind = ssat, .rn = 1U, .rd = 0U, .imm = 16U,
+            .shift_type = ShiftType::lsl, .shift_amount = 0U},
+        {.raw = 0xf30302c4U, .kind = ssat, .rn = 3U, .rd = 2U, .imm = 5U,
+            .shift_type = ShiftType::lsl, .shift_amount = 3U},
+        {.raw = 0xf32514d3U, .kind = ssat, .rn = 5U, .rd = 4U, .imm = 20U,
+            .shift_type = ShiftType::asr, .shift_amount = 7U},
+        {.raw = 0xf3870610U, .kind = usat, .rn = 7U, .rd = 6U, .imm = 16U},
+        {.raw = 0xf3890887U, .kind = usat, .rn = 9U, .rd = 8U, .imm = 7U,
+            .shift_type = ShiftType::lsl, .shift_amount = 2U},
+        {.raw = 0xeac11002U, .kind = pkh, .rn = 1U, .rm = 2U, .rd = 0U,
+            .shift_type = ShiftType::lsl, .shift_amount = 4U, .add = false},
+        {.raw = 0xeac413a5U, .kind = pkh, .rn = 4U, .rm = 5U, .rd = 3U,
+            .shift_type = ShiftType::asr, .shift_amount = 6U, .add = true},
+        {0xfa81f002U, sadd8},
+        {0xfa94f305U, sadd16},
+        {0xfac7f608U, ssub8},
+        {0xfadaf90bU, ssub16},
+        {0xfa91f042U, uadd16},
+        {0xfac4f345U, usub8},
+        {0xfad7f648U, usub16},
+        {0xfaa1f002U, sasx},
+        {0xfae4f305U, ssax},
+        {0xfaa7f648U, uasx},
+        {0xfaeaf94bU, usax},
+        {0xfa82f081U, qadd},
+        {0xfa85f3a4U, qsub},
+        {0xfa88f697U, qdadd},
+        {0xfa8bf9baU, qdsub},
+        {0xfb71f002U, usad8},
+        {.raw = 0xfb746305U, .kind = usada8, .ra = 6U},
+        {.raw = 0xfa91f0a1U, .kind = rbit, .rn = 1U, .rm = 1U, .rd = 0U},
+        {.raw = 0xf363220fU, .kind = bfi, .rn = 3U, .rd = 2U,
+            .shift_amount = 8U, .imm = 8U},
+        {.raw = 0xf345140bU, .kind = sbfx, .rn = 5U, .rd = 4U,
+            .shift_amount = 4U, .imm = 12U},
+        {.raw = 0xf000e824U, .kind = blx, .form = OperandForm::immediate},
+        {.raw = 0xf890f000U, .kind = nop}, // PLD
+        {.raw = 0xf992f000U, .kind = nop}, // PLI
+        {.raw = 0xeef10a10U, .kind = vmrs_core, .rd = 0U},
+        {.raw = 0xeee11a10U, .kind = vmsr, .rn = 1U},
+    });
+    expectRejected({
+        0xe85f0f00U, // LDREX with Rn=PC.
+        0xe8c10f00U, // STREX with Rt=PC.
+        0xf3120000U, // Reserved SSAT LSR shift selector.
+        0xf3180000U, // Reserved SSAT LSR shift selector with another Rn.
+    });
+}
+
 TEST(DecoderTest, RejectsPrefixesAndReservedEncodings) {
     expectDecoded({
         {0xdf00U, svc},
@@ -178,7 +238,7 @@ TEST(DecoderTest, RejectsPrefixesAndReservedEncodings) {
         0xb400U, // Empty PUSH register list.
         0x4701U, // Reserved branch-exchange low bits.
         0xbf10U, // Unsupported hint, not an IT block.
-        0xeef10a10U, // Unsupported general VMRS destination.
+        0xeef10a20U, // Unsupported general VMRS register selector.
     });
 }
 

@@ -39,9 +39,13 @@ TEST(ExceptionTest, StacksAndReturnsBasicFrame) {
     state.r[0] = 0x12345678U;
     state.r[14] = 0x08000041U;
     state.xpsr |= fil::cpu::xpsr_z;
+    state.exclusive_valid = true;
+    state.exclusive_address = 0x20000020U;
+    state.exclusive_size = 4U;
 
     auto entered = exceptions.enter(state, 11U);
     EXPECT_TRUE(entered.hasValue()) << "enters SVC exception";
+    EXPECT_FALSE(state.exclusive_valid) << "exception entry clears the local monitor";
     EXPECT_TRUE(state.r[15] == 0x08000100U && state.ipsr() == 11U)
         << "vectors to SVC handler in handler mode";
     EXPECT_TRUE(state.r[14] == 0xfffffff9U && state.msp == 0x20000fe0U)

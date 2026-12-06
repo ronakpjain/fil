@@ -39,6 +39,7 @@ void SystemControl::reset(const std::uint32_t vector_base) {
     mmfar_ = 0;
     bfar_ = 0;
     cpacr_ = 0;
+    cpacr_configured_ = false;
     demcr_ = 0;
     itm_trace_enable_ = 0;
     itm_trace_control_ = 0;
@@ -248,6 +249,13 @@ bool SystemControl::fpuEnabled() const noexcept {
     return (cpacr_ & 0x00f00000U) == 0x00f00000U;
 }
 
+bool SystemControl::fpuAccessAllowed() const noexcept {
+    // The interpreter historically ran FP fixtures that never programmed
+    // CPACR. Explicit CPACR writes opt into architectural gating, while
+    // fpuEnabled() continues to report the raw register semantics.
+    return !cpacr_configured_ || fpuEnabled();
+}
+
 mem::BusFault SystemControl::accessFault(
     const std::uint32_t offset,
     const mem::AccessSize size,
@@ -387,7 +395,7 @@ void SystemControl::writeWord(
     else if (offset == 0xed2cU) hfsr_ &= ~(value & lane_mask);
     else if (offset == 0xed34U) mmfar_ = merge(mmfar_);
     else if (offset == 0xed38U) bfar_ = merge(bfar_);
-    else if (offset == 0xed88U) cpacr_ = merge(cpacr_);
+    else if (offset == 0xed88U) { cpacr_ = merge(cpacr_); cpacr_configured_ = true; }
     else if (offset == 0xedfcU) demcr_ = merge(demcr_);
     else if (offset == 0x0e00U && itm_ports_ != nullptr) itm_trace_enable_ = merge(itm_trace_enable_);
     else if (offset == 0x0e80U && itm_ports_ != nullptr) itm_trace_control_ = merge(itm_trace_control_);
