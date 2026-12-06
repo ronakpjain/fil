@@ -9,6 +9,7 @@
 #include <filesystem>
 #include <string>
 #include <string_view>
+#include <utility>
 
 namespace {
 
@@ -203,6 +204,36 @@ TEST(ConfigTest, RejectsMalformedConfigs) {
     EXPECT_TRUE(
         !duplicate && duplicate.error().source.has_value() && duplicate.error().source->line == 1)
         << "parse errors contain source locations";
+}
+
+/// @brief Exercises a malformed-config corpus table for parser and schema cases.
+TEST(ConfigTest, RejectsMalformedConfigCorpusVariants) {
+    TempConfigs files;
+    const std::pair<std::string, std::string> corpus[]{
+        {"empty.json", ""},
+        {"truncated.json", "{"},
+        {"trailing-comma.json", R"({"schema_version":1,})"},
+        {"root-array.json", R"([])"},
+        {"unsupported-schema.json",
+            R"({"schema_version":2,"name":"x","mcu":"m","elf":"e"})"},
+        {"non-string-name.json",
+            R"({"schema_version":1,"name":7,"mcu":"m","elf":"e"})"},
+        {"non-string-mcu.json",
+            R"({"schema_version":1,"name":"x","mcu":[],"elf":"e"})"},
+        {"missing-elf.json",
+            R"({"schema_version":1,"name":"x","mcu":"m"})"},
+        {"vector-base-overflow.json",
+            R"({"schema_version":1,"name":"x","mcu":"m","elf":"e","vector_base":"0x100000000"})"},
+        {"nested-unknown.json",
+            R"({"schema_version":1,"name":"x","mcu":"m","elf":"e","can":{"FDCAN1":{"bus":"b","bogus":1}}})"},
+        {"nested-duplicate.json",
+            R"({"schema_version":1,"name":"x","mcu":"m","elf":"e","can":{"FDCAN1":{"bus":"a","bus":"b"}}})"},
+    };
+    for (const auto& [name, contents] : corpus) {
+        const auto path = files.write(name, contents);
+        const auto config = fil::config::loadBoardConfig(path);
+        EXPECT_FALSE(config.hasValue()) << "malformed config corpus case was accepted: " << name;
+    }
 }
 
 } // namespace

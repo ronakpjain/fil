@@ -140,6 +140,45 @@ TEST(ElfLoaderTest, RejectsMalformedImages) {
         << "rejects vector bases outside load memory";
 }
 
+/// @brief Exercises a broader malformed-corpus table for structural ELF fields.
+TEST(ElfLoaderTest, RejectsMalformedCorpusVariants) {
+    fil::test::TemporaryDirectory directory{"fil-elf-corpus-tests"};
+    const auto baseline = fixtureBytes();
+    const auto writeU16 = [](std::vector<std::uint8_t>& bytes, const std::size_t offset,
+                             const std::uint16_t value) {
+        bytes[offset] = static_cast<std::uint8_t>(value);
+        bytes[offset + 1] = static_cast<std::uint8_t>(value >> 8U);
+    };
+    const auto expectRejected = [&](const std::string& name, const auto& mutate) {
+        auto bytes = baseline;
+        mutate(bytes);
+        const auto image = fil::elf::load(writeTemporaryElf(directory, name, bytes));
+        EXPECT_FALSE(image.hasValue()) << "malformed corpus case was accepted: " << name;
+    };
+    const std::uint32_t program_headers = static_cast<std::uint32_t>(baseline[28])
+        | (static_cast<std::uint32_t>(baseline[29]) << 8U)
+        | (static_cast<std::uint32_t>(baseline[30]) << 16U)
+        | (static_cast<std::uint32_t>(baseline[31]) << 24U);
+
+    expectRejected("class64.elf", [](auto& bytes) { bytes[4] = 2U; });
+    expectRejected("big-endian.elf", [](auto& bytes) { bytes[5] = 2U; });
+    expectRejected("bad-ident-version.elf", [](auto& bytes) { bytes[6] = 0U; });
+    expectRejected("short-header-size.elf",
+        [&](auto& bytes) { writeU16(bytes, 40U, 40U); });
+    expectRejected("zero-phdr-entry-size.elf",
+        [&](auto& bytes) { writeU16(bytes, 42U, 0U); });
+    expectRejected("huge-phdr-count.elf",
+        [&](auto& bytes) { writeU16(bytes, 44U, 0xffffU); });
+    expectRejected("phdr-outside-file.elf",
+        [](auto& bytes) { writeU32(bytes, 28U, 0xfffffff0U); });
+    expectRejected("segment-outside-file.elf",
+        [&](auto& bytes) { writeU32(bytes, program_headers + 4U, 0xfffffff0U); });
+    expectRejected("segment-size-overflow.elf", [&](auto& bytes) {
+        writeU32(bytes, program_headers + 16U, 0xffffffffU);
+        writeU32(bytes, program_headers + 20U, 0xffffffffU);
+    });
+}
+
 } // namespace
 
 /// @brief Runs all ELF loader unit-test cases.

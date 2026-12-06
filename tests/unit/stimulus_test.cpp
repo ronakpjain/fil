@@ -3,6 +3,7 @@
 #include "fil/sim/trace.hpp"
 #include "fil/sim/board.hpp"
 #include "fil/sim/world.hpp"
+#include "fil/devices/scripted_peer.hpp"
 #include "fil/mem/memory_bus.hpp"
 #include "fil/stm32g4/stm32g4.hpp"
 #include "../fixture_support.hpp"
@@ -13,6 +14,7 @@
 #include <algorithm>
 #include <filesystem>
 #include <limits>
+#include <span>
 #include <sstream>
 #include <stdexcept>
 #include <string_view>
@@ -446,6 +448,145 @@ TEST(StimulusTest, ValidatesAllTargetsBeforeScheduling) {
     ASSERT_FALSE(result.hasValue());
     EXPECT_NE(result.error().message.find("undeclared CAN bus 'missing'"), std::string::npos);
     EXPECT_EQ(world.value()->eventLoop().pending(), pending_before);
+}
+
+TEST(ScriptedPeerTest, UartQueuesBytesAndReleasesDelayedResponses) {
+    fil::devices::ScriptedUartPeer peer("console");
+    const std::uint8_t initial[]{0x01U, 0x02U};
+    ASSERT_TRUE(peer.queueReceive(initial).hasValue());
+    EXPECT_EQ(peer.takeReceive(), (std::vector<std::uint8_t>{0x01U, 0x02U}));
+
+    const std::uint8_t request[]{'P', 'I', 'N', 'G'};
+    const std::uint8_t response[]{'P', 'O', 'N', 'G'};
+    ASSERT_TRUE(peer.addResponse(request, response, 10U).hasValue());
+    ASSERT_TRUE(peer.receive(request, 100U).hasValue());
+    EXPECT_TRUE(peer.responsePending());
+    EXPECT_EQ(peer.receiveAvailable(), 0U);
+
+    ASSERT_TRUE(peer.advance(109U).hasValue());
+    EXPECT_EQ(peer.receiveAvailable(), 0U);
+    ASSERT_TRUE(peer.advance(110U).hasValue());
+    EXPECT_FALSE(peer.responsePending());
+    EXPECT_EQ(peer.takeReceive(), (std::vector<std::uint8_t>{'P', 'O', 'N', 'G'}));
+    EXPECT_EQ(peer.transmitted(), (std::vector<std::uint8_t>{'P', 'I', 'N', 'G'}));
+
+    fil::devices::ScriptedUartPeer tiny("tiny", 3U);
+    const std::uint8_t overflow[]{1U, 2U, 3U, 4U};
+    const auto rejected = tiny.queueReceive(overflow);
+    ASSERT_FALSE(rejected.hasValue());
+    EXPECT_NE(rejected.error().message.find("overflow"), std::string::npos);
+}
+
+TEST(ScriptedPeerTest, SpiQueuesMisoAndRejectsLengthMismatch) {
+    fil::devices::ScriptedSpiPeer peer("sensor");
+    const std::uint8_t miso[]{0x11U, 0x22U, 0x33U};
+    ASSERT_TRUE(peer.queueMiso(miso).hasValue());
+
+    const std::uint8_t first_mosi[]{0xaaU, 0xbbU};
+    auto first = peer.transfer(first_mosi);
+    ASSERT_TRUE(first.hasValue());
+    EXPECT_EQ(first.value(), (std::vector<std::uint8_t>{0x11U, 0x22U}));
+    EXPECT_EQ(peer.transmitted(), (std::vector<std::uint8_t>{0xaaU, 0xbbU}));
+
+    const std::uint8_t script_mosi[]{0x01U};
+    const std::uint8_t script_miso[]{0x99U};
+    ASSERT_TRUE(peer.addResponse(script_mosi, script_miso).hasValue());
+    auto scripted = peer.transfer(script_mosi);
+    ASSERT_TRUE(scripted.hasValue());
+    EXPECT_EQ(scripted.value(), (std::vector<std::uint8_t>{0x99U}));
+
+    const std::uint8_t long_mosi[]{0x01U, 0x02U};
+    const auto mismatch = peer.addResponse(long_mosi, script_miso);
+    ASSERT_FALSE(mismatch.hasValue());
+    EXPECT_NE(mismatch.error().message.find("length"), std::string::npos);
+
+    const std::uint8_t too_many[]{0x01U, 0x02U, 0x03U, 0x04U};
+    const auto starved = peer.transfer(too_many);
+    ASSERT_FALSE(starved.hasValue());
+    EXPECT_NE(starved.error().message.find("insufficient"), std::string::npos);
+}
+
+TEST(ScriptedPeerTest, I2cRegisterPointerScriptsAndNackAreDeterministic) {
+    fil::devices::ScriptedI2cPeer peer(0x50U, "sensor");
+    EXPECT_TRUE(peer.select(0x50U).hasValue());
+    const auto nack = peer.select(0x51U);
+    ASSERT_FALSE(nack.hasValue());
+    EXPECT_NE(nack.error().message.find("NACK"), std::string::npos);
+
+    peer.setRegister(0x10U, 0xaaU);
+    const std::uint8_t write[]{0x10U, 0x01U, 0x02U};
+    ASSERT_TRUE(peer.write(write).hasValue());
+    EXPECT_EQ(peer.registerValue(0x10U), 0x01U);
+    EXPECT_EQ(peer.registerValue(0x11U), 0x02U);
+
+    ASSERT_TRUE(peer.write(std::span<const std::uint8_t>(write, 1U)).hasValue());
+    auto registers = peer.read(2U);
+    ASSERT_TRUE(registers.hasValue());
+    EXPECT_EQ(registers.value(), (std::vector<std::uint8_t>{0x01U, 0x02U}));
+
+    const std::uint8_t scripted_write[]{0x20U};
+    const std::uint8_t scripted_read[]{0xdeU, 0xadU};
+    ASSERT_TRUE(peer.addResponse(scripted_write, scripted_read).hasValue());
+    ASSERT_TRUE(peer.write(scripted_write).hasValue());
+    auto scripted = peer.read(2U);
+    ASSERT_TRUE(scripted.hasValue());
+    EXPECT_EQ(scripted.value(), (std::vector<std::uint8_t>{0xdeU, 0xadU}));
+
+    const std::uint8_t short_write[]{0x21U};
+    const std::uint8_t short_read[]{0x77U};
+    ASSERT_TRUE(peer.addResponse(short_write, short_read).hasValue());
+    ASSERT_TRUE(peer.write(short_write).hasValue());
+    const auto insufficient = peer.read(2U);
+    ASSERT_FALSE(insufficient.hasValue()) << "short scripts fail instead of over-reading";
+    EXPECT_NE(insufficient.error().message.find("insufficient"), std::string::npos);
+}
+
+TEST(ScriptedPeerTest, CanPeerInjectsFramesAndScriptsResponses) {
+    fil::sim::EventLoop loop;
+    fil::devices::VirtualCanBus bus("peer-bus", 500'000U,
+        fil::devices::VirtualCanBus::DeliveryMode::immediate);
+    auto peer = fil::devices::ScriptedCanPeer::attach(bus, "peer");
+    ASSERT_TRUE(peer.hasValue()) << peer.error().message;
+
+    std::vector<fil::devices::CanFrame> collected;
+    auto collector = bus.attach("collector", false,
+        [&](const fil::devices::CanFrame& frame, const std::uint64_t) {
+            collected.push_back(frame);
+        });
+    ASSERT_TRUE(collector.hasValue());
+
+    fil::devices::CanFrame request;
+    request.id = 0x100U;
+    request.dlc = 1U;
+    request.data[0] = 0x11U;
+    ASSERT_TRUE(peer.value()->queueFrame(request).hasValue());
+    ASSERT_TRUE(peer.value()->flush(loop.now()).hasValue());
+    ASSERT_EQ(collected.size(), 1U);
+    EXPECT_EQ(collected[0].id, 0x100U);
+    ASSERT_EQ(peer.value()->sent().size(), 1U);
+
+    fil::devices::CanFrame reply;
+    reply.id = 0x101U;
+    reply.dlc = 2U;
+    reply.data[0] = 0x22U;
+    reply.data[1] = 0x33U;
+    const fil::devices::CanFrame replies[]{reply};
+    ASSERT_TRUE(peer.value()->addResponse(request, replies).hasValue());
+    ASSERT_TRUE(bus.send(collector.value(), request, 5U).hasValue());
+    ASSERT_EQ(peer.value()->received().size(), 1U);
+    EXPECT_EQ(peer.value()->pendingFrames(), 1U);
+    ASSERT_TRUE(peer.value()->flush(6U).hasValue());
+    ASSERT_EQ(collected.size(), 2U);
+    EXPECT_EQ(collected[1].id, 0x101U);
+    EXPECT_EQ(peer.value()->sent().size(), 2U);
+
+    fil::devices::CanFrame invalid;
+    invalid.dlc = 9U;
+    const auto rejected = peer.value()->queueFrame(invalid);
+    ASSERT_FALSE(rejected.hasValue());
+    const auto bad_script = peer.value()->addResponse(request, std::span<const fil::devices::CanFrame>(
+        &invalid, 1U));
+    EXPECT_FALSE(bad_script.hasValue());
 }
 
 } // namespace
