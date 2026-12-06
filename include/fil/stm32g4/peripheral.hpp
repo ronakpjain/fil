@@ -1505,6 +1505,7 @@ struct AdcSample {
     sim::SimTimeNs time_ns{0};
     std::uint32_t channel{0};
     std::uint16_t value{0};
+    bool injected{false};
 };
 
 /** @brief STM32G4 ADC model with sequenced, clock-derived conversions. */
@@ -1537,7 +1538,25 @@ public:
     void setChannelValue(std::uint32_t channel, std::uint16_t value);
     void setChannelProvider(ChannelProvider provider);
     void setSampleCallback(SampleCallback callback);
+    void setInjectedSampleCallback(SampleCallback callback);
     void setInterruptCallback(InterruptCallback callback);
+    /**
+     * @brief Feeds one raw hardware trigger input level.
+     *
+     * `selection` is the raw EXTSEL[4:0] value for regular hardware triggers,
+     * or JEXTSEL[4:0] for injected hardware triggers. The model derives edges
+     * from level changes using CFGR.EXTEN / JSQR.JEXTEN polarity, so a level
+     * held high arms at most once until the next configured edge.
+     */
+    void notifyTrigger(bool injected, std::uint8_t selection, bool level);
+    /** @brief Variant carrying the edge timestamp; earlier-than-now is clamped. */
+    void notifyTrigger(bool injected, std::uint8_t selection, bool level,
+                       sim::SimTimeNs time_ns);
+    /** @brief Deterministic ADEN-to-ADRDY delay; zero preserves immediate readiness. */
+    void setEnableDelay(sim::SimTimeNs delay_ns) noexcept { enable_delay_ns_ = delay_ns; }
+    /** @brief Deterministic ADCAL duration; zero preserves immediate calibration completion. */
+    void setCalibrationDelay(sim::SimTimeNs delay_ns) noexcept { calibration_delay_ns_ = delay_ns; }
+    [[nodiscard]] bool calibrating() const noexcept { return calibrating_; }
     /** Overrides register-derived conversion timing, primarily for focused tests. */
     void setConversionDelay(sim::SimTimeNs delay_ns) noexcept { conversion_delay_override_ns_ = delay_ns; }
     /**
@@ -1577,11 +1596,23 @@ private:
     [[nodiscard]] bool ownerLocalTrusted() const;
     [[nodiscard]] std::uint32_t sequenceLength() const noexcept;
     [[nodiscard]] std::uint32_t channelForRank(std::uint32_t rank) const noexcept;
+    [[nodiscard]] std::uint32_t injectedSequenceLength() const noexcept;
+    [[nodiscard]] std::uint32_t injectedChannelForRank(std::uint32_t rank) const noexcept;
     [[nodiscard]] sim::SimTimeNs conversionDelayForRank(std::uint32_t rank) const noexcept;
+    [[nodiscard]] sim::SimTimeNs injectedDelayForRank(std::uint32_t rank) const noexcept;
+    [[nodiscard]] sim::SimTimeNs conversionDelayForChannel(
+        std::uint32_t channel, std::uint32_t samples
+    ) const noexcept;
     [[nodiscard]] bool continuousMode() const noexcept;
     [[nodiscard]] bool conversionObservable() const noexcept;
     [[nodiscard]] bool lazyConversionEligible() const noexcept;
-    void startConversion();
+    [[nodiscard]] bool regularBusy() const noexcept;
+    [[nodiscard]] bool oversamplingEnabled(bool injected) const noexcept;
+    [[nodiscard]] std::uint32_t oversamplingRatio(bool injected) const noexcept;
+    [[nodiscard]] std::uint32_t oversamplingShift() const noexcept;
+    void beginRegularSequence(sim::SimTimeNs start_time);
+    void preemptRegular(sim::SimTimeNs now);
+    void resumeRegular(sim::SimTimeNs now);
     void completeConversion();
     static void conversionEventThunk(void* context);
     static void skippedScanEventThunk(void* context);
@@ -1597,7 +1628,33 @@ private:
     void armNextConversion(sim::SimTimeNs completion_time);
     void scheduleConversionEvent();
     void cancelConversion() noexcept;
-    [[nodiscard]] std::uint64_t conversionCycleBudget(std::uint32_t rank) const noexcept;
+    [[nodiscard]] std::uint64_t conversionCycleBudgetForChannel(std::uint32_t channel) const noexcept;
+
+    void startInjectedSequence(sim::SimTimeNs now);
+    void armInjected(sim::SimTimeNs completion_time);
+    void scheduleInjectedEvent();
+    void completeInjectedConversion();
+    static void injectedEventThunk(void* context);
+    void cancelInjected() noexcept;
+    void notifyGroupTrigger(bool injected, std::uint8_t selection, bool level, sim::SimTimeNs time_ns);
+    [[nodiscard]] std::uint32_t sampleOversampled(
+        std::uint32_t channel, sim::SimTimeNs completion_time, std::uint32_t samples
+    );
+    [[nodiscard]] std::uint32_t prepareSample(
+        std::uint32_t channel, std::uint32_t raw, std::uint32_t samples, bool injected
+    ) const noexcept;
+    [[nodiscard]] std::uint32_t formatSample(
+        std::uint32_t prepared, std::uint32_t samples, bool injected
+    ) const noexcept;
+    void evaluateWatchdogs(std::uint32_t channel, std::uint32_t value, bool injected);
+    void setStatusFlag(std::uint32_t bit);
+    void updateInterruptLevel();
+
+    void scheduleReadyEvent(sim::SimTimeNs at);
+    void scheduleCalibrationEvent(sim::SimTimeNs at);
+    void completeEnable();
+    static void readyEventThunk(void* context);
+    static void calibrationEventThunk(void* context);
 
     /** @brief Explicit conversion-engine state; payload fields stay separate. */
     enum class ConversionState : std::uint8_t {
@@ -1620,11 +1677,18 @@ private:
             || conversion_state_ == ConversionState::lazy_gap
             || conversion_state_ == ConversionState::suspended_gap;
     }
+    /** @brief Explicit injected-group engine state. */
+    enum class InjectedState : std::uint8_t {
+        idle,
+        scheduled,
+        suspended,
+    };
 
     std::array<std::uint16_t, 20> channel_values_{};
     std::bitset<20U> channel_overrides_{};
     ChannelProvider channel_provider_;
     SampleCallback sample_callback_;
+    SampleCallback injected_sample_callback_;
     InterruptCallback interrupt_callback_;
     bool certified_provider_{false};
     bool certified_sample_callback_{false};
@@ -1646,6 +1710,31 @@ private:
     bool reset_held_{false};
     ConversionState conversion_state_{ConversionState::idle};
     std::uint32_t skipped_scan_count_{0U};
+    bool regular_preempted_{false};
+    bool regular_preempt_gap_{false};
+    sim::SimTimeNs regular_preempt_remaining_ns_{0U};
+    std::uint32_t regular_preempt_skipped_scans_{0U};
+    bool pending_regular_trigger_{false};
+    bool pending_regular_start_{false};
+    bool pending_injected_start_{false};
+
+    sim::ScheduledEvent injected_event_;
+    std::optional<sim::SimTimeNs> next_injected_ns_;
+    InjectedState injected_state_{InjectedState::idle};
+    std::uint32_t injected_rank_{0U};
+    bool injected_active_{false};
+    std::uint64_t suspended_injected_cycles_{0U};
+    sim::SimTimeNs suspended_injected_override_ns_{0U};
+
+    sim::ScheduledEvent ready_event_;
+    sim::ScheduledEvent calibration_event_;
+    sim::SimTimeNs enable_delay_ns_{0U};
+    sim::SimTimeNs calibration_delay_ns_{0U};
+    bool calibrating_{false};
+    bool ready_pending_{false};
+    /** Per-group trigger input levels indexed by raw EXTSEL/JEXTSEL selection. */
+    std::array<std::uint64_t, 2> trigger_levels_{};
+
     bool sample_history_enabled_{true};
     std::vector<AdcSample> samples_;
 };
