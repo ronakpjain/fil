@@ -9,6 +9,11 @@
 #include <utility>
 #include <vector>
 
+// Spec-backed checks for USART frame timing and flow control.
+// Source: RM0440 Rev 9 chapter 40 (§40.5 asynchronous communication, §40.7
+// interrupts, §40.8 registers). BRR is writable only with UE=0 (§40.8.5).
+// Conflicts are recorded in CONFLICTS.md.
+
 namespace {
 
 constexpr auto byte = fil::mem::AccessSize::byte;
@@ -39,13 +44,17 @@ constexpr std::uint32_t txe_flag = 1U << 7U;
 constexpr std::uint32_t busy_flag = 1U << 16U;
 
 void configure115200(fil::stm32g4::UsartPeripheral& uart) {
-    // 1.8432 MHz / 16 = 115200 baud. BRR is written after UE so the model
-    // switches from the legacy instantaneous path to baud-derived timing.
+    // USARTDIV=1.0: BRR=0x0010 (mantissa 1, fraction 0) -> 1.8432 MHz / 16
+    // = 115200 baud. RM0440 §40.8.5: BRR can only be written while UE=0.
     uart.setInputClockHz(1'843'200U);
-    ASSERT_TRUE(uart.write(cr1, word, ue | te | re, write_context));
     ASSERT_TRUE(uart.write(brr, word, 16U, write_context));
+    ASSERT_TRUE(uart.write(cr1, word, ue | te | re, write_context));
 }
 
+// Spec: RM0440 §40.5.1/§40.8.5: USARTDIV=BRR[15:4]+BRR[3:0]/16; with
+// OVER8=0, baud=fCK/(16*USARTDIV). 8 data bits + start + stop = 10 bit times.
+// §40.8.9: TXE set while TDR is empty, BUSY during the frame, TC cleared by a
+// TDR write and set at the end of the stop bit.
 TEST(UsartTimingTest, BaudFrameTimingDrivesTxeAndTc) {
     fil::sim::EventLoop loop;
     fil::stm32g4::UsartPeripheral uart("USART1", &loop);
@@ -70,6 +79,9 @@ TEST(UsartTimingTest, BaudFrameTimingDrivesTxeAndTc) {
     EXPECT_EQ(uart.peekRegister(isr) & busy_flag, 0U);
 }
 
+// MODEL CONTRACT (spec-undefined): the model accepts two TDR writes before
+// TXE re-asserts and queues both frames. RM0440 §40.8.9 only defines writing
+// TDR when TXE=1; a second immediate write would not be guaranteed.
 TEST(UsartTimingTest, QueuesBackToBackBytesWithoutLosingTxFrames) {
     fil::sim::EventLoop loop;
     fil::stm32g4::UsartPeripheral uart("USART1", &loop);
@@ -89,6 +101,9 @@ TEST(UsartTimingTest, QueuesBackToBackBytesWithoutLosingTxFrames) {
     EXPECT_NE(uart.peekRegister(isr) & tc_flag, 0U);
 }
 
+// Spec: RM0440 §40.8.9 ISR PE bit0/FE bit1/NE bit2/ORE bit3/RXNE bit5;
+// §40.8.11 ICR clears each flag by writing one. ORE is set when a new frame
+// completes while RDR is still full and the received byte is lost.
 TEST(UsartTimingTest, InjectsParityFramingNoiseAndOverrunErrors) {
     fil::sim::EventLoop loop;
     fil::stm32g4::UsartPeripheral uart("USART1", &loop);
@@ -128,6 +143,9 @@ TEST(UsartTimingTest, InjectsParityFramingNoiseAndOverrunErrors) {
     EXPECT_EQ(first.value(), 0xaaU);
 }
 
+// Spec: RM0440 §40.8.8 RQR.SBKRQ bit1 requests a break; §40.5.9 break
+// transmission sets TC at the end. A received break is all-zero data with
+// FE=1 (§40.8.9). Trace record names are simulator diagnostics.
 TEST(UsartTimingTest, SendsAndDetectsBreakFrames) {
     fil::sim::EventLoop loop;
     fil::sim::TraceRecorder trace;
@@ -157,6 +175,9 @@ TEST(UsartTimingTest, SendsAndDetectsBreakFrames) {
     EXPECT_TRUE(saw_rx_break);
 }
 
+// Spec: RM0440 §40.5.8/§40.8.4 CR3.RTSE bit8/CTSE bit9. CTS gates the start
+// of the next frame; RTS is asserted when the receive register is full (not
+// ready to receive) per §40.5.8.
 TEST(UsartTimingTest, CtsGatesTransmissionAndRtsMirrorsReceiverState) {
     fil::sim::EventLoop loop;
     fil::stm32g4::UsartPeripheral uart("USART1", &loop);
@@ -186,6 +207,9 @@ TEST(UsartTimingTest, CtsGatesTransmissionAndRtsMirrorsReceiverState) {
     ASSERT_FALSE(rts_levels.empty());
 }
 
+// MODEL CONTRACT (spec-undefined): gating the USART kernel clock mid-frame
+// freezes the remaining bit/byte time and resumes it. RM0440 defines the baud
+// generator but not a software-visible mid-frame freeze.
 TEST(UsartTimingTest, ClockGatePausesAndResumesTxRxAndIdle) {
     fil::sim::EventLoop loop;
     fil::stm32g4::UsartPeripheral uart("USART1", &loop);
@@ -226,6 +250,9 @@ TEST(UsartTimingTest, ClockGatePausesAndResumesTxRxAndIdle) {
     EXPECT_TRUE(uart.clockEnabled());
 }
 
+// Spec: RM0440 §40.5.1: start bit low, 8 data bits LSB-first, stop bit high
+// (1 stop bit, no parity). The line callback and exact edge timestamps are
+// simulator diagnostics.
 TEST(UsartTimingTest, TxLineCallbackPublishesStartDataAndStopLevels) {
     fil::sim::EventLoop loop;
     fil::stm32g4::UsartPeripheral uart("USART1", &loop);
@@ -252,6 +279,9 @@ TEST(UsartTimingTest, TxLineCallbackPublishesStartDataAndStopLevels) {
     EXPECT_TRUE(edges.back().second);
 }
 
+// Spec: RM0440 §40.5.1/§40.5.2: the receiver samples the start bit and then
+// each data bit at the configured baud rate, LSB-first, and checks the stop
+// bit. GPIO-driven line injection is simulator plumbing.
 TEST(UsartTimingTest, RxLineSamplingAssemblesGpioDrivenFrames) {
     fil::sim::EventLoop loop;
     fil::stm32g4::UsartPeripheral uart("USART1", &loop);
@@ -279,6 +309,9 @@ TEST(UsartTimingTest, RxLineSamplingAssemblesGpioDrivenFrames) {
     EXPECT_EQ(received.value(), value);
 }
 
+// MODEL CONTRACT (spec-undefined): BRR=0 makes the baud rate undefined;
+// the model keeps a legacy zero-time transmit path. RM0440 §40.8.5 gives no
+// valid baud for USARTDIV=0.
 TEST(UsartTimingTest, ZeroBrrPreservesInstantaneousLegacyPath) {
     fil::sim::EventLoop loop;
     fil::stm32g4::UsartPeripheral uart("USART1", &loop);

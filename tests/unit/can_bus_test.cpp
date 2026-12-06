@@ -70,10 +70,12 @@ TEST(CanBusTest, CountsStuffedClassicFramesAndIncludesIntermission) {
     for (std::size_t i = 0; i < 7U; ++i) frame.data[i] = 0U;
     const auto standard = fil::devices::classicCanStuffedFrameBits(frame);
     ASSERT_TRUE(standard);
-    EXPECT_EQ(standard.value(), 112U); // 100 base bits + 2 stuff bits + 10 unstuffed tail bits.
+    // 90 stuffable bits (SOF..CRC) + 12 inserted stuff bits + 10 unstuffed tail
+    // bits (CRC delimiter, ACK slot/delimiter, EOF). ISO 11898-1 §7.1.5.
+    EXPECT_EQ(standard.value(), 112U);
     const auto duration = fil::devices::classicCanDurationNs(frame, 500'000U);
     ASSERT_TRUE(duration);
-    EXPECT_EQ(duration.value(), 230'000U); // 115 wire bits including intermission.
+    EXPECT_EQ(duration.value(), 230'000U); // 112 frame bits + 3-bit intermission
 
     frame.extended = true;
     frame.id = 0x1234567U;

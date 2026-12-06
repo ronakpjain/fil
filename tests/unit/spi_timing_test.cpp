@@ -7,6 +7,12 @@
 #include <cstdint>
 #include <vector>
 
+// Spec-backed checks for SPI frame timing, NSS, FIFO, CRC and DMA.
+// Source: RM0440 Rev 9 chapter 42 (§42.4 SPI functional description,
+// §42.5 registers: CR1/CR2/SR/DR/CRCPR/TXCRCR). OVR clear requires DR read
+// then SR read (§42.5.10).
+// Conflicts are recorded in CONFLICTS.md.
+
 namespace {
 
 constexpr auto byte = fil::mem::AccessSize::byte;
@@ -54,6 +60,10 @@ void configureTiming(fil::stm32g4::SpiPeripheral& spi, const std::uint32_t contr
     ASSERT_TRUE(spi.write(cr1, word, spe | mstr | control_bits, write_context));
 }
 
+// Spec: RM0440 §42.4.1/§42.9.1: CPOL bit1 selects the idle SCK level, CPHA
+// bit0 selects the sampling edge; for CPHA=0 the first (leading) edge leaves
+// the CPOL idle level. BR=000 divides PCLK by 2. §42.9.1 SSOE bit2 drives NSS
+// in master mode; BSY bit7 is set for the frame and clears at the end.
 TEST(SpiTimingTest, CpolCphaMatrixControlsClockAndNssSequencing) {
     for (const std::uint32_t mode : {0U, cpha, cpol, cpha | cpol}) {
         fil::sim::EventLoop loop;
@@ -90,6 +100,8 @@ TEST(SpiTimingTest, CpolCphaMatrixControlsClockAndNssSequencing) {
     }
 }
 
+// Spec: RM0440 §42.9.1 CR1.LSBFIRST bit7 reverses bit order within each
+// frame; the 8-bit frame still occupies 8 SCK periods.
 TEST(SpiTimingTest, LsbFirstTransfersStillCompleteAtTheFrameBoundary) {
     fil::sim::EventLoop loop;
     fil::stm32g4::SpiPeripheral spi("SPI1", &loop);
@@ -102,6 +114,9 @@ TEST(SpiTimingTest, LsbFirstTransfersStillCompleteAtTheFrameBoundary) {
     EXPECT_EQ(spi.transferLog().front().received.front(), 0x81U);
 }
 
+// Spec: RM0440 §42.4.1: in slave mode with SSM=0 the frame starts when NSS
+// is asserted low; writing DR before NSS only loads the transmit buffer.
+// BSY/RXNE semantics are §42.9.3.
 TEST(SpiTimingTest, SlaveWaitsForNssBeforeStartingTheFrame) {
     fil::sim::EventLoop loop;
     fil::stm32g4::SpiPeripheral spi("SPI1", &loop);
@@ -121,6 +136,8 @@ TEST(SpiTimingTest, SlaveWaitsForNssBeforeStartingTheFrame) {
     EXPECT_EQ(spi.transferLog().front().received.front(), 0x33U);
 }
 
+// Spec: RM0440 §42.9.1: with SSM=1 (bit9), the internal NSS is driven by
+// SSI (bit8): SSI=0 asserts the active-low NSS, SSI=1 deasserts it.
 TEST(SpiTimingTest, SoftwareNssFollowsSsmAndSsi) {
     fil::sim::EventLoop loop;
     fil::stm32g4::SpiPeripheral spi("SPI1", &loop);
@@ -130,6 +147,9 @@ TEST(SpiTimingTest, SoftwareNssFollowsSsmAndSsi) {
     EXPECT_FALSE(spi.nssAsserted());
 }
 
+// Spec: RM0440 §42.5.10: OVR (SR bit6) is set when a frame completes while
+// the previous data is unread; DR returns the previous data. Clearing OVR
+// requires a read of DR followed by a read of SR. RXNE is SR bit0.
 TEST(SpiTimingTest, ReceiveFifoOverrunIsStickyUntilDrRead) {
     fil::sim::EventLoop loop;
     fil::stm32g4::SpiPeripheral spi("SPI1", &loop);
@@ -147,12 +167,18 @@ TEST(SpiTimingTest, ReceiveFifoOverrunIsStickyUntilDrRead) {
     const auto first = spi.read(dr, byte, read_context);
     ASSERT_TRUE(first);
     EXPECT_EQ(first.value(), 0U);
-    EXPECT_EQ(spi.peekRegister(sr) & ovr, 0U) << "DR read acknowledges the overrun";
+    // RM0440 §42.5.10: OVR is cleared by reading DR followed by reading SR.
+    static_cast<void>(spi.read(sr, word, read_context));
+    EXPECT_EQ(spi.peekRegister(sr) & ovr, 0U) << "DR read + SR read acknowledges the overrun";
     const auto second = spi.read(dr, byte, read_context);
     ASSERT_TRUE(second);
     EXPECT_EQ(second.value(), 1U);
 }
 
+// Spec: RM0440 §42.4.4/§42.5.14/§42.9.5: SPI CRC uses polynomial 0x07 for 8-bit
+// frames, CRCPR reset 0x07, CRCEN bit14, CRCNEXT bit13, TXCRCR at 0x18.
+// CRCERR (SR bit4) is set when the received CRC does not match RXCRCR.
+// MODEL CONTRACT: the scripted transfer callback supplies the CRC byte.
 TEST(SpiTimingTest, CrcRegistersAndMismatchFlagFollowCompletedFrames) {
     fil::sim::EventLoop loop;
     fil::stm32g4::SpiPeripheral spi("SPI1", &loop);
@@ -178,6 +204,9 @@ TEST(SpiTimingTest, CrcRegistersAndMismatchFlagFollowCompletedFrames) {
     EXPECT_NE(spi.peekRegister(sr) & crcerr, 0U);
 }
 
+// MODEL CONTRACT (spec-undefined): gating the SPI kernel clock mid-frame
+// freezes the remaining SCK edges and resumes them; RM0440 defines the baud
+// generator but not a software-visible mid-frame freeze.
 TEST(SpiTimingTest, ClockGateFreezesAndResumesInFlightFrame) {
     fil::sim::EventLoop loop;
     fil::stm32g4::SpiPeripheral spi("SPI1", &loop);
@@ -210,6 +239,9 @@ TEST(SpiTimingTest, ClockGateFreezesAndResumesInFlightFrame) {
     EXPECT_TRUE(spi.clockEnabled());
 }
 
+// Spec: RM0440 §42.9.2 CR2.RXDMAEN bit0/TXDMAEN bit1: a TX request is
+// generated when TXE/FIFO has room and an RX request when RXNE/FIFO reaches
+// the threshold. §42.4.5 DMA modes.
 TEST(SpiTimingTest, DmaRequestsFollowFifoThresholds) {
     fil::sim::EventLoop loop;
     fil::stm32g4::SpiPeripheral spi("SPI1", &loop);

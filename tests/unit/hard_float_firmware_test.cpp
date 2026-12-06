@@ -8,6 +8,11 @@
 #include <optional>
 #include <string_view>
 
+// Spec-backed conformance run of a compiled hard-float Cortex-M4F fixture.
+// Sources: ARM DDI 0403E.e A7.7.228 (VCVT/VCVTR rounding), IEEE-754 binary32;
+// hard-float ABI/build attributes follow the Arm EABI (IHI 0045). Conflicts are
+// recorded in CONFLICTS.md.
+
 namespace {
 
 std::optional<std::uint32_t> hardFloatSymbol(
@@ -31,6 +36,11 @@ std::optional<std::uint32_t> readHardFloatWord(
     return value.value();
 }
 
+// Spec: DDI0403 A7.7.228: VCVT.S32.F32 / VCVT.U32.F32 without the R suffix
+// always round toward zero, independent of FPSCR.RMode. IEEE-754 binary32
+// arithmetic gives (1.5+2.25)*4.0=15.0, 9.0/4.0=2.25, (float)-37 = -37.0,
+// (float)42 = 42.0. The ELF build attributes (Tag_ABI_VFP_args=1,
+// Tag_CPU_arch=6/VFPv4-D16) are an Arm EABI property.
 TEST(HardFloatFirmwareTest, ExecutesCompiledHardFloatFirmware) {
     fil::config::BoardConfig config;
     config.name = "hard-float-firmware";
@@ -80,10 +90,14 @@ TEST(HardFloatFirmwareTest, ExecutesCompiledHardFloatFirmware) {
         EXPECT_TRUE(value && value.value() == expected_float_bits[index])
             << "compiled scalar VFP result has exact binary32 bits";
     }
-    EXPECT_TRUE(readHardFloatWord(board, "hard_signed_result") == 0xfffffff3U)
-        << "VCVT.S32.F32 uses FPSCR RMODE=RN at reset: -12.75 rounds to -13";
-    EXPECT_TRUE(readHardFloatWord(board, "hard_unsigned_result") == 256U)
-        << "VCVT.U32.F32 uses FPSCR RMODE=RN at reset: 255.75 rounds to 256";
+    // The fixture's C cast `(int32_t)value` compiles to VCVT.S32.F32 without
+    // the R suffix, which always rounds toward zero (DDI0403 A7.7.228), not
+    // FPSCR.RMode. -12.75 -> -12 and 255.75 -> 255.
+    // CONFLICT: the old expectations (-13/256) assumed rounding-to-nearest.
+    EXPECT_TRUE(readHardFloatWord(board, "hard_signed_result") == 0xfffffff4U)
+        << "VCVT.S32.F32 truncates toward zero: -12.75 -> -12";
+    EXPECT_TRUE(readHardFloatWord(board, "hard_unsigned_result") == 255U)
+        << "VCVT.U32.F32 truncates toward zero: 255.75 -> 255";
     EXPECT_TRUE(readHardFloatWord(board, "hard_float_complete") == 0xf00dcafeU)
         << "hard-float main reaches its completion sentinel";
 }

@@ -7,6 +7,14 @@
 #include <ios>
 #include <optional>
 
+// Spec-backed conformance rewrite for the Thumb decoder.
+//
+// Source: ARM DDI 0403E.e chapter A5 (Thumb encodings, 16/32-bit instruction
+// length, IT blocks) and chapter A7 (per-instruction decode/UNPREDICTABLE
+// constraints). Instruction names below are RM-independent architectural
+// names. Model-internal decode fields are marked MODEL CONTRACT.
+// Conflicts are recorded in CONFLICTS.md.
+
 namespace {
 
 using namespace fil::cpu;
@@ -64,6 +72,9 @@ void expectRejected(std::initializer_list<std::uint32_t> encodings) {
     for (const auto raw : encodings) EXPECT_FALSE(decode(raw)) << "encoding 0x" << std::hex << raw;
 }
 
+// Spec: DDI0403 A5.1/A5.3: 32-bit Thumb instructions start with a halfword
+// whose top five bits are 11101, 11110 or 11111; E7FF is the 16-bit B <label>
+// encoding, not a wide prefix. Table-overlap freedom is a decoder invariant.
 TEST(DecoderTest, IdentifiesInstructionWidthsAndValidatesTables) {
     EXPECT_FALSE(is32BitThumbPrefix(0xe7ffU)) << "E7FF remains a 16-bit branch";
     for (const auto prefix : {0xe800U, 0xf000U, 0xf800U}) {
@@ -72,6 +83,9 @@ TEST(DecoderTest, IdentifiesInstructionWidthsAndValidatesTables) {
     EXPECT_TRUE(decoderTablesHaveNoOverlaps());
 }
 
+// Spec: DDI0403 A7.7: MOVS (A7.7.95), ADDS (A7.7.2), LDR literal (A7.7.56),
+// STR immediate (A7.7.161), PUSH/POP (A7.7.104/A7.7.100), B<c> (A7.7.12),
+// BX (A7.7.20), BLX register (A7.7.19).
 TEST(DecoderTest, DecodesRepresentativeSixteenBitFamilies) {
     expectDecoded({
         {.raw = 0x227fU, .kind = mov, .rd = 2U, .imm = 0x7fU, .set_flags = true},
@@ -82,9 +96,13 @@ TEST(DecoderTest, DecodesRepresentativeSixteenBitFamilies) {
         {.raw = 0xbd10U, .register_list = 0x8010U}, // POP includes PC.
         {.raw = 0xd1feU, .condition = Condition::ne, .branch_offset = -4},
         {.raw = 0x4770U, .kind = bx, .rm = 14U},
+        {.raw = 0x4780U, .kind = blx, .rm = 0U}, // BLX (register), A7.7.19
     });
 }
 
+// Spec: DDI0403 A7.7: MOVW/MOVT, BL (A7.7.18), LDR immediate/literal,
+// RRX (A7.7.118), BIC/EOR, PUSH/POP wide, TBB/TBH (A7.7.185), STRD
+// (A7.7.166). UNPREDICTABLE source-register choices are rejected.
 TEST(DecoderTest, DecodesRepresentativeThirtyTwoBitFamilies) {
     expectDecoded({
         {.raw = 0xf2412034U, .kind = movw, .imm = 0x1234U},
@@ -110,6 +128,12 @@ TEST(DecoderTest, DecodesRepresentativeThirtyTwoBitFamilies) {
     });
 }
 
+// Spec: DDI0403 A7.7 instruction semantics for the encodings emitted by STM32
+// SystemInit and FreeRTOS: ORR.W, CMP.W, MOV.W, ADDW, LSL.W, UDIV, MLS, UMULL,
+// MLA, CLZ, BFC, UBFX, STRD/LDRD, MRS/MSR, DSB/ISB, VSTM/VLDM, VMOV, VCVT,
+// VLDR/VSTR, VADD/VMUL/VDIV/VCMP/VMRS. The model's `imm` for BFC/UBFX is the
+// field width and `shift_amount` the LSB -> MODEL CONTRACT for that encoding
+// of decoded fields.
 TEST(DecoderTest, DecodesRealG4AndFreeRtosEncodings) {
     expectDecoded({
         {.raw = 0xf4430370U, .kind = orr, .rd = 3U, .rn = 3U, .imm = 0x00f00000U}, // SystemInit ORR.W.
@@ -148,6 +172,8 @@ TEST(DecoderTest, DecodesRealG4AndFreeRtosEncodings) {
     });
 }
 
+// Spec: DDI0403 A7.7.44/A7.7.148: ANDS with Rd=PC is the TST alias, ORR with
+// Rn=PC is the MOV alias. Reserved opcode rows and Rm=PC forms are rejected.
 TEST(DecoderTest, NormalizesThumb2DataProcessingAliasesConsistently) {
     expectDecoded({
         {.raw = 0xf0100f01U, .kind = tst, .set_flags = true}, // ANDS with Rd=PC, immediate.
@@ -162,6 +188,12 @@ TEST(DecoderTest, NormalizesThumb2DataProcessingAliasesConsistently) {
     });
 }
 
+// Spec: DDI0403 A7.7.52/167 (LDREX/STREX and byte/halfword forms), A7.7.23
+// CLREX, A7.7.138/194 SMLAL/UMLAL, A7.7.152/196 SSAT/USAT, A7.7.93 PKH,
+// A7.7.121/122/156/190 parallel add/sub, A7.7.102/109 QADD/QSUB,
+// A7.7.195 USAD8/USADA8, A7.7.130 RBIT, A7.7.14 BFI, A7.7.126 SBFX.
+// MODEL CONTRACT: `imm` for LDREX/STREX encodes the access width (4/1/2),
+// not the architectural byte offset (which is zero in these encodings).
 TEST(DecoderTest, DecodesExclusiveDspBitfieldAndBranchAdditions) {
     expectDecoded({
         {.raw = 0xe8510f00U, .kind = ldrex, .rn = 1U, .rd = 0U, .imm = 4U},
@@ -208,13 +240,13 @@ TEST(DecoderTest, DecodesExclusiveDspBitfieldAndBranchAdditions) {
             .shift_amount = 8U, .imm = 8U},
         {.raw = 0xf345140bU, .kind = sbfx, .rn = 5U, .rd = 4U,
             .shift_amount = 4U, .imm = 12U},
-        {.raw = 0xf000e824U, .kind = blx, .form = OperandForm::immediate},
         {.raw = 0xf890f000U, .kind = nop}, // PLD
         {.raw = 0xf992f000U, .kind = nop}, // PLI
         {.raw = 0xeef10a10U, .kind = vmrs_core, .rd = 0U},
         {.raw = 0xeee11a10U, .kind = vmsr, .rn = 1U},
     });
     expectRejected({
+        0xf000e824U, // BLX (immediate) does not exist in ARMv7-M Thumb (A7.7.19).
         0xe85f0f00U, // LDREX with Rn=PC.
         0xe8c10f00U, // STREX with Rt=PC.
         0xf3120000U, // Reserved SSAT LSR shift selector.
@@ -222,6 +254,10 @@ TEST(DecoderTest, DecodesExclusiveDspBitfieldAndBranchAdditions) {
     });
 }
 
+// Spec: DDI0403 A5.1/A7.7: a lone wide prefix is not an instruction;
+// UDF #0 is permanently undefined; empty PUSH, reserved BX low bits, and
+// reserved VMRS selectors are UNPREDICTABLE/undefined. YIELD (0xBF10) is a
+// valid hint (A7.7.263) and must decode, not be rejected.
 TEST(DecoderTest, RejectsPrefixesAndReservedEncodings) {
     expectDecoded({
         {0xdf00U, svc},
@@ -231,13 +267,13 @@ TEST(DecoderTest, RejectsPrefixesAndReservedEncodings) {
         {0xfb821203U, smull},
         {0xfa85f547U, uadd8},
         {0xfaa3f587U, sel},
+        {0xbf10U, nop}, // YIELD is a valid hint; model may classify it as nop.
     });
     expectRejected({
         0xf000U, // The 16-bit decoder rejects a wide prefix.
-        0xde00U, // Reserved branch condition 0xE.
+        0xde00U, // UDF #0: permanently undefined (A7.7.193).
         0xb400U, // Empty PUSH register list.
         0x4701U, // Reserved branch-exchange low bits.
-        0xbf10U, // Unsupported hint, not an IT block.
         0xeef10a20U, // Unsupported general VMRS register selector.
     });
 }

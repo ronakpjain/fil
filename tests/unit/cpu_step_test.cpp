@@ -11,6 +11,16 @@
 #include <initializer_list>
 #include <vector>
 
+// Spec-backed conformance rewrite for Cortex-M4 instruction execution.
+//
+// Primary sources: ARM DDI 0403E.e (ARMv7-M Architecture Reference Manual),
+// chapter A7 for instruction semantics, A3.4 for the exclusive monitor, B1.5 for
+// exception entry/return and lazy FP stacking; ARM DUI 0553B (Cortex-M4
+// Devices Generic User Guide) for NVIC/SCB/SysTick programmer's view.
+// STM32G4 implements 4 NVIC priority bits (cmsis-device-g4
+// stm32g474xx.h __NVIC_PRIO_BITS = 4).
+// Conflicts are recorded in CONFLICTS.md.
+
 namespace {
 
 constexpr std::uint32_t flash_base = 0x08000000U;
@@ -64,6 +74,9 @@ void prepare(fil::cpu::CortexM4& cpu, const std::uint32_t pc = flash_base) {
     cpu.state().r[13] = cpu.state().msp;
 }
 
+// Spec: DDI0403 A7.7.185 TBB/TBH: target = PC + 2*entry (TBB) or PC +
+// 2*halfword (TBH), where PC is the address of the instruction plus 4; APSR
+// flags are unchanged. Cycle count is a Cortex-M4 implementation detail.
 TEST(CpuStepTest, ExecutesTbbAndTbhWithArchitecturalPcAndPreservesFlags) {
     for (const bool halfword : {false, true}) {
         fil::mem::MemoryBus bus;
@@ -108,6 +121,9 @@ TEST(CpuStepTest, ExecutesTbbAndTbhWithArchitecturalPcAndPreservesFlags) {
     }
 }
 
+// Spec: DDI0403 A7.7.166 STRD (immediate): stores Rt then Rt2; Rt==Rt2 is
+// not constrained for STRD (only Rt/Rt2 in {13,15} and writeback overlap with
+// Rn are UNPREDICTABLE). The same value is stored twice.
 TEST(CpuStepTest, StrdStoresRepeatedSourceRegisterTwice) {
     fil::mem::MemoryBus bus;
     ASSERT_TRUE(bus.mapRam(flash_base, 64U, "strd-code", true).hasValue());
@@ -131,6 +147,8 @@ TEST(CpuStepTest, StrdStoresRepeatedSourceRegisterTwice) {
     EXPECT_EQ(second.value(), 0x12345678U);
 }
 
+// Spec: DDI0403 A7.7.96 MOVT: writes imm16 to bits 31:16 and preserves
+// bits 15:0 of the destination register.
 TEST(CpuStepTest, ExecutesMovtAndPreservesLowHalfword) {
     auto bus = basicBus();
     ASSERT_TRUE(bus.loadBytes(flash_base, halfwords({0xf2c1U, 0x2034U})).hasValue());
@@ -143,6 +161,9 @@ TEST(CpuStepTest, ExecutesMovtAndPreservesLowHalfword) {
     EXPECT_EQ(cpu.state().r[0], 0x12341c0cU);
 }
 
+// MODEL CONTRACT (spec-undefined): bitwise comparison of the host CpuState,
+// including NaN payloads and control fields, is a simulator API. Architectural
+// register equality would compare bit patterns, not numeric NaNs.
 TEST(CpuStepTest, ComparesCpuStateByStoredRepresentation) {
     fil::cpu::CpuState left;
     left.s[0] = std::bit_cast<float>(0x7fc00001U);
@@ -160,6 +181,9 @@ TEST(CpuStepTest, ComparesCpuStateByStoredRepresentation) {
         << "CPU-state comparison covers architectural control fields";
 }
 
+// Spec: DDI0403 B1.5.5/B3.2 reset: MSP <- vector[0], PC <- vector[1] & ~1,
+// T bit set; CONTROL.SPSEL selects PSP in Thread mode, handler mode always
+// uses MSP (B1.4.2).
 TEST(CpuStepTest, ResetUsesElfVectorsAndSelectsActiveStack) {
     const auto fixture = std::filesystem::path(FIL_SOURCE_DIR) / "tests/fixtures/elf/split_image.elf";
     const auto image = fil::elf::load(fixture);
@@ -184,6 +208,9 @@ TEST(CpuStepTest, ResetUsesElfVectorsAndSelectsActiveStack) {
         << "handler mode always selects MSP";
 }
 
+// MODEL CONTRACT (ELF fixture): materializing a test image and executing its
+// reset handler is simulator infrastructure; architectural reset semantics are
+// in DDI0403 B1.5.5.
 TEST(CpuStepTest, RunsFromMaterializedElfResetVector) {
     const auto fixture = std::filesystem::path(FIL_SOURCE_DIR) / "tests/fixtures/elf/split_image.elf";
     const auto image = fil::elf::load(fixture);
@@ -204,6 +231,9 @@ TEST(CpuStepTest, RunsFromMaterializedElfResetVector) {
         << "ELF literal loads use aligned architectural PC";
 }
 
+// Spec: DDI0403 A5.1/A5.3: Thumb instructions are 16 or 32 bits; a 32-bit
+// instruction is two halfwords and advances PC by 4. NOP is A7.7.99; MOVW is
+// A7.7.97.
 TEST(CpuStepTest, FetchesSixteenAndThirtyTwoBitInstructions) {
     auto bus = basicBus();
     const auto code = halfwords({0xbf00U, 0xf241U, 0x2034U});
@@ -227,6 +257,9 @@ TEST(CpuStepTest, FetchesSixteenAndThirtyTwoBitInstructions) {
         << "executes wide instruction and advances by four";
 }
 
+// MODEL CONTRACT (spec-undefined): ARMv7-M requires a DSB/ISB and cache
+// maintenance sequence after modifying code (DDI0403 A3.5.4/B2.2.4); the
+// model's automatic decoded-instruction invalidation is simulator policy.
 TEST(CpuStepTest, InvalidatesDecodedInstructionsAfterExecutableWrites) {
     fil::mem::MemoryBus bus;
     EXPECT_TRUE(bus.mapRam(ram_base, 16U, "self-modifying-code", true).hasValue())
@@ -246,6 +279,8 @@ TEST(CpuStepTest, InvalidatesDecodedInstructionsAfterExecutableWrites) {
         << "executable write invalidates decoded instruction cache";
 }
 
+// MODEL CONTRACT (spec-undefined): shared-MMIO trapping and exact pre-
+// instruction rollback are simulator coordination APIs, not ARMv7-M.
 TEST(CpuStepTest, YieldsAndRestartsBeforeSharedMmio) {
     auto bus = basicBus();
     SharedMmio device;
@@ -271,6 +306,9 @@ TEST(CpuStepTest, YieldsAndRestartsBeforeSharedMmio) {
         << "coordinator can restart and commit the trapped instruction once";
 }
 
+// Spec: DDI0403 A7.7.193 UDF is permanently undefined and raises
+// UsageFault UNDEFINSTR (B3.2.1); a fetch fault raises BusFault/MemManage.
+// MODEL CONTRACT: the step API returns a stop reason instead of vectoring.
 TEST(CpuStepTest, ReportsDecoderAndFetchFailuresWithoutLosingPc) {
     {
         auto bus = basicBus();
@@ -321,6 +359,9 @@ TEST(CpuStepTest, ReportsDecoderAndFetchFailuresWithoutLosingPc) {
     }
 }
 
+// Spec: DDI0403 A7.7 instructions (MOVS, ADDS, STR, LDR, CMP, IT, PUSH, POP,
+// BL, BX, BKPT); PUSH/POP use ascending register order (A7.7.104/A7.7.100).
+// MODEL CONTRACT: instruction-count accounting for the BKPT stop.
 TEST(CpuStepTest, RunsSyntheticStartupSliceToBreakpoint) {
     auto bus = basicBus();
     const auto code = halfwords({
@@ -358,6 +399,8 @@ TEST(CpuStepTest, RunsSyntheticStartupSliceToBreakpoint) {
     EXPECT_TRUE(cpu.state().it_state == 0U) << "IT state advances after its controlled instruction";
 }
 
+// MODEL CONTRACT (spec-undefined): suppress_loop_observation is a simulator
+// loop-proof hint; BL and BX behavior is DDI0403 A7.7.18/A7.7.20.
 TEST(CpuStepTest, MarksCallsAndReturnsAsLoopProofBarriers) {
     auto bus = basicBus();
     const auto code = halfwords({
@@ -385,6 +428,9 @@ TEST(CpuStepTest, MarksCallsAndReturnsAsLoopProofBarriers) {
         << "suppresses loop observation after a standard return";
 }
 
+// Spec: DDI0403 A7.7.159/161/162/164 (STRB/LDRB/STRH/LDRH) and A7.7.100
+// POP {pc}: loads PC from the stack, requires bit0=1 and clears it for the
+// branch target (A5.1.1).
 TEST(CpuStepTest, ExecutesLoadStoreWidthsAndPcPop) {
     auto bus = basicBus();
     const auto code = halfwords({
@@ -418,6 +464,9 @@ TEST(CpuStepTest, ExecutesLoadStoreWidthsAndPcPop) {
         << "suppresses loop observation after a stack return";
 }
 
+// MODEL CONTRACT (run budget is simulator API). Spec: a store to read-only
+// memory raises MemManage/BusFault (DDI0403 B3.2); TBB data load faults leave
+// the branch untaken and report the precise instruction address.
 TEST(CpuStepTest, BoundedRunAndDataFaultsAreStructured) {
     {
         auto bus = basicBus();
@@ -466,6 +515,9 @@ TEST(CpuStepTest, BoundedRunAndDataFaultsAreStructured) {
     }
 }
 
+// Spec: DDI0403 A7.7.38 IT: the IT instruction always executes and installs
+// ITSTATE; the following instruction is skipped when its condition is false,
+// and ITSTATE advances. VLDMEQ A7.7.242 does not access memory when skipped.
 TEST(CpuStepTest, ItAlwaysInstallsConditionBeforeConditionalVfpContextTransfer) {
     auto bus = basicBus();
     const auto code = halfwords({
@@ -495,6 +547,9 @@ TEST(CpuStepTest, ItAlwaysInstallsConditionBeforeConditionalVfpContextTransfer) 
     EXPECT_TRUE(cpu.state().it_state == 0U) << "false conditional VFP slot still advances IT state";
 }
 
+// Spec: DDI0403 A7.7: ORR (modified immediate), CMP.W shifted register,
+// MOV.W shifted register, LSL.W register, UDIV, MLS, MUL, CLZ, BFC, UBFX,
+// MLA, UMULL, ADDW. Results follow the architectural pseudocode.
 TEST(CpuStepTest, ExecutesRealWideAluMultiplyAndBitfieldEncodings) {
     auto bus = basicBus();
     const auto code = halfwords({
@@ -584,6 +639,9 @@ TEST(CpuStepTest, ExecutesRealWideAluMultiplyAndBitfieldEncodings) {
 
 }
 
+// Spec: DDI0403 A7.7.167/168 UXTB/SXTB/UXTH; A7.7.166 STRD pre-indexed
+// writeback; A7.7.53 LDRD; A7.7.243 VSTMDB / A7.7.240 VLDMIA with s16-s31
+// (D=16, 16 singles = 64 bytes).
 TEST(CpuStepTest, ExecutesExtendDoublewordAndVfpContextTransfers) {
     auto bus = basicBus();
     const auto code = halfwords({
@@ -642,6 +700,10 @@ TEST(CpuStepTest, ExecutesExtendDoublewordAndVfpContextTransfers) {
         << "VFP context transfer preserves s16-s31 bits";
 }
 
+// Spec: DDI0403 A7.7.68/69 MRS/MSR (IPSR, BASEPRI, PSP, CONTROL),
+// A7.7.25/26 CPSID/CPSIE, A7.7.30/31/32 DSB/DMB/ISB, A7.7.176 SVC,
+// A7.7.20 BX with EXC_RETURN (B1.5.8). Barriers order memory, not registers;
+// a functional model may treat them as no-ops.
 TEST(CpuStepTest, ExecutesSystemInstructionsAndRaisesConsumableMarkers) {
     auto bus = basicBus();
     const auto code = halfwords({
@@ -712,6 +774,9 @@ TEST(CpuStepTest, ExecutesSystemInstructionsAndRaisesConsumableMarkers) {
         << "POP exposes consumable EXC_RETURN marker";
 }
 
+// Spec: DDI0403 B1.5.8: loading PC with 0xFFFFFFF1/F9/FD triggers an
+// exception return; the LDR post-index writeback still occurs. A normal
+// target must have bit0=1 and branches to target & ~1.
 TEST(CpuStepTest, WordLoadToPcRecognizesExceptionReturnAndPreservesWriteback) {
     for (const std::uint32_t target : {0xfffffff1U, 0xfffffff9U, 0xfffffffdU,
                                       flash_base + 0x21U}) {
@@ -737,6 +802,8 @@ TEST(CpuStepTest, WordLoadToPcRecognizesExceptionReturnAndPreservesWriteback) {
     }
 }
 
+// Spec: DDI0403 A7.7.94/95 PLD/PLI are memory hints; they may be ignored,
+// must not fault and must not change registers or flags.
 TEST(CpuStepTest, PrefetchDataImmediateHintDoesNotReadMemoryOrModifyRegisters) {
     auto bus = basicBus();
     ASSERT_TRUE(bus.loadBytes(flash_base, halfwords({
@@ -759,6 +826,9 @@ TEST(CpuStepTest, PrefetchDataImmediateHintDoesNotReadMemoryOrModifyRegisters) {
     }
 }
 
+// Spec: DDI0403 B1.5.4/B5.2.3: BASEPRI bits corresponding to unimplemented
+// priority bits are RAZ/WI. STM32G4 implements 4 priority bits, so only 7:4
+// are writable (mask 0xF0).
 TEST(CpuStepTest, MasksBasepriToImplementedPriorityBits) {
     for (const std::uint32_t value : {0U, 0x0fU, 0x10U, 0x1fU, 0xffU, 0x100U}) {
         SCOPED_TRACE(value);
@@ -778,6 +848,9 @@ TEST(CpuStepTest, MasksBasepriToImplementedPriorityBits) {
     }
 }
 
+// Spec: DDI0403 B5.2.3: writing BASEPRI_MAX updates BASEPRI only if the new
+// value is greater than the current one (higher priority, numerically lower);
+// writing zero or a lower/equal priority leaves it unchanged.
 TEST(CpuStepTest, BasepriMaxOnlyRaisesImplementedExecutionPriority) {
     struct Case { std::uint32_t initial, requested, expected; };
     const Case cases[]{
@@ -803,6 +876,9 @@ TEST(CpuStepTest, BasepriMaxOnlyRaisesImplementedExecutionPriority) {
     }
 }
 
+// Spec: DDI0403 A7.7.228 VCVT and A7.7.227 VMOV/VCMPE; FPv4-SP arithmetic.
+// Core<->single moves are bit exact; VCVT.S32.F32 without R rounds toward
+// zero; VCMPE sets FPSCR N/Z/C/V (A2.7.7).
 TEST(CpuStepTest, ExecutesRealScalarVfpPipeline) {
     auto bus = basicBus();
     const auto code = halfwords({
@@ -884,6 +960,9 @@ TEST(CpuStepTest, ExecutesRealScalarVfpPipeline) {
         << "converted integer reaches core register unchanged";
 }
 
+// Spec: DDI0403 A7.7.132 REV16, A7.7.127 SDIV (truncates toward zero),
+// A7.7.149 SMULL, A7.7.191 UADD8 (per-byte wrap + APSR.GE), A7.7.128 SEL
+// (selects bytes using APSR.GE). Results follow the architectural pseudocode.
 TEST(CpuStepTest, ExecutesRemainingRealBoardIntegerEncodings) {
     auto bus = basicBus();
     const auto code = halfwords({
@@ -927,6 +1006,9 @@ TEST(CpuStepTest, ExecutesRemainingRealBoardIntegerEncodings) {
     EXPECT_TRUE(cpu.state().r[5] == 0xa122c3d4U) << "SEL chooses each byte from APSR.GE lane";
 }
 
+// Spec: DDI0403 B1.5.7/B1.4.2: executing an FP instruction that accesses the
+// FP register file sets CONTROL.FPCA (ASPEN behavior); the next exception
+// entry then reserves an extended frame.
 TEST(CpuStepTest, ClaimsFpOwnershipOnRegisterAccess) {
     auto bus = basicBus();
     // VADD.F32 (decoder-covered encoding).
@@ -940,6 +1022,8 @@ TEST(CpuStepTest, ClaimsFpOwnershipOnRegisterAccess) {
         << "FP register access claims CONTROL.FPCA like ASPEN hardware";
 }
 
+// Spec: DDI0403 B1.5.7: VMRS APSR_nzcv,FPSCR transfers flags but does not
+// access the FP register file, so CONTROL.FPCA is not set.
 TEST(CpuStepTest, VmrsDoesNotClaimFpOwnership) {
     auto bus = basicBus();
     // VMRS APSR_nzcv,FPSCR moves FPSCR without touching the register file.
@@ -952,6 +1036,9 @@ TEST(CpuStepTest, VmrsDoesNotClaimFpOwnership) {
         << "VMRS leaves CONTROL.FPCA clear";
 }
 
+// Spec: DDI0403 B1.5.7 lazy FP stacking: a reserved lazy frame stores
+// S0-S15 at the frame base and FPSCR at base+0x40 when the handler first
+// touches the FP register file. The basic frame sits below it.
 TEST(CpuStepTest, HandlerFpTouchMaterializesLazyFrame) {
     auto bus = basicBus();
     EXPECT_TRUE(bus.loadBytes(flash_base, halfwords({0xee37U, 0x7a20U})).hasValue())
@@ -980,6 +1067,10 @@ TEST(CpuStepTest, HandlerFpTouchMaterializesLazyFrame) {
         << "first FP touch clears the pending lazy reservation";
 }
 
+// Spec: DDI0403 A3.4 exclusive monitor: LDREX/LDREXB/LDREXH arm the monitor,
+// a matching STREX consumes it (0=success, 1=failure), CLREX clears it, and a
+// store to the monitored address clears it. Exclusive accesses must be
+// naturally aligned; unaligned use is a UsageFault (A3.4.4).
 TEST(CpuStepTest, ExecutesExclusiveMonitorWidthsAndClearRules) {
     auto bus = basicBus();
     const auto code = halfwords({
@@ -1058,6 +1149,9 @@ TEST(CpuStepTest, ExecutesExclusiveMonitorWidthsAndClearRules) {
         << "without an SCB the CPU requests UsageFault";
 }
 
+// Spec: DDI0403 A7.7.138 SMLAL, A7.7.194 UMLAL, A7.7.152 SSAT, A7.7.196
+// USAT. SSAT/USAT apply the optional shift before signed/unsigned saturation
+// and set APSR.Q on saturation (A7.7.152/196).
 TEST(CpuStepTest, ExecutesLongMultiplyAndSaturationAdditions) {
     auto bus = basicBus();
     const auto code = halfwords({
@@ -1107,6 +1201,10 @@ TEST(CpuStepTest, ExecutesLongMultiplyAndSaturationAdditions) {
     EXPECT_EQ(cpu.state().r[8], 127U) << "USAT shifts then clamps to the field size";
 }
 
+// Spec: DDI0403 A7.7.122 SADD8, A7.7.121 SADD16, A7.7.93 PKHBT, A7.7.156
+// SSUB16, A7.7.190 UADD16, A7.7.195 USAD8/USADA8, A7.7.130 RBIT, A7.7.14
+// BFI, A7.7.126 SBFX, A7.7.102 QADD, A7.7.109 QSUB. GE/SEL and saturation
+// follow the instruction pseudocode.
 TEST(CpuStepTest, ExecutesDspPackingParallelAndBitfieldAdditions) {
     auto bus = basicBus();
     const auto code = halfwords({
@@ -1132,8 +1230,11 @@ TEST(CpuStepTest, ExecutesDspPackingParallelAndBitfieldAdditions) {
     cpu.state().r[2] = 0x01010101U;
     ASSERT_EQ(cpu.step().reason, fil::cpu::StopReason::step_complete);
     EXPECT_EQ(cpu.state().r[0], 0x80028081U) << "SADD8 adds each byte independently";
+    // GE[i] is set iff the full-precision signed sum for lane i is >= 0
+    // (ARMv7-M A7.7.122/SADD8, as in QEMU's SARITH8): lane sums are
+    // -127, +128, +2, +128, so GE = 0b1110.
     EXPECT_EQ(cpu.state().xpsr & fil::cpu::xpsr_ge_mask, 0x000e0000U)
-        << "SADD8 sets GE for each non-negative signed byte result";
+        << "SADD8 sets GE from the full-precision lane sums";
 
     cpu.state().r[4] = 0x7fff0001U;
     cpu.state().r[5] = 0x00010002U;
@@ -1143,7 +1244,10 @@ TEST(CpuStepTest, ExecutesDspPackingParallelAndBitfieldAdditions) {
     cpu.state().r[7] = 0xaaaaffffU;
     cpu.state().r[8] = 0x12345678U;
     ASSERT_EQ(cpu.step().reason, fil::cpu::StopReason::step_complete);
-    EXPECT_EQ(cpu.state().r[6], 0xaaaa6780U) << "PKHBT shifts and merges the low half";
+    // PKHBT Rd,Rn,Rm,LSL #4: low half from Rn (0xffff), high half from
+    // (Rm << 4) = 0x23456780 -> 0x2345. ARMv7-M A7.7.93.
+    // CONFLICT: old expectation 0xAAAA6780 is not the PKHBT result.
+    EXPECT_EQ(cpu.state().r[6], 0x2345ffffU) << "PKHBT shifts Rm and merges low Rn";
 
     cpu.state().r[10] = 0x00010000U;
     cpu.state().r[11] = 0x00020001U;
@@ -1193,14 +1297,17 @@ TEST(CpuStepTest, ExecutesDspPackingParallelAndBitfieldAdditions) {
     EXPECT_EQ(cpu.state().r[3], 2U) << "QSUB computes Rm - Rn";
 }
 
-TEST(CpuStepTest, ExecutesEventLatchPrefetchHintsAndImmediateBlx) {
+// Spec: DDI0403 A7.7.179 SEV / A7.7.197 WFE event register (B1.4.3), PLD/PLI
+// hints, and A7.7.18 BL (immediate). BLX immediate is an A32-only
+// instruction: ARMv7-M Thumb provides only BLX (register), A7.7.19.
+TEST(CpuStepTest, ExecutesEventLatchPrefetchHintsAndImmediateBl) {
     auto bus = basicBus();
     const auto code = halfwords({
         0xbf40U,          // sev
         0xbf20U,          // wfe
         0xf890U, 0xf000U, // pld [r0]
         0xf992U, 0xf000U, // pli [r2]
-        0xf000U, 0xe824U, // blx +0xc8 -> 0x080000cc
+        0xf000U, 0xf824U, // bl +0x48 -> 0x08000058 (BLX immediate is A32-only)
         0xbf00U,
     });
     ASSERT_TRUE(bus.loadBytes(flash_base, code).hasValue());
@@ -1219,11 +1326,11 @@ TEST(CpuStepTest, ExecutesEventLatchPrefetchHintsAndImmediateBlx) {
     EXPECT_EQ(cpu.state().r[15], flash_base + 12U)
         << "PLD/PLI prefetch hints do not read memory";
 
-    const auto blx = cpu.step();
-    ASSERT_EQ(blx.reason, fil::cpu::StopReason::step_complete);
-    EXPECT_EQ(cpu.state().r[15], flash_base + 0x58U) << "immediate BLX branches to PC+4+offset";
+    const auto bl = cpu.step();
+    ASSERT_EQ(bl.reason, fil::cpu::StopReason::step_complete);
+    EXPECT_EQ(cpu.state().r[15], flash_base + 0x58U) << "BL branches to PC+4+offset";
     EXPECT_EQ(cpu.state().r[14], flash_base + 12U + 4U + 1U)
-        << "immediate BLX links the instruction after itself";
+        << "BL links the instruction after itself";
 
     fil::cpu::CortexM4 event_cpu(bus);
     prepare(event_cpu);
@@ -1232,6 +1339,8 @@ TEST(CpuStepTest, ExecutesEventLatchPrefetchHintsAndImmediateBlx) {
     EXPECT_FALSE(event_cpu.consumeEventRegister()) << "event consumption is one-shot";
 }
 
+// Spec: DDI0403 A7.7.229 VMSR/VMRS FPSCR transfers; FPSCR writable fields
+// are defined in A2.7.7 (RMode 23:22, FZ 24, DN 25).
 TEST(CpuStepTest, ExecutesVmrsAndVmsrFpscrMoves) {
     auto bus = basicBus();
     const auto code = halfwords({
@@ -1250,13 +1359,20 @@ TEST(CpuStepTest, ExecutesVmrsAndVmsrFpscrMoves) {
     EXPECT_EQ(cpu.state().r[0], 0x00c00000U) << "VMRS reads the FPSCR into a core register";
 }
 
+// Spec: DDI0403 B3.2.20 CPACR CP10/CP11 gating: disabled access sets
+// CFSR.NOCP and escalates to HardFault when UsageFault is disabled (HFSR.FORCED).
+// FPSCR: FZ bit24 flushes subnormals and sets UFC bit3; DN bit25 selects the
+// default NaN 0x7FC00000 and sets IOC bit0; DZC is bit1; RMode 23:22 selects
+// RN/RP/RM/RZ (A2.7.7). UNDEFINSTR is CFSR bit16, UsageFault exception 6.
 TEST(CpuStepTest, EnforcesCpacrAndModelsFpscrFlagsRoundingAndNan) {
     auto bus = basicBus();
-    // vadd s14, s14, s1 ; vdiv s15, s13, s14 ; vcvt.s32.f32 s15, s15
+    // vadd s14, s14, s1 ; vdiv s15, s13, s14 ; vcvtr.s32.f32 s15, s15
+    // VCVTR uses FPSCR.RMode; the non-R VCVT is always round-toward-zero
+    // (ARMv7-M A7.7.228).
     const auto code = halfwords({
         0xee37U, 0x7a20U,
         0xeec6U, 0x7a87U,
-        0xeefdU, 0x7ae7U,
+        0xeefdU, 0x7a67U,
         0xbf00U,
         0xde00U, // reserved encoding for fault-escalation coverage (offset 14)
     });

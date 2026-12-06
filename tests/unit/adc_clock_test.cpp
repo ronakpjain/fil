@@ -98,17 +98,22 @@ TEST_F(AdcClockTest, IndependentGroupsSelectPllpOrSysclkWithoutChangingSysclk) {
 
 TEST_F(AdcClockTest, PllpSupportsLegacyAndProgrammableDividers) {
     // HSE=16MHz /2 * N=34 => 272MHz VCO. All PLLP divisor encodings.
-    writeRcc(0x00U, (1U << 8U) | (1U << 16U) | (1U << 24U));
+    // PLLCFGR is writable only while PLLON=0 (RM0440 §7.4.4), so toggle it.
+    writeRcc(0x00U, (1U << 8U) | (1U << 16U)); // HSI+HSE on, PLL off
     writeRcc(0x88U, 1U << 28U);
     auto* adc = mcu->adc("ADC1");
     for (std::uint32_t p = 2U; p <= 31U; ++p) {
         SCOPED_TRACE(p);
+        writeRcc(0x00U, (1U << 8U) | (1U << 16U)); // PLL off
         writeRcc(0x0cU, 3U | (1U << 4U) | (34U << 8U) | (1U << 16U) | (p << 27U));
+        writeRcc(0x00U, (1U << 8U) | (1U << 16U) | (1U << 24U)); // PLL on
         expectConversion(adc, 272'000'000U / p);
     }
     for (const bool legacy17 : {false, true}) {
+        writeRcc(0x00U, (1U << 8U) | (1U << 16U)); // PLL off
         writeRcc(0x0cU, 3U | (1U << 4U) | (34U << 8U) | (1U << 16U)
                           | (legacy17 ? 1U << 17U : 0U));
+        writeRcc(0x00U, (1U << 8U) | (1U << 16U) | (1U << 24U)); // PLL on
         expectConversion(adc, 272'000'000U / (legacy17 ? 17U : 7U));
     }
 }
@@ -136,7 +141,7 @@ TEST_F(AdcClockTest, MissingAndReservedAsyncSourcesProduceNoConversions) {
 TEST_F(AdcClockTest, DisabledPllpOutputAndMissingPllSourceDoNotFallBack) {
     auto* adc = mcu->adc("ADC1");
     writeRcc(0x88U, 1U << 28U);
-    writeRcc(0x00U, (1U << 8U) | (1U << 24U));
+    writeRcc(0x00U, 1U << 8U); // HSI on, PLL/HSE off
     for (const auto config : {
              2U | (24U << 8U) | (8U << 27U), // output disabled
              (24U << 8U) | (1U << 16U) | (8U << 27U), // no source
@@ -144,7 +149,9 @@ TEST_F(AdcClockTest, DisabledPllpOutputAndMissingPllSourceDoNotFallBack) {
              3U | (24U << 8U) | (1U << 16U) | (8U << 27U), // HSE disabled
              2U | (24U << 8U) | (1U << 16U) | (1U << 27U) // reserved P divider
          }) {
+        writeRcc(0x00U, 1U << 8U); // PLL off before PLLCFGR
         writeRcc(0x0cU, config);
+        writeRcc(0x00U, (1U << 8U) | (1U << 24U)); // PLL on
         start(adc);
         ASSERT_EQ(rig.events.advanceBy(1'000'000U).events_executed, 0U);
         EXPECT_TRUE(adc->samples().empty());
@@ -284,11 +291,13 @@ TEST_F(AdcClockTest, CcrClockFieldsCannotChangeWhileAnyGroupMemberIsEnabled) {
 
 TEST_F(AdcClockTest, PllpFrequencyIsIndependentOfPllrDivider) {
     // Nonintegral VCO source/M deliberately exercises the order of operations.
-    writeRcc(0x00U, (1U << 8U) | (1U << 16U) | (1U << 24U));
+    writeRcc(0x00U, (1U << 8U) | (1U << 16U)); // PLL off
     writeRcc(0x88U, 1U << 28U);
     for (std::uint32_t r = 0U; r < 4U; ++r) {
+        writeRcc(0x00U, (1U << 8U) | (1U << 16U)); // PLL off before PLLCFGR
         writeRcc(0x0cU, 3U | (2U << 4U) | (31U << 8U) | (1U << 16U)
                           | (7U << 27U) | (r << 25U));
+        writeRcc(0x00U, (1U << 8U) | (1U << 16U) | (1U << 24U)); // PLL on
         expectConversion(mcu->adc("ADC1"), (16'000'000ULL * 31U) / (3U * 7U));
     }
 }

@@ -8,6 +8,12 @@
 #include <utility>
 #include <vector>
 
+// Spec-backed checks for the STM32G4 I2C master.
+// Source: RM0440 Rev 9 chapter 41. Register offsets: CR1 0x00, CR2 0x04,
+// TIMINGR 0x10, ISR 0x18, ICR 0x1C, RXDR 0x24, TXDR 0x28. CR2.AUTOEND is
+// bit25 (not bit17, which is NBYTES[1]); NBYTES is bits 23:16.
+// Conflicts are recorded in CONFLICTS.md.
+
 namespace {
 
 constexpr auto byte = fil::mem::AccessSize::byte;
@@ -37,7 +43,7 @@ constexpr std::uint32_t dir_flag = 1U << 16U;
 constexpr std::uint32_t rd_wrn = 1U << 10U;
 constexpr std::uint32_t start_bit = 1U << 13U;
 constexpr std::uint32_t stop_bit = 1U << 14U;
-constexpr std::uint32_t autoend = 1U << 17U;
+constexpr std::uint32_t autoend = 1U << 25U; // RM0440 §41.7.2 CR2.AUTOEND
 
 void configure(fil::stm32g4::I2cPeripheral& i2c) {
     i2c.setInputClockHz(16'000'000U);
@@ -48,6 +54,10 @@ void configure(fil::stm32g4::I2cPeripheral& i2c) {
     ASSERT_EQ(i2c.byteDurationNs(), 11'250U);
 }
 
+// Spec: RM0440 §41.4.4/§41.7.2-3: TIMINGR SCLL/SCLH/PRESC set SCL timing;
+// CR2 must program NBYTES and START. ADDR bit3 and DIR bit16 in ISR, TXDR
+// write sends a byte, STOP bit14 ends the transfer and sets STOPF bit5/TC
+// bit6. 9 SCL periods per byte (8 data + ACK).
 TEST(I2cTest, WriteTransactionUsesSclTimingAndStopsCleanly) {
     fil::sim::EventLoop loop;
     fil::stm32g4::I2cPeripheral i2c("I2C1", &loop);
@@ -60,7 +70,7 @@ TEST(I2cTest, WriteTransactionUsesSclTimingAndStopsCleanly) {
     const fil::sim::SimTimeNs period = i2c.sclPeriodNs();
     const fil::sim::SimTimeNs byte_time = i2c.byteDurationNs();
 
-    ASSERT_TRUE(i2c.write(cr2, word, 0x42U | start_bit, write_context));
+    ASSERT_TRUE(i2c.write(cr2, word, 0x42U | (1U << 16U) | start_bit, write_context));
     EXPECT_TRUE(i2c.busy());
     EXPECT_NE(i2c.peekRegister(isr) & busy_flag, 0U);
 
@@ -84,6 +94,10 @@ TEST(I2cTest, WriteTransactionUsesSclTimingAndStopsCleanly) {
     EXPECT_FALSE(i2c.transactions().front().read);
 }
 
+// Spec: RM0440 §41.4.4/§41.7.2/§41.7.4: RD_WRN bit10, NBYTES bits 23:16, AUTOEND
+// bit25; in automatic-end read mode the master NACKs the last byte (NACKF
+// bit4) and generates STOP. ADDR/DIR/RXNE semantics are ISR bits 3/16/2,
+// RXDR at 0x24. Clock stretching is target-driven (I2C-bus feature).
 TEST(I2cTest, ReadTransactionHonorsClockStretchAndNacksTheLastByte) {
     fil::sim::EventLoop loop;
     fil::stm32g4::I2cPeripheral i2c("I2C1", &loop);
@@ -95,7 +109,7 @@ TEST(I2cTest, ReadTransactionHonorsClockStretchAndNacksTheLastByte) {
     const fil::sim::SimTimeNs period = i2c.sclPeriodNs();
     const fil::sim::SimTimeNs byte_time = i2c.byteDurationNs();
 
-    ASSERT_TRUE(i2c.write(cr2, word, 0x33U | rd_wrn | autoend | start_bit, write_context));
+    ASSERT_TRUE(i2c.write(cr2, word, 0x33U | (2U << 16U) | rd_wrn | autoend | start_bit, write_context));
     ASSERT_EQ(loop.runDueEvents(period).events_executed, 1U);
     ASSERT_EQ(loop.runDueEvents(period + byte_time + 500U).events_executed, 1U);
     EXPECT_NE(i2c.peekRegister(isr) & addr_flag, 0U);
@@ -121,6 +135,9 @@ TEST(I2cTest, ReadTransactionHonorsClockStretchAndNacksTheLastByte) {
     EXPECT_TRUE(i2c.transactions().front().read);
 }
 
+// Spec: RM0440 §41.7.2/§41.7.4: a NACK on the address byte sets NACKF
+// (ISR bit4), is gated by NACKIE (CR1 bit4), and with AUTOEND generates STOP
+// (STOPF bit5, busy cleared).
 TEST(I2cTest, AddressNackRaisesNackAndAutomaticStop) {
     fil::sim::EventLoop loop;
     fil::sim::TraceRecorder trace;
@@ -134,7 +151,7 @@ TEST(I2cTest, AddressNackRaisesNackAndAutomaticStop) {
     const fil::sim::SimTimeNs period = i2c.sclPeriodNs();
     const fil::sim::SimTimeNs byte_time = i2c.byteDurationNs();
 
-    ASSERT_TRUE(i2c.write(cr2, word, 0x51U | autoend | start_bit, write_context));
+    ASSERT_TRUE(i2c.write(cr2, word, 0x51U | (1U << 16U) | autoend | start_bit, write_context));
     ASSERT_EQ(loop.runDueEvents(period).events_executed, 1U);
     ASSERT_EQ(loop.runDueEvents(period + byte_time).events_executed, 1U);
     EXPECT_NE(i2c.peekRegister(isr) & nackf, 0U);
@@ -145,6 +162,11 @@ TEST(I2cTest, AddressNackRaisesNackAndAutomaticStop) {
     EXPECT_FALSE(i2c.busy());
 }
 
+// MODEL CONTRACT (spec-undefined): a repeated START while a transfer is
+// active is legal I2C; RM0440 does not define it as arbitration loss. The
+// model rejects the overlapping START and reports ARLO (ISR bit9) on the
+// error line (ERRIE, CR1 bit7). Coverage retained but not an architectural
+// requirement.
 TEST(I2cTest, RepeatedStartDuringAnActivePhaseReportsArbitrationLoss) {
     fil::sim::EventLoop loop;
     fil::stm32g4::I2cPeripheral i2c("I2C1", &loop);
@@ -157,9 +179,9 @@ TEST(I2cTest, RepeatedStartDuringAnActivePhaseReportsArbitrationLoss) {
         levels.emplace_back(line, asserted);
     });
 
-    ASSERT_TRUE(i2c.write(cr2, word, 0x20U | start_bit, write_context));
+    ASSERT_TRUE(i2c.write(cr2, word, 0x20U | (1U << 16U) | start_bit, write_context));
     ASSERT_TRUE(i2c.busy());
-    ASSERT_TRUE(i2c.write(cr2, word, 0x21U | start_bit, write_context));
+    ASSERT_TRUE(i2c.write(cr2, word, 0x21U | (1U << 16U) | start_bit, write_context));
     EXPECT_NE(i2c.peekRegister(isr) & arlo, 0U);
     EXPECT_EQ(i2c.peekRegister(cr2) & start_bit, 0U) << "START is self-clearing";
     EXPECT_NE(std::find(levels.begin(), levels.end(),
@@ -167,6 +189,9 @@ TEST(I2cTest, RepeatedStartDuringAnActivePhaseReportsArbitrationLoss) {
         << "I2C errors drive the secondary error interrupt line";
 }
 
+// MODEL CONTRACT (spec-undefined): gating the I2C kernel clock mid-transfer
+// freezes the phase deadline and resumes it. RM0440 §41.4.4 defines the baud
+// generator but not a software-visible mid-transfer freeze.
 TEST(I2cTest, ClockGatePausesAndResumesPhaseDeadline) {
     fil::sim::EventLoop loop;
     fil::stm32g4::I2cPeripheral i2c("I2C1", &loop);
@@ -175,7 +200,7 @@ TEST(I2cTest, ClockGatePausesAndResumesPhaseDeadline) {
     const fil::sim::SimTimeNs period = i2c.sclPeriodNs();
     const fil::sim::SimTimeNs byte_time = i2c.byteDurationNs();
 
-    ASSERT_TRUE(i2c.write(cr2, word, 0x42U | start_bit, write_context));
+    ASSERT_TRUE(i2c.write(cr2, word, 0x42U | (1U << 16U) | start_bit, write_context));
     ASSERT_TRUE(i2c.busy());
     ASSERT_EQ(loop.runDueEvents(period).events_executed, 1U); // start phase
     i2c.setClockEnabled(false);
@@ -196,6 +221,8 @@ TEST(I2cTest, ClockGatePausesAndResumesPhaseDeadline) {
     EXPECT_TRUE(i2c.clockEnabled());
 }
 
+// Spec: RM0440 §41.7.2/§41.7.4: read master with RD_WRN and NBYTES, AUTOEND,
+// RXDR reads; a scripted target response is simulator plumbing.
 TEST(I2cTest, ScriptedReadCallbackSuppliesResponseData) {
     fil::sim::EventLoop loop;
     fil::stm32g4::I2cPeripheral i2c("I2C1", &loop);
@@ -211,7 +238,7 @@ TEST(I2cTest, ScriptedReadCallbackSuppliesResponseData) {
     const fil::sim::SimTimeNs period = i2c.sclPeriodNs();
     const fil::sim::SimTimeNs byte_time = i2c.byteDurationNs();
 
-    ASSERT_TRUE(i2c.write(cr2, word, 0x08U | rd_wrn | autoend | start_bit, write_context));
+    ASSERT_TRUE(i2c.write(cr2, word, 0x08U | (2U << 16U) | rd_wrn | autoend | start_bit, write_context));
     ASSERT_EQ(loop.runDueEvents(period).events_executed, 1U);
     ASSERT_EQ(loop.runDueEvents(period + byte_time).events_executed, 1U);
     ASSERT_TRUE(i2c.write(icr, word, addr_flag, write_context));

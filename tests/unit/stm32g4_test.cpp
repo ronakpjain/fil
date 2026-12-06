@@ -345,9 +345,10 @@ TEST(Stm32G4Test, AdcCommonClockTracksRccPllChanges) {
     ASSERT_TRUE(mcu);
     constexpr auto word = fil::mem::AccessSize::word;
     constexpr auto half = fil::mem::AccessSize::halfword;
-    // PLL source HSE=16 MHz, M=1, N=85, R=8 => SYSCLK/HCLK=170 MHz.
+    // HSE=16 MHz, PLLM=3 (/4), PLLN=85 -> 340 MHz VCO, PLLR=00 (/2),
+    // PLLREN=1 -> 170 MHz SYSCLK/HCLK (RM0440 §7.4.4; VCO must stay <=344 MHz).
     ASSERT_TRUE(mcu.value()->router().write(0x2100cU, word,
-        3U | (85U << 8U) | (3U << 25U), {}));
+        3U | (3U << 4U) | (85U << 8U) | (1U << 24U) | (0U << 25U), {}));
     ASSERT_TRUE(mcu.value()->router().write(0x21000U, word,
         (1U << 16U) | (1U << 24U), {}));
     ASSERT_TRUE(mcu.value()->router().write(0x21008U, word, 3U, {}));

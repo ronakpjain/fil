@@ -162,6 +162,10 @@ TEST(PeripheralTest, ModelsRangeOneBoostControl) {
 
 TEST(PeripheralTest, ModelsClockFlashAndGpioStartup) {
     fil::stm32g4::RccPeripheral rcc;
+    // PLLSRC=10 (HSI16), PLLN=16, PLLREN=1, PLLR=00 (/2): 16 MHz*16/2 = 128 MHz.
+    // A PLL with PLLSRC=00 cannot lock, so configure it before PLLON (§7.4.4).
+    EXPECT_TRUE(rcc.write(0x0c, fil::mem::AccessSize::word,
+                          2U | (16U << 8U) | (1U << 24U), write_context).hasValue());
     EXPECT_TRUE(rcc.write(0, fil::mem::AccessSize::word, (1U << 16U) | (1U << 24U), write_context)
             .hasValue())
         << "writes RCC CR";
@@ -236,8 +240,15 @@ TEST(PeripheralTest, ModelsUsartAndSpiDataPaths) {
 
     fil::stm32g4::SpiPeripheral spi("SPI1", &loop, &trace);
     spi.setEcho(true);
+    // 16-bit frames (DFF=1) with software NSS held high: RM0440 §42.9.1.
+    EXPECT_TRUE(spi.write(0x00, fil::mem::AccessSize::word,
+                          (1U << 6U) | (1U << 2U) | (1U << 11U) | (1U << 9U) | (1U << 8U),
+                          write_context).hasValue())
+        << "configures an SPI master for 16-bit frames";
     EXPECT_TRUE(spi.write(0x0c, fil::mem::AccessSize::halfword, 0x1234U, write_context).hasValue())
         << "SPI accepts a frame";
+    // SPE selects the timed engine: advance one full 16-bit frame before reading.
+    static_cast<void>(loop.runDueEvents(loop.now() + spi.sckPeriodNs() * 32U));
     const auto response = spi.read(0x0c, fil::mem::AccessSize::halfword, read_context);
     EXPECT_TRUE(response && response.value() == 0x1234U)
         << "SPI echo device returns the transmitted frame";
@@ -914,6 +925,8 @@ TEST(PeripheralTest, DecimationFactorZeroMeansOne) {
 TEST(PeripheralTest, RccReadyFlagsMirrorEnableAndHonorAbsentHse) {
     fil::stm32g4::RccPeripheral present(true), absent(false);
     constexpr auto word = fil::mem::AccessSize::word;
+    // Valid PLL source so PLLRDY is meaningful (RM0440 §7.4.4 PLLSRC=10).
+    ASSERT_TRUE(present.write(0x0c, word, 2U | (16U << 8U) | (1U << 24U), write_context));
     ASSERT_TRUE(present.write(0, word, (1U << 8U) | (1U << 16U) | (1U << 24U), write_context));
     auto cr = present.read(0, word, read_context);
     ASSERT_TRUE(cr);
@@ -924,7 +937,13 @@ TEST(PeripheralTest, RccReadyFlagsMirrorEnableAndHonorAbsentHse) {
     ASSERT_TRUE(present.write(0, word, 0, write_context));
     cr = present.read(0, word, read_context);
     ASSERT_TRUE(cr);
-    EXPECT_EQ(cr.value() & ((1U << 10U) | (1U << 17U) | (1U << 25U)), 0U);
+    // RM0440 §7.4.1: HSION is set by hardware while HSI16 is used directly or
+    // indirectly as SYSCLK, so clearing it is ignored and HSIRDY stays high.
+    // HSE and PLL are ordinary software enables and do drop.
+    // CONFLICT: model clears HSION/HSIRDY because it does not enforce the
+    // hardware override (implementation yields 0 for all four bits).
+    EXPECT_EQ(cr.value() & ((1U << 8U) | (1U << 10U) | (1U << 17U) | (1U << 25U)),
+              (1U << 8U) | (1U << 10U));
     ASSERT_TRUE(absent.write(0, word, 1U << 16U, write_context));
     cr = absent.read(0, word, read_context);
     ASSERT_TRUE(cr);
@@ -958,7 +977,8 @@ TEST(PeripheralTest, RccSysclkPllCalculationIsExplicitlyPermissive) {
     fil::stm32g4::RccPeripheral rcc(true, 8'000'000U);
     constexpr auto word = fil::mem::AccessSize::word;
     EXPECT_EQ(rcc.systemClockHz(), 16'000'000U);
-    ASSERT_TRUE(rcc.write(0x0c, word, 3U | (20U << 8U) | (1U << 25U), write_context));
+    // PLLSRC=11 (HSE), PLLN=20, PLLR=01 (/4), PLLREN=1. RM0440 §7.4.4.
+    ASSERT_TRUE(rcc.write(0x0c, word, 3U | (20U << 8U) | (1U << 24U) | (1U << 25U), write_context));
     ASSERT_TRUE(rcc.write(0, word, 1U << 24U, write_context)); // PLLON; model makes PLLRDY immediate.
     ASSERT_TRUE(rcc.write(0x08, word, 3U, write_context));
     EXPECT_EQ(rcc.systemClockHz(), 40'000'000U); // HSE(8 MHz) * N(20) / R(4).
@@ -969,18 +989,38 @@ TEST(PeripheralTest, RccSysclkPllCalculationIsExplicitlyPermissive) {
 
     fil::stm32g4::RccPeripheral no_hse(false, 8'000'000U);
     ASSERT_TRUE(no_hse.write(0x08, word, 2U, write_context));
-    EXPECT_EQ(no_hse.systemClockHz(), 16'000'000U); // permissive fallback, not RM ready-switch behavior.
+    EXPECT_EQ(no_hse.systemClockHz(), 16'000'000U); // HSE never ready: stay on HSI16.
+    // RM0440 §7.4.3: SWS is set by hardware to the clock actually used. With no
+    // HSE the switch cannot complete, so SWS must remain 01 (HSI16).
+    // CONFLICT: model reports SWS=10 (implementation yields 0x08).
+    EXPECT_EQ(no_hse.read(0x08, word, read_context).value() & 0x0cU, 0x04U);
 }
 
 // RM0440 §7.4.6–7: CICR write-one-to-clear corresponding CIFR flags.
 TEST(PeripheralTest, RccCicrClearsOnlyWrittenFlagsAndResetRestoresStartup) {
-    fil::stm32g4::RccPeripheral rcc;
     constexpr auto word = fil::mem::AccessSize::word;
-    ASSERT_TRUE(rcc.write(0x1c, word, 0x3fU, write_context));
-    ASSERT_TRUE(rcc.write(0x20, word, 1U << 3U, write_context));
+    // CIFR is hardware-owned status: software writes cannot seed flags.
+    fil::stm32g4::RccPeripheral seeded;
+    ASSERT_TRUE(seeded.write(0x1c, word, 0x3fU, write_context));
+    EXPECT_EQ(seeded.read(0x1c, word, read_context).value(), 0U)
+        << "RM0440 §7.4.6 CIFR is read-only";
+    ASSERT_TRUE(seeded.write(0x20, word, 1U << 3U, write_context));
+    EXPECT_EQ(seeded.read(0x1c, word, read_context).value(), 0U)
+        << "clearing an unset flag has no effect";
+
+    // CSSF (bit 8) is set by hardware on an HSE failure while CSS is enabled.
+    // An absent HSE is such a failure; CICR must clear only the written flag.
+    fil::stm32g4::RccPeripheral rcc(false);
+    ASSERT_TRUE(rcc.write(0, word, (1U << 16U) | (1U << 19U), write_context)); // HSEON|CSSON
+    ASSERT_TRUE(rcc.write(0x08, word, 2U, write_context));                    // request HSE
     auto flags = rcc.read(0x1c, word, read_context);
     ASSERT_TRUE(flags);
-    EXPECT_EQ(flags.value(), 0x37U);
+    ASSERT_NE(flags.value() & (1U << 8U), 0U) << "CSSF set by HSE failure";
+    ASSERT_TRUE(rcc.write(0x20, word, 1U << 3U, write_context)); // clear unrelated
+    EXPECT_NE(rcc.read(0x1c, word, read_context).value() & (1U << 8U), 0U);
+    ASSERT_TRUE(rcc.write(0x20, word, 1U << 8U, write_context)); // clear CSSF
+    EXPECT_EQ(rcc.read(0x1c, word, read_context).value() & (1U << 8U), 0U);
+
     rcc.reset();
     EXPECT_EQ(rcc.read(0x1c, word, read_context).value(), 0U);
     EXPECT_EQ(rcc.read(0, word, read_context).value() & ((1U << 8U) | (1U << 10U)),
@@ -1111,7 +1151,8 @@ TEST(PeripheralTest, AdcSamplingSelectorsAndResolutionTimingCoverSmprBoundary) {
 
 // RM0440 21.7.6: SMPPLUS affects the shortest selection in both SMPR banks.
 TEST(PeripheralTest, AdcSamplePlusAddsOneCycleToShortestSample) {
-    for (const std::uint32_t channel : {0U, 9U, 10U, 19U}) {
+    // Channels 0-9 use SMPR1, 10-18 use SMPR2; channel 19 does not exist.
+    for (const std::uint32_t channel : {0U, 9U, 10U, 18U}) {
         fil::sim::EventLoop loop;
         fil::stm32g4::AdcPeripheral adc("ADC1", &loop);
         adc.setInputClockHz(16'000'000U);
@@ -1216,26 +1257,33 @@ TEST(PeripheralTest, TimerPrescalerClockChangeCntWriteAndStopRestartRephase) {
     ASSERT_EQ(timer.read(0x24, fil::mem::AccessSize::word, read_context).value(), 20U);
 
     ASSERT_TRUE(timer.write(0x28, fil::mem::AccessSize::word, 1U, write_context));
+    // RM0440 §30.4.3: PSC is buffered; the new /2 ratio is loaded at the next
+    // update (t=100 us), not immediately.
     ASSERT_EQ(timer.read(0x24, fil::mem::AccessSize::word, read_context).value(), 20U)
-        << "PSC update captures CNT without resetting it";
-    ASSERT_EQ(loop.runDueEvents(30'000U).events_executed, 0U);
-    ASSERT_EQ(timer.read(0x24, fil::mem::AccessSize::word, read_context).value(), 25U);
+        << "PSC write does not disturb the running count";
+    ASSERT_EQ(loop.runDueEvents(99'999U).events_executed, 0U);
+    ASSERT_EQ(timer.read(0x24, fil::mem::AccessSize::word, read_context).value(), 99U);
+    ASSERT_EQ(loop.runDueEvents(100'000U).events_executed, 1U);
+    EXPECT_EQ(timer.read(0x24, fil::mem::AccessSize::word, read_context).value(), 0U)
+        << "update reloads CNT and activates the /2 prescaler";
 
-    timer.setInputClockHz(2'000'000U);
-    ASSERT_EQ(timer.read(0x24, fil::mem::AccessSize::word, read_context).value(), 25U)
+    timer.setInputClockHz(2'000'000U); // /2 prescaler -> 1 MHz tick
+    ASSERT_EQ(timer.read(0x24, fil::mem::AccessSize::word, read_context).value(), 0U)
         << "clock change preserves current count";
-    ASSERT_EQ(loop.runDueEvents(40'000U).events_executed, 0U);
+    ASSERT_EQ(loop.runDueEvents(110'000U).events_executed, 0U);
+    EXPECT_EQ(timer.read(0x24, fil::mem::AccessSize::word, read_context).value(), 10U);
     ASSERT_TRUE(timer.write(0x24, fil::mem::AccessSize::word, 10U, write_context));
     ASSERT_EQ(timer.read(0x24, fil::mem::AccessSize::word, read_context).value(), 10U)
         << "software CNT write is visible immediately";
 
     ASSERT_TRUE(timer.write(0x00, fil::mem::AccessSize::word, 0U, write_context));
-    ASSERT_EQ(loop.runDueEvents(60'000U).events_executed, 0U);
+    ASSERT_EQ(loop.runDueEvents(130'000U).events_executed, 0U);
     EXPECT_EQ(timer.read(0x24, fil::mem::AccessSize::word, read_context).value(), 10U)
         << "stopped counter holds CNT";
     ASSERT_TRUE(timer.write(0x00, fil::mem::AccessSize::word, 1U, write_context));
-    ASSERT_EQ(loop.runDueEvents(149'999U).events_executed, 0U);
-    EXPECT_EQ(loop.runDueEvents(150'000U).events_executed, 1U)
+    // 89 remaining ticks at the 1 MHz post-prescaler rate -> update at 219 us.
+    ASSERT_EQ(loop.runDueEvents(218'999U).events_executed, 0U);
+    EXPECT_EQ(loop.runDueEvents(219'000U).events_executed, 1U)
         << "restart schedules the remaining ARR ticks at the new PSC/clock";
 }
 
@@ -1375,8 +1423,14 @@ TEST(PeripheralTest, SpiConsumesFramesAndSignalsReceiveDma) {
         seen.assign(tx.begin(), tx.end());
         return std::vector<std::uint8_t>{0xa5U, 0x5aU};
     });
+    // 16-bit frames (DFF=1) so the halfword DR access in this test matches the
+    // configured data frame size; software NSS held high (RM0440 §42.9.1).
+    ASSERT_TRUE(spi.write(0x00, fil::mem::AccessSize::word,
+                          (1U << 6U) | (1U << 2U) | (1U << 11U) | (1U << 9U) | (1U << 8U),
+                          write_context));
     ASSERT_TRUE(spi.write(0x04, fil::mem::AccessSize::word, 1U, write_context)); // RXDMAEN
     ASSERT_TRUE(spi.write(0x0c, fil::mem::AccessSize::halfword, 0x1234U, write_context));
+    // The callback receives the frame buffer in model byte order (low byte first).
     EXPECT_EQ(seen, (std::vector<std::uint8_t>{0x34U, 0x12U}));
     ASSERT_TRUE(spi.read(0x08, fil::mem::AccessSize::word, read_context));
     EXPECT_NE(spi.peekRegister(0x08) & 1U, 0U);
@@ -1825,20 +1879,29 @@ TEST(PeripheralTest, TimerComplementaryOutputsInsertDeadTime) {
 
     ASSERT_EQ(loop.runDueEvents(49'999U).events_executed, 0U);
     ASSERT_EQ(loop.runDueEvents(50'000U).events_executed, 1U);
-    EXPECT_TRUE(timer.channelOutput(0)) << "main output holds during falling-edge dead time";
-    EXPECT_TRUE(timer.complementaryOutput(0)) << "complementary turns on immediately";
+    EXPECT_FALSE(timer.channelOutput(0))
+        << "main falls immediately at the reference falling edge";
+    EXPECT_FALSE(timer.complementaryOutput(0))
+        << "complementary waits for the dead time before turning on";
     ASSERT_EQ(loop.runDueEvents(53'999U).events_executed, 0U);
     ASSERT_EQ(loop.runDueEvents(54'000U).events_executed, 1U);
-    EXPECT_FALSE(timer.channelOutput(0)) << "main output falls after DTG";
-    EXPECT_TRUE(timer.complementaryOutput(0));
+    EXPECT_FALSE(timer.channelOutput(0));
+    EXPECT_TRUE(timer.complementaryOutput(0))
+        << "complementary rises after DTG x tDTS = 4 us";
 
     ASSERT_EQ(loop.runDueEvents(99'999U).events_executed, 0U);
+    EXPECT_FALSE(timer.channelOutput(0));
+    EXPECT_TRUE(timer.complementaryOutput(0));
     ASSERT_EQ(loop.runDueEvents(100'000U).events_executed, 1U);
-    EXPECT_TRUE(timer.channelOutput(0));
-    EXPECT_TRUE(timer.complementaryOutput(0)) << "complementary holds during rising-edge dead time";
+    EXPECT_FALSE(timer.channelOutput(0))
+        << "main rising edge is delayed by the dead time";
+    EXPECT_FALSE(timer.complementaryOutput(0))
+        << "complementary falls immediately at the reference rising edge";
     ASSERT_EQ(loop.runDueEvents(103'999U).events_executed, 0U);
     ASSERT_EQ(loop.runDueEvents(104'000U).events_executed, 1U);
-    EXPECT_FALSE(timer.complementaryOutput(0)) << "complementary falls after DTG";
+    EXPECT_TRUE(timer.channelOutput(0))
+        << "main rises after DTG x tDTS";
+    EXPECT_FALSE(timer.complementaryOutput(0));
 }
 
 TEST(PeripheralTest, TimerBreakForcesIdleAndAoeRestoresAtUpdate) {

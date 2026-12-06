@@ -72,6 +72,8 @@ TEST(ExtiEventTest, RisingFallingSoftwareAndEventModesAreDistinct) {
     EXPECT_NE(exti.eventLatch() & (std::uint64_t{1U} << 5U), 0U);
 
     // Both masks on line 6 latch the event and assert the NVIC line.
+    // RM0440 §15.4: EXTI lines 5-9 share one NVIC line (IRQ 23); the model
+    // reports that shared output as internal line 5.
     ASSERT_TRUE(exti.write(0x00U, word, (1U << 2U) | (1U << 3U) | (1U << 4U) | (1U << 6U),
                            write_context));
     ASSERT_TRUE(exti.write(0x04U, word, (1U << 5U) | (1U << 6U), write_context));
