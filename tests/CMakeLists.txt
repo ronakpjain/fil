@@ -24,6 +24,7 @@ add_executable(fil_tests
     unit/gdb_server_test.cpp
     unit/hard_float_firmware_test.cpp
     unit/hardware_comparison_test.cpp
+    unit/hrtim_test.cpp
     unit/live_gdb_test.cpp
     unit/jit_test.cpp
     unit/micro_jit_test.cpp
