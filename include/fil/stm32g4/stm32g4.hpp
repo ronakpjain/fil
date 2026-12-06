@@ -14,6 +14,7 @@
 #include <cstdint>
 #include <memory>
 #include <fstream>
+#include <list>
 #include <optional>
 #include <string_view>
 #include <vector>
@@ -28,6 +29,7 @@ class MemoryBus;
 namespace fil::stm32g4 {
 
 enum class WatchdogReset { independent, window };
+class HrtimPeripheral;
 
 /**
  * @brief Owns and routes the peripheral models for one STM32G474 instance.
@@ -56,7 +58,7 @@ public:
     [[nodiscard]] mem::MmioRouter& router() noexcept { return router_; }
 
     /** @brief Installs the finalized memory bus used by DMA transfers. */
-    void attachMemory(mem::MemoryBus& memory) noexcept;
+    void attachMemory(mem::MemoryBus& memory);
 
     /** @brief Applies external pin, UART, ADC, and SPI behavior from board config. */
     [[nodiscard]] Result<void> configure(const config::BoardConfig& board);
@@ -90,7 +92,9 @@ public:
     [[nodiscard]] UsartPeripheral* usart(std::string_view name) noexcept;
     [[nodiscard]] AdcPeripheral* adc(std::string_view name) noexcept;
     [[nodiscard]] SpiPeripheral* spi(std::string_view name) noexcept;
+    [[nodiscard]] I2cPeripheral* i2c(std::string_view name) noexcept;
     [[nodiscard]] FdcanPeripheral* fdcan(std::string_view name) noexcept;
+    [[nodiscard]] HrtimPeripheral& hrtim() noexcept { return *hrtim_; }
     [[nodiscard]] SyscfgPeripheral& syscfg() noexcept { return syscfg_; }
     [[nodiscard]] ExtiPeripheral& exti() noexcept { return exti_; }
     /** @brief Enables MCU restarts requested by either guest watchdog. */
@@ -110,8 +114,17 @@ private:
 
     [[nodiscard]] Result<void> mapDevices();
     void wireInterrupts();
+    void wireClockTree();
+    void wireTimerPins();
+    void wireUsartPins();
     void clearInterruptLines();
+    void wireAdcTriggers();
+    void queueAdcTrigger(std::string_view producer, unsigned signal, sim::SimTimeNs at,
+                         std::optional<bool> level = std::nullopt);
+    void queuePeripheralEvent(sim::SimTimeNs at, std::function<void(sim::SimTimeNs)> callback);
+    void cancelQueuedAdcTriggers();
     void serviceDmaRequest(std::uint8_t request);
+    void serviceI2cDma(I2cPeripheral& port, std::uint8_t rx_request, bool transmit);
     [[nodiscard]] bool serviceDmaRequestOnce(std::uint8_t request);
     template <typename Port>
     void serviceSerialDma(Port& port, std::uint8_t rx_request, bool transmit);
@@ -123,6 +136,9 @@ private:
     );
 
     cortexm::SystemControl& system_;
+    sim::EventLoop& event_loop_;
+    std::list<sim::EventId> adc_trigger_events_;
+    std::shared_ptr<std::uint64_t> adc_trigger_generation_{std::make_shared<std::uint64_t>(0)};
     mem::MmioRouter router_;
     std::array<std::uint64_t, 240> irq_sources_{};
     std::array<std::uint64_t, 2> dma_interrupt_generations_{};
@@ -148,7 +164,9 @@ private:
     std::vector<std::unique_ptr<AdcPeripheral>> adc_;
     std::vector<std::unique_ptr<AdcCommonPeripheral>> adc_common_;
     std::vector<std::unique_ptr<SpiPeripheral>> spi_;
+    std::vector<std::unique_ptr<I2cPeripheral>> i2c_;
     std::vector<std::unique_ptr<FdcanPeripheral>> fdcan_;
+    std::unique_ptr<HrtimPeripheral> hrtim_;
     std::vector<std::unique_ptr<std::ofstream>> usart_tx_files_;
     bool mapped_{false};
     std::optional<WatchdogReset> watchdog_reset_;

@@ -1,7 +1,11 @@
 #include "fil/stm32g4/stm32g4.hpp"
 
+#include "adc_trigger_routes.hpp"
 #include "fil/cortexm/system_control.hpp"
+#include "fil/stm32g4/hrtim.hpp"
+#include "pin_routes.hpp"
 
+#include <algorithm>
 #include <array>
 #include <bit>
 #include <cassert>
@@ -20,6 +24,10 @@ namespace {
 
 constexpr std::uint32_t peripheral_base = 0x40000000U;
 constexpr std::uint32_t adc_data_offset = 0x40U;
+
+[[nodiscard]] std::size_t portIndex(const detail::AlternatePin& pin) {
+    return static_cast<std::size_t>(pin.port - 'A');
+}
 
 struct PeripheralSpec {
     std::string_view name;
@@ -41,12 +49,31 @@ constexpr PeripheralSpec spi_specs[]{
     {"SPI1", 0x40013000U, 35U, 10U}, {"SPI2", 0x40003800U, 36U, 12U},
     {"SPI3", 0x40003c00U, 51U, 14U},
 };
+constexpr PeripheralSpec i2c_specs[]{
+    {"I2C1", 0x40005400U, 31U, 16U}, {"I2C2", 0x40005800U, 33U, 18U},
+    {"I2C3", 0x40007800U, 92U, 20U}, {"I2C4", 0x40008400U, 82U, 22U},
+};
 constexpr PeripheralSpec timer_specs[]{
     {"TIM2", 0x40000000U, 28U}, {"TIM3", 0x40000400U, 29U}, {"TIM4", 0x40000800U, 30U},
     {"TIM6", 0x40001000U, 54U}, {"TIM7", 0x40001400U, 55U}, {"TIM1", 0x40012c00U, 25U},
     {"TIM8", 0x40013400U, 44U}, {"TIM15", 0x40014000U, 24U}, {"TIM16", 0x40014400U, 25U},
     {"TIM17", 0x40014800U, 26U}, {"TIM20", 0x40015000U, 78U}, {"TIM5", 0x40000c00U, 50U},
 };
+// RM0440 DMAMUX requests in TimerDmaRequest order, for timer_specs above.
+constexpr std::array<std::array<std::uint8_t, 7>, std::size(timer_specs)> timer_dma_requests{{
+    {60, 56, 57, 58, 59, 0, 0},       // TIM2
+    {65, 61, 62, 63, 64, 0, 66},      // TIM3
+    {71, 67, 68, 69, 70, 0, 0},       // TIM4
+    {8, 0, 0, 0, 0, 0, 0},            // TIM6
+    {9, 0, 0, 0, 0, 0, 0},            // TIM7
+    {46, 42, 43, 44, 45, 48, 47},     // TIM1
+    {53, 49, 50, 51, 52, 55, 54},     // TIM8
+    {79, 78, 0, 0, 0, 81, 80},       // TIM15
+    {83, 82, 0, 0, 0, 0, 0},         // TIM16
+    {85, 84, 0, 0, 0, 0, 0},         // TIM17
+    {90, 86, 87, 88, 89, 94, 93},     // TIM20
+    {76, 72, 73, 74, 75, 0, 77},      // TIM5
+}};
 constexpr PeripheralSpec adc_specs[]{
     {"ADC1", 0x50000000U, 18U, 5U}, {"ADC2", 0x50000100U, 18U, 36U},
     {"ADC3", 0x50000400U, 47U, 37U}, {"ADC4", 0x50000500U, 61U, 38U},
@@ -74,6 +101,7 @@ Stm32G4::Stm32G4(
     const bool hse_present,
     const std::uint64_t hse_hz
 ) : system_(system),
+    event_loop_(event_loop),
     router_(peripheral_base, 0x20000000U, "stm32g4-peripherals", true, 0),
     rcc_(hse_present, hse_hz, &event_loop, &trace),
     flash_(&event_loop, &trace),
@@ -103,15 +131,18 @@ Stm32G4::Stm32G4(
         "ADC345_COMMON", std::vector<AdcPeripheral*>{adc_[2].get(), adc_[3].get(), adc_[4].get()}, &event_loop, &trace));
 
     createDevices(spi_, spi_specs);
+    createDevices(i2c_, i2c_specs);
 
     for (std::uint32_t instance = 1U; instance <= FdcanMessageRam::controllerCount; ++instance) {
         fdcan_.push_back(std::make_unique<FdcanPeripheral>(instance, fdcan_message_ram_, &event_loop, &trace));
     }
 
     exti_.setSyscfg(&syscfg_);
+    hrtim_ = std::make_unique<HrtimPeripheral>("HRTIM1", 16'000'000U, &event_loop, &trace);
 }
 
 Stm32G4::~Stm32G4() {
+    cancelQueuedAdcTriggers();
     clearInterruptLines();
 }
 
@@ -128,6 +159,10 @@ Result<std::unique_ptr<Stm32G4>> Stm32G4::create(
     auto mapped = mcu->mapDevices();
     if (!mapped) return mapped.error();
     mcu->wireInterrupts();
+    mcu->wireClockTree();
+    mcu->wireAdcTriggers();
+    mcu->wireTimerPins();
+    mcu->wireUsartPins();
     return mcu;
 }
 
@@ -161,6 +196,8 @@ Result<void> Stm32G4::mapDevices() {
     if (auto result = mapFamily(timers_, timer_specs); !result) return result.error();
     if (auto result = mapFamily(adc_, adc_specs); !result) return result.error();
     if (auto result = mapFamily(spi_, spi_specs); !result) return result.error();
+    if (auto result = mapFamily(i2c_, i2c_specs); !result) return result.error();
+    if (auto result = map(0x40016800U, *hrtim_); !result) return result.error();
     for (std::size_t index = 0; index < fdcan_.size(); ++index) {
         auto result = map(FdcanPeripheral::baseAddresses[index], *fdcan_[index]);
         if (!result) return result.error();
@@ -207,6 +244,13 @@ void Stm32G4::wireInterrupts() {
     };
     connectFamily(usart_, usart_specs);
     connectFamily(spi_, spi_specs);
+    for (std::size_t i = 0; i < i2c_.size(); ++i) {
+        const auto irq = i2c_specs[i].irq;
+        connect(*i2c_[i], std::array{irq, static_cast<std::uint16_t>(irq + 1U)});
+        i2c_[i]->setDmaRequestCallback([this, i](bool transmit) {
+            serviceI2cDma(*i2c_[i], i2c_specs[i].dma_request, transmit);
+        });
+    }
     connectFamily(timers_, timer_specs);
     for (std::size_t index = 0; index < adc_.size(); ++index) {
         connect(*adc_[index], std::array{adc_specs[index].irq});
@@ -228,17 +272,26 @@ void Stm32G4::wireInterrupts() {
     // new pending edges through another peripheral sharing the same IRQ.
     connect(dma1_, std::array<std::uint16_t, 8>{11U, 12U, 13U, 14U, 15U, 16U, 17U, 96U}, true);
     dma_interrupt_generations_[0] = dma1_.interruptLevelCallbackGeneration();
+    dma1_.setBeatCallback([this](std::uint32_t channel) { dmamux_.acknowledgeRequest(channel - 1U); });
     connect(dma2_, std::array<std::uint16_t, 8>{56U, 57U, 58U, 59U, 60U, 97U, 98U, 99U}, true);
     dma_interrupt_generations_[1] = dma2_.interruptLevelCallbackGeneration();
+    dma2_.setBeatCallback([this](std::uint32_t channel) { dmamux_.acknowledgeRequest(channel + 7U); });
     connect(exti_, std::array<std::uint16_t, 7>{6U, 7U, 8U, 9U, 10U, 23U, 40U});
+    connect(flash_, std::array<std::uint16_t, 1>{4U});
+    connect(wwdg_, std::array<std::uint16_t, 1>{0U});
+    connect(*hrtim_, std::array<std::uint16_t, 8>{67U, 68U, 69U, 70U, 71U, 72U, 74U, 73U});
     for (std::size_t port = 0; port < gpio_.size(); ++port) {
-        gpio_[port]->setEdgeCallback([this, port](const std::uint32_t pin, const bool high, const sim::SimTimeNs) {
+        gpio_[port]->setEdgeCallback([this, port](const std::uint32_t pin, const bool high,
+                                                 const sim::SimTimeNs at) {
             exti_.notifyGpioEdge(static_cast<std::uint32_t>(port), pin, high);
+            if (syscfg_.portForLine(pin) == static_cast<std::int32_t>(port)) {
+                queueAdcTrigger("EXTI", pin, at, high);
+            }
         });
     }
     // RM0440 Table 91 DMAMUX requests: USART1-3 RX 24/26/28 TX 25/27/29,
-    // SPI1-3 RX 10/12/14 TX 11/13/15. Bursts drain the channel synchronously
-    // with suppression so TDR/DR writes do not recurse.
+    // SPI1-3 RX 10/12/14 TX 11/13/15. Request callbacks are suppressed
+    // while servicing a transfer so TDR/DR writes cannot recurse.
     const auto connectSerialDma = [&](auto& devices, const std::span<const PeripheralSpec> specs) {
         for (std::size_t i = 0; i < specs.size(); ++i) {
             devices[i]->setDmaRequestCallback(
@@ -252,8 +305,116 @@ void Stm32G4::wireInterrupts() {
     const auto dma_enable_trigger = [this](const std::uint32_t) { serviceAllSerialDma(); };
     dma1_.setEnableCallback(dma_enable_trigger);
     dma2_.setEnableCallback(dma_enable_trigger);
-    rcc_.setClockChangedCallback([this](const std::uint64_t frequency) {
-        for (auto& timer : timers_) timer->setInputClockHz(frequency);
+    iwdg_.setResetCallback([this] {
+        if (!watchdog_reset_) watchdog_reset_ = WatchdogReset::independent;
+    });
+    wwdg_.setResetCallback([this] {
+        if (!watchdog_reset_) watchdog_reset_ = WatchdogReset::window;
+    });
+}
+
+void Stm32G4::wireClockTree() {
+    constexpr std::uint32_t apb1_enr1 = 0x58U;
+    constexpr std::uint32_t apb2_enr = 0x60U;
+    struct GateState {
+        bool enabled;
+        bool ignore_initial_disable;
+    };
+    const auto bindTimerClock = [this](auto& timer, const std::string_view domain,
+                                       std::uint32_t enr, std::uint32_t bit, bool legacy_enabled) {
+        auto gate = std::make_shared<GateState>(GateState{legacy_enabled, legacy_enabled});
+        rcc_.subscribeClockDomain(domain, [&timer, gate](const ClockDomain& clock) {
+            timer.setInputClockHz(gate->enabled ? clock.hz : 0U);
+        });
+        rcc_.subscribeClockGate(timer.name(), enr, bit,
+            [this, &timer, gate, domain](bool enabled) {
+                if (std::exchange(gate->ignore_initial_disable, false) && !enabled) return;
+                gate->enabled = enabled;
+                timer.setInputClockHz(enabled ? rcc_.clockDomain(domain).hz : 0U);
+            });
+    };
+    const auto bindReset = [this](RegisterPeripheral& device, std::uint32_t rstr, std::uint32_t bit) {
+        rcc_.subscribePeripheralReset(device.name(), rstr, bit, [&device] { device.reset(); });
+    };
+    const auto bindSerialClock = [this](auto& device, const std::string_view domain,
+                                         std::uint32_t enr, std::uint32_t bit, bool legacy_enabled) {
+        auto gate = std::make_shared<GateState>(GateState{legacy_enabled, legacy_enabled});
+        rcc_.subscribeClockDomain(domain, [&device, gate](const ClockDomain& clock) {
+            device.setInputClockHz(clock.hz);
+            device.setClockEnabled(gate->enabled && clock.enabled);
+        });
+        rcc_.subscribeClockGate(device.name(), enr, bit,
+            [this, &device, gate, domain](bool enabled) {
+                if (std::exchange(gate->ignore_initial_disable, false) && !enabled) return;
+                gate->enabled = enabled;
+                device.setClockEnabled(enabled && rcc_.clockDomain(domain).enabled);
+            });
+    };
+
+    constexpr std::array timer_clock_bits{0U, 1U, 2U, 4U, 5U, 11U, 13U, 16U, 17U, 18U, 20U, 3U};
+    for (std::size_t i = 0; i < timers_.size(); ++i) {
+        const auto bit = timer_clock_bits[i];
+        const bool apb2 = i >= 5U && i <= 10U;
+        const auto enr = apb2 ? apb2_enr : apb1_enr1;
+        bindTimerClock(*timers_[i], apb2 ? "tim_clk_apb2" : "tim_clk_apb1", enr, bit, true);
+        bindReset(*timers_[i], enr - 0x20U, bit);
+    }
+    bindTimerClock(*hrtim_, "tim_clk_apb2", apb2_enr, 26U, false);
+    bindReset(*hrtim_, 0x40U, 26U);
+
+    constexpr std::array usart_domains{"usart1_clk", "usart2_clk", "usart3_clk"};
+    for (std::size_t i = 0; i < usart_.size(); ++i) {
+        const auto enr = i == 0U ? apb2_enr : apb1_enr1;
+        const auto bit = i == 0U ? 14U : static_cast<std::uint32_t>(16U + i);
+        bindSerialClock(*usart_[i], usart_domains[i], enr, bit, true);
+        bindReset(*usart_[i], enr - 0x20U, bit);
+    }
+    for (std::size_t i = 0; i < spi_.size(); ++i) {
+        const auto enr = i == 0U ? apb2_enr : apb1_enr1;
+        const auto bit = i == 0U ? 12U : static_cast<std::uint32_t>(13U + i);
+        bindSerialClock(*spi_[i], i == 0U ? "pclk2" : "pclk1", enr, bit, true);
+        bindReset(*spi_[i], enr - 0x20U, bit);
+    }
+    for (std::size_t i = 0; i < i2c_.size(); ++i) {
+        const auto enr = i == 3U ? 0x5cU : apb1_enr1;
+        const auto bit = i == 3U ? 1U : static_cast<std::uint32_t>(21U + i);
+        bindSerialClock(*i2c_[i], "pclk1", enr, bit, false);
+        bindReset(*i2c_[i], enr - 0x20U, bit);
+    }
+    for (std::size_t i = 0; i < gpio_.size(); ++i) {
+        bindReset(*gpio_[i], 0x2cU, static_cast<std::uint32_t>(i));
+    }
+    bindReset(crc_, 0x28U, 12U);
+    bindReset(pwr_, 0x38U, 28U);
+    bindReset(wwdg_, 0x38U, 11U);
+    bindReset(syscfg_, 0x40U, 0U);
+    bindReset(dma1_, 0x28U, 0U);
+    bindReset(dma2_, 0x28U, 1U);
+    bindReset(dmamux_, 0x28U, 2U);
+    const auto dma_rates = [this](DmaPeripheral& dma) {
+        dma.setClockHz(rcc_.clockDomain("hclk").hz, rcc_.clockDomain("pclk1").hz);
+    };
+    const std::array controllers{&dma1_, &dma2_};
+    for (std::uint32_t i = 0; i < controllers.size(); ++i) {
+        auto* dma = controllers[i];
+        rcc_.subscribeClockGate(dma->name(), 0x48U, i,
+            [dma, dma_rates, initial = std::make_shared<bool>(true)](bool enabled) {
+                // Preserve legacy immediate DMA until firmware explicitly enables its clock.
+                if (std::exchange(*initial, false) && !enabled) return;
+                if (enabled) dma_rates(*dma);
+                dma->setClockGateEnabled(enabled);
+            });
+        for (const auto domain : {"hclk", "pclk1"}) {
+            rcc_.subscribeClockDomain(domain, [dma, dma_rates](const ClockDomain&) {
+                if (dma->timingEnabled()) dma_rates(*dma);
+            });
+        }
+    }
+    rcc_.subscribePeripheralReset("FDCAN", 0x38U, 25U, [this] {
+        for (auto& controller : fdcan_) controller->reset();
+    });
+    rcc_.subscribeClockDomain("fdcan_clk", [this](const ClockDomain& clock) {
+        for (auto& controller : fdcan_) controller->setClockHz(clock.hz);
     });
     rcc_.setAdcClockChangedCallback(
         [this](const std::uint64_t hclk, const std::uint64_t adc12, const std::uint64_t adc345,
@@ -266,16 +427,227 @@ void Stm32G4::wireInterrupts() {
         adc_common_[0]->setGroupReset(adc12_reset);
         adc_common_[1]->setGroupReset(adc345_reset);
     });
-    iwdg_.setResetCallback([this] {
-        if (!watchdog_reset_) watchdog_reset_ = WatchdogReset::independent;
+}
+
+void Stm32G4::wireAdcTriggers() {
+    for (std::size_t i = 0; i < timers_.size(); ++i) {
+        const auto name = timer_specs[i].name;
+        timers_[i]->setTriggerCallback([this, name](std::uint32_t, sim::SimTimeNs at) {
+            queueAdcTrigger(name, 0U, at);
+        });
+        timers_[i]->setCompareCallback([this, name](const TimerCompareMatch& match) {
+            queueAdcTrigger(name, match.channel + 1U, match.time_ns);
+        });
+        timers_[i]->setCaptureCallback([this, name](const TimerCaptureEvent& capture) {
+            queueAdcTrigger(name, capture.channel + 1U, capture.time_ns);
+        });
+        timers_[i]->setDmaRequestCallback([this, i](TimerDmaRequest source, sim::SimTimeNs at) {
+            const auto request = timer_dma_requests[i][static_cast<std::size_t>(source)];
+            if (request == 0U) return;
+            queuePeripheralEvent(at, [this, request](sim::SimTimeNs) { serviceDmaRequest(request); });
+        });
+    }
+    hrtim_->setAdcTriggerCallback([this](std::uint32_t line, sim::SimTimeNs at) {
+        queueAdcTrigger("HRTIM1", line, at);
     });
-    wwdg_.setResetCallback([this] {
-        if (!watchdog_reset_) watchdog_reset_ = WatchdogReset::window;
+}
+
+void Stm32G4::wireTimerPins() {
+    using detail::TimerPinSignal;
+    for (std::size_t i = 0; i < timers_.size(); ++i) {
+        auto* timer = timers_[i].get();
+        std::array<std::vector<detail::AlternatePin>, 12> outputs;
+        for (const auto& route : detail::timer_pin_routes) {
+            if (route.timer != timer_specs[i].name) continue;
+            GpioAfSignal binding;
+            const auto channel = route.channel - 1U;
+            switch (route.signal) {
+            case TimerPinSignal::channel:
+                binding.input = [timer, channel](bool high, sim::SimTimeNs) {
+                    timer->setCaptureInput(channel, high);
+                };
+                binding.output = [timer, channel](sim::SimTimeNs) -> std::optional<bool> {
+                    const auto state = timer->channelState(channel);
+                    if (!state.enabled || state.capture_mode) return std::nullopt;
+                    return timer->channelOutput(channel);
+                };
+                outputs[channel * 2U].push_back(route.pin);
+                break;
+            case TimerPinSignal::complementary:
+                binding.output = [timer, channel](sim::SimTimeNs) -> std::optional<bool> {
+                    const auto state = timer->channelState(channel);
+                    if (!state.complementary || state.capture_mode) return std::nullopt;
+                    return timer->complementaryOutput(channel);
+                };
+                outputs[channel * 2U + 1U].push_back(route.pin);
+                break;
+            case TimerPinSignal::external_trigger:
+                binding.input = [timer](bool high, sim::SimTimeNs) {
+                    timer->setExternalTriggerInput(high);
+                };
+                break;
+            case TimerPinSignal::break_input:
+                binding.input = [timer](bool high, sim::SimTimeNs) {
+                    timer->setBreakInput(high);
+                };
+                break;
+            }
+            gpio_[portIndex(route.pin)]->attachAlternateFunction(
+                route.pin.pin, route.pin.af, std::move(binding));
+        }
+        timer->setOutputCallback([this, outputs = std::move(outputs)](
+            std::uint32_t channel, bool complementary, bool, sim::SimTimeNs) {
+            for (const auto& pin : outputs[channel * 2U + (complementary ? 1U : 0U)]) {
+                auto& port = *gpio_[portIndex(pin)];
+                if (port.activeAlternateFunction(pin.pin) == pin.af) port.refreshPin(pin.pin);
+            }
+        });
+    }
+    constexpr auto hrtim_oenr = HrtimPeripheral::commonBase + 0x14U;
+    for (std::uint32_t unit = 0; unit < HrtimPeripheral::unitCount; ++unit) {
+        for (std::uint32_t output = 0; output < 2U; ++output) {
+            const auto& pin = detail::hrtim_pins[unit][output];
+            gpio_[portIndex(pin)]->attachAlternateFunction(pin.pin, pin.af, {
+                [this, unit, output](sim::SimTimeNs) -> std::optional<bool> {
+                    const auto mask = 1U << (unit * 2U + output);
+                    if ((hrtim_->peekRegister(hrtim_oenr) & mask) == 0U) return std::nullopt;
+                    return hrtim_->pinLevel(unit, output);
+                }, {},
+            });
+        }
+    }
+    hrtim_->setOutputCallback([this](std::uint32_t unit, std::uint32_t output, bool, sim::SimTimeNs) {
+        const auto& pin = detail::hrtim_pins[unit][output];
+        auto& port = *gpio_[portIndex(pin)];
+        if (port.activeAlternateFunction(pin.pin) == pin.af) port.refreshPin(pin.pin);
     });
+}
+
+void Stm32G4::wireUsartPins() {
+    using detail::UsartPinSignal;
+    const auto refresh = [this](const std::vector<detail::AlternatePin>& pins) {
+        for (const auto& pin : pins) {
+            auto& port = *gpio_[portIndex(pin)];
+            if (port.activeAlternateFunction(pin.pin) == pin.af) port.refreshPin(pin.pin);
+        }
+    };
+    for (std::size_t i = 0; i < usart_.size(); ++i) {
+        auto* uart = usart_[i].get();
+        std::vector<detail::AlternatePin> transmit_pins;
+        std::vector<detail::AlternatePin> rts_pins;
+        for (const auto& route : detail::usart_pin_routes) {
+            if (route.instance != i + 1U) continue;
+            GpioAfSignal binding;
+            switch (route.signal) {
+            case UsartPinSignal::tx:
+                binding.output = [uart](sim::SimTimeNs) -> std::optional<bool> {
+                    constexpr auto enabled = (1U << 0U) | (1U << 3U); // UE and TE
+                    if ((uart->peekRegister(0x00U) & enabled) != enabled) return std::nullopt;
+                    return uart->txLineLevel();
+                };
+                transmit_pins.push_back(route.pin);
+                break;
+            case UsartPinSignal::rx:
+                binding.input = [uart](bool high, sim::SimTimeNs at) { uart->setRxLine(high, at); };
+                break;
+            case UsartPinSignal::cts:
+                binding.input = [uart](bool high, sim::SimTimeNs) { uart->setCts(!high); };
+                break;
+            case UsartPinSignal::rts:
+                binding.output = [uart](sim::SimTimeNs) -> std::optional<bool> {
+                    if ((uart->peekRegister(0x08U) & (1U << 8U)) == 0U) return std::nullopt;
+                    return !uart->rtsAsserted();
+                };
+                rts_pins.push_back(route.pin);
+                break;
+            }
+            gpio_[portIndex(route.pin)]->attachAlternateFunction(route.pin.pin, route.pin.af, std::move(binding));
+        }
+        uart->setTxLineCallback([refresh, pins = std::move(transmit_pins)](bool, sim::SimTimeNs) {
+            refresh(pins);
+        });
+        uart->setRtsCallback([refresh, pins = std::move(rts_pins)](bool) { refresh(pins); });
+    }
+}
+
+void Stm32G4::queueAdcTrigger(
+    const std::string_view producer, const unsigned signal, const sim::SimTimeNs at,
+    const std::optional<bool> level
+) {
+    const auto route = std::ranges::find_if(detail::adc_trigger_routes, [&](const auto& candidate) {
+        return candidate.source == producer && candidate.signal == signal;
+    });
+    if (route == detail::adc_trigger_routes.end()) return;
+
+    // Pulses are self-contained, so a disconnected selector can skip the
+    // pair of edges. Physical pin levels have to be remembered across edges.
+    if (!level) {
+        bool connected = false;
+        for (std::size_t i = 0; i < adc_.size(); ++i) {
+            const auto group = i < 2U ? 0U : 1U;
+            const auto cfgr = adc_[i]->peekRegister(0x0cU);
+            const auto jsqr = adc_[i]->peekRegister(0x4cU);
+            connected |= ((cfgr >> 10U) & 3U) != 0U
+                && static_cast<int>((cfgr >> 5U) & 31U) == route->selectors[group];
+            connected |= ((jsqr >> 7U) & 3U) != 0U
+                && static_cast<int>((jsqr >> 2U) & 31U) == route->selectors[2U + group];
+        }
+        if (!connected) return;
+    }
+
+    queuePeripheralEvent(at, [this, route, level](const sim::SimTimeNs deadline) {
+        const auto live = adc_trigger_generation_;
+        const auto generation = *live;
+        for (std::size_t i = 0; i < adc_.size(); ++i) {
+            const auto group = i < 2U ? 0U : 1U;
+            for (bool injected : {false, true}) {
+                const auto selector = route->selectors[group + (injected ? 2U : 0U)];
+                if (selector == detail::no_adc_route) continue;
+                const auto index = static_cast<std::uint8_t>(selector);
+                adc_[i]->notifyTrigger(injected, index, level.value_or(true), deadline);
+                if (*live != generation) return;
+                if (!level) adc_[i]->notifyTrigger(injected, index, false, deadline);
+                if (*live != generation) return;
+            }
+        }
+    });
+}
+
+void Stm32G4::queuePeripheralEvent(const sim::SimTimeNs at, std::function<void(sim::SimTimeNs)> callback) {
+    const auto generation = *adc_trigger_generation_;
+    const std::weak_ptr<const std::uint64_t> lifetime = adc_trigger_generation_;
+    const auto pending = adc_trigger_events_.insert(adc_trigger_events_.end(), 0U);
+    const auto deadline = std::max(at, event_loop_.now());
+    try {
+        *pending = event_loop_.scheduleAt(deadline, [this, callback = std::move(callback), deadline,
+                                                     generation, lifetime, pending] {
+            const auto live = lifetime.lock();
+            if (!live || *live != generation) return;
+            adc_trigger_events_.erase(pending);
+            callback(deadline);
+        });
+    } catch (...) {
+        adc_trigger_events_.erase(pending);
+        throw;
+    }
+}
+
+void Stm32G4::cancelQueuedAdcTriggers() {
+    ++*adc_trigger_generation_;
+    for (const auto pending : adc_trigger_events_) {
+        static_cast<void>(event_loop_.cancel(pending));
+    }
+    adc_trigger_events_.clear();
 }
 
 void Stm32G4::serviceDmaRequest(const std::uint8_t request) {
     static_cast<void>(serviceDmaRequestOnce(request));
+}
+
+void Stm32G4::serviceI2cDma(I2cPeripheral& port, const std::uint8_t rx_request, const bool transmit) {
+    port.setDmaSuppress(true);
+    serviceDmaRequest(static_cast<std::uint8_t>(rx_request + (transmit ? 1U : 0U)));
+    port.setDmaSuppress(false);
 }
 
 bool Stm32G4::adcOwnerLocalSafe(const std::size_t adc_index) const {
@@ -289,7 +661,7 @@ bool Stm32G4::adcOwnerLocalSafe(const std::size_t adc_index) const {
         const bool second_dma = mux >= 8U;
         const DmaPeripheral& dma = second_dma ? dma2_ : dma1_;
         const std::uint32_t channel = second_dma ? mux - 7U : mux + 1U;
-        if (!dma.ownerLocalAdcTransferSafe(
+        if (dma.timingEnabled() || !dma.ownerLocalAdcTransferSafe(
                 channel, memory_, source, dma_interrupt_generations_[second_dma ? 1U : 0U])) return false;
         found_channel = true;
     }
@@ -312,12 +684,16 @@ bool Stm32G4::serviceDmaRequestOnce(const std::uint8_t request) {
     while (routes != 0U) {
         const auto mux_channel = static_cast<std::uint32_t>(std::countr_zero(routes));
         routes &= static_cast<std::uint16_t>(routes - 1U);
-        bool ok = false;
-        if (mux_channel < 8U) {
-            ok = dma1_.request(mux_channel + 1U);
-        } else {
-            ok = dma2_.request(mux_channel - 7U);
+        auto& controller = mux_channel < 8U ? dma1_ : dma2_;
+        const std::uint32_t channel = (mux_channel % 8U) + 1U;
+        const bool timed = controller.timingEnabled();
+        if (timed && (controller.pendingRequests() & (1U << (channel - 1U))) != 0U) {
+            static_cast<void>(dmamux_.signalRequest(mux_channel));
+            continue;
         }
+        if (timed) dmamux_.acknowledgeRequest(mux_channel);
+        const bool ok = controller.request(channel);
+        if (ok && timed) static_cast<void>(dmamux_.signalRequest(mux_channel));
         progressed = progressed || ok;
     }
     return progressed;
@@ -326,16 +702,23 @@ bool Stm32G4::serviceDmaRequestOnce(const std::uint8_t request) {
 template <typename Port>
 void Stm32G4::serviceSerialDma(Port& port, const std::uint8_t rx_request, const bool transmit) {
     port.setDmaSuppress(true);
+    const auto max_requests = dma1_.timingEnabled() || dma2_.timingEnabled() ? 1U : 65536U;
     if (transmit) {
-        // TXE is already ready in the instantaneous serial model.
         const auto tx_request = static_cast<std::uint8_t>(rx_request + 1U);
-        for (std::uint32_t i = 0; i < 65536U; ++i) {
+        const auto tx_ready = [&] {
+            if constexpr (std::is_same_v<Port, UsartPeripheral>) {
+                return (port.peekRegister(0x1cU) & (1U << 7U)) != 0U; // TXE
+            } else {
+                return (port.peekRegister(0x08U) & (1U << 1U)) != 0U; // TXE
+            }
+        };
+        for (std::uint32_t i = 0; i < max_requests && tx_ready(); ++i) {
             if (!serviceDmaRequestOnce(tx_request)) break;
         }
     }
     // Full-duplex SPI also produces receive data during a transmit burst.
     if (!transmit || std::is_same_v<Port, SpiPeripheral>) {
-        for (std::uint32_t i = 0; i < 65536U && port.hasRxData(); ++i) {
+        for (std::uint32_t i = 0; i < max_requests && port.hasRxData(); ++i) {
             if (!serviceDmaRequestOnce(rx_request)) break;
         }
     }
@@ -355,15 +738,45 @@ void Stm32G4::serviceAllSerialDma() {
     for (std::size_t i = 0; i < spi_.size(); ++i) {
         auto& port = *spi_[i];
         const auto rx = spi_specs[i].dma_request;
-        serviceSerialDma(port, rx, true);
-        if (port.hasRxData()) serviceSerialDma(port, rx, false);
+        const auto cr2 = port.peekRegister(0x04U);
+        if ((cr2 & (1U << 1U)) != 0U) serviceSerialDma(port, rx, true);
+        if ((cr2 & 1U) != 0U && port.hasRxData()) serviceSerialDma(port, rx, false);
+    }
+    for (std::size_t i = 0; i < i2c_.size(); ++i) {
+        auto& port = *i2c_[i];
+        const auto rx = i2c_specs[i].dma_request;
+        const auto control = port.peekRegister(0x00U);
+        const auto status = port.peekRegister(0x18U);
+        if ((control & (1U << 14U)) != 0U && (status & (1U << 1U)) != 0U) serviceI2cDma(port, rx, true);
+        if ((control & (1U << 15U)) != 0U && (status & (1U << 2U)) != 0U) serviceI2cDma(port, rx, false);
     }
 }
 
-void Stm32G4::attachMemory(mem::MemoryBus& memory) noexcept {
+void Stm32G4::attachMemory(mem::MemoryBus& memory) {
     memory_ = &memory;
     dma1_.setMemory(&memory);
     dma2_.setMemory(&memory);
+    memory.setFlashDataLatency(static_cast<std::uint8_t>(flash_.waitStates()));
+    flash_.setRegisterWriteHook(0x00U, [this](auto, auto, auto, auto, const auto&) {
+        memory_->setFlashDataLatency(static_cast<std::uint8_t>(flash_.waitStates()));
+    });
+
+    const std::weak_ptr<const std::uint64_t> lifetime = adc_trigger_generation_;
+    memory.setFlashProgramHook([this, lifetime, bus = &memory](auto address, auto size, auto value) {
+        if (lifetime.expired() || memory_ != bus) return;
+        flash_.programData(address, size, value);
+    });
+    flash_.setProgramCallback([&memory](std::uint32_t address, std::uint64_t data) -> Result<void> {
+        constexpr mem::AccessContext backing{mem::AccessType::debug};
+        const auto old = memory.read64(address, backing);
+        if (!old) return Error{ErrorCategory::runtime, mem::formatBusFault(old.fault()), std::nullopt};
+        if ((data & ~old.value()) != 0U) {
+            return Error{ErrorCategory::runtime, "flash programming cannot restore erased bits", std::nullopt};
+        }
+        const auto written = memory.write64(address, data, backing);
+        if (!written) return Error{ErrorCategory::runtime, mem::formatBusFault(written.fault()), std::nullopt};
+        return {};
+    });
 
     std::uint32_t flash_base = 0x08000000U;
     std::uint32_t flash_size = 0U;
@@ -390,6 +803,7 @@ GpioPeripheral* Stm32G4::gpio(const std::string_view name) noexcept { return nam
 UsartPeripheral* Stm32G4::usart(const std::string_view name) noexcept { return named(usart_, name); }
 AdcPeripheral* Stm32G4::adc(const std::string_view name) noexcept { return named(adc_, name); }
 SpiPeripheral* Stm32G4::spi(const std::string_view name) noexcept { return named(spi_, name); }
+I2cPeripheral* Stm32G4::i2c(const std::string_view name) noexcept { return named(i2c_, name); }
 FdcanPeripheral* Stm32G4::fdcan(const std::string_view name) noexcept { return named(fdcan_, name); }
 
 Result<void> Stm32G4::configure(const config::BoardConfig& board) {
@@ -494,7 +908,9 @@ void Stm32G4::setTraceSourcePrefix(const std::string_view prefix) {
     qualify(adc_);
     qualify(adc_common_);
     qualify(spi_);
+    qualify(i2c_);
     qualify(fdcan_);
+    hrtim_->setTraceSourcePrefix(prefix);
 }
 
 void Stm32G4::clearInterruptLines() {
@@ -510,6 +926,7 @@ void Stm32G4::reset() {
     clearInterruptLines();
     rcc_.reset();
     flash_.reset();
+    if (memory_ != nullptr) memory_->setFlashDataLatency(static_cast<std::uint8_t>(flash_.waitStates()));
     crc_.reset();
     pwr_.reset();
     dma1_.reset();
@@ -526,8 +943,11 @@ void Stm32G4::reset() {
     for (auto& device : adc_) device->reset();
     for (auto& device : adc_common_) device->reset();
     for (auto& device : spi_) device->reset();
+    for (auto& device : i2c_) device->reset();
     fdcan_message_ram_.reset();
     for (auto& device : fdcan_) device->reset();
+    hrtim_->reset();
+    cancelQueuedAdcTriggers();
     watchdog_reset_.reset();
 }
 
