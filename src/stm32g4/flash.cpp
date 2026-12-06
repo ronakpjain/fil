@@ -270,18 +270,21 @@ void FlashPeripheral::storeRegister(
 ) {
     static_cast<void>(context);
     if (word_offset == acr) {
-        // RM0440 FLASH_ACR: LATENCY[2:0], PRFTEN(8), ICEN(9), DCEN(10),
-        // ICRST(11), DCRST(12). Reset bits clear immediately (no cached
-        // lines are modelled); LATENCY/PRFTEN/ICEN/DCEN changes bump the
-        // generation so loop proofs fail closed across ACR rewrites.
+        // RM0440 FLASH_ACR: LATENCY[3:0] (4 bits, values 0-15), PRFTEN(8),
+        // ICEN(9), DCEN(10), ICRST(11), DCRST(12), DBG_SWEN(18, rw reset 1).
+        // Reset bits clear immediately (no cached lines are modelled); RUN_PD
+        // and SLEEP_PD require the power-down key and are not modelled.
+        // LATENCY/PRFTEN/ICEN/DCEN changes bump the generation so loop proofs
+        // fail closed across ACR rewrites.
         constexpr std::uint32_t writable =
-            0x7U | (1U << 8U) | (1U << 9U) | (1U << 10U) | (1U << 11U) | (1U << 12U);
+            0x0fU | (1U << 8U) | (1U << 9U) | (1U << 10U) | (1U << 11U)
+            | (1U << 12U) | (1U << 18U);
         const std::uint32_t masked = value & writable & write_mask;
         std::uint32_t next = (previous & ~(writable & write_mask))
             | (masked & ~((1U << 11U) | (1U << 12U)));
         setRegister(acr, next);
         acr_ = next;
-        if (((previous ^ next) & (0x7U | (1U << 8U) | (1U << 9U) | (1U << 10U))) != 0U) {
+        if (((previous ^ next) & (0x0fU | (1U << 8U) | (1U << 9U) | (1U << 10U))) != 0U) {
             ++acr_generation_;
             if (acr_generation_ == 0U) acr_generation_ = 1U;
         }

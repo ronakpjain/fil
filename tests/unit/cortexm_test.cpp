@@ -4,9 +4,18 @@
 
 #include <cstdint>
 
+// Spec-backed checks for NVIC/SCB/SysTick/DWT programmer's-view registers.
+// Sources: ARM DUI 0553B (Cortex-M4 Devices Generic User Guide) and ARM DDI
+// 0403E.e B3 (SCS/SCB/NVIC) and B1.5.4 (priority/preemption); RM0440 §14.2
+// fixes the SysTick calibration value (0x3E8) and §14.1 the 4 priority bits.
+// Register offsets below are from 0xE000E000 (SCS).
+// Conflicts are recorded in CONFLICTS.md.
+
 namespace {
 
 // RM0440 section 14.2 specifies the STM32G4 read-only calibration literal.
+// Spec: RM0440 §14.2: SysTick calibration value is 0x3E8 (1 ms reference).
+// DUI0553B SysTick CALIB is read-only; writes are ignored.
 TEST(CortexMTest, ReportsReadOnlySysTickCalibrationValue) {
     fil::cortexm::SystemControl system;
     constexpr auto word = fil::mem::AccessSize::word;
@@ -20,6 +29,9 @@ TEST(CortexMTest, ReportsReadOnlySysTickCalibrationValue) {
 }
 
 // RM0440 section 14.1 specifies four implemented priority bits (16 levels).
+// Spec: ARMv7-M B1.5.4/B3.4/STM32G4 __NVIC_PRIO_BITS=4: only bits 7:4 of each
+// NVIC IPR byte are implemented; bits 3:0 are RAZ/WI. G474 implements 102
+// external IRQs.
 TEST(CortexMTest, AllDeviceInterruptPrioritiesImplementExactlyFourBits) {
     fil::cortexm::SystemControl system;
     for (std::uint32_t irq = 0U; irq < 102U; ++irq) {
@@ -34,6 +46,10 @@ TEST(CortexMTest, AllDeviceInterruptPrioritiesImplementExactlyFourBits) {
     }
 }
 
+// Spec: DUI0553B SysTick: LOAD is 24 bits; the counter decrements every
+// processor clock, reloads from LOAD on wrap; COUNTFLAG (CTRL bit16) is set
+// on wrap and cleared by reading CTRL. TICKINT controls pending generation.
+// MODEL CONTRACT: exact cycle accounting.
 TEST(CortexMTest, ModelsSysTick) {
     fil::cortexm::SystemControl system;
     EXPECT_TRUE(system.write(0xe014U, fil::mem::AccessSize::word, 3U, {}).hasValue())
@@ -54,6 +70,10 @@ TEST(CortexMTest, ModelsSysTick) {
         << "clears COUNTFLAG on read";
 }
 
+// Spec: ARMv7-M B3.4.1: an external interrupt line is level-sensitive
+// but the NVIC pending bit latches on assertion even while disabled; writing
+// ICPR clears pending but a still-high level re-pends. A new pulse during the
+// active handler sets pending again for the next activation.
 TEST(CortexMTest, SamplesInterruptLevelsWithoutInventingPendingEdges) {
     fil::cortexm::SystemControl system;
     constexpr auto word = fil::mem::AccessSize::word;
@@ -88,6 +108,8 @@ TEST(CortexMTest, SamplesInterruptLevelsWithoutInventingPendingEdges) {
     EXPECT_FALSE(system.hasEnabledPending());
 }
 
+// Spec: ARMv7-M B3.4: a system reset clears NVIC enables/pending/active
+// state; IRQ numbers outside the implemented range have no effect.
 TEST(CortexMTest, ResetClearsInterruptLevelsAndPendingSummary) {
     fil::cortexm::SystemControl system;
     ASSERT_TRUE(system.write(0xe100U, fil::mem::AccessSize::word, 1U, {}));
@@ -100,6 +122,10 @@ TEST(CortexMTest, ResetClearsInterruptLevelsAndPendingSummary) {
     EXPECT_FALSE(system.hasEnabledPending());
 }
 
+// Spec: ARMv7-M B1.5.4: an exception is takable if enabled, pending, and its
+// priority is higher than the current execution priority (PRIMASK/BASEPRI/
+// active exception). Equal priority cannot preempt. MODEL CONTRACT: the
+// takable-pending cache and generation bookkeeping.
 TEST(CortexMTest, TakablePendingCacheTracksMasksPrioritiesAndLifecycle) {
     fil::cortexm::SystemControl system;
     constexpr auto word = fil::mem::AccessSize::word;
@@ -143,6 +169,9 @@ TEST(CortexMTest, TakablePendingCacheTracksMasksPrioritiesAndLifecycle) {
     EXPECT_FALSE(system.hasTakablePending(0U, 0U, 0U));
 }
 
+// Spec: ARMv7-M B1.5.4/B5.2.3: BASEPRI masks exceptions whose implemented
+// priority value is >= BASEPRI; unimplemented low bits are ignored, so 0x1F
+// behaves as 0x10.
 TEST(CortexMTest, BasepriArbitrationUsesOnlyImplementedPriorityBits) {
     fil::cortexm::SystemControl system;
     ASSERT_TRUE(system.write(0xe100U, fil::mem::AccessSize::word, 1U, {}));
@@ -154,6 +183,10 @@ TEST(CortexMTest, BasepriArbitrationUsesOnlyImplementedPriorityBits) {
     EXPECT_FALSE(system.nextPending(0U, 0x1fU, 0U));
 }
 
+// Spec: ARMv7-M B3.4/B3.2.4: ISER/IPR enable and prioritize IRQs; PRIMASK masks
+// configurable priorities; BASEPRI masks equal/lower priority; ICSR
+// PENDSVSET/PENDSVCLR and PENDSTSET/PENDSTCLR; AIRCR requires VECTKEY
+// 0x05FA and SYSRESETREQ is bit2; CPACR CP10/CP11 bits 23:20.
 TEST(CortexMTest, ModelsNvicAndScb) {
     fil::cortexm::SystemControl system(0x08000000U);
     EXPECT_TRUE(system.write(0xe100U, fil::mem::AccessSize::word, 1U << 5U, {}).hasValue())
@@ -193,6 +226,9 @@ TEST(CortexMTest, ModelsNvicAndScb) {
 
 // RM0440 14.1 delegates these architectural registers to PM0214. These
 // tests pin the modeled contract; they are not a substitute for that audit.
+// Spec: ARMv7-M B3.4.2/B3.4.3: ISER/ICER (0xE100/0xE180), ISPR/ICPR (0xE200/
+// 0xE280), IABR (0xE300), STIR (0xEF00). STIR value n pends exception 16+n;
+// entering moves pending to active and leaving clears active.
 TEST(CortexMTest, SetsAndClearsInterruptEnablePendingAndActiveBits) {
     fil::cortexm::SystemControl system;
     constexpr auto word = fil::mem::AccessSize::word;
@@ -211,6 +247,9 @@ TEST(CortexMTest, SetsAndClearsInterruptEnablePendingAndActiveBits) {
     EXPECT_EQ(system.read(0xe100U, word, {}).value(), 0U);
 }
 
+// Spec: ARMv7-M B3.2.4 ICSR: PENDSVSET bit28, PENDSVCLR bit27, PENDSTSET
+// bit26, PENDSTCLR bit25; VECTACTIVE bits 8:0. A lower exception number wins
+// an equal-priority tie (PendSV 14 before SysTick 15).
 TEST(CortexMTest, SetsAndClearsSystemExceptionPendingBits) {
     fil::cortexm::SystemControl system;
     constexpr auto word = fil::mem::AccessSize::word;
@@ -225,6 +264,8 @@ TEST(CortexMTest, SetsAndClearsSystemExceptionPendingBits) {
     EXPECT_FALSE(system.nextPending(0U, 0U, 0U));
 }
 
+// Spec: ARMv7-M B3.2.9-11: SHPR1/2/3 at 0xED18/0xED1C/0xED20; only bits 7:4
+// of each priority byte are implemented. A byte write affects only its lane.
 TEST(CortexMTest, MasksSystemHandlerPriorityBytesAndPreservesNeighborLanes) {
     fil::cortexm::SystemControl system;
     constexpr auto word = fil::mem::AccessSize::word;
@@ -235,6 +276,9 @@ TEST(CortexMTest, MasksSystemHandlerPriorityBytesAndPreservesNeighborLanes) {
     EXPECT_EQ(system.priority(5U), 0x30U);
 }
 
+// Spec: ARMv7-M B3.2.6 AIRCR: writes require VECTKEY 0x05FA in bits 31:16;
+// SYSRESETREQ bit2. B3.2.5 VTOR: bits 6:0 reserved (128-byte alignment), so
+// 0x080081FF aligns to 0x08008180.
 TEST(CortexMTest, RequiresAircrKeyAndAlignsVectorTableBase) {
     fil::cortexm::SystemControl system;
     constexpr auto word = fil::mem::AccessSize::word;
@@ -248,6 +292,8 @@ TEST(CortexMTest, RequiresAircrKeyAndAlignsVectorTableBase) {
     EXPECT_EQ(system.vectorBase(), 0x08008180U);
 }
 
+// Spec: ARMv7-M DWT CYCCNT (0xE0001004) and CTRL (0xE0001000): CYCCNT
+// increments only when CYCCNTENA is set, and wraps modulo 2^32.
 TEST(CortexMTest, CycleCounterAdvancesOnlyWhenEnabledAndWraps) {
     fil::cortexm::SystemControl system;
     constexpr auto word = fil::mem::AccessSize::word;
@@ -262,6 +308,10 @@ TEST(CortexMTest, CycleCounterAdvancesOnlyWhenEnabledAndWraps) {
     EXPECT_EQ(system.read(0x1004U, word, {}).value(), 1U);
 }
 
+// Spec: ARMv7-M B3.2.3: CPUID is read-only 0x410FC241 (Cortex-M4 r0p1); CCR
+// resets to STKALIGN=1 (bit9); VTOR holds the vector base. MODEL CONTRACT:
+// writing arbitrary/partially reserved SCS offsets and reading them back is
+// simulator lane storage, not architectural behaviour.
 TEST(CortexMTest, StoresSystemControlLanesAndResetsThem) {
     fil::cortexm::SystemControl system;
     constexpr auto word = fil::mem::AccessSize::word;
@@ -284,6 +334,9 @@ TEST(CortexMTest, StoresSystemControlLanesAndResetsThem) {
     EXPECT_EQ(system.read(0xed00U, word, {}).value(), 0x410fc241U);
 }
 
+// MODEL CONTRACT (spec-undefined): ARMv7-M does not define sub-word
+// accesses that straddle SCS register boundaries; the model rejects them and
+// unmapped SCS offsets.
 TEST(CortexMTest, RejectsCrossRegisterSystemAccesses) {
     fil::cortexm::SystemControl system;
     EXPECT_FALSE(system.read(0xe013U, fil::mem::AccessSize::halfword, {}));
@@ -292,6 +345,9 @@ TEST(CortexMTest, RejectsCrossRegisterSystemAccesses) {
     EXPECT_FALSE(system.write(0x100000U, fil::mem::AccessSize::word, 0U, {}));
 }
 
+// Spec: DUI0553B SysTick: LOAD is 24 bits (writes are masked to 24 bits);
+// CALIB is read-only; COUNTFLAG is cleared by reading CTRL. CONFLICT: the
+// model returns 0 on the first post-wrap CTRL read (see CONFLICTS.md).
 TEST(CortexMTest, MasksSysTickReloadAndClearsCountFlagOnCurrentWrite) {
     fil::cortexm::SystemControl system;
     constexpr auto word = fil::mem::AccessSize::word;
@@ -302,7 +358,13 @@ TEST(CortexMTest, MasksSysTickReloadAndClearsCountFlagOnCurrentWrite) {
     EXPECT_FALSE(system.nextPending(0U, 0U, 0U));
     ASSERT_TRUE(system.write(0xe018U, word, 0xffffffffU, {}));
     EXPECT_EQ(system.read(0xe018U, word, {}).value(), 0U);
-    EXPECT_EQ(system.read(0xe010U, word, {}).value() & (1U << 16U), 0U);
+    // ARMv7-M SysTick: COUNTFLAG (CTRL bit16) is set when the counter wraps,
+    // independent of TICKINT, and cleared by reading CTRL.
+    // CONFLICT: the model returns 0 on the first post-wrap CTRL read.
+    EXPECT_NE(system.read(0xe010U, word, {}).value() & (1U << 16U), 0U)
+        << "COUNTFLAG set by the wrap";
+    EXPECT_EQ(system.read(0xe010U, word, {}).value() & (1U << 16U), 0U)
+        << "COUNTFLAG cleared by the CTRL read";
     ASSERT_TRUE(system.write(0xe010U, word, 0U, {}));
     system.advanceCycles(10U);
     EXPECT_EQ(system.read(0xe018U, word, {}).value(), 0U);

@@ -143,6 +143,11 @@ RccPeripheral::RccPeripheral(
     setResetValue(cr, hsion | hsirdy);
     setResetValue(cfgr, 0x5U); // HSI selected and reflected in SWS.
 
+    // RM0440 §7.4.3/§7.4.6: CFGR.SWS and every CIFR flag are hardware
+    // status; software writes are ignored. Hardware updates use setRegister().
+    setReadOnlyMask(cfgr, 0x0cU);
+    setReadOnlyMask(cifr, 0xffffffffU);
+
     for (std::size_t index = 0U; index < node_names.size(); ++index) {
         clock_nodes_[index].name = std::string(node_names[index]);
     }
@@ -320,9 +325,6 @@ void RccPeripheral::storeRegister(
 
     if (word_offset == cr || word_offset == bdcr || word_offset == csr || word_offset == crrcr) {
         updateClockReadyBits();
-    } else if (word_offset == cfgr) {
-        const std::uint32_t selected = current & 0x3U;
-        setRegister(cfgr, (current & ~0x0cU) | (selected << 2U));
     } else if (word_offset == cicr) {
         setRegister(cifr, registerValue(cifr) & ~current);
         setRegister(cicr, 0);
@@ -406,7 +408,20 @@ void RccPeripheral::updateOscillatorTransitions(
     };
 
     if (word_offset == cr) {
-        if (transitioned(hsion)) setOscillatorEnabled(Oscillator::hsi, enabled(hsion));
+        if (transitioned(hsion)) {
+            const std::uint32_t cfgr_value = registerValue(cfgr);
+            const std::uint32_t source = (cfgr_value >> 2U) & 0x3U;
+            const bool used_directly = source == 1U;
+            const bool used_indirectly = source == 3U
+                && (registerValue(pllcfgr) & 0x3U) == 2U;
+            if (!enabled(hsion) && (used_directly || used_indirectly)) {
+                // RM0440 §7.4.1: hardware keeps HSION set while HSI16 is
+                // used directly or indirectly as SYSCLK.
+                setRegister(cr, registerValue(cr) | hsion);
+            } else {
+                setOscillatorEnabled(Oscillator::hsi, enabled(hsion));
+            }
+        }
         if (transitioned(hseon)) {
             setOscillatorEnabled(Oscillator::hse, enabled(hseon) && hse_present_);
         }
@@ -620,7 +635,8 @@ std::uint64_t RccPeripheral::pllQClockHz() const noexcept {
     const std::uint64_t multiplier_n = (config >> 8U) & 0x7fU;
     if (source_hz == 0U || multiplier_n == 0U) return 0U;
     const std::uint64_t divider_m = ((config >> 4U) & 0x0fU) + 1U;
-    const std::uint64_t divider_q = ((config >> 21U) & 0x3U) + 1U;
+    // RM0440 §7.4.4: PLLQ[1:0] selects 2, 4, 6 or 8 (divider is 2*(Q+1)).
+    const std::uint64_t divider_q = 2U * (((config >> 21U) & 0x3U) + 1U);
     return (source_hz / divider_m) * multiplier_n / divider_q;
 }
 
@@ -764,28 +780,51 @@ void RccPeripheral::updatePeripheralResets(
 }
 
 void RccPeripheral::updateSystemClock() {
-    const std::uint32_t selected = registerValue(cfgr) & 0x3U;
+    const std::uint32_t config = registerValue(cfgr);
+    const std::uint32_t selected = config & 0x3U;
     std::uint64_t next_clock = system_clock_hz_;
+    std::uint32_t actual_source = (config >> 2U) & 0x3U;
+
     if (selected == 0U) {
-        next_clock = 4000000U;
+        next_clock = 4'000'000U;
+        actual_source = 0U;
     } else if (selected == 1U) {
         // Zero-delay startup retains the legacy immediate selection behavior;
         // configured delays defer the switch until the ready event fires.
-        if (hsi_ready_ || startup_delays_.hsi == 0U) next_clock = hsi_hz;
+        if (hsi_ready_ || startup_delays_.hsi == 0U) {
+            next_clock = hsi_hz;
+            actual_source = 1U;
+        }
     } else if (selected == 2U) {
         if (hse_present_ && (hse_ready_ || startup_delays_.hse == 0U)) {
             next_clock = hse_hz_;
+            actual_source = 2U;
         } else if (!hse_present_ && (registerValue(cr) & csson) != 0U) {
             // Clock security: an unavailable HSE switches the system to HSI.
             setRegister(cifr, registerValue(cifr) | cssf);
             setRegister(cfgr, (registerValue(cfgr) & ~0x0fU) | 0x5U);
             next_clock = hsi_hz;
+            actual_source = 1U;
         } else if (!hse_present_) {
             next_clock = hsi_hz; // Permissive legacy fallback for an absent HSE.
+            actual_source = 1U;
         }
-    } else if (pll_ready_ || startup_delays_.pll == 0U) {
-        next_clock = pllClockHz();
+    } else {
+        std::string reason;
+        // A zero-delay PLL startup keeps the legacy permissive selection. The
+        // configuration still has to be usable: PLLSRC=00/01 has no clock.
+        if (pllConfigurationValid(reason) && (pll_ready_ || startup_delays_.pll == 0U)) {
+            const std::uint64_t pll_hz = pllClockHz();
+            if (pll_hz != 0U) {
+                next_clock = pll_hz;
+                actual_source = 3U;
+            }
+        }
     }
+
+    // RM0440 §7.4.3: SWS reflects the clock that is actually feeding SYSCLK,
+    // so a requested-but-incomplete switch leaves the previous source visible.
+    setRegister(cfgr, (registerValue(cfgr) & ~0x0cU) | (actual_source << 2U));
 
     if (next_clock == 0U || next_clock == system_clock_hz_) return;
     system_clock_hz_ = next_clock;

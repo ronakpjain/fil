@@ -352,9 +352,10 @@ void SystemControl::writeWord(
         systick_cycles_to_wrap_ = 0U;
     }
     else if (offset == 0xe018U) {
+        // Writing VAL reloads the counter; COUNTFLAG is only cleared by a
+        // CTRL read (ARM DUI 0553B SysTick).
         systick_value_ = 0;
         systick_cycles_to_wrap_ = 0U;
-        systick_count_flag_ = false;
     }
     else if (offset >= 0xe100U && offset < 0xe120U) nvic_enable_[(offset - 0xe100U) / 4U] |= value & lane_mask;
     else if (offset >= 0xe180U && offset < 0xe1a0U) nvic_enable_[(offset - 0xe180U) / 4U] &= ~(value & lane_mask);

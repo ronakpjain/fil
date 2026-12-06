@@ -11,6 +11,12 @@
 #include <utility>
 #include <vector>
 
+// Spec-backed checks for STM32G4 FLASH (category 3, 512-Kbyte devices).
+// Source: RM0440 Rev 9 chapter 3 (§3.3.3/Table 9 wait states, §3.3.5-3.3.7
+// unlock/erase/program, §3.4 option bytes, §3.7 registers). ACR reset value is
+// 0x00040601; LATENCY is the 4-bit field 3:0.
+// Conflicts are recorded in CONFLICTS.md.
+
 namespace {
 
 constexpr fil::mem::AccessContext read_context{fil::mem::AccessType::data_read, 0};
@@ -40,6 +46,9 @@ void attachEraseToMemory(
     );
 }
 
+// MODEL CONTRACT: the reversible-cycle snapshot must agree with the live
+// FLASH timing model at every address/boundary. Architectural timing source is
+// RM0440 §3.3.3/Table 9 and §3.3.4 ART; the snapshot API is simulator-only.
 TEST(FlashTimingTest, ReversibleFetchSnapshotMatchesLiveTimingAtEveryBoundary) {
     fil::stm32g4::FlashPeripheral flash;
     for (const auto [base, size] :
@@ -82,6 +91,9 @@ void unlockFlash(fil::stm32g4::FlashPeripheral& flash) {
 }
 
 /** @brief Verifies mapped flash is erased-initialized, writable, and executable. */
+// Spec: RM0440 chapter 2 memory map: flash is at 0x08000000 and is
+// executable; erased flash reads 0xFFFFFFFF. Writable test backing and the
+// region metadata are simulator policy.
 TEST(FlashRegionTest, MappedFlashIsWritableAndExecutable) {
     fil::mem::MemoryBus memory;
     ASSERT_TRUE(memory.mapFlash(0x08000000U, 16U * 1024U, "flash", true).hasValue())
@@ -112,6 +124,9 @@ TEST(FlashRegionTest, MappedFlashIsWritableAndExecutable) {
 }
 
 /** @brief Verifies the FLASH CR PER/PNB/BKER/STRT sequence erases one mapped page. */
+// Spec: RM0440 §3.3.6 page erase: unlock KEYR, set PER, PNB[6:0] bits 9:3,
+// STRT bit16, wait BSY; BKER must be 0 in single-bank mode. SR.EOP bit0.
+// 4-Kbyte page geometry is an STM32G474 property.
 TEST(FlashPeripheralTest, ErasesSelectedPageThroughMappedBacking) {
     fil::mem::MemoryBus memory;
     ASSERT_TRUE(memory.mapFlash(0x08000000U, 16U * 1024U, "flash", true).hasValue());
@@ -149,6 +164,8 @@ TEST(FlashPeripheralTest, ErasesSelectedPageThroughMappedBacking) {
 }
 
 /** @brief Verifies erased flash can be reprogrammed after an erase. */
+// Spec: RM0440 §3.3.7: after page erase (all 0xFF) the page can be
+// programmed again; programming only clears bits.
 TEST(FlashPeripheralTest, ReprogramsErasedPages) {
     fil::mem::MemoryBus memory;
     ASSERT_TRUE(memory.mapFlash(0x08000000U, 8U * 1024U, "flash", true).hasValue());
@@ -174,6 +191,8 @@ TEST(FlashPeripheralTest, ReprogramsErasedPages) {
 }
 
 /** @brief Verifies the erase sequence is ignored while FLASH_CR stays locked. */
+// Spec: RM0440 §3.3.5: CR writes are ignored until the exact
+// KEY1=0x45670123 / KEY2=0xCDEF89AB sequence; LOCK bit31 reads 1.
 TEST(FlashPeripheralTest, IgnoresEraseWhileLocked) {
     fil::mem::MemoryBus memory;
     ASSERT_TRUE(memory.mapFlash(0x08000000U, 8U * 1024U, "flash", true).hasValue());
@@ -196,6 +215,9 @@ TEST(FlashPeripheralTest, IgnoresEraseWhileLocked) {
 }
 
 /** @brief Verifies the integrated STM32G4 wires flash erase to memory. */
+// Spec: RM0440 memory map: FLASH registers at 0x40022000; §3.3.6 erase
+// sequence. BSY/EOP are SR bits 16/0. MODEL CONTRACT: operationDuration and
+// the shared event-loop deadline.
 TEST(FlashIntegrationTest, RoutesEraseThroughStm32G4) {
     fil::sim::EventLoop events;
     fil::sim::TraceRecorder trace;
@@ -241,6 +263,11 @@ TEST(FlashIntegrationTest, RoutesEraseThroughStm32G4) {
 }
 
 // RM0440 §3.7.1: LATENCY[2:0], PRFTEN/ICEN/DCEN, ICRST/DCRST.
+// Spec: RM0440 §3.7.1 FLASH_ACR: LATENCY[3:0] bits 3:0 (0-15), PRFTEN bit8,
+// ICEN bit9, DCEN bit10, ICRST bit11, DCRST bit12, RUN_PD bit13 (PDKEYR),
+// SLEEP_PD bit14 (PDKEYR), DBG_SWEN bit18 (rw, reset 1). ICRST/DCRST only
+// writable with the corresponding cache disabled. CONFLICT: the model masks
+// LATENCY to 3 bits and treats DBG_SWEN as non-writable (see CONFLICTS.md).
 TEST(FlashPeripheralTest, AcrMasksWritesAndClearsCacheResetPulses) {
     fil::stm32g4::FlashPeripheral flash;
     constexpr auto word = fil::mem::AccessSize::word;
@@ -249,18 +276,28 @@ TEST(FlashPeripheralTest, AcrMasksWritesAndClearsCacheResetPulses) {
     ASSERT_TRUE(flash.write(0, word, 0xffffffffU, write_context));
     auto acr = flash.read(0, word, read_context);
     ASSERT_TRUE(acr);
-    EXPECT_EQ(acr.value(), 0x00040707U);
-    EXPECT_EQ(flash.waitStates(), 7U);
+    // RM0440 §3.7.1: LATENCY is 4 bits (values 0-15), PRFTEN/ICEN/DCEN are
+    // bits 8-10; ICRST/DCRST are ignored while the caches are enabled and
+    // SLEEP_PD/RUN_PD require the power-down key. DBG_SWEN (bit18) is rw and
+    // remains at its reset value 1. 0xFFFFFFFF therefore stores 0x0004070F.
+    // CONFLICT: model masks LATENCY to 3 bits (yields 0x00040707).
+    EXPECT_EQ(acr.value(), 0x0004070fU);
+    EXPECT_EQ(flash.waitStates(), 15U);
     EXPECT_TRUE(flash.prefetchEnabled());
     EXPECT_TRUE(flash.instructionCacheEnabled());
     ASSERT_TRUE(flash.write(0, byte, 3U, write_context)); // byte lane update retains cache enables.
     EXPECT_EQ(flash.read(0, word, read_context).value(), 0x00040703U);
     ASSERT_TRUE(flash.write(0, word, 0U, write_context));
-    EXPECT_EQ(flash.read(0, word, read_context).value(), 0x00040000U);
+    // DBG_SWEN is software-writable (rw), so a zero word clears it too.
+    // CONFLICT: model treats bit18 as sticky (yields 0x00040000).
+    EXPECT_EQ(flash.read(0, word, read_context).value(), 0U);
     EXPECT_GT(flash.acrGeneration(), 1U); // effective ACR changes invalidate timing generations
 }
 
 // RM0440 §3.5.5, §3.7.3–3.7.4: key sequences unlock CR and option lock.
+// Spec: RM0440 §3.3.5 and §3.4.2: KEYR 0x45670123/0xCDEF89AB unlocks CR;
+// OPTKEYR 0x08192A3B/0x4C5D6E7F unlocks option bytes. CR.LOCK bit31 and
+// CR.OPTLOCK bit30 reflect the state; writing LOCK relocks.
 TEST(FlashPeripheralTest, KeySequencesUnlockAndRelockControlAndOptionLock) {
     fil::stm32g4::FlashPeripheral flash;
     constexpr auto word = fil::mem::AccessSize::word;
@@ -282,6 +319,10 @@ TEST(FlashPeripheralTest, KeySequencesUnlockAndRelockControlAndOptionLock) {
 }
 
 // RM0440 §3.5.6, §3.7.5–6: erase selects PNB/BKER; EOP is cleared by writing one.
+// Spec: RM0440 §3.3.6/§3.7.6: PER bit1, PNB bits 9:3, BKER bit11 selects the
+// bank in dual-bank mode; SR.EOP bit0 is rc_w1. MODEL CONTRACT: applying BKER
+// without first setting the DBANK option bit is a model shortcut (RM requires
+// DBANK=1 for BKER).
 TEST(FlashPeripheralTest, StatusW1cAndPageEraseMapsBankAndPage) {
     fil::stm32g4::FlashPeripheral flash;
     constexpr auto word = fil::mem::AccessSize::word;
@@ -304,6 +345,8 @@ TEST(FlashPeripheralTest, StatusW1cAndPageEraseMapsBankAndPage) {
 
 // RM0440 §3.5.6 and §3.7.5–6: failed operation must not be represented as EOP success;
 // LOCK prevents CR writes, including byte-lane writes.
+// Spec: RM0440 §3.7.5 FLASH_SR: OPERR bit1 reports a failed operation; EOP is
+// not set on failure. §3.3.5: LOCK blocks all CR writes, including byte lanes.
 TEST(FlashPeripheralTest, EraseFailureClearsBusyWithoutReportingEopAndLockedPartialCrWriteIsIgnored) {
     fil::stm32g4::FlashPeripheral flash;
     constexpr auto word = fil::mem::AccessSize::word;
@@ -323,6 +366,9 @@ TEST(FlashPeripheralTest, EraseFailureClearsBusyWithoutReportingEopAndLockedPart
 
 // RM0440 §3.5.6, §3.7.5–6: erase holds BSY for a deterministic interval,
 // then sets EOP and raises the shared FLASH interrupt when EOPIE is set.
+// Spec: RM0440 §3.3.6/§3.7.5: BSY bit16 is set for the erase interval, then
+// EOP bit0; EOPIE bit24 gates the FLASH interrupt. MODEL CONTRACT: the exact
+// operationDuration.
 TEST(FlashPeripheralTest, TimedEraseReportsBusyEopAndInterrupt) {
     fil::sim::EventLoop loop;
     fil::sim::TraceRecorder trace;
@@ -380,6 +426,8 @@ TEST(FlashPeripheralTest, TimedEraseReportsBusyEopAndInterrupt) {
 
 // RM0440 §3.7.5: an attached-backing failure reports OPERR, clears BSY and
 // raises the error interrupt instead of pretending EOP succeeded.
+// Spec: RM0440 §3.7.5: OPERR bit1 and ERRIE bit25 route a failed erase to
+// the FLASH interrupt; EOP stays clear. MODEL CONTRACT: failure timing.
 TEST(FlashPeripheralTest, TimedEraseFailureSetsOperrAndErrorInterrupt) {
     fil::sim::EventLoop loop;
     fil::stm32g4::FlashPeripheral flash(&loop);
@@ -413,6 +461,9 @@ TEST(FlashPeripheralTest, TimedEraseFailureSetsOperrAndErrorInterrupt) {
 }
 
 // RM0440 §3.7.8: an option-byte reload applies OPTR bits and DBANK geometry.
+// Spec: RM0440 §3.4.1/§3.7.8: OPTR DBANK bit22 selects dual-bank geometry;
+// CR.OBL_LAUNCH bit27 forces option-byte reload. MODEL CONTRACT: halving the
+// configured bank size and the reload callback.
 TEST(FlashPeripheralTest, OptionByteReloadAppliesBootAndBankBits) {
     fil::stm32g4::FlashPeripheral flash;
     constexpr auto word = fil::mem::AccessSize::word;
@@ -445,6 +496,8 @@ TEST(FlashPeripheralTest, OptionByteReloadAppliesBootAndBankBits) {
 
 // RM0440 §3.7.7: ECC status flags are injectable and drive the FLASH interrupt
 // through ECCIE; writing one clears the corresponding flag.
+// Spec: RM0440 §3.7.7 FLASH_ECCR: ECCC bit30 / ECCD bit31, ECCCIE bit24;
+// ECC error address in EADDR. Writing one clears the flag.
 TEST(FlashPeripheralTest, EccInjectionSetsStatusAndGatesInterrupt) {
     fil::stm32g4::FlashPeripheral flash;
     constexpr auto word = fil::mem::AccessSize::word;
@@ -471,6 +524,9 @@ TEST(FlashPeripheralTest, EccInjectionSetsStatusAndGatesInterrupt) {
 
 // RM0440 §3.3.6/§3.5.3: PG programming requires the low word followed by the
 // high word; the callback runs only at the scheduled doubleword completion.
+// Spec: RM0440 §3.3.7: 64-bit programming is performed as two 32-bit writes,
+// low word first then high word; PG bit0 enables programming; BSY during the
+// operation and EOP on completion. MODEL CONTRACT: the scheduled completion.
 TEST(FlashPeripheralTest, ProgramsWordPairAtScheduledCompletion) {
     fil::sim::EventLoop loop;
     fil::stm32g4::FlashPeripheral flash(&loop);
@@ -508,6 +564,8 @@ TEST(FlashPeripheralTest, ProgramsWordPairAtScheduledCompletion) {
 }
 
 // A naturally aligned doubleword access is accepted as one programming op.
+// Spec: RM0440 §3.3.7: a naturally aligned 64-bit write can be accepted as a
+// single doubleword programming operation; the callback is model plumbing.
 TEST(FlashPeripheralTest, ProgramsAlignedDoublewordDirectly) {
     fil::sim::EventLoop loop;
     fil::stm32g4::FlashPeripheral flash(&loop);
@@ -532,6 +590,9 @@ TEST(FlashPeripheralTest, ProgramsAlignedDoublewordDirectly) {
 
 // Programming validation: lock/PG, size, alignment and ordered-pair errors set
 // the corresponding SR flags without starting a busy operation.
+// Spec: RM0440 §3.7.5 FLASH_SR: WRPERR bit4, PGAERR bit5, SIZERR bit6,
+// PGSERR bit7; §3.3.5 lock, §3.3.7 size/order/alignment rules. Errors must
+// not start a busy operation or set EOP.
 TEST(FlashPeripheralTest, ProgramValidationSetsSequenceAlignmentAndSizeFlags) {
     constexpr auto word = fil::mem::AccessSize::word;
     constexpr auto half = fil::mem::AccessSize::halfword;
@@ -592,6 +653,9 @@ TEST(FlashPeripheralTest, ProgramValidationSetsSequenceAlignmentAndSizeFlags) {
 }
 
 // A failed backing program reports PROGERR, clears BSY and raises ERRIE.
+// Spec: RM0440 §3.7.5 FLASH_SR: PROGERR bit3 reports a programming failure;
+// model callback failure maps to it without EOP. MODEL CONTRACT: mapping a
+// host callback error to the architectural flag.
 TEST(FlashPeripheralTest, ProgramCallbackFailureReportsProgerr) {
     fil::sim::EventLoop loop;
     fil::stm32g4::FlashPeripheral flash(&loop);
