@@ -45,14 +45,14 @@ constexpr std::uint32_t txefs = FdcanPeripheral::txefsOffset;
 constexpr std::uint32_t txefa = FdcanPeripheral::txefaOffset;
 
 constexpr std::uint32_t cccr_writable_mask = 0x0000f3f7U;
-constexpr std::uint32_t interrupt_mask = 0x00ffffffU;
+constexpr std::uint32_t interrupt_mask = 0x03ffffffU;
 constexpr std::uint32_t tx_buffer_mask = 0x7U;
 constexpr std::uint32_t rx_fifo0_overwrite = 1U << 9U;
 constexpr std::uint32_t rx_fifo1_overwrite = 1U << 8U;
 constexpr std::uint32_t rx_fifo_full = 1U << 24U;
 constexpr std::uint32_t rx_fifo_lost = 1U << 25U;
-constexpr std::uint32_t tx_event_full = 1U << 21U;
-constexpr std::uint32_t tx_event_lost_flag = 1U << 22U;
+constexpr std::uint32_t tx_event_full = 1U << 24U;
+constexpr std::uint32_t tx_event_lost_flag = 1U << 25U;
 constexpr std::uint32_t tx_fifo_full = 1U << 21U;
 
 constexpr std::uint32_t last_error_none = 0U;
@@ -69,7 +69,7 @@ constexpr std::array<std::uint32_t, 7> interrupt_groups{
     0x001e00U, // TX FIFO/event FIFO
     0x00e000U, // timestamp, message RAM, timeout
     0x030000U, // error logging and passive state
-    0xfc0000U, // warning, bus-off, watchdog, protocol/access errors
+    0x00ff0000U, // error logging, passive, warning, bus-off, protocol/access errors
 };
 
 std::uint32_t checkedControllerIndex(const std::uint32_t instance_number) {
@@ -136,10 +136,11 @@ std::optional<FdcanPeripheral::BitTiming> decodeTiming(const std::uint32_t value
         timing.tseg1 = ((value >> 8U) & 0xffU) + 1U;
         timing.tseg2 = (value & 0x7fU) + 1U;
     } else {
-        timing.sjw = ((value >> 25U) & 0x0fU) + 1U;
-        timing.tseg2 = ((value >> 20U) & 0x0fU) + 1U;
-        timing.tseg1 = ((value >> 16U) & 0x0fU) + 1U;
-        timing.prescaler = (value & 0x1fU) + 1U;
+        // RM0440 §44.4.3: DSJW[3:0], DTSEG2[3:0], DTSEG1[4:0], DBRP[4:0].
+        timing.sjw = (value & 0x0fU) + 1U;
+        timing.tseg2 = ((value >> 4U) & 0x0fU) + 1U;
+        timing.tseg1 = ((value >> 8U) & 0x1fU) + 1U;
+        timing.prescaler = ((value >> 16U) & 0x1fU) + 1U;
     }
     const std::uint64_t total = 1U + timing.tseg1 + timing.tseg2;
     if (clock_hz == 0U || total == 0U || timing.prescaler == 0U) return std::nullopt;
@@ -422,15 +423,15 @@ FdcanPeripheral::filter(const devices::CanFrame& frame) const noexcept {
         decision.accepted = decision.destination != RxDestination::reject;
         return decision;
     };
-    // RXGFC non-matching policy: 0=FIFO0, 3=FIFO1, 1/2=reject. Values 1/2
-    // keep their pre-FIFO1 reject meaning for compatibility.
+    // RXGFC non-matching policy (RM0440 §44.4.19): 00=FIFO0, 01=FIFO1,
+    // 10=reject, 11=reject.
     const auto nonmatch_for = [](const std::uint32_t action) {
         FilterDecision decision;
         decision.non_matching = true;
         decision.index = 0x7fU;
         decision.high_priority = false;
         decision.destination = action == 0U ? RxDestination::fifo0
-            : action == 3U ? RxDestination::fifo1
+            : action == 1U ? RxDestination::fifo1
             : RxDestination::reject;
         decision.accepted = decision.destination != RxDestination::reject;
         return decision;
@@ -530,10 +531,15 @@ bool FdcanPeripheral::receiveInto(RxFifoState& fifo, const std::uint32_t element
     ++fifo.fill;
 
     if (decision.high_priority) {
+        // RM0440 §44.4.21: BIDX[2:0], MSI[1:0] (10 = FIFO0, 11 = FIFO1),
+        // FIDX[4:0], FLST (0 = standard list, 1 = extended list).
+        const std::uint32_t message_storage =
+            decision.destination == RxDestination::fifo1 ? 3U : 2U;
+        const std::uint32_t filter_list = frame.extended ? 1U : 0U;
         hpms_ = static_cast<std::uint32_t>(stored_index) |
-                (static_cast<std::uint32_t>(stored_index) << 8U) |
-                (static_cast<std::uint32_t>(decision.index & 0x7fU) << 16U) |
-                (1U << 23U);
+                (message_storage << 6U) |
+                ((static_cast<std::uint32_t>(decision.index) & 0x1fU) << 8U) |
+                (filter_list << 15U);
         setInterruptFlags(interruptHighPriority);
     }
 
@@ -814,10 +820,12 @@ void FdcanPeripheral::pushTxEvent(const devices::CanFrame& frame, const sim::Sim
             FdcanMessageRam::txEventElementSize;
     const std::uint32_t word0 =
         frame.extended ? ((frame.id & 0x1fffffffU) | (1U << 30U)) : ((frame.id & 0x7ffU) << 18U);
-    const std::uint32_t word1 = static_cast<std::uint32_t>(frame.dlc & 0x0fU) |
-                                (frame.brs ? (1U << 4U) : 0U) |
-                                (frame.fd ? (1U << 5U) : 0U) |
-                                (static_cast<std::uint32_t>(time_ns & 0xffffU) << 16U);
+    // RM0440 §44.3.10 Table 415: E1 = MM[31:24], ET[23:22], EDL[21],
+    // BRS[20], DLC[19:16], TXTS[15:0].
+    const std::uint32_t word1 = static_cast<std::uint32_t>(time_ns & 0xffffU) |
+                                (static_cast<std::uint32_t>(frame.dlc & 0x0fU) << 16U) |
+                                (frame.brs ? (1U << 20U) : 0U) |
+                                (frame.fd ? (1U << 21U) : 0U);
     message_ram_.storeWord(instance_index_, offset, word0);
     message_ram_.storeWord(instance_index_, offset + 4U, word1);
     tx_event_put_index_ = static_cast<std::uint8_t>(

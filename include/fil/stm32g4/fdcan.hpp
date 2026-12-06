@@ -182,9 +182,9 @@ public:
     static constexpr std::uint32_t interruptTxEventFifoNew = 1U << 9U;
     static constexpr std::uint32_t interruptTxEventFifoFull = 1U << 10U;
     static constexpr std::uint32_t interruptTxEventFifoLost = 1U << 11U;
-    static constexpr std::uint32_t interruptBusOff = 1U << 18U;
-    static constexpr std::uint32_t interruptErrorWarning = 1U << 19U;
-    static constexpr std::uint32_t interruptErrorPassive = 1U << 20U;
+    static constexpr std::uint32_t interruptBusOff = 1U << 19U;
+    static constexpr std::uint32_t interruptErrorWarning = 1U << 18U;
+    static constexpr std::uint32_t interruptErrorPassive = 1U << 17U;
     static constexpr std::uint32_t interruptProtocolArbitrationError = 1U << 21U;
     static constexpr std::uint32_t interruptProtocolDataError = 1U << 22U;
 

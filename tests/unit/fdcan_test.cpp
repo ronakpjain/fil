@@ -11,6 +11,14 @@
 #include <vector>
 #include <algorithm>
 
+// Spec-backed conformance rewrite for the STM32G4 FDCAN model.
+//
+// Sources: RM0440 Rev 9 chapter 44 (FDCAN, §44.3 message RAM and elements,
+// §44.4 registers) and ISO 11898-1 as documented by the Bosch M_CAN manual.
+// The G4 FDCAN uses the reduced fixed message-RAM layout: 3 controllers,
+// 0x350 bytes each, with the section offsets in RM0440 §44.3.6.
+// Conflicts are recorded in CONFLICTS.md.
+
 namespace {
 
 constexpr fil::mem::AccessContext write_context{fil::mem::AccessType::data_write, 0};
@@ -27,6 +35,9 @@ void writeWord(fil::mem::MmioDevice& device, const std::uint32_t offset,
         << "writes FDCAN word";
 }
 
+// Spec: RM0440 §44.4.6 CCCR: INIT bit0, CCE bit1, CSA bit3, CSR bit4.
+// Reset leaves INIT=1; a clock-stop request sets INIT then CSA; CCE is only
+// writable in INIT and is cleared when INIT is cleared.
 TEST(FdcanTest, ModelsClockStopAndInitTransitions) {
     fil::stm32g4::FdcanMessageRam ram;
     fil::stm32g4::FdcanPeripheral controller(3U, ram);
@@ -63,6 +74,10 @@ TEST(FdcanTest, ModelsClockStopAndInitTransitions) {
         << "leaving INIT automatically clears CCE";
 }
 
+// Spec: RM0440 §44.3.6: 0x350-byte slice per controller; fixed section
+// offsets 0x0000 (std filters), 0x0070 (ext filters), 0x00B0 (RXFIFO0),
+// 0x0188 (RXFIFO1), 0x0260 (TX event FIFO), 0x0278 (TX buffers).
+// MODEL CONTRACT: exposing the RAM through the peripheral MMIO window.
 TEST(FdcanTest, ExposesSharedMessageRamAsMmio) {
     fil::stm32g4::FdcanMessageRam ram;
     const std::uint32_t second_slice_word = fil::stm32g4::FdcanMessageRam::controllerStride +
@@ -76,6 +91,9 @@ TEST(FdcanTest, ExposesSharedMessageRamAsMmio) {
         << "message RAM faults accesses beyond all three slices";
 }
 
+// Spec: RM0440 §44.3.7-9 Tx/Rx element layout (standard ID <<18, RTR bit29,
+// DLC bits 19:16, data at word 2), §44.4.15-18 IR/IE/ILS/ILE, §44.4.22-25
+// RXF0S/RXF0A, §44.4.27-31 TXFQS/TXBRP/TXBTO. MODEL CONTRACT: zero-time bus.
 TEST(FdcanTest, TransmitsAndReceivesThroughMessageRam) {
     fil::stm32g4::FdcanMessageRam ram;
     fil::devices::VirtualCanBus bus("vehicle");
@@ -146,6 +164,9 @@ TEST(FdcanTest, TransmitsAndReceivesThroughMessageRam) {
         << "RXF0A releases the acknowledged FIFO element";
 }
 
+// Spec: ISO 11898-1 classic frame duration as computed by the bus model;
+// M_CAN keeps TXBRP set until the frame is acknowledged (TXBTO on completion).
+// MODEL CONTRACT: timed delivery and reset cancellation semantics.
 TEST(FdcanTest, TimedTransmissionDefersCompletionAndResetCancels) {
     fil::sim::EventLoop loop;
     fil::stm32g4::FdcanMessageRam ram;
@@ -190,6 +211,8 @@ TEST(FdcanTest, TimedTransmissionDefersCompletionAndResetCancels) {
     EXPECT_EQ(readWord(receiver, fil::stm32g4::FdcanPeripheral::rxf0sOffset) & 0xfU, 1U);
 }
 
+// MODEL CONTRACT (spec-undefined): owner-local scheduling and the shared-bus
+// request timestamp are simulator time-model guarantees, not CAN protocol.
 TEST(FdcanTest, TimedTransmitUsesAheadOwnerClockForSharedBusRequest) {
     fil::sim::EventLoop loop;
     fil::stm32g4::FdcanMessageRam ram;
@@ -218,6 +241,9 @@ TEST(FdcanTest, TimedTransmitUsesAheadOwnerClockForSharedBusRequest) {
     EXPECT_EQ(loop.now(), 0U);
 }
 
+// Spec: RM0440 §44.4.27 TXFQS (TFFL/TFQPI/TFQF), §44.4.28 TXBRP, §44.4.31
+// TXBTO; a second TXBAR for an already-pending buffer has no effect (§44.3.7).
+// MODEL CONTRACT: queue admission and duration.
 TEST(FdcanTest, TimedTransmitFifoReservesSlotsAndIgnoresPendingRequests) {
     fil::sim::EventLoop loop;
     fil::stm32g4::FdcanMessageRam ram;
@@ -276,6 +302,8 @@ TEST(FdcanTest, TimedTransmitFifoReservesSlotsAndIgnoresPendingRequests) {
     EXPECT_EQ(readWord(sender, fil::stm32g4::FdcanPeripheral::txfqsOffset) & 0x7U, 3U);
 }
 
+// Spec: RM0440 §44.4.26 TXBC.TFQM bit24 selects queue mode; §44.4.27 TXFQS
+// FIFO-only fields read zero and TFQF (bit21) reflects pending requests.
 TEST(FdcanTest, TimedTransmitQueueReportsOccupiedSlots) {
     fil::sim::EventLoop loop;
     fil::stm32g4::FdcanMessageRam ram;
@@ -301,6 +329,8 @@ TEST(FdcanTest, TimedTransmitQueueReportsOccupiedSlots) {
     EXPECT_EQ(readWord(sender, 0x0c8U), 0U);
 }
 
+// Spec: RM0440 §44.3.9 / ISO 11898-1: classic CAN DLC 9-15 is not a valid
+// payload length; an invalid Tx element must not stay pending in TXBRP.
 TEST(FdcanTest, InvalidTransmitFrameReleasesOwnership) {
     fil::stm32g4::FdcanMessageRam ram;
     fil::stm32g4::FdcanPeripheral sender(1U, ram);
@@ -312,6 +342,8 @@ TEST(FdcanTest, InvalidTransmitFrameReleasesOwnership) {
     EXPECT_EQ(readWord(sender, fil::stm32g4::FdcanPeripheral::txfqsOffset) & 0x7U, 3U);
 }
 
+// MODEL CONTRACT (spec-undefined): refusing admission on a zero-capacity
+// timed bus is a simulator policy; TXBRP cleanup and IR.PEA are observable.
 TEST(FdcanTest, TimedAdmissionFailureClearsTransmitOwnership) {
     fil::sim::EventLoop loop;
     fil::stm32g4::FdcanMessageRam ram;
@@ -326,12 +358,15 @@ TEST(FdcanTest, TimedAdmissionFailureClearsTransmitOwnership) {
     ram.storeWord(0U, offset + 4U, 0U);
     writeWord(sender, fil::stm32g4::FdcanPeripheral::txbarOffset, 1U);
     EXPECT_EQ(readWord(sender, 0x0c8U) & 1U, 0U);
+    // A rejected admission reports IR.PEA (protocol error in arbitration).
     EXPECT_NE(readWord(sender, fil::stm32g4::FdcanPeripheral::irOffset)
               & (1U << 21U), 0U);
     EXPECT_EQ(bus.queuedTransmissions(), 0U);
     EXPECT_EQ(readWord(sender, fil::stm32g4::FdcanPeripheral::txfqsOffset) & 0x7U, 3U);
 }
 
+// MODEL CONTRACT (spec-undefined): the timed bus' finite admission queue is
+// a simulator constraint; TXBRP/TXBTO bookkeeping follows §44.4.28-31.
 TEST(FdcanTest, TimedQueueSaturationReleasesOnlyRejectedSlot) {
     fil::sim::EventLoop loop;
     fil::stm32g4::FdcanMessageRam ram;
@@ -346,13 +381,16 @@ TEST(FdcanTest, TimedQueueSaturationReleasesOnlyRejectedSlot) {
     EXPECT_EQ(readWord(sender, 0x0c8U), 1U);
     EXPECT_EQ(readWord(sender, fil::stm32g4::FdcanPeripheral::txfqsOffset) & 0x7U, 2U);
     EXPECT_EQ(readWord(sender, fil::stm32g4::FdcanPeripheral::txfqsOffset) & (1U << 21U), 0U);
-    EXPECT_NE(readWord(sender, fil::stm32g4::FdcanPeripheral::irOffset) & (1U << 21U), 0U);
+    EXPECT_NE(readWord(sender, fil::stm32g4::FdcanPeripheral::irOffset) & (1U << 21U), 0U)
+        << "IR.PEA reports the saturated admission queue";
     static_cast<void>(loop.runDueEvents(1'000'000U));
     EXPECT_EQ(readWord(sender, 0x0c8U), 0U);
     EXPECT_EQ(readWord(sender, fil::stm32g4::FdcanPeripheral::txfqsOffset) & 0x7U, 3U);
     EXPECT_EQ(readWord(sender, fil::stm32g4::FdcanPeripheral::txbtoOffset), 1U);
 }
 
+// MODEL CONTRACT (spec-undefined): deferred commands and stale-generation
+// rejection are simulator APIs; TXBTO semantics are §44.4.31.
 TEST(FdcanTest, DeferredResetAndReuseRejectStaleBufferGeneration) {
     fil::sim::EventLoop loop;
     fil::stm32g4::FdcanMessageRam ram;
@@ -382,6 +420,9 @@ TEST(FdcanTest, DeferredResetAndReuseRejectStaleBufferGeneration) {
               1U);
 }
 
+// Spec: RM0440 §44.4.22 RXF0S.RF0L bit25 and IR.RF0L bit2 report a lost
+// message when FIFO0 is full and overwrite is disabled.
+// MODEL CONTRACT: the "can_rx_drop" trace record schema.
 TEST(FdcanTest, TracesBoundedReceiveFifoDrops) {
   fil::sim::TraceRecorder trace;
   fil::stm32g4::FdcanMessageRam ram;
@@ -398,6 +439,9 @@ TEST(FdcanTest, TracesBoundedReceiveFifoDrops) {
   EXPECT_EQ(dropped, 1U);
 }
 
+// Spec: RM0440 §44.3.11 standard filter element (SFT 31:30, SFEC 29:27,
+// SFID1 26:16, SFID2 10:0), §44.4.19 RXGFC LSS[4:0] and ANFS[1:0]
+// (10 = reject non-matching standard frames).
 TEST(FdcanTest, FiltersAgainstThePerMessageRamLists) {
     fil::stm32g4::FdcanMessageRam ram;
     fil::stm32g4::FdcanPeripheral controller(1U, ram);
@@ -423,6 +467,9 @@ TEST(FdcanTest, FiltersAgainstThePerMessageRamLists) {
         << "accepted filtered frame occupies RX FIFO 0";
 }
 
+// Spec: RM0440 §44.4.15-18: IR flags are gated by IE, steered by ILS groups
+// (RXFIFO0 bit0, RXFIFO1 bit1, SMSG bit2, TFERR bit3, MISC bit4, BERR bit5,
+// PERR bit6), and enabled per line by ILE.EINT0/EINT1.
 TEST(FdcanTest, GatesPendingEventsThroughInterruptRegisters) {
     fil::stm32g4::FdcanMessageRam ram;
     fil::stm32g4::FdcanPeripheral controller(2U, ram);
@@ -448,6 +495,8 @@ TEST(FdcanTest, GatesPendingEventsThroughInterruptRegisters) {
         << "enabling ILE asserts the ILS-selected line for a pending event";
 }
 
+// Spec: RM0440 §44.3.11 range filter (SFT=00), §44.4.19 RXGFC LSS/ANFS/
+// F0OM bit9, §44.4.22-23 RXF0S/RXF0A (fill, get/put index, RF0L bit25).
 TEST(FdcanTest, FdcanStandardRangeFifoFullAndAck) {
     fil::stm32g4::FdcanMessageRam ram;
     fil::stm32g4::FdcanPeripheral can(1U, ram);
@@ -455,7 +504,7 @@ TEST(FdcanTest, FdcanStandardRangeFifoFullAndAck) {
     // Standard range filter (type 0/action FIFO0), identifiers [0x120, 0x12f].
     ram.storeWord(0U, fil::stm32g4::FdcanMessageRam::standardFilterOffset,
                   (1U << 27U) | (0x120U << 16U) | 0x12fU);
-    ASSERT_TRUE(can.write(fil::stm32g4::FdcanPeripheral::rxgfcOffset, fil::mem::AccessSize::word, (1U << 16U) | (1U << 4U), write_context));
+    ASSERT_TRUE(can.write(fil::stm32g4::FdcanPeripheral::rxgfcOffset, fil::mem::AccessSize::word, (1U << 16U) | (2U << 4U), write_context));
     fil::devices::CanFrame frame;
     frame.id = 0x128U; frame.fd = true; frame.dlc = 9U;
     for (std::uint32_t i = 0; i < 12U; ++i) frame.data[i] = static_cast<std::uint8_t>(i + 1U);
@@ -474,7 +523,7 @@ TEST(FdcanTest, FdcanStandardRangeFifoFullAndAck) {
     EXPECT_EQ(can.peekRegister(fil::stm32g4::FdcanPeripheral::rxf0sOffset) & 0xfU, 1U);
     // RXF0 overwrite mode (RXGFC.F0OM) retains the newest three messages.
     ASSERT_TRUE(can.write(fil::stm32g4::FdcanPeripheral::rxgfcOffset, fil::mem::AccessSize::word,
-                          (1U << 16U) | (1U << 4U) | (1U << 9U), write_context));
+                          (1U << 16U) | (2U << 4U) | (1U << 9U), write_context));
     ASSERT_TRUE(can.receiveFrame(frame, 6U));
     ASSERT_TRUE(can.receiveFrame(frame, 7U));
     ASSERT_EQ(can.peekRegister(fil::stm32g4::FdcanPeripheral::rxf0sOffset) & 0xfU, 3U);
@@ -488,6 +537,8 @@ TEST(FdcanTest, FdcanStandardRangeFifoFullAndAck) {
     EXPECT_NE(fifo_status & (1U << 25U), 0U);
 }
 
+// Spec: RM0440 §44.3.12 extended filter element and §44.4.19 RXGFC LSE[3:0],
+// ANFE[1:0] (10 = reject non-matching extended frames).
 TEST(FdcanTest, FdcanExtendedRangeFilterAndNonmatchReject) {
     fil::stm32g4::FdcanMessageRam ram;
     fil::stm32g4::FdcanPeripheral can(1U, ram);
@@ -498,7 +549,7 @@ TEST(FdcanTest, FdcanExtendedRangeFilterAndNonmatchReject) {
     ram.storeWord(0U, offset, (1U << 29U) | low); // FIFO0 action + ID1
     ram.storeWord(0U, offset + 4U, high); // range filter (type 0) + ID2
     ASSERT_TRUE(can.write(fil::stm32g4::FdcanPeripheral::rxgfcOffset, fil::mem::AccessSize::word,
-                          (1U << 24U) | (1U << 2U), write_context)); // one XID filter, reject nonmatch
+                          (1U << 24U) | (2U << 2U), write_context)); // one XID filter, reject nonmatch
     fil::devices::CanFrame frame;
     frame.extended = true;
     frame.id = 0x1234080U;
@@ -508,6 +559,8 @@ TEST(FdcanTest, FdcanExtendedRangeFilterAndNonmatchReject) {
     EXPECT_FALSE(can.receiveFrame(frame, 2U));
 }
 
+// Spec: RM0440 §44.3.11-12 filter types: 01 dual ID, 10 classic mask.
+// Non-matching frames must be rejected via ANFS=ANFE=10 (§44.4.19).
 TEST(FdcanTest, DualIdAndMaskFiltersAcceptOnlyMatchingIdentifiers) {
     struct Case {
         bool extended;
@@ -540,8 +593,8 @@ TEST(FdcanTest, DualIdAndMaskFiltersAcceptOnlyMatchingIdentifiers) {
                           (entry.first << 16U) | entry.second);
         }
         const std::uint32_t filter_config = entry.extended
-            ? (1U << 24U) | (1U << 2U)
-            : (1U << 16U) | (1U << 4U);
+            ? (1U << 24U) | (2U << 2U)   // LSE=1, ANFE=10 (reject)
+            : (1U << 16U) | (2U << 4U);  // LSS=1, ANFS=10 (reject)
         ASSERT_TRUE(can.write(fil::stm32g4::FdcanPeripheral::rxgfcOffset, fil::mem::AccessSize::word,
                               filter_config, write_context));
         fil::devices::CanFrame frame;
@@ -553,6 +606,8 @@ TEST(FdcanTest, DualIdAndMaskFiltersAcceptOnlyMatchingIdentifiers) {
     }
 }
 
+// Spec: RM0440 §44.4.28-31: TXBAR only sets implemented buffer bits (0-2),
+// TXBRP clears when the frame leaves, TXBTO records completion.
 TEST(FdcanTest, FdcanTransmitBuffersTrackRequestsAndIgnoreInvalidBits) {
     fil::stm32g4::FdcanMessageRam ram;
     fil::stm32g4::FdcanPeripheral can(1U, ram);
@@ -612,6 +667,9 @@ void expectRxFifoFill(fil::stm32g4::FdcanPeripheral& controller, const std::uint
 
 } // namespace
 
+// Spec: ISO 11898-1 arbitration: the lowest identifier wins; a losing node
+// retries after the bus becomes idle. Per-sender ordering is FIFO.
+// MODEL CONTRACT: exact timed arbitration schedule.
 TEST(FdcanTest, TimedArbitrationRetriesLoserAndKeepsPerSenderOrder) {
     fil::sim::EventLoop loop;
     fil::stm32g4::FdcanMessageRam ram;
@@ -650,6 +708,8 @@ TEST(FdcanTest, TimedArbitrationRetriesLoserAndKeepsPerSenderOrder) {
     EXPECT_EQ(bus.queuedTransmissions(), 0U);
 }
 
+// Spec: ISO 11898-1 acknowledged frame: TEC/REC unchanged, RX FIFO receives
+// one element (RM0440 §44.3.7, §44.4.12 ECR, §44.4.22 RXF0S).
 TEST(FdcanTest, AcknowledgedFrameUpdatesCountersAndRxFifo) {
     fil::sim::EventLoop loop;
     fil::stm32g4::FdcanMessageRam ram;
@@ -678,6 +738,9 @@ TEST(FdcanTest, AcknowledgedFrameUpdatesCountersAndRxFifo) {
     EXPECT_EQ(receiver.receiveErrorCounter(), 0U);
 }
 
+// Spec: ISO 11898-1 error counting: +8 TEC per missing ACK, bus-off at
+// TEC>=256, 128x11 recessive-bit recovery, error counters reset.
+// RM0440 §44.4.13 PSR.BO bit7, §44.4.15 IR.BO bit19, §44.4.6 CCCR.INIT.
 TEST(FdcanTest, MissingAckGrowsTecEntersBusOffAndRecovers) {
     fil::sim::EventLoop loop;
     fil::stm32g4::FdcanMessageRam ram;
@@ -691,8 +754,9 @@ TEST(FdcanTest, MissingAckGrowsTecEntersBusOffAndRecovers) {
     startController(sender);
     std::vector<std::uint32_t> interrupts;
     sender.setInterruptCallback([&](const std::uint32_t line) { interrupts.push_back(line); });
-    writeWord(sender, fil::stm32g4::FdcanPeripheral::ieOffset,
-              fil::stm32g4::FdcanPeripheral::interruptBusOff);
+    // RM0440 §44.4.16: BOE is bit 19 of FDCAN_IE (IR.BO is also bit 19).
+    // Enabling bit 19 routes bus-off status changes to an interrupt line.
+    writeWord(sender, fil::stm32g4::FdcanPeripheral::ieOffset, 1U << 19U);
     writeWord(sender, fil::stm32g4::FdcanPeripheral::ileOffset, 1U);
     // The second node stays in INIT, so it is not an acknowledging node.
     storeTxElement(ram, 0U, 0U, 0x123U, 0U);
@@ -703,6 +767,8 @@ TEST(FdcanTest, MissingAckGrowsTecEntersBusOffAndRecovers) {
     }
 
     EXPECT_TRUE(sender.busOff());
+    // MODEL CONTRACT: ISO 11898-1 TEC is an 8-bit counter; the model API
+    // exposes 256 to mark the bus-off threshold (the ECR field saturates).
     EXPECT_EQ(sender.transmitErrorCounter(), 256U);
     EXPECT_TRUE(std::find(interrupts.begin(), interrupts.end(), 0U) != interrupts.end())
         << "bus-off raises the enabled interrupt line";
@@ -728,6 +794,9 @@ TEST(FdcanTest, MissingAckGrowsTecEntersBusOffAndRecovers) {
     EXPECT_EQ(readWord(sender, fil::stm32g4::FdcanPeripheral::txbtoOffset) & 0x1U, 1U);
 }
 
+// Spec: ISO 11898-1 thresholds: error warning at REC/TEC >= 96, error
+// passive at >= 128; RM0440 §44.4.13 PSR.EW bit6 / PSR.EP bit5,
+// §44.4.12 ECR REC[6:0] at bits 14:8.
 TEST(FdcanTest, ErrorCountersRaiseWarningAndPassiveStatus) {
     fil::stm32g4::FdcanMessageRam ram;
     fil::stm32g4::FdcanPeripheral controller(1U, ram);
@@ -754,6 +823,9 @@ TEST(FdcanTest, ErrorCountersRaiseWarningAndPassiveStatus) {
     EXPECT_NE(readWord(controller, fil::stm32g4::FdcanPeripheral::ecrOffset) >> 8U, 0U);
 }
 
+// Spec: RM0440 §44.3.9 Tx element and §44.3.8 Rx element: DLC bits 19:16,
+// FDF bit21, BRS bit20, payload words from byte 8; DLC 15 = 64 bytes.
+// ISO 11898-1 classic DLC 8 = 8 bytes.
 TEST(FdcanTest, ClassicAndFdPayloadsRoundTripThroughMessageRam) {
     fil::sim::EventLoop loop;
     fil::stm32g4::FdcanMessageRam ram;
@@ -793,6 +865,8 @@ TEST(FdcanTest, ClassicAndFdPayloadsRoundTripThroughMessageRam) {
     EXPECT_EQ(ram.loadWord(1U, second + 68U), 0xbfbebdbcU);
 }
 
+// Spec: RM0440 §44.4.19 RXGFC.F0OM bit9/F1OM bit8, §44.4.22/24 RXF0S/RXF1S
+// fill (3:0), get/put index, RFnL bit25; RXF0A/RXF1A acknowledge indexes.
 TEST(FdcanTest, RxFifo0AndFifo1FillOverwriteAndLoseIndependently) {
     fil::stm32g4::FdcanMessageRam ram;
     fil::stm32g4::FdcanPeripheral controller(1U, ram);
@@ -852,6 +926,8 @@ TEST(FdcanTest, RxFifo0AndFifo1FillOverwriteAndLoseIndependently) {
         << "FIFO acknowledgements are independent";
 }
 
+// Spec: RM0440 §44.3.6 acceptance filtering stops at the first matching
+// element; SFEC=001 routes to FIFO0, 010 to FIFO1 (§44.3.11).
 TEST(FdcanTest, FilterListFirstMatchAndFifo1Action) {
     fil::stm32g4::FdcanMessageRam ram;
     fil::stm32g4::FdcanPeripheral controller(1U, ram);
@@ -871,6 +947,8 @@ TEST(FdcanTest, FilterListFirstMatchAndFifo1Action) {
     expectRxFifoFill(controller, fil::stm32g4::FdcanPeripheral::rxf0sOffset, 0U);
 }
 
+// Spec: RM0440 §44.3.11 SFEC=101 high priority; §44.4.21 HPMS.FLST bit15
+// (0 = standard list), FIDX bits 12:8, BIDX bits 2:0; IR.HPM bit6 (§44.4.15).
 TEST(FdcanTest, HighPriorityFilterActionReportsHpmsAndInterrupt) {
     fil::stm32g4::FdcanMessageRam ram;
     fil::stm32g4::FdcanPeripheral controller(1U, ram);
@@ -884,14 +962,17 @@ TEST(FdcanTest, HighPriorityFilterActionReportsHpmsAndInterrupt) {
     frame.dlc = 1U;
     ASSERT_TRUE(controller.receiveFrame(frame, 1U));
     const std::uint32_t hpms = readWord(controller, fil::stm32g4::FdcanPeripheral::hpmsOffset);
-    EXPECT_NE(hpms & (1U << 23U), 0U) << "HPMS.FLST marks a stored high-priority message";
-    EXPECT_EQ((hpms >> 16U) & 0x7fU, 0U) << "HPMS.FIDX reports the matching filter";
+    EXPECT_EQ(hpms & (1U << 15U), 0U) << "HPMS.FLST=0: standard filter list";
+    EXPECT_EQ((hpms >> 8U) & 0x1fU, 0U) << "HPMS.FIDX reports the matching filter";
+    EXPECT_EQ((hpms >> 6U) & 0x3U, 2U) << "HPMS.MSI=10: stored in RX FIFO0";
     EXPECT_NE(readWord(controller, fil::stm32g4::FdcanPeripheral::irOffset) &
                   fil::stm32g4::FdcanPeripheral::interruptHighPriority,
               0U);
     expectRxFifoFill(controller, fil::stm32g4::FdcanPeripheral::rxf0sOffset, 1U);
 }
 
+// Spec: RM0440 §44.3.7 Tx handler starts the pending buffer with the lowest
+// message ID; requests are scanned after each transmission.
 TEST(FdcanTest, TransmitBuffersLeaveInPriorityOrder) {
     fil::sim::EventLoop loop;
     fil::stm32g4::FdcanMessageRam ram;
@@ -914,6 +995,9 @@ TEST(FdcanTest, TransmitBuffersLeaveInPriorityOrder) {
     EXPECT_EQ(readWord(sender, fil::stm32g4::FdcanPeripheral::txbtoOffset) & 0x3U, 0x3U);
 }
 
+// Spec: RM0440 §44.4.35 TXEFS (EFFL bits 2:0, EFGI bits 9:8, EFPI bits
+// 17:16, EFF bit24, TEFL bit25) and §44.3.10 Tx event element E1
+// (MM 31:24, ET 23:22, EDL 21, BRS 20, DLC 19:16, TXTS 15:0).
 TEST(FdcanTest, TxEventFifoOrdersEventsAndCarriesEofTimestamp) {
     fil::sim::EventLoop loop;
     fil::stm32g4::FdcanMessageRam ram;
@@ -948,8 +1032,10 @@ TEST(FdcanTest, TxEventFifoOrdersEventsAndCarriesEofTimestamp) {
             event * fil::stm32g4::FdcanMessageRam::txEventElementSize;
         EXPECT_EQ(ram.loadWord(0U, offset), (0x400U + event) << 18U);
         const std::uint32_t word1 = ram.loadWord(0U, offset + 4U);
-        EXPECT_EQ(word1 & 0x0fU, 2U);
-        EXPECT_EQ((word1 >> 6U) & 0x3U, 0U);
+        // E1: DLC[3:0] at bits 19:16, ET[1:0] at 23:22, TXTS[15:0] at 15:0
+        // (RM0440 §44.3.10, Table 415).
+        EXPECT_EQ((word1 >> 16U) & 0x0fU, 2U) << "DLC";
+        EXPECT_EQ((word1 >> 22U) & 0x3U, 0U) << "ET (transmit event type)";
         fil::devices::CanFrame sent;
         sent.id = 0x400U + event;
         sent.dlc = 2U;
@@ -958,7 +1044,7 @@ TEST(FdcanTest, TxEventFifoOrdersEventsAndCarriesEofTimestamp) {
         const std::uint32_t start = static_cast<std::uint32_t>(eof_times[event] & 0xffffU);
         const std::uint32_t duration =
             static_cast<std::uint32_t>(bits.value() * 1'000'000'000ULL / 500'000U);
-        const std::uint32_t timestamp = word1 >> 16U;
+        const std::uint32_t timestamp = word1 & 0xffffU;
         // The tag is 16 bits, so compare the EOF delay modulo the tag width.
         const std::uint32_t delta = (timestamp - start) & 0xffffU;
         EXPECT_LE(delta, duration + 5U)
@@ -968,11 +1054,15 @@ TEST(FdcanTest, TxEventFifoOrdersEventsAndCarriesEofTimestamp) {
     storeTxElement(ram, 0U, 0U, 0x500U, 1U, {0x55U});
     writeWord(sender, fil::stm32g4::FdcanPeripheral::txbarOffset, 1U);
     runFor(loop, 1'000'000U);
-    EXPECT_NE(readWord(sender, fil::stm32g4::FdcanPeripheral::txefsOffset) & (1U << 22U), 0U);
+    EXPECT_NE(readWord(sender, fil::stm32g4::FdcanPeripheral::txefsOffset) & (1U << 25U), 0U)
+        << "TXEFS.TEFL (bit 25) reports the lost event";
     writeWord(sender, fil::stm32g4::FdcanPeripheral::txefaOffset, 2U);
     EXPECT_EQ(readWord(sender, fil::stm32g4::FdcanPeripheral::txefsOffset) & 0x7U, 0U);
 }
 
+// Spec: RM0440 §44.3.10 / ISO 11898-1: RTR bit29 in the Tx/Rx element;
+// a remote frame carries no payload. MODEL CONTRACT: automatic responder
+// callback is a simulator convenience (real FDCAN requires software).
 TEST(FdcanTest, RemoteRequestProducesRxElementAndAutomaticResponse) {
     fil::stm32g4::FdcanMessageRam ram;
     fil::devices::VirtualCanBus bus("remote");
@@ -1006,6 +1096,10 @@ TEST(FdcanTest, RemoteRequestProducesRxElementAndAutomaticResponse) {
     EXPECT_NE(readWord(responder, fil::stm32g4::FdcanPeripheral::txbtoOffset) & 0x7U, 0U);
 }
 
+// Spec: RM0440 §44.4.7 NBTP (NSJW 31:25, NBRP 24:16, NTSEG1 15:8,
+// NTSEG2 6:0) and §44.4.3 DBTP (TDC 23, DBRP 20:16, DTSEG1 12:8,
+// DTSEG2 7:4, DSJW 3:0). Both are writable only with INIT+CCE.
+// MODEL CONTRACT: rejecting out-of-range TSEG values is simulator policy.
 TEST(FdcanTest, DecodesBitTimingAndProtectsInitCceWrites) {
     fil::stm32g4::FdcanMessageRam ram;
     fil::stm32g4::FdcanPeripheral controller(1U, ram);
@@ -1027,8 +1121,10 @@ TEST(FdcanTest, DecodesBitTimingAndProtectsInitCceWrites) {
     EXPECT_EQ(decoded->sample_point_permille, 800U);
     EXPECT_EQ(controller.nominalBitTimeNs(), 2'000U);
 
-    // Data phase: 40 MHz / (2 * 10) = 2 Mbit/s.
-    const std::uint32_t data = (1U << 20U) | (6U << 16U) | 1U;
+    // Data phase: DBRP=1 (/2), DTSEG1=6 (+1=7 tq), DTSEG2=1 (+1=2 tq),
+    // DSJW=1 (+1=2 tq): 40 MHz / (2 * 10) = 2 Mbit/s, 80% sample point.
+    // RM0440 §44.4.3: DBRP 20:16, DTSEG1 12:8, DTSEG2 7:4, DSJW 3:0.
+    const std::uint32_t data = (1U << 16U) | (6U << 8U) | (1U << 4U) | 1U;
     writeWord(controller, fil::stm32g4::FdcanPeripheral::dbtpOffset, data);
     const auto data_decoded = controller.dataBitTiming();
     ASSERT_TRUE(data_decoded.has_value());
