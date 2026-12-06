@@ -167,6 +167,35 @@ TEST(I2cTest, RepeatedStartDuringAnActivePhaseReportsArbitrationLoss) {
         << "I2C errors drive the secondary error interrupt line";
 }
 
+TEST(I2cTest, ClockGatePausesAndResumesPhaseDeadline) {
+    fil::sim::EventLoop loop;
+    fil::stm32g4::I2cPeripheral i2c("I2C1", &loop);
+    i2c.setTargetAddress(0x42U);
+    configure(i2c);
+    const fil::sim::SimTimeNs period = i2c.sclPeriodNs();
+    const fil::sim::SimTimeNs byte_time = i2c.byteDurationNs();
+
+    ASSERT_TRUE(i2c.write(cr2, word, 0x42U | start_bit, write_context));
+    ASSERT_TRUE(i2c.busy());
+    ASSERT_EQ(loop.runDueEvents(period).events_executed, 1U); // start phase
+    i2c.setClockEnabled(false);
+    EXPECT_FALSE(i2c.clockEnabled());
+    EXPECT_TRUE(i2c.busy()) << "gating preserves the active transaction";
+    ASSERT_EQ(loop.runDueEvents(loop.now() + period * 4U).events_executed, 0U);
+    EXPECT_EQ(i2c.peekRegister(isr) & addr_flag, 0U);
+
+    const fil::sim::SimTimeNs resume = loop.now();
+    i2c.setClockEnabled(true);
+    EXPECT_TRUE(i2c.clockEnabled());
+    ASSERT_EQ(loop.runDueEvents(resume + byte_time).events_executed, 1U);
+    EXPECT_NE(i2c.peekRegister(isr) & addr_flag, 0U);
+
+    i2c.setInputClockHz(0U);
+    EXPECT_FALSE(i2c.clockEnabled());
+    i2c.setInputClockHz(16'000'000U);
+    EXPECT_TRUE(i2c.clockEnabled());
+}
+
 TEST(I2cTest, ScriptedReadCallbackSuppliesResponseData) {
     fil::sim::EventLoop loop;
     fil::stm32g4::I2cPeripheral i2c("I2C1", &loop);

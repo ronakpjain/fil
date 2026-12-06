@@ -66,7 +66,37 @@ I2cPeripheral::I2cPeripheral(
 I2cPeripheral::~I2cPeripheral() = default;
 
 void I2cPeripheral::setInputClockHz(const std::uint64_t frequency_hz) noexcept {
+    if (frequency_hz == 0U) {
+        setClockEnabled(false);
+        return;
+    }
+    const bool was_gated = !clock_enabled_;
     input_clock_hz_ = frequency_hz;
+    if (was_gated) setClockEnabled(true);
+}
+
+void I2cPeripheral::setClockEnabled(const bool enabled) {
+    if (clock_enabled_ == enabled) return;
+    clock_enabled_ = enabled;
+    const sim::SimTimeNs now = currentTime();
+    if (enabled) resumePhaseClock(now);
+    else pausePhaseClock(now);
+    updateStatus();
+    signalInterrupts();
+    signalDmaRequests();
+}
+
+void I2cPeripheral::pausePhaseClock(const sim::SimTimeNs now) {
+    if (!event_.pending()) return;
+    event_remaining_ns_ = event_deadline_ns_ > now ? event_deadline_ns_ - now : 0U;
+    event_paused_ = true;
+    event_.cancel();
+}
+
+void I2cPeripheral::resumePhaseClock(const sim::SimTimeNs now) {
+    if (!event_paused_) return;
+    event_paused_ = false;
+    armEvent(now + event_remaining_ns_);
 }
 
 void I2cPeripheral::setTargetAddress(const std::uint16_t address, const bool ten_bit) noexcept {
@@ -240,6 +270,8 @@ void I2cPeripheral::storeRegister(
 
 void I2cPeripheral::onReset() {
     event_.cancel();
+    event_paused_ = false;
+    event_remaining_ns_ = 0U;
     state_ = State::idle;
     current_read_ = false;
     current_address_ = 0U;
@@ -288,6 +320,19 @@ void I2cPeripheral::startTransaction(
 }
 
 void I2cPeripheral::scheduleEvent(const std::uint64_t at_ns) {
+    event_deadline_ns_ = at_ns;
+    if (!clock_enabled_ || eventLoop() == nullptr) {
+        const sim::SimTimeNs now = currentTime();
+        event_remaining_ns_ = at_ns > now ? at_ns - now : 0U;
+        event_paused_ = true;
+        event_.cancel();
+        return;
+    }
+    armEvent(at_ns);
+}
+
+void I2cPeripheral::armEvent(const std::uint64_t at_ns) {
+    event_deadline_ns_ = at_ns;
     if (eventLoop() == nullptr) return;
     static_cast<void>(event_.scheduleAt(at_ns, [this]() {
         event_.retireInvocation();

@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <optional>
 #include <span>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -183,6 +184,99 @@ TEST(UsartTimingTest, CtsGatesTransmissionAndRtsMirrorsReceiverState) {
     static_cast<void>(uart.read(rdr, byte, read_context));
     EXPECT_FALSE(uart.rtsAsserted());
     ASSERT_FALSE(rts_levels.empty());
+}
+
+TEST(UsartTimingTest, ClockGatePausesAndResumesTxRxAndIdle) {
+    fil::sim::EventLoop loop;
+    fil::stm32g4::UsartPeripheral uart("USART1", &loop);
+    configure115200(uart);
+    const fil::sim::SimTimeNs frame = uart.frameDurationNs();
+    const fil::sim::SimTimeNs half = frame / 2U;
+
+    ASSERT_TRUE(uart.write(tdr, byte, 'A', write_context));
+    ASSERT_EQ(loop.runDueEvents(half).events_executed, 0U);
+    uart.setClockEnabled(false);
+    EXPECT_FALSE(uart.clockEnabled());
+    ASSERT_EQ(loop.runDueEvents(half + frame * 2U).events_executed, 0U);
+    EXPECT_TRUE(uart.txLog().empty()) << "gated clock freezes the transmitter";
+    const fil::sim::SimTimeNs resume = loop.now();
+    uart.setClockEnabled(true);
+    EXPECT_TRUE(uart.clockEnabled());
+    const fil::sim::SimTimeNs remaining = frame - half;
+    EXPECT_EQ(loop.runDueEvents(resume + remaining - 1U).events_executed, 0U);
+    ASSERT_EQ(loop.runDueEvents(resume + remaining).events_executed, 1U);
+    ASSERT_EQ(uart.txLog().size(), 1U);
+    EXPECT_EQ(uart.txLog().front().time_ns, resume + remaining)
+        << "completion preserves the remaining frame delay";
+
+    uart.injectRx(0x42U);
+    ASSERT_EQ(loop.runDueEvents(loop.now() + half).events_executed, 0U);
+    uart.setClockEnabled(false);
+    ASSERT_EQ(loop.runDueEvents(loop.now() + frame).events_executed, 0U);
+    const fil::sim::SimTimeNs rx_resume = loop.now();
+    uart.setClockEnabled(true);
+    EXPECT_EQ(uart.peekRegister(isr) & rxne_flag, 0U);
+    ASSERT_EQ(loop.runDueEvents(rx_resume + remaining).events_executed, 1U);
+    EXPECT_NE(uart.peekRegister(isr) & rxne_flag, 0U);
+
+    uart.setInputClockHz(0U);
+    EXPECT_FALSE(uart.clockEnabled());
+    EXPECT_EQ(uart.baudRate(), 115200U) << "gating retains the configured rate";
+    uart.setInputClockHz(1'843'200U);
+    EXPECT_TRUE(uart.clockEnabled());
+}
+
+TEST(UsartTimingTest, TxLineCallbackPublishesStartDataAndStopLevels) {
+    fil::sim::EventLoop loop;
+    fil::stm32g4::UsartPeripheral uart("USART1", &loop);
+    configure115200(uart);
+    const fil::sim::SimTimeNs bit = uart.bitDurationNs();
+    const fil::sim::SimTimeNs frame = uart.frameDurationNs();
+    std::vector<std::pair<fil::sim::SimTimeNs, bool>> edges;
+    uart.setTxLineCallback([&](const bool high, const fil::sim::SimTimeNs time_ns) {
+        edges.push_back({time_ns, high});
+    });
+
+    ASSERT_TRUE(uart.write(tdr, byte, 0x55U, write_context));
+    EXPECT_FALSE(uart.txLineLevel()) << "the start bit drives TX low immediately";
+    ASSERT_GE(loop.runDueEvents(bit).events_executed, 1U);
+    EXPECT_TRUE(uart.txLineLevel()) << "LSB data bit zero is high";
+    ASSERT_GE(loop.runDueEvents(loop.now() + bit).events_executed, 1U);
+    EXPECT_FALSE(uart.txLineLevel()) << "LSB data bit one is low";
+    ASSERT_GE(loop.runDueEvents(frame).events_executed, 1U);
+    EXPECT_TRUE(uart.txLineLevel());
+    ASSERT_FALSE(edges.empty());
+    EXPECT_EQ(edges.front().first, 0U);
+    EXPECT_FALSE(edges.front().second);
+    EXPECT_EQ(edges.back().first, frame);
+    EXPECT_TRUE(edges.back().second);
+}
+
+TEST(UsartTimingTest, RxLineSamplingAssemblesGpioDrivenFrames) {
+    fil::sim::EventLoop loop;
+    fil::stm32g4::UsartPeripheral uart("USART1", &loop);
+    configure115200(uart);
+    const fil::sim::SimTimeNs bit = uart.bitDurationNs();
+    const fil::sim::SimTimeNs frame = uart.frameDurationNs();
+
+    const auto drive = [&](const fil::sim::SimTimeNs time_ns, const bool high) {
+        static_cast<void>(loop.scheduleAt(time_ns, [&uart, time_ns, high]() {
+            uart.setRxLine(high, time_ns);
+        }));
+    };
+    drive(0U, false); // start bit
+    constexpr std::uint8_t value = 0x55U;
+    for (std::uint32_t index = 0U; index < 8U; ++index) {
+        drive(bit * (index + 1U), ((value >> index) & 1U) != 0U);
+    }
+    drive(bit * 9U, true); // stop bit
+
+    ASSERT_EQ(loop.runDueEvents(frame).events_executed >= 9U, true);
+    EXPECT_NE(uart.peekRegister(isr) & rxne_flag, 0U);
+    EXPECT_TRUE(uart.rxLineLevel());
+    const auto received = uart.read(rdr, byte, read_context);
+    ASSERT_TRUE(received);
+    EXPECT_EQ(received.value(), value);
 }
 
 TEST(UsartTimingTest, ZeroBrrPreservesInstantaneousLegacyPath) {

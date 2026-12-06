@@ -100,13 +100,46 @@ void SpiPeripheral::setNssCallback(NssCallback callback) {
 }
 
 void SpiPeripheral::setInputClockHz(const std::uint64_t frequency_hz) noexcept {
+    if (frequency_hz == 0U) {
+        setClockEnabled(false);
+        return;
+    }
+    const bool was_gated = !clock_enabled_;
     input_clock_hz_ = frequency_hz;
+    if (was_gated) setClockEnabled(true);
     updateStatus();
     signalRequests();
 }
 
+void SpiPeripheral::setClockEnabled(const bool enabled) {
+    if (clock_enabled_ == enabled) return;
+    clock_enabled_ = enabled;
+    const sim::SimTimeNs now = currentTime();
+    if (enabled) resumeFrameClock(now);
+    else pauseFrameClock(now);
+    updateStatus();
+    signalRequests();
+}
+
+void SpiPeripheral::pauseFrameClock(const sim::SimTimeNs now) {
+    if (!transfer_event_.pending()) return;
+    edge_remaining_ns_ = edge_deadline_ns_ > now ? edge_deadline_ns_ - now : 0U;
+    pause_start_ns_ = now;
+    edge_paused_ = true;
+    transfer_event_.cancel();
+}
+
+void SpiPeripheral::resumeFrameClock(const sim::SimTimeNs now) {
+    const sim::SimTimeNs delta = edge_paused_ ? now - pause_start_ns_ : 0U;
+    if (edge_paused_) {
+        frame_start_ns_ += delta;
+        edge_paused_ = false;
+        scheduleEdge(now + edge_remaining_ns_);
+    }
+    if (!shift_active_ && !tx_frames_.empty()) startNextFrame(now);
+}
+
 bool SpiPeripheral::timingEnabled() const noexcept {
-    if (input_clock_hz_ == 0U) return false;
     if (timing_override_.has_value()) return *timing_override_;
     return (registerValue(cr1) & spe) != 0U;
 }
@@ -220,6 +253,9 @@ void SpiPeripheral::onReset() {
     rx_crc_ = 0U;
     external_nss_high_ = true;
     sck_level_ = false;
+    edge_paused_ = false;
+    edge_remaining_ns_ = 0U;
+    pause_start_ns_ = 0U;
     setRegister(rxcrcr, 0U);
     setRegister(txcrcr, 0U);
     setRegister(sr, txe);
@@ -288,7 +324,7 @@ void SpiPeripheral::enqueueTimedWord(const std::uint32_t value, const std::uint3
 }
 
 void SpiPeripheral::startNextFrame(const sim::SimTimeNs now) {
-    if (shift_active_ || tx_frames_.empty()) return;
+    if (!clock_enabled_ || shift_active_ || tx_frames_.empty()) return;
     if ((registerValue(cr1) & mstr) == 0U && !slaveSelected()) return;
 
     shift_tx_ = std::move(tx_frames_.front().bytes);
@@ -322,7 +358,15 @@ void SpiPeripheral::startNextFrame(const sim::SimTimeNs now) {
 }
 
 void SpiPeripheral::scheduleEdge(const std::uint64_t at_ns) {
-    if (eventLoop() == nullptr) return;
+    edge_deadline_ns_ = at_ns;
+    if (!clock_enabled_ || eventLoop() == nullptr) {
+        const sim::SimTimeNs now = currentTime();
+        edge_remaining_ns_ = at_ns > now ? at_ns - now : 0U;
+        if (!edge_paused_) pause_start_ns_ = now;
+        edge_paused_ = true;
+        transfer_event_.cancel();
+        return;
+    }
     static_cast<void>(transfer_event_.scheduleAt(at_ns, [this]() {
         transfer_event_.retireInvocation();
         edgeEvent(currentTime());
@@ -417,6 +461,8 @@ void SpiPeripheral::completeFrame(const sim::SimTimeNs now) {
 
 void SpiPeripheral::cancelFrame() noexcept {
     transfer_event_.cancel();
+    edge_paused_ = false;
+    edge_remaining_ns_ = 0U;
     shift_active_ = false;
     shift_tx_.clear();
     shift_rx_.clear();

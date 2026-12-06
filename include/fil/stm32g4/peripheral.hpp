@@ -1054,6 +1054,8 @@ public:
     using InterruptCallback = std::function<void()>;
     using DmaRequestCallback = std::function<void(bool transmit)>;
     using RtsCallback = std::function<void(bool asserted)>;
+    /** @brief Observes the USART TX pin electrical level for GPIO alternate-function routing. */
+    using LineCallback = std::function<void(bool high, sim::SimTimeNs time_ns)>;
 
     explicit UsartPeripheral(
         std::string name = "USART",
@@ -1087,6 +1089,25 @@ public:
     /** @brief Sets the peripheral clock used with BRR to derive the baud rate. */
     void setInputClockHz(std::uint64_t frequency_hz) noexcept;
     [[nodiscard]] std::uint64_t inputClockHz() const noexcept { return input_clock_hz_; }
+    /**
+     * @brief Gates the peripheral clock without losing register or transfer state.
+     *
+     * Disabling freezes TX/RX/IDLE deadlines; enabling resumes them from the
+     * remaining simulated delay. A zero rate through setInputClockHz() also
+     * gates the clock, and a later non-zero rate resumes it.
+     */
+    void setClockEnabled(bool enabled);
+    [[nodiscard]] bool clockEnabled() const noexcept { return clock_enabled_; }
+    /** @brief Observes every TX pin level transition; installing it enables edge scheduling. */
+    void setTxLineCallback(LineCallback callback);
+    /** @brief Polled electrical level of the TX pin (idle high when not transmitting). */
+    [[nodiscard]] bool txLineLevel() const noexcept;
+    /** @brief Drives the RX pin from a GPIO alternate-function input. */
+    void setRxLine(bool high);
+    void setRxLine(bool high, sim::SimTimeNs time_ns);
+    [[nodiscard]] bool rxLineLevel() const noexcept { return rx_line_high_; }
+    /** @brief Duration of one configured data bit in nanoseconds. */
+    [[nodiscard]] sim::SimTimeNs bitDurationNs() const noexcept;
     /**
      * @brief Overrides automatic baud timing.
      *
@@ -1155,6 +1176,16 @@ private:
     void enqueueTimedRx(std::uint8_t byte, std::uint32_t error_flags, bool is_break);
     void scheduleTimedRx();
     void deliverDueRx(sim::SimTimeNs now);
+    void armIdle(sim::SimTimeNs deadline_ns);
+    void pauseTimedClock(sim::SimTimeNs now);
+    void resumeTimedClock(sim::SimTimeNs now);
+    [[nodiscard]] bool txLineAt(sim::SimTimeNs time_ns) const noexcept;
+    void publishTxLine(sim::SimTimeNs now);
+    void scheduleTxLine(std::uint64_t at_ns);
+    void txLineEvent(sim::SimTimeNs now);
+    void scheduleRxLineSample(std::uint64_t at_ns);
+    void rxLineEvent(sim::SimTimeNs now);
+    void deliverLineRx(std::uint32_t data, std::uint32_t error_flags);
 
     std::deque<std::uint8_t> rx_queue_;
     std::deque<TimedRxByte> rx_scheduled_;
@@ -1172,6 +1203,7 @@ private:
     IdleLineState idle_state_{IdleLineState::disarmed};
 
     std::uint64_t input_clock_hz_{16'000'000U};
+    bool clock_enabled_{true};
     std::optional<bool> timing_override_;
     sim::ScheduledEvent tx_event_;
     sim::ScheduledEvent rx_event_;
@@ -1182,6 +1214,39 @@ private:
     bool cts_high_{true};
     bool rts_asserted_{false};
     UsartRxError next_rx_error_{UsartRxError::none};
+
+    // Clock-gate pause bookkeeping.
+    sim::SimTimeNs idle_deadline_ns_{0};
+    sim::SimTimeNs idle_remaining_ns_{0};
+    bool idle_paused_{false};
+    sim::SimTimeNs tx_deadline_ns_{0};
+    sim::SimTimeNs tx_remaining_ns_{0};
+    bool tx_paused_{false};
+    sim::SimTimeNs rx_pause_start_ns_{0};
+    bool rx_paused_{false};
+
+    // TX pin waveform.
+    LineCallback tx_line_callback_;
+    sim::ScheduledEvent tx_line_event_;
+    sim::SimTimeNs tx_frame_start_ns_{0};
+    sim::SimTimeNs tx_frame_duration_ns_{0};
+    sim::SimTimeNs tx_line_deadline_ns_{0};
+    sim::SimTimeNs tx_line_remaining_ns_{0};
+    bool tx_line_paused_{false};
+    std::uint32_t tx_line_boundary_{0};
+    bool tx_line_level_{true};
+
+    // RX pin sampler.
+    sim::ScheduledEvent rx_line_event_;
+    bool rx_line_high_{true};
+    bool rx_line_active_{false};
+    sim::SimTimeNs rx_line_start_ns_{0};
+    sim::SimTimeNs rx_line_deadline_ns_{0};
+    sim::SimTimeNs rx_line_pause_start_ns_{0};
+    bool rx_line_paused_{false};
+    std::uint32_t rx_line_sample_{0};
+    std::uint32_t rx_line_data_{0};
+    bool rx_line_parity_bit_{false};
 };
 
 struct TimerUpdate {
@@ -1628,7 +1693,16 @@ public:
     /** @brief Sets the PCLK used with CR1.BR for SCK timing. */
     void setInputClockHz(std::uint64_t frequency_hz) noexcept;
     [[nodiscard]] std::uint64_t inputClockHz() const noexcept { return input_clock_hz_; }
-    /** @brief Overrides automatic timing (active when SPE is set and PCLK is non-zero). */
+    /**
+     * @brief Gates the peripheral clock while preserving an in-flight frame.
+     *
+     * Disabling freezes the next SCK edge deadline; enabling resumes it and
+     * starts any queued frame. A zero rate through setInputClockHz() also gates
+     * the clock. Legacy SPE-clear transfers remain immediate.
+     */
+    void setClockEnabled(bool enabled);
+    [[nodiscard]] bool clockEnabled() const noexcept { return clock_enabled_; }
+    /** @brief Overrides automatic timing (active when SPE is set). */
     void setTimingEnabled(bool enabled) noexcept { timing_override_ = enabled; }
     [[nodiscard]] bool timingEnabled() const noexcept;
     /** @brief SCK divider selected by CR1.BR (2..256), or zero when invalid. */
@@ -1671,6 +1745,8 @@ private:
     void edgeEvent(sim::SimTimeNs now);
     void completeFrame(sim::SimTimeNs now);
     void cancelFrame() noexcept;
+    void pauseFrameClock(sim::SimTimeNs now);
+    void resumeFrameClock(sim::SimTimeNs now);
     void updateStatus();
     void signalRequests();
     void updateNss(bool asserted);
@@ -1692,6 +1768,7 @@ private:
     std::vector<SpiTransfer> transfers_;
 
     std::uint64_t input_clock_hz_{16'000'000U};
+    bool clock_enabled_{true};
     std::optional<bool> timing_override_;
     std::uint32_t fifo_depth_{4U};
     sim::ScheduledEvent transfer_event_;
@@ -1700,6 +1777,10 @@ private:
     bool external_nss_high_{true};
     bool sck_level_{false};
     sim::SimTimeNs frame_start_ns_{0};
+    sim::SimTimeNs edge_deadline_ns_{0};
+    sim::SimTimeNs edge_remaining_ns_{0};
+    sim::SimTimeNs pause_start_ns_{0};
+    bool edge_paused_{false};
     std::uint32_t shift_edge_{0};
     std::uint32_t sample_bit_{0};
     std::uint32_t tx_crc_{0};
@@ -1743,6 +1824,15 @@ public:
 
     void setInputClockHz(std::uint64_t frequency_hz) noexcept;
     [[nodiscard]] std::uint64_t inputClockHz() const noexcept { return input_clock_hz_; }
+    /**
+     * @brief Gates the peripheral clock while preserving transaction progress.
+     *
+     * Disabling freezes the next phase deadline; enabling resumes it from the
+     * remaining delay. A zero rate through setInputClockHz() also gates the
+     * clock, and a later non-zero rate resumes it.
+     */
+    void setClockEnabled(bool enabled);
+    [[nodiscard]] bool clockEnabled() const noexcept { return clock_enabled_; }
     /** @brief Configures the scripted target address; unset accepts any address. */
     void setTargetAddress(std::uint16_t address, bool ten_bit = false) noexcept;
     /** @brief Sets the persistent ACK policy for the scripted target. */
@@ -1795,6 +1885,9 @@ private:
 
     void startTransaction(bool read, std::uint16_t address, bool ten_bit, bool autoend, bool reload);
     void scheduleEvent(std::uint64_t at_ns);
+    void armEvent(std::uint64_t at_ns);
+    void pausePhaseClock(sim::SimTimeNs now);
+    void resumePhaseClock(sim::SimTimeNs now);
     void processDeadline(sim::SimTimeNs now);
     void beginAddressPhase(sim::SimTimeNs now);
     void completeAddressPhase(sim::SimTimeNs now);
@@ -1813,7 +1906,11 @@ private:
     [[nodiscard]] bool targetMatches(std::uint16_t address, bool ten_bit) const noexcept;
 
     std::uint64_t input_clock_hz_{16'000'000U};
+    bool clock_enabled_{true};
     sim::ScheduledEvent event_;
+    sim::SimTimeNs event_deadline_ns_{0};
+    sim::SimTimeNs event_remaining_ns_{0};
+    bool event_paused_{false};
     State state_{State::idle};
     bool configured_target_{false};
     std::uint16_t target_address_{0};

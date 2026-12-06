@@ -178,6 +178,38 @@ TEST(SpiTimingTest, CrcRegistersAndMismatchFlagFollowCompletedFrames) {
     EXPECT_NE(spi.peekRegister(sr) & crcerr, 0U);
 }
 
+TEST(SpiTimingTest, ClockGateFreezesAndResumesInFlightFrame) {
+    fil::sim::EventLoop loop;
+    fil::stm32g4::SpiPeripheral spi("SPI1", &loop);
+    spi.setEcho(true);
+    configureTiming(spi);
+    const fil::sim::SimTimeNs frame = spi.sckPeriodNs() * 8U;
+    const fil::sim::SimTimeNs half = frame / 2U;
+
+    ASSERT_TRUE(spi.write(dr, byte, 0x5aU, write_context));
+    EXPECT_TRUE(spi.busy());
+    static_cast<void>(loop.runDueEvents(half));
+    spi.setClockEnabled(false);
+    EXPECT_FALSE(spi.clockEnabled());
+    EXPECT_TRUE(spi.busy()) << "gating preserves the in-flight frame";
+    ASSERT_EQ(loop.runDueEvents(loop.now() + frame * 2U).events_executed, 0U);
+    EXPECT_TRUE(spi.transferLog().empty());
+
+    const fil::sim::SimTimeNs resume = loop.now();
+    spi.setClockEnabled(true);
+    EXPECT_TRUE(spi.clockEnabled());
+    const fil::sim::SimTimeNs remaining = frame - half;
+    ASSERT_GT(loop.runDueEvents(resume + remaining).events_executed, 0U);
+    EXPECT_FALSE(spi.busy());
+    ASSERT_EQ(spi.transferLog().size(), 1U);
+    EXPECT_EQ(spi.transferLog().front().received.front(), 0x5aU);
+
+    spi.setInputClockHz(0U);
+    EXPECT_FALSE(spi.clockEnabled());
+    spi.setInputClockHz(16'000'000U);
+    EXPECT_TRUE(spi.clockEnabled());
+}
+
 TEST(SpiTimingTest, DmaRequestsFollowFifoThresholds) {
     fil::sim::EventLoop loop;
     fil::stm32g4::SpiPeripheral spi("SPI1", &loop);
