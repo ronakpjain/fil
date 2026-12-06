@@ -683,11 +683,93 @@ struct TimerUpdate {
     std::uint32_t count_before_update{0};
 };
 
-/** @brief Basic/general-purpose TIM model driven by simulated time. */
+/** @brief Output-compare mode selected by CCMRx.OCxM. */
+enum class TimerChannelMode : std::uint8_t {
+    Frozen,
+    ActiveOnMatch,
+    InactiveOnMatch,
+    Toggle,
+    Pwm1,
+    Pwm2,
+    ForcedActive,
+    ForcedInactive,
+};
+
+/** @brief Active-level selection from CCER.CCxP/CCxNP. */
+enum class TimerPolarity : std::uint8_t { ActiveHigh, ActiveLow };
+
+/** @brief Per-channel compare, capture, preload and output state. */
+struct TimerChannelState {
+    bool enabled = false;
+    bool complementary = false;
+    bool preload = false;
+    bool fast_enable = false;
+    TimerChannelMode mode = TimerChannelMode::Frozen;
+    TimerPolarity polarity = TimerPolarity::ActiveHigh;
+    TimerPolarity complementary_polarity = TimerPolarity::ActiveHigh;
+    bool idle_off_state = false;
+
+    std::uint32_t ccr = 0;        ///< Active compare/capture register.
+    std::uint32_t ccr_shadow = 0; ///< Preload value transferred on update.
+    bool ocref = false;
+    bool ocref_shadow = false;
+
+    // Capture side.
+    bool capture_mode = false;
+    std::uint8_t input_filter = 0;
+    std::uint8_t input_prescaler = 0;
+    bool capture_pending = false;
+    std::uint32_t captured = 0;
+    bool overcapture = false;
+
+    // Output side (reference active levels before polarity).
+    bool output_active = false;
+    bool complementary_active = false;
+    bool output_level = false;             ///< Published electrical level.
+    bool complementary_level = false;      ///< Published electrical level.
+
+    // Internal event helpers.
+    bool compare_armed = true;
+    bool input_level = false;
+    bool pending_edge = false;
+    bool pending_rising = false;
+    std::uint8_t filter_samples = 0;
+    std::uint8_t prescaler_phase = 0;
+    std::uint64_t dead_time_generation = 0;
+};
+
+struct TimerCompareMatch {
+    sim::SimTimeNs time_ns{0};
+    std::uint32_t channel{0};
+    std::uint32_t counter{0};
+    std::uint32_t ccr{0};
+};
+
+struct TimerCaptureEvent {
+    sim::SimTimeNs time_ns{0};
+    std::uint32_t channel{0};
+    std::uint32_t captured{0};
+    bool overcapture{false};
+};
+
+/**
+ * @brief STM32G4 general-purpose/advanced timer with compare, PWM, capture,
+ *        dead-time, break and TRGO models driven by simulated time.
+ *
+ * The counter is derived from a rephaseable epoch so register writes and
+ * clock changes never lose the current count. One event loop deadline covers
+ * the earliest compare or update boundary; dead-time transitions use one
+ * generation-checked deadline per channel.
+ */
 class TimerPeripheral final : public RegisterPeripheral {
 public:
     using InterruptCallback = std::function<void()>;
     using UpdateCallback = std::function<void(sim::SimTimeNs time_ns)>;
+    using CompareCallback = std::function<void(const TimerCompareMatch& match)>;
+    using CaptureCallback = std::function<void(const TimerCaptureEvent& capture)>;
+    using TriggerCallback = std::function<void(std::uint32_t source, sim::SimTimeNs time_ns)>;
+    using OutputCallback = std::function<void(
+        std::uint32_t channel, bool complementary, bool high, sim::SimTimeNs time_ns)>;
 
     explicit TimerPeripheral(
         std::string name = "TIM",
@@ -701,8 +783,29 @@ public:
     [[nodiscard]] std::uint64_t inputClockHz() const noexcept { return input_clock_hz_; }
     void setInterruptCallback(InterruptCallback callback);
     void setUpdateCallback(UpdateCallback callback);
+    void setCompareCallback(CompareCallback callback);
+    void setCaptureCallback(CaptureCallback callback);
+    void setTriggerCallback(TriggerCallback callback);
+    void setOutputCallback(OutputCallback callback);
     void setRetainUpdates(bool retain) noexcept { retain_updates_ = retain; }
     [[nodiscard]] const std::vector<TimerUpdate>& updates() const noexcept { return updates_; }
+
+    /** @brief Live counter sample for observers that do not perform MMIO. */
+    [[nodiscard]] std::uint32_t counterValue() const noexcept { return liveCounter(); }
+    [[nodiscard]] TimerChannelState channelState(std::uint32_t channel) const noexcept;
+    /** @brief Published main output electrical level after polarity and MOE. */
+    [[nodiscard]] bool channelOutput(std::uint32_t channel) const noexcept;
+    /** @brief Published complementary output electrical level. */
+    [[nodiscard]] bool complementaryOutput(std::uint32_t channel) const noexcept;
+    [[nodiscard]] bool outputEnabled() const noexcept { return moe_; }
+    [[nodiscard]] bool breakActive() const noexcept { return break_state_; }
+
+    /** @brief Drives one timer input capture pin, running edge detect/filter/prescaler. */
+    void setCaptureInput(std::uint32_t channel, bool high);
+    /** @brief Drives the break input; polarity comes from BDTR.BKP. */
+    void setBreakInput(bool high);
+    /** @brief Drives the selected external trigger input (SMCR.TS path). */
+    void setExternalTriggerInput(bool high);
 
 protected:
     [[nodiscard]] std::uint32_t loadRegister(
@@ -719,26 +822,80 @@ protected:
     void onReset() override;
 
 private:
-    /** @brief Explicit timer lifecycle mirrored from CR1.CEN. */
-    enum class State : std::uint8_t { stopped, running };
+    static constexpr std::uint32_t channel_count = 6U;
 
     void captureCounter();
-    [[nodiscard]] std::uint32_t liveCounter() const noexcept;
-    void scheduleUpdate();
-    void cancelUpdate() noexcept;
-    void fireUpdate(bool forced);
-    /** @brief Transitions on a CR1 write from the requested CEN value. */
-    void applyControl(std::uint32_t control);
-    /** @brief Enters stopped without touching counter registers. */
-    void enterStopped() noexcept { state_ = State::stopped; }
+    [[nodiscard]] std::uint32_t liveCounterAt(sim::SimTimeNs now) const noexcept;
+    [[nodiscard]] std::uint32_t liveCounter() const noexcept { return liveCounterAt(currentTime()); }
+    [[nodiscard]] std::uint64_t counterTicksSinceEpoch(sim::SimTimeNs now) const noexcept;
+    void rephase(sim::SimTimeNs now, std::uint32_t value);
+    void scheduleNextEvent();
+    void cancelTimerEvents() noexcept;
+    void handleTimerEvent();
+    void processCompare(std::uint32_t channel, sim::SimTimeNs now);
+    void processUpdate(bool forced, sim::SimTimeNs now);
+    void reloadPreloads();
+    void refreshChannelConfig();
+    void refreshInterruptLevel();
+    void refreshOutputs(sim::SimTimeNs now, std::int32_t compare_channel, bool update_event);
+    void forceOutputsIdle(sim::SimTimeNs now);
+    void applyDeadTime(std::uint32_t channel, bool desired_main_active, sim::SimTimeNs now);
+    void publishOutput(std::uint32_t channel, sim::SimTimeNs now);
+    void updateBreakState(sim::SimTimeNs now);
+    void emitTrigger(std::uint32_t source, sim::SimTimeNs now);
+    void applyControl(std::uint32_t control, sim::SimTimeNs now);
+    void applyBdtr(std::uint32_t value, sim::SimTimeNs now);
+    void doCapture(std::uint32_t channel, sim::SimTimeNs now);
+    [[nodiscard]] bool compareEligible(std::uint32_t channel) const noexcept;
+    void applyExternalClockEdge(sim::SimTimeNs now);
 
     std::uint64_t input_clock_hz_{16000000};
-    State state_{State::stopped};
+    bool enabled_{false};
+    bool one_pulse_{false};
+    bool direction_up_{true};
+    bool center_aligned_{false};
+    bool arpe_{false};
+    bool udis_{false};
+    bool urs_{false};
+
+    std::uint32_t psc_{0};
+    std::uint32_t arr_{0xffffU};
+    std::uint32_t arr_shadow_{0xffffU};
+    std::uint32_t rcr_{0};
+    std::uint32_t repetition_{0};
+
     sim::SimTimeNs counter_epoch_ns_{0};
     std::uint32_t counter_epoch_value_{0};
-    sim::ScheduledEvent update_event_;
+    std::uint64_t counter_epoch_phase_{0};   ///< ns*Hz remainder toward the next tDTS tick.
+    std::uint64_t prescaler_remainder_{0};   ///< tDTS ticks toward the next counter tick.
+    std::array<TimerChannelState, channel_count> channels_{};
+
+    sim::ScheduledEvent timer_event_;
+    std::array<std::unique_ptr<sim::ScheduledEvent>, channel_count> dead_time_events_{};
+    bool pending_update_{false};
+    std::uint32_t pending_compare_mask_{0};
+
+    bool automatic_output_{false};
+    bool moe_{false};
+    bool break_enabled_{false};
+    bool break_polarity_{false};
+    bool break_input_level_{true};
+    bool break_state_{false};
+    bool ossi_{false};
+    bool ossr_{false};
+    std::uint32_t dead_time_ticks_{0};
+    std::uint32_t mms_{0};
+
+    // SMCR/trigger input path.
+    std::uint32_t smcr_{0};
+    bool external_trigger_level_{false};
+
     InterruptCallback interrupt_callback_;
     UpdateCallback update_callback_;
+    CompareCallback compare_callback_;
+    CaptureCallback capture_callback_;
+    TriggerCallback trigger_callback_;
+    OutputCallback output_callback_;
     bool retain_updates_{true};
     std::vector<TimerUpdate> updates_;
 };
