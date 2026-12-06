@@ -675,7 +675,7 @@ TEST(FdcanTest, AcknowledgedFrameUpdatesCountersAndRxFifo) {
     EXPECT_EQ(sender.transmitErrorCounter(), 0U);
     EXPECT_FALSE(sender.busOff());
     expectRxFifoFill(receiver, fil::stm32g4::FdcanPeripheral::rxf0sOffset, 1U);
-    EXPECT_EQ(receiver.receiveErrorCounter(), 1U);
+    EXPECT_EQ(receiver.receiveErrorCounter(), 0U);
 }
 
 TEST(FdcanTest, MissingAckGrowsTecEntersBusOffAndRecovers) {
@@ -736,15 +736,17 @@ TEST(FdcanTest, ErrorCountersRaiseWarningAndPassiveStatus) {
     fil::devices::CanFrame frame;
     frame.id = 0x10U;
     frame.dlc = 1U;
+    frame.remote = true;
+    frame.fd = true; // malformed: CAN-FD forbids remote request frames
     for (std::uint32_t count = 0; count < 96U; ++count) {
-        ASSERT_TRUE(controller.receiveFrame(frame, count));
+        ASSERT_FALSE(controller.receiveFrame(frame, count));
     }
     EXPECT_TRUE(controller.errorWarning());
     EXPECT_FALSE(controller.errorPassive());
     EXPECT_EQ(controller.receiveErrorCounter(), 96U);
     EXPECT_NE(readWord(controller, fil::stm32g4::FdcanPeripheral::psrOffset) & (1U << 6U), 0U);
     for (std::uint32_t count = 96U; count < 128U; ++count) {
-        ASSERT_TRUE(controller.receiveFrame(frame, count));
+        ASSERT_FALSE(controller.receiveFrame(frame, count));
     }
     EXPECT_TRUE(controller.errorPassive());
     EXPECT_EQ(controller.receiveErrorCounter(), 128U);

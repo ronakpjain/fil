@@ -547,11 +547,17 @@ bool FdcanPeripheral::receiveInto(RxFifoState& fifo, const std::uint32_t element
 }
 
 bool FdcanPeripheral::receiveFrame(const devices::CanFrame& frame, const std::uint64_t time_ns) {
-    if (!operational() || !devices::validate(frame)) {
+    if (!operational()) {
+        return false;
+    }
+    if (!devices::validate(frame)) {
+        // A malformed incoming frame is a receive form error: REC + 1.
+        addReceiveError(1U);
+        updateErrorStatus();
         return false;
     }
     // A valid frame is processed by the protocol engine even if a filter rejects
-    // it, so receive error-counter accounting happens before filtering.
+    // it, so successful-reception accounting happens before filtering.
     addReceiveError(0U);
     updateErrorStatus();
 
@@ -912,9 +918,8 @@ void FdcanPeripheral::addTransmitError(const std::uint32_t amount) {
 
 void FdcanPeripheral::addReceiveError(const std::uint32_t amount) {
     if (amount == 0U) {
-        // Successful reception: increment toward error-passive, then decrement.
-        if (rec_ <= 127U) ++rec_;
-        else if (rec_ > 0U) --rec_;
+        // Successful reception decrements the receive error counter toward zero.
+        if (rec_ > 0U) --rec_;
     } else {
         rec_ = std::min<std::uint32_t>(rec_ + amount, bus_off_threshold);
     }
