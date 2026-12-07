@@ -198,7 +198,9 @@ TEST(WatchdogBoardTest, RestartsFromLiveFlashAndRetainsScheduledExternalEvents) 
     ASSERT_TRUE(memory.write32(0x40003008U, 0U));
     ASSERT_TRUE(memory.write32(0x40003000U, 0xccccU));
     bool external_event_ran = false;
-    constexpr fil::sim::SimTimeNs timeout = 125'000U;
+    // RM0440 §35.3.1: 0xCCCC starts counting from 0xFFF (0x1000 ticks at the
+    // default /4 prescaler) regardless of RLR.
+    constexpr fil::sim::SimTimeNs timeout = 512'000'000U;
     static_cast<void>(board.eventLoop().scheduleAt(timeout + 200U, [&] { external_event_ran = true; }));
     static_cast<void>(board.eventLoop().runDueEvents(timeout));
 

@@ -813,7 +813,8 @@ TEST(PeripheralTest, CompletesDmaAndWatchdogSideEffects) {
         << "starts watchdog";
     EXPECT_TRUE(loop.runDueEvents(124999).events_executed == 0)
         << "watchdog remains armed before timeout";
-    EXPECT_TRUE(loop.runDueEvents(125000).events_executed == 1 && resets == 1)
+    // RM0440 §35.3.1: 0xCCCC starts counting from 0xFFF (0x1000 ticks at /4).
+    EXPECT_TRUE(loop.runDueEvents(512'000'000U).events_executed == 1 && resets == 1)
         << "watchdog requests reset at deterministic timeout";
 }
 
@@ -1313,7 +1314,11 @@ TEST(PeripheralTest, IwdgPrescalerCodesProduceNominalTimeoutDeadlines) {
         ASSERT_TRUE(watchdog.write(0x00, fil::mem::AccessSize::word, 0xccccU, write_context));
         EXPECT_EQ(watchdog.read(0x0c, fil::mem::AccessSize::word, read_context).value(), 0U)
             << "the modeled IWDG status register reports no synchronization flags";
-        const std::uint64_t deadline_ns = 125'000U << std::min(code, 6U);
+        // RM0440 §35.3.1: starting the watchdog counts down from the reset
+        // value 0xFFF (0x1000 ticks), not RLR; RLR applies to 0xAAAA reloads.
+        // Prescaler codes 6-7 both select /256 (RM0440 §35.4.3).
+        const std::uint64_t deadline_ns = 0x1000U * (std::uint64_t{4} << std::min(code, 6U))
+            * 1'000'000'000U / 32'000U;
         EXPECT_EQ(loop.runDueEvents(deadline_ns - 1U).events_executed, 0U) << "PR=" << code;
         EXPECT_EQ(loop.runDueEvents(deadline_ns).events_executed, 1U) << "PR=" << code;
         EXPECT_EQ(resets, 1U) << "PR=" << code;
@@ -1325,11 +1330,11 @@ TEST(PeripheralTest, WwdgCounterAndCfrPrescalerSetTimeoutDeadline) {
     fil::stm32g4::WwdgPeripheral watchdog(true, 16'000'000U, &loop);
     std::uint32_t resets = 0;
     watchdog.setResetCallback([&]() { ++resets; });
-    // T[6:0]=0x41 leaves two modeled decrement periods before underflow.
+    // T[6:0]=0x41: RM0440 timeout is (T[5:0]+1) = 2 ticks at 4096/16 MHz.
     ASSERT_TRUE(watchdog.write(0x04, fil::mem::AccessSize::word, 1U << 7U, write_context));
     ASSERT_TRUE(watchdog.write(0x00, fil::mem::AccessSize::word, (1U << 7U) | 0x41U, write_context));
-    ASSERT_EQ(loop.runDueEvents(1'023'999U).events_executed, 0U);
-    EXPECT_EQ(loop.runDueEvents(1'024'000U).events_executed, 1U);
+    ASSERT_EQ(loop.runDueEvents(511'999U).events_executed, 0U);
+    EXPECT_EQ(loop.runDueEvents(512'000U).events_executed, 1U);
     EXPECT_EQ(resets, 1U);
 
     fil::sim::EventLoop refresh_loop;
@@ -1349,9 +1354,13 @@ TEST(PeripheralTest, WwdgCounterAndCfrPrescalerSetTimeoutDeadline) {
     std::uint32_t stopped_resets = 0;
     stopped.setResetCallback([&]() { ++stopped_resets; });
     ASSERT_TRUE(stopped.write(0x00, fil::mem::AccessSize::word, (1U << 7U) | 0x41U, write_context));
+    // RM0440 §36.4.1: WDGA is set by software and cleared only by hardware,
+    // so rewriting CR without WDGA refreshes T but does not stop the watchdog.
     ASSERT_TRUE(stopped.write(0x00, fil::mem::AccessSize::word, 0x41U, write_context));
-    EXPECT_EQ(stop_loop.runDueEvents(1'000'000U).events_executed, 0U);
-    EXPECT_EQ(stopped_resets, 0U) << "clearing WDGA cancels the scheduled timeout";
+    EXPECT_TRUE(stopped.running());
+    EXPECT_EQ(stop_loop.runDueEvents(511'999U).events_executed, 0U);
+    EXPECT_EQ(stop_loop.runDueEvents(512'000U).events_executed, 1U);
+    EXPECT_EQ(stopped_resets, 1U) << "WDGA cannot be cleared by software";
 
     fil::sim::EventLoop disabled_loop;
     fil::stm32g4::WwdgPeripheral no_reset(false, 16'000'000U, &disabled_loop);
@@ -2719,14 +2728,14 @@ TEST(PeripheralTest, IwdgWindowRefreshOrdersResetAndReload) {
     ASSERT_TRUE(watchdog.write(0x10, word, 0x05U, write_context));
     ASSERT_TRUE(watchdog.write(0x00, word, 0xccccU, write_context));
     EXPECT_TRUE(watchdog.running());
-    EXPECT_EQ(watchdog.counterValue(), 0x0fU);
+    EXPECT_EQ(watchdog.counterValue(), 0x0fffU);
     EXPECT_EQ(watchdog.window(), 0x05U);
 
-    // 16 ticks at 32 kHz / 4 = 2 ms; refreshing at t=0 is before the window.
+    // 4096 ticks at 32 kHz / 4; refreshing at t=0 is before the window.
     ASSERT_TRUE(watchdog.write(0x00, word, 0xaaaaU, write_context));
     EXPECT_FALSE(watchdog.running());
     EXPECT_EQ(resets, 1U);
-    EXPECT_EQ(watchdog.lastResetCounter(), 0x0fU);
+    EXPECT_EQ(watchdog.lastResetCounter(), 0x0fffU);
 
     fil::sim::EventLoop refresh_loop;
     fil::stm32g4::IwdgPeripheral refreshed(true, &refresh_loop);
@@ -2737,14 +2746,17 @@ TEST(PeripheralTest, IwdgWindowRefreshOrdersResetAndReload) {
     ASSERT_TRUE(refreshed.write(0x08, word, 0x0fU, write_context));
     ASSERT_TRUE(refreshed.write(0x10, word, 0x05U, write_context));
     ASSERT_TRUE(refreshed.write(0x00, word, 0xccccU, write_context));
-    ASSERT_EQ(refresh_loop.runDueEvents(1'500'000U).events_executed, 0U);
+    // 4090 ticks elapse (counter 0xFFF -> 0x5), still short of the 4096-tick
+    // timeout; the counter has entered the refresh window (<= 0x05).
+    ASSERT_EQ(refresh_loop.runDueEvents(511'250'000U).events_executed, 0U);
     EXPECT_LE(refreshed.counterValue(), refreshed.window())
         << "counter has entered the refresh window";
     ASSERT_TRUE(refreshed.write(0x00, word, 0xaaaaU, write_context));
     EXPECT_TRUE(refreshed.running());
     EXPECT_EQ(refresh_resets, 0U);
-    ASSERT_EQ(refresh_loop.runDueEvents(3'499'999U).events_executed, 0U);
-    ASSERT_EQ(refresh_loop.runDueEvents(3'500'000U).events_executed, 1U);
+    // Reloaded RLR=0x0f gives 16 ticks at 125 us from the refresh instant.
+    ASSERT_EQ(refresh_loop.runDueEvents(513'249'999U).events_executed, 0U);
+    ASSERT_EQ(refresh_loop.runDueEvents(513'250'000U).events_executed, 1U);
     EXPECT_EQ(refresh_resets, 1U);
     EXPECT_FALSE(refreshed.running());
 }
@@ -2755,7 +2767,7 @@ TEST(PeripheralTest, WwdgEarlyWakeupPrecedesResetAndClears) {
     fil::sim::EventLoop loop;
     fil::stm32g4::WwdgPeripheral watchdog(true, 16'000'000U, &loop);
     constexpr auto word = fil::mem::AccessSize::word;
-    constexpr std::uint64_t period = 512'000U; // 4096 * WDGTB(2) / 16 MHz
+    constexpr std::uint64_t period = 256'000U; // 4096 * 2^WDGTB(0) / 16 MHz
     std::uint32_t resets = 0U;
     std::uint32_t early = 0U;
     bool asserted = false;
@@ -2812,8 +2824,8 @@ TEST(PeripheralTest, WwdgRefreshOutsideWindowResetsImmediately) {
     ASSERT_TRUE(allowed.write(0x04, word, 0x40U | (1U << 7U), write_context));
     ASSERT_TRUE(allowed.write(0x00, word, (1U << 7U) | 0x42U, write_context));
     // Two decrements from 0x42 reach 0x40, exactly the window value; the
-    // reset boundary is one period later.
-    ASSERT_EQ(allowed_loop.runDueEvents(2U * 512'000U).events_executed, 0U);
+    // reset boundary is one tick later (timeout is (T[5:0]+1) ticks).
+    ASSERT_EQ(allowed_loop.runDueEvents(2U * 256'000U).events_executed, 0U);
     EXPECT_EQ(allowed.counterValue(), 0x40U);
     ASSERT_TRUE(allowed.write(0x00, word, (1U << 7U) | 0x42U, write_context));
     EXPECT_EQ(allowed_resets, 0U) << "refresh at the window boundary is allowed";
