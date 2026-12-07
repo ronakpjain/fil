@@ -1,4 +1,5 @@
 #include "fil/stm32g4/peripheral.hpp"
+#include "fil/sim/wide_arith.hpp"
 
 #include <algorithm>
 #include <array>
@@ -148,21 +149,11 @@ sim::SimTimeNs durationForTicks(
     if (frequency_hz == 0U) {
         return std::numeric_limits<sim::SimTimeNs>::max();
     }
-    // Exact 128-bit(ns*Hz) conversion; unsigned __int128 is a shared
-    // GCC/Clang extension, so mute -Wpedantic locally for identical
-    // silent output on both compilers under -Werror.
-#if defined(__GNUC__)
-#pragma GCC diagnostic push
-#pragma GCC diagnostic ignored "-Wpedantic"
-#endif
-    const unsigned __int128 numerator = static_cast<unsigned __int128>(ticks) * 1000000000U;
-#if defined(__GNUC__)
-#pragma GCC diagnostic pop
-#endif
-    const auto duration = static_cast<std::uint64_t>(
-        (numerator + frequency_hz - 1U) / frequency_hz
-    );
-    return std::max<sim::SimTimeNs>(duration, 1U);
+    // Wrapping (not saturating) quotient preserves the historical wrap
+    // behavior for out-of-range inputs; reachable inputs never overflow.
+    const sim::WideQuotient duration = sim::wideMulDiv(ticks, 1000000000U, frequency_hz);
+    const std::uint64_t rounded = duration.low + (duration.rem != 0U ? 1U : 0U);
+    return std::max<sim::SimTimeNs>(rounded, 1U);
 }
 
 /** @brief Duration for counter ticks when the prescaler divides the timer clock. */
@@ -174,21 +165,18 @@ sim::SimTimeNs durationForCounterTicks(
     if (frequency_hz == 0U) {
         return std::numeric_limits<sim::SimTimeNs>::max();
     }
-    // Same exact 128-bit conversion rationale as durationForTicks above.
-#if defined(__GNUC__)
-#pragma GCC diagnostic push
-#pragma GCC diagnostic ignored "-Wpedantic"
-#endif
-    const unsigned __int128 numerator = static_cast<unsigned __int128>(ticks)
-        * static_cast<unsigned __int128>(std::max<std::uint64_t>(prescaler, 1U))
-        * 1000000000U;
-#if defined(__GNUC__)
-#pragma GCC diagnostic pop
-#endif
-    const auto duration = static_cast<std::uint64_t>(
-        (numerator + frequency_hz - 1U) / frequency_hz
-    );
-    return std::max<sim::SimTimeNs>(duration, 1U);
+    // The prescaler register is 16 bits wide; guard the scale factor so
+    // wider values saturate instead of overflowing below.
+    const std::uint64_t step = std::max<std::uint64_t>(prescaler, 1U);
+    if (step > std::numeric_limits<std::uint64_t>::max() / 1000000000U) {
+        // Not reachable through the register interface; saturate instead of
+        // overflowing the scale factor.
+        return std::numeric_limits<sim::SimTimeNs>::max();
+    }
+    const std::uint64_t scale = step * 1000000000U;
+    const sim::WideQuotient duration = sim::wideMulDiv(ticks, scale, frequency_hz);
+    const std::uint64_t rounded = duration.low + (duration.rem != 0U ? 1U : 0U);
+    return std::max<sim::SimTimeNs>(rounded, 1U);
 }
 
 /** @brief RM0440 SMCR: SMS[3:0] is bit 16 plus bits 2:0. */
@@ -868,26 +856,24 @@ void TimerPeripheral::refreshInterruptLevel() {
 
 std::uint64_t TimerPeripheral::counterTicksSinceEpoch(const sim::SimTimeNs now) const noexcept {
     if (input_clock_hz_ == 0U) return 0U;
-    // Same exact 128-bit conversion rationale as durationForTicks above.
-#if defined(__GNUC__)
-#pragma GCC diagnostic push
-#pragma GCC diagnostic ignored "-Wpedantic"
-#endif
-    unsigned __int128 numerator = counter_epoch_phase_;
-    if (now > counter_epoch_ns_) {
-        numerator += static_cast<unsigned __int128>(now - counter_epoch_ns_)
-            * static_cast<unsigned __int128>(input_clock_hz_);
-    }
-    const unsigned __int128 tDTS = numerator / 1000000000U;
-    const unsigned __int128 total = static_cast<unsigned __int128>(prescaler_remainder_) + tDTS;
-    const unsigned __int128 ticks = total / (static_cast<std::uint64_t>(psc_) + 1U);
-#if defined(__GNUC__)
-#pragma GCC diagnostic pop
-#endif
-    if (ticks >= static_cast<unsigned __int128>(std::numeric_limits<std::uint64_t>::max())) {
+    // Exact 128-bit accumulation below: now - epoch and the clock rate are
+    // full 64-bit quantities. The true sum stays below 2^128, so the carry
+    // additions cannot wrap.
+    sim::WideProduct product = sim::wideMultiply(
+        now > counter_epoch_ns_ ? now - counter_epoch_ns_ : 0U, input_clock_hz_);
+    product.low += counter_epoch_phase_;
+    product.high += (product.low < counter_epoch_phase_) ? 1U : 0U;
+    const sim::WideQuotient elapsed = sim::wideDivide(product, 1000000000U);
+    std::uint64_t total_low = prescaler_remainder_ + elapsed.low;
+    sim::WideProduct total{elapsed.high + ((total_low < prescaler_remainder_) ? 1U : 0U),
+                           total_low};
+    const sim::WideQuotient ticks = sim::wideDivide(
+        total, static_cast<std::uint64_t>(psc_) + 1U);
+    if (ticks.high != 0U
+        || ticks.low == std::numeric_limits<std::uint64_t>::max()) {
         return std::numeric_limits<std::uint64_t>::max();
     }
-    return static_cast<std::uint64_t>(ticks);
+    return ticks.low;
 }
 
 std::uint32_t TimerPeripheral::liveCounterAt(const sim::SimTimeNs now) const noexcept {
@@ -919,17 +905,17 @@ std::uint32_t TimerPeripheral::liveCounterAt(const sim::SimTimeNs now) const noe
 }
 
 void TimerPeripheral::rephase(const sim::SimTimeNs now, const std::uint32_t value) {
-    unsigned __int128 numerator = counter_epoch_phase_;
-    if (now > counter_epoch_ns_) {
-        numerator += static_cast<unsigned __int128>(now - counter_epoch_ns_)
-            * static_cast<unsigned __int128>(input_clock_hz_);
-    }
-    const unsigned __int128 tDTS = numerator / 1000000000U;
-    const unsigned __int128 total = static_cast<unsigned __int128>(prescaler_remainder_) + tDTS;
-    counter_epoch_phase_ = static_cast<std::uint64_t>(numerator % 1000000000U);
-    prescaler_remainder_ = static_cast<std::uint64_t>(
-        total % (static_cast<std::uint64_t>(psc_) + 1U)
-    );
+    sim::WideProduct product = sim::wideMultiply(
+        now > counter_epoch_ns_ ? now - counter_epoch_ns_ : 0U, input_clock_hz_);
+    product.low += counter_epoch_phase_;
+    product.high += (product.low < counter_epoch_phase_) ? 1U : 0U;
+    const sim::WideQuotient elapsed = sim::wideDivide(product, 1000000000U);
+    counter_epoch_phase_ = elapsed.rem;
+    std::uint64_t total_low = prescaler_remainder_ + elapsed.low;
+    const sim::WideQuotient total = sim::wideDivide(
+        {elapsed.high + ((total_low < prescaler_remainder_) ? 1U : 0U), total_low},
+        static_cast<std::uint64_t>(psc_) + 1U);
+    prescaler_remainder_ = total.rem;
     counter_epoch_ns_ = now;
     counter_epoch_value_ = value;
     setRegister(cnt, value);
@@ -1110,17 +1096,19 @@ void TimerPeripheral::processUpdate(
             // Fold the elapsed time into the prescaler phase before the ratio
             // changes, so the new divisor continues from the true counter
             // phase instead of a stale remainder.
-            unsigned __int128 numerator = counter_epoch_phase_;
-            if (now > counter_epoch_ns_) {
-                numerator += static_cast<unsigned __int128>(now - counter_epoch_ns_)
-                    * static_cast<unsigned __int128>(input_clock_hz_);
-            }
-            const unsigned __int128 tDTS = numerator / 1000000000U;
+            sim::WideProduct folded = sim::wideMultiply(
+                now > counter_epoch_ns_ ? now - counter_epoch_ns_ : 0U, input_clock_hz_);
+            folded.low += counter_epoch_phase_;
+            folded.high += (folded.low < counter_epoch_phase_) ? 1U : 0U;
+            const sim::WideQuotient folded_elapsed = sim::wideDivide(folded, 1000000000U);
             const std::uint64_t divisor = static_cast<std::uint64_t>(psc_) + 1U;
-            prescaler_remainder_ = static_cast<std::uint64_t>(
-                (static_cast<unsigned __int128>(prescaler_remainder_) + tDTS) % divisor
-            );
-            counter_epoch_phase_ = static_cast<std::uint64_t>(numerator % 1000000000U);
+            std::uint64_t folded_low = prescaler_remainder_ + folded_elapsed.low;
+            const sim::WideQuotient folded_total = sim::wideDivide(
+                {folded_elapsed.high + ((folded_low < prescaler_remainder_) ? 1U : 0U),
+                 folded_low},
+                divisor);
+            prescaler_remainder_ = folded_total.rem;
+            counter_epoch_phase_ = folded_elapsed.rem;
         }
         reloadPreloads();
     }

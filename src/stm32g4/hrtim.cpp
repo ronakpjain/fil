@@ -1,4 +1,5 @@
 #include "fil/stm32g4/hrtim.hpp"
+#include "fil/sim/wide_arith.hpp"
 
 #include <algorithm>
 #include <limits>
@@ -181,23 +182,13 @@ constexpr std::uint32_t adcPostMask = 0x1FU;
     const std::uint64_t frequency_hz
 ) noexcept {
     if (to <= from || frequency_hz == 0U) return 0U;
-    // Exact 128-bit(ns*Hz) product: unsigned __int128 is supported by both
-    // GCC and Clang (MSVC never compiles this TU); mute -Wpedantic locally
-    // so the two compilers stay silent alike under -Werror.
-#if defined(__GNUC__)
-#pragma GCC diagnostic push
-#pragma GCC diagnostic ignored "-Wpedantic"
-#endif
-    const unsigned __int128 product =
-        static_cast<unsigned __int128>(to - from) * frequency_hz;
-    const auto ticks = product / 1'000'000'000ULL;
-#if defined(__GNUC__)
-#pragma GCC diagnostic pop
-#endif
-    if (ticks > std::numeric_limits<std::uint64_t>::max()) {
+    // Exact (to - from) * frequency_hz / 1e9; the product overflows 64 bits,
+    // so the wide helpers compute it portably (see wide_arith.hpp).
+    const sim::WideQuotient ticks = sim::wideMulDiv(to - from, frequency_hz, 1'000'000'000ULL);
+    if (ticks.high != 0U || ticks.low == std::numeric_limits<std::uint64_t>::max()) {
         return std::numeric_limits<std::uint64_t>::max();
     }
-    return static_cast<std::uint64_t>(ticks);
+    return ticks.low;
 }
 
 [[nodiscard]] sim::SimTimeNs durationForTicks(
@@ -205,22 +196,12 @@ constexpr std::uint32_t adcPostMask = 0x1FU;
     const std::uint64_t frequency_hz
 ) noexcept {
     if (ticks == 0U || frequency_hz == 0U) return 0U;
-    // See ticksBetween: same exact 128-bit conversion, same local -Wpedantic
-    // mute for identical GCC/Clang output.
-#if defined(__GNUC__)
-#pragma GCC diagnostic push
-#pragma GCC diagnostic ignored "-Wpedantic"
-#endif
-    unsigned __int128 duration =
-        static_cast<unsigned __int128>(ticks) * 1'000'000'000ULL;
-    duration = (duration + frequency_hz - 1U) / frequency_hz;
-#if defined(__GNUC__)
-#pragma GCC diagnostic pop
-#endif
-    if (duration > std::numeric_limits<sim::SimTimeNs>::max()) {
+    const sim::WideQuotient duration = sim::wideMulDiv(ticks, 1'000'000'000ULL, frequency_hz);
+    // Round up for a nonzero remainder, saturating instead of wrapping.
+    if (duration.high != 0U || duration.low == std::numeric_limits<sim::SimTimeNs>::max()) {
         return std::numeric_limits<sim::SimTimeNs>::max();
     }
-    return static_cast<sim::SimTimeNs>(duration);
+    return duration.low + (duration.rem != 0U ? 1U : 0U);
 }
 
 [[nodiscard]] constexpr std::uint32_t compareOffset(const std::uint32_t index) noexcept {
@@ -437,23 +418,20 @@ sim::SimTimeNs HrtimPeripheral::deadTimeNs(
     const std::uint32_t magnitude =
         (dead_time >> (rising ? 0U : dtDtfShift)) & dtDtrMask;
     // tDTG = 2^DTPRSC * tHRTIM / 8, so tDT = magnitude * 2^DTPRSC / (8 fHRTIM).
-    // Same exact 128-bit conversion rationale as ticksBetween.
-#if defined(__GNUC__)
-#pragma GCC diagnostic push
-#pragma GCC diagnostic ignored "-Wpedantic"
-#endif
-    const unsigned __int128 numerator = static_cast<unsigned __int128>(magnitude)
-        * prescaler * 1'000'000'000ULL;
-    const unsigned __int128 denominator = static_cast<unsigned __int128>(input_clock_hz_)
-        * 8U;
-#if defined(__GNUC__)
-#pragma GCC diagnostic pop
-#endif
+    // magnitude <= 0x1FF and prescaler <= 128 (see masks above), so the
+    // numerator below (~6.6e13 max) cannot overflow 64 bits.
+    const std::uint64_t scale =
+        static_cast<std::uint64_t>(magnitude) * static_cast<std::uint64_t>(prescaler);
+    const std::uint64_t numerator = scale * 1'000'000'000ULL;
+    if (input_clock_hz_ > std::numeric_limits<std::uint64_t>::max() / 8U) {
+        // The 8x denominator overflows 64 bits while the numerator is tiny,
+        // so the rounded-up quotient is 1 for a nonzero numerator, else 0.
+        return numerator == 0U ? 0U : 1U;
+    }
+    const std::uint64_t denominator = input_clock_hz_ * 8U;
     if (denominator == 0U) return 0U;
-    const auto duration = static_cast<sim::SimTimeNs>(
-        (numerator + denominator - 1U) / denominator
-    );
-    return duration;
+    const sim::WideQuotient duration = sim::wideDivide({0U, numerator}, denominator);
+    return duration.low + (duration.rem != 0U ? 1U : 0U);
 }
 
 void HrtimPeripheral::captureUnit(
