@@ -54,8 +54,8 @@ TEST(CortexMTest, ModelsSysTick) {
     fil::cortexm::SystemControl system;
     EXPECT_TRUE(system.write(0xe014U, fil::mem::AccessSize::word, 3U, {}).hasValue())
         << "writes SysTick LOAD";
-    EXPECT_TRUE(system.write(0xe010U, fil::mem::AccessSize::word, 3U, {}).hasValue())
-        << "enables SysTick interrupt";
+    EXPECT_TRUE(system.write(0xe010U, fil::mem::AccessSize::word, 7U, {}).hasValue())
+        << "enables SysTick interrupt with CLKSOURCE=1 (processor clock)";
     system.advanceCycles(3);
     EXPECT_TRUE(!system.nextPending(0, 0, 0).has_value())
         << "SysTick does not pend before LOAD+1 cycles";
@@ -316,7 +316,8 @@ TEST(CortexMTest, StoresSystemControlLanesAndResetsThem) {
     fil::cortexm::SystemControl system;
     constexpr auto word = fil::mem::AccessSize::word;
     for (const auto offset : {0xed10U, 0xed14U, 0xed24U, 0xed34U, 0xed38U,
-                              0xed88U, 0xedfcU, 0xef34U}) {
+                              0xed88U, 0xedfcU}) {
+        SCOPED_TRACE(offset);
         ASSERT_TRUE(system.write(offset, word, 0x12345678U, {}));
         ASSERT_TRUE(system.write(offset + 2U, fil::mem::AccessSize::halfword, 0xabcdU, {}));
         EXPECT_EQ(system.read(offset, word, {}).value(), 0xabcd5678U);
@@ -327,11 +328,36 @@ TEST(CortexMTest, StoresSystemControlLanesAndResetsThem) {
     system.reset(0x08008000U);
     EXPECT_EQ(system.ccr(), 1U << 9U);
     EXPECT_EQ(system.vectorBase(), 0x08008000U);
-    EXPECT_EQ(system.fpccr(), 0U);
+    EXPECT_EQ(system.fpccr(), 0xc0000000U);
     EXPECT_FALSE(system.fpuEnabled());
     EXPECT_EQ(system.read(0xed00U, word, {}).value(), 0x410fc241U);
     ASSERT_TRUE(system.write(0xed00U, word, 0U, {}));
     EXPECT_EQ(system.read(0xed00U, word, {}).value(), 0x410fc241U);
+}
+
+// Spec: ARMv7-M B3.2.20/B3.2.18: FPCCR resets with ASPEN/LSPEN set; LSPACT
+// is read-only and FPCAR/FPDSCR are writable FP context registers. DWT_CTRL
+// reports NUMCOMP=4; ICTR reports INTLINESNUM=3 for the G474's 102 IRQs.
+TEST(CortexMTest, ReportsFpuDebugAndInterruptControllerRegisters) {
+    fil::cortexm::SystemControl system;
+    constexpr auto word = fil::mem::AccessSize::word;
+    EXPECT_EQ(system.fpccr(), 0xc0000000U);
+    ASSERT_TRUE(system.write(0xef38U, word, 0x20000fb8U, {}));
+    EXPECT_EQ(system.fpcar(), 0x20000fb8U);
+    ASSERT_TRUE(system.write(0xef3cU, word, 0x01000000U, {}));
+    EXPECT_EQ(system.fpdcsr(), 0x01000000U);
+    system.setLspact(true);
+    EXPECT_TRUE((system.fpccr() & 1U) != 0U);
+    ASSERT_TRUE(system.write(0xef34U, word, 0U, {}));
+    EXPECT_TRUE((system.fpccr() & 1U) != 0U)
+        << "LSPACT is read-only from the MMIO write path";
+    system.setLspact(false);
+    EXPECT_EQ(system.read(0x0e04U, word, {}).value(), 3U) << "ICTR INTLINESNUM";
+    EXPECT_EQ(system.read(0xed30U, word, {}).value(), 0U) << "DFSR present";
+    EXPECT_EQ(system.read(0x1000U, word, {}).value(), 0x40000000U)
+        << "DWT_CTRL resets with NUMCOMP=4";
+    EXPECT_EQ(system.read(0x2000U, word, {}).value(), 0x150U)
+        << "FPB_CTRL reports six code and two literal comparators";
 }
 
 // MODEL CONTRACT (spec-undefined): ARMv7-M does not define sub-word
@@ -345,29 +371,68 @@ TEST(CortexMTest, RejectsCrossRegisterSystemAccesses) {
     EXPECT_FALSE(system.write(0x100000U, fil::mem::AccessSize::word, 0U, {}));
 }
 
+// Spec: ARMv7-M B1.5.4/B3.2.4: NMI has fixed priority -2, can be pended only
+// through NMIPENDSET/SCB, and preempts every configurable exception.
+TEST(CortexMTest, PendsAndTakesNmiAtFixedHighestPriority) {
+    fil::cortexm::SystemControl system;
+    constexpr auto word = fil::mem::AccessSize::word;
+    system.pend(2U);
+    EXPECT_EQ(system.nextPending(1U, 0xf0U, 0U), 2U)
+        << "NMI is not masked by PRIMASK/BASEPRI";
+    EXPECT_TRUE((system.read(0xed04U, word, {}).value() & (1U << 31U)) != 0U)
+        << "ICSR.NMIPENDSET reflects the pending NMI";
+    system.enter(2U);
+    EXPECT_FALSE(system.nextPending(0U, 0U, 0U).has_value())
+        << "NMI cannot preempt itself";
+    system.pend(16U);
+    ASSERT_TRUE(system.write(0xe100U, word, 1U, {}));
+    EXPECT_FALSE(system.nextPending(0U, 0U, 0U).has_value())
+        << "a configurable IRQ cannot preempt active NMI";
+    system.leave(2U);
+    EXPECT_EQ(system.nextPending(0U, 0U, 0U), 16U);
+    ASSERT_TRUE(system.write(0xed04U, word, 1U << 31U, {}));
+    EXPECT_EQ(system.nextPending(0U, 0U, 0U), 2U)
+        << "NMIPENDSET through ICSR pends NMI";
+}
+
 // Spec: DUI0553B SysTick: LOAD is 24 bits (writes are masked to 24 bits);
-// CALIB is read-only; COUNTFLAG is cleared by reading CTRL. CONFLICT: the
-// model returns 0 on the first post-wrap CTRL read (see CONFLICTS.md).
+// CALIB is read-only; COUNTFLAG is cleared by reading CTRL and by any write to
+// VAL. CLKSOURCE=0 selects HCLK/8 on STM32G4 (RM0440 §14.2), so eight CPU
+// cycles produce one SysTick tick.
 TEST(CortexMTest, MasksSysTickReloadAndClearsCountFlagOnCurrentWrite) {
     fil::cortexm::SystemControl system;
     constexpr auto word = fil::mem::AccessSize::word;
     ASSERT_TRUE(system.write(0xe014U, word, 0xff000003U, {}));
     EXPECT_EQ(system.read(0xe014U, word, {}).value(), 3U);
-    ASSERT_TRUE(system.write(0xe010U, word, 1U, {}));
+    ASSERT_TRUE(system.write(0xe010U, word, 5U, {})); // ENABLE | CLKSOURCE=1.
     system.advanceCycles(4U);
     EXPECT_FALSE(system.nextPending(0U, 0U, 0U));
-    ASSERT_TRUE(system.write(0xe018U, word, 0xffffffffU, {}));
-    EXPECT_EQ(system.read(0xe018U, word, {}).value(), 0U);
-    // ARMv7-M SysTick: COUNTFLAG (CTRL bit16) is set when the counter wraps,
-    // independent of TICKINT, and cleared by reading CTRL.
-    // CONFLICT: the model returns 0 on the first post-wrap CTRL read.
     EXPECT_NE(system.read(0xe010U, word, {}).value() & (1U << 16U), 0U)
         << "COUNTFLAG set by the wrap";
+    ASSERT_TRUE(system.write(0xe018U, word, 0xffffffffU, {}));
+    EXPECT_EQ(system.read(0xe018U, word, {}).value(), 0U);
     EXPECT_EQ(system.read(0xe010U, word, {}).value() & (1U << 16U), 0U)
-        << "COUNTFLAG cleared by the CTRL read";
+        << "any write to VAL clears COUNTFLAG (B3.3.3)";
     ASSERT_TRUE(system.write(0xe010U, word, 0U, {}));
     system.advanceCycles(10U);
     EXPECT_EQ(system.read(0xe018U, word, {}).value(), 0U);
+}
+
+// Spec: RM0440 §14.2 SysTick clock selection: CLKSOURCE=0 divides HCLK by 8.
+TEST(CortexMTest, SysTickClockSourceZeroCountsHclkDividedByEight) {
+    fil::cortexm::SystemControl system;
+    constexpr auto word = fil::mem::AccessSize::word;
+    ASSERT_TRUE(system.write(0xe014U, word, 1U, {})); // Period = 2 ticks.
+    ASSERT_TRUE(system.write(0xe010U, word, 3U, {})); // ENABLE|TICKINT, CLKSOURCE=0.
+    system.advanceCycles(8U); // One tick.
+    EXPECT_FALSE(system.nextPending(0U, 0U, 0U));
+    system.advanceCycles(8U); // Second tick: wrap.
+    EXPECT_EQ(system.nextPending(0U, 0U, 0U), 15U);
+    system.clearPending(15U);
+    ASSERT_TRUE(system.write(0xe010U, word, 7U, {})); // Switch to HCLK.
+    ASSERT_TRUE(system.write(0xe018U, word, 0U, {}));
+    system.advanceCycles(2U);
+    EXPECT_TRUE(system.nextPending(0U, 0U, 0U).has_value());
 }
 
 } // namespace

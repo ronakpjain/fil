@@ -122,6 +122,18 @@ template <typename Operation>
     return result;
 }
 
+// Integer-to-float conversion always uses round-to-nearest regardless of
+// FPSCR.RMode (A7.7.228 VCVT.F32.S32/U32 passes round_to_nearest=TRUE).
+template <typename Operation>
+[[nodiscard]] float evaluateFloatRoundNearest(CpuState& state, Operation operation) {
+    const std::uint32_t original = state.fpscr;
+    state.fpscr = original & ~fpscr::rmode_mask;
+    const float result = evaluateFloat(state, operation);
+    const std::uint32_t updated = state.fpscr;
+    state.fpscr = original | (updated & ~original);
+    return result;
+}
+
 [[nodiscard]] double roundTowardInteger(
     const double value, const std::uint32_t fpscr_value
 ) noexcept {
@@ -144,17 +156,32 @@ template <typename Operation>
     const float value, const std::uint32_t fpscr_value, const bool use_fpscr_rounding,
     std::uint32_t& flags
 ) noexcept {
-    if (!std::isfinite(value)) {
+    // A2.7.5 FPToFixed: NaN converts to zero with IOC; out-of-range values
+    // saturate to the signed limits with IOC; in-range inexact conversions
+    // set IXC.
+    if (std::isnan(value)) {
+        flags |= fpscr::ioc;
+        return 0U;
+    }
+    if (value >= 2147483648.0F) { // +2^31 or +inf
+        flags |= fpscr::ioc;
+        return 0x7fffffffU;
+    }
+    if (value <= -2147483904.0F) { // below INT32_MIN after any rounding
         flags |= fpscr::ioc;
         return 0x80000000U;
     }
     const double rounded = convertTowardInteger(
         static_cast<double>(value), fpscr_value, use_fpscr_rounding);
-    if (rounded < static_cast<double>(std::numeric_limits<std::int32_t>::min())
-        || rounded > static_cast<double>(std::numeric_limits<std::int32_t>::max())) {
+    if (rounded >= 2147483648.0) {
+        flags |= fpscr::ioc;
+        return 0x7fffffffU;
+    }
+    if (rounded < -2147483648.0) {
         flags |= fpscr::ioc;
         return 0x80000000U;
     }
+    if (rounded != static_cast<double>(value)) flags |= fpscr::ixc;
     return std::bit_cast<std::uint32_t>(static_cast<std::int32_t>(rounded));
 }
 
@@ -162,22 +189,128 @@ template <typename Operation>
     const float value, const std::uint32_t fpscr_value, const bool use_fpscr_rounding,
     std::uint32_t& flags
 ) noexcept {
-    if (!std::isfinite(value)) {
+    if (std::isnan(value)) {
         flags |= fpscr::ioc;
-        return value < 0.0F || std::isnan(value)
-            ? 0U : std::numeric_limits<std::uint32_t>::max();
+        return 0U;
+    }
+    if (value >= 4294967296.0F) { // +2^32 or +inf
+        flags |= fpscr::ioc;
+        return 0xffffffffU;
+    }
+    if (value <= -1.0F) {
+        // Any value whose rounded result is negative saturates to zero.
+        const double rounded = convertTowardInteger(
+            static_cast<double>(value), fpscr_value, use_fpscr_rounding);
+        if (rounded < 0.0) {
+            flags |= fpscr::ioc;
+            if (rounded != static_cast<double>(value)) flags |= fpscr::ixc;
+            return 0U;
+        }
     }
     const double rounded = convertTowardInteger(
         static_cast<double>(value), fpscr_value, use_fpscr_rounding);
-    if (rounded <= 0.0) {
-        if (rounded < 0.0) flags |= fpscr::ioc;
+    if (rounded < 0.0) {
+        flags |= fpscr::ioc;
+        if (rounded != static_cast<double>(value)) flags |= fpscr::ixc;
         return 0U;
     }
-    if (rounded >= static_cast<double>(std::numeric_limits<std::uint32_t>::max())) {
+    if (rounded >= 4294967296.0) {
         flags |= fpscr::ioc;
-        return std::numeric_limits<std::uint32_t>::max();
+        return 0xffffffffU;
     }
+    if (rounded != static_cast<double>(value)) flags |= fpscr::ixc;
     return static_cast<std::uint32_t>(rounded);
+}
+
+// IEEE-754 binary16 <-> binary32 helpers for VCVTB/VCVTT (FPSCR.AHP=0).
+[[nodiscard]] std::uint16_t floatToHalfBits(const float value, std::uint32_t& flags) noexcept {
+    const std::uint32_t bits = std::bit_cast<std::uint32_t>(value);
+    const std::uint16_t sign = static_cast<std::uint16_t>((bits >> 16U) & 0x8000U);
+    const std::uint32_t exponent = (bits >> 23U) & 0xffU;
+    std::uint32_t mantissa = bits & 0x7fffffU;
+    if (exponent == 0xffU) {
+        if (mantissa != 0U) return static_cast<std::uint16_t>(sign | 0x7e00U);
+        return static_cast<std::uint16_t>(sign | 0x7c00U);
+    }
+    if (exponent == 0U) {
+        // binary32 subnormal is far below the binary16 subnormal range.
+        if (mantissa != 0U) {
+            flags |= fpscr::ufc | fpscr::ixc;
+            return sign;
+        }
+        return sign;
+    }
+    const std::int32_t unbiased = static_cast<std::int32_t>(exponent) - 127;
+    if (unbiased > 15) {
+        flags |= fpscr::ofc | fpscr::ixc;
+        return static_cast<std::uint16_t>(sign | 0x7c00U);
+    }
+    if (unbiased >= -14) {
+        std::uint32_t half_exponent = static_cast<std::uint32_t>(unbiased + 15);
+        std::uint32_t half_mantissa = mantissa >> 13U;
+        const std::uint32_t remainder = mantissa & 0x1fffU;
+        const std::uint32_t halfway = 0x1000U;
+        if (remainder > halfway || (remainder == halfway && (half_mantissa & 1U) != 0U)) {
+            ++half_mantissa;
+            if (half_mantissa == 0x400U) {
+                half_mantissa = 0U;
+                ++half_exponent;
+                if (half_exponent >= 31U) {
+                    flags |= fpscr::ofc | fpscr::ixc;
+                    return static_cast<std::uint16_t>(sign | 0x7c00U);
+                }
+            }
+        }
+        if (remainder != 0U) flags |= fpscr::ixc;
+        return static_cast<std::uint16_t>(
+            sign | (half_exponent << 10U) | half_mantissa);
+    }
+    // Binary16 subnormal: half_mantissa = significand * 2^(exponent+1).
+    const std::uint32_t shift = static_cast<std::uint32_t>(-unbiased - 1);
+    const std::uint32_t significand = mantissa | 0x800000U;
+    if (shift > 24U) {
+        flags |= fpscr::ufc | fpscr::ixc;
+        return sign;
+    }
+    std::uint32_t half_mantissa = significand >> shift;
+    const std::uint32_t dropped = std::uint32_t{1} << shift;
+    const std::uint32_t remainder = significand & (dropped - 1U);
+    if (remainder > (dropped >> 1U)
+        || (remainder == (dropped >> 1U) && (half_mantissa & 1U) != 0U)) {
+        ++half_mantissa;
+    }
+    if (remainder != 0U) flags |= fpscr::ixc;
+    if (half_mantissa == 0U) flags |= fpscr::ufc;
+    return static_cast<std::uint16_t>(sign | half_mantissa);
+}
+
+[[nodiscard]] float halfBitsToFloat(const std::uint16_t half) noexcept {
+    const std::uint32_t sign = static_cast<std::uint32_t>(half & 0x8000U) << 16U;
+    const std::uint32_t exponent = (half >> 10U) & 0x1fU;
+    const std::uint32_t mantissa = half & 0x3ffU;
+    if (exponent == 0x1fU) {
+        const std::uint32_t bits = sign | 0x7f800000U | (mantissa << 13U);
+        return std::bit_cast<float>(bits);
+    }
+    if (exponent == 0U) {
+        if (mantissa == 0U) return std::bit_cast<float>(sign);
+        // Normalize the binary16 subnormal.
+        std::uint32_t normalized = mantissa;
+        std::int32_t shift = 0;
+        while ((normalized & 0x400U) == 0U) {
+            normalized <<= 1U;
+            ++shift;
+        }
+        normalized &= 0x3ffU;
+        const std::uint32_t bits = sign
+            | (static_cast<std::uint32_t>(127 - 15 - shift) << 23U)
+            | (normalized << 13U);
+        return std::bit_cast<float>(bits);
+    }
+    const std::uint32_t bits = sign
+        | ((exponent + (127U - 15U)) << 23U)
+        | (mantissa << 13U);
+    return std::bit_cast<float>(bits);
 }
 
 } // namespace
@@ -335,6 +468,15 @@ StopReason CortexM4::execute(
     const auto operand2 = [&]() {
         return shiftedOperand().value;
     };
+    const bool unaligned_trap = system_ != nullptr
+        && (system_->ccr() & (1U << 3U)) != 0U;
+    const auto alignmentFault = [&](const std::uint32_t address,
+                                    const std::uint32_t mask) -> bool {
+        if ((address & mask) == 0U) return false;
+        raiseUsageFault(
+            cortexm::SystemControl::cfsr_unaligned, state_.currentInstrAddr());
+        return true;
+    };
 
     const bool fpu_instruction = detail::isFpRegisterAccess(instruction.kind)
         || instruction.kind == InstrKind::vmrs
@@ -347,14 +489,12 @@ StopReason CortexM4::execute(
         return StopReason::step_complete;
     }
 
-    if (detail::isFpRegisterAccess(instruction.kind)) {
-        // Hardware sets CONTROL.FPCA on any FP register-file access when
-        // ASPEN is enabled (firmware relies on this instead of MSR writes).
+    if (fpu_instruction) {
+        // ExecuteFPCheck(): every FPU instruction, including VMRS/VMSR,
+        // materializes a pending lazy frame and then claims a new FP context
+        // when ASPEN is set and CONTROL.FPCA was clear.
         const bool aspen = system_ == nullptr
             || (system_->fpccr() & cortexm::SystemControl::fpccr_aspen) != 0U;
-        if (aspen) state_.control |= 4U;
-        // Lazy stacking touch: a pending reservation materializes on the
-        // first handler-mode FP access (VMRS excluded by the predicate).
         if (state_.inHandlerMode() && state_.fp_lazy_active) {
             const mem::AccessContext context{
                 mem::AccessType::data_write, state_.currentInstrAddr(), true
@@ -384,6 +524,17 @@ StopReason CortexM4::execute(
                 );
             }
             state_.fp_lazy_active = false;
+            if (system_ != nullptr) system_->setLspact(false);
+        }
+        if (aspen) {
+            if ((state_.control & 4U) == 0U && system_ != nullptr) {
+                // New FP context: FPSCR[26:22] (AHP, DN, FZ, RMode) comes from
+                // FPDSCR.
+                state_.fpscr = (state_.fpscr & ~(0x1fU << 22U))
+                    | (system_->fpdcsr() & (0x1fU << 22U));
+                system_->setFpccrThread(state_.inHandlerMode());
+            }
+            state_.control |= 4U;
         }
     }
 
@@ -452,6 +603,12 @@ StopReason CortexM4::execute(
         setNzc(state_, value, shifted.carry);
         return StopReason::step_complete;
     }
+    case InstrKind::teq: {
+        const ShiftResult shifted = shiftedOperand();
+        const std::uint32_t value = state_.readRegister(instruction.rn) ^ shifted.value;
+        setNzc(state_, value, shifted.carry);
+        return StopReason::step_complete;
+    }
     case InstrKind::and_:
     case InstrKind::orr:
     case InstrKind::eor:
@@ -490,10 +647,14 @@ StopReason CortexM4::execute(
         detail::multiplyLongAccumulate(state_, instruction, false);
         return StopReason::step_complete;
     case InstrKind::udiv:
-        detail::divide(state_, instruction, false);
-        return StopReason::step_complete;
     case InstrKind::sdiv:
-        detail::divide(state_, instruction, true);
+        if (system_ != nullptr && (system_->ccr() & (1U << 4U)) != 0U
+            && state_.readRegister(instruction.rm) == 0U) {
+            raiseUsageFault(
+                cortexm::SystemControl::cfsr_divbyzero, state_.currentInstrAddr());
+            return StopReason::step_complete;
+        }
+        detail::divide(state_, instruction, instruction.kind == InstrKind::sdiv);
         return StopReason::step_complete;
     case InstrKind::uadd8:
         detail::addPackedBytes(state_, instruction);
@@ -532,6 +693,22 @@ StopReason CortexM4::execute(
     case InstrKind::ssat:
     case InstrKind::usat:
         detail::saturateRegister(state_, instruction);
+        return StopReason::step_complete;
+    case InstrKind::ssat16:
+    case InstrKind::usat16:
+        detail::saturateRegister16(state_, instruction);
+        return StopReason::step_complete;
+    case InstrKind::dsp_parallel:
+        detail::parallelSaturatingHalving(state_, instruction);
+        return StopReason::step_complete;
+    case InstrKind::dsp_multiply:
+        detail::dspMultiply(state_, instruction);
+        return StopReason::step_complete;
+    case InstrKind::dsp_long_multiply:
+        detail::dspLongMultiply(state_, instruction);
+        return StopReason::step_complete;
+    case InstrKind::extend_accumulate:
+        detail::extendAccumulate(state_, instruction);
         return StopReason::step_complete;
     case InstrKind::pkh:
         detail::packHalfwords(state_, instruction);
@@ -580,8 +757,8 @@ StopReason CortexM4::execute(
         return StopReason::step_complete;
     }
     case InstrKind::ldrex: {
-        const std::uint32_t address = state_.readRegister(instruction.rn);
-        const std::uint32_t width = instruction.imm;
+        const std::uint32_t address = state_.readRegister(instruction.rn) + instruction.imm;
+        const std::uint32_t width = instruction.access_width;
         if ((width == 4U && (address & 3U) != 0U)
             || (width == 2U && (address & 1U) != 0U)) {
             raiseUsageFault(
@@ -612,8 +789,8 @@ StopReason CortexM4::execute(
         return StopReason::step_complete;
     }
     case InstrKind::strex: {
-        const std::uint32_t address = state_.readRegister(instruction.rn);
-        const std::uint32_t width = instruction.imm;
+        const std::uint32_t address = state_.readRegister(instruction.rn) + instruction.imm;
+        const std::uint32_t width = instruction.access_width;
         if ((width == 4U && (address & 3U) != 0U)
             || (width == 2U && (address & 1U) != 0U)) {
             raiseUsageFault(
@@ -650,6 +827,9 @@ StopReason CortexM4::execute(
         return StopReason::step_complete;
     case InstrKind::ldr: {
         const auto [address, writeback] = detail::singleTransferAddress(state_, instruction);
+        if (unaligned_trap && alignmentFault(address, 3U)) {
+            return StopReason::step_complete;
+        }
         const mem::AccessContext context{
             mem::AccessType::data_read, state_.currentInstrAddr(), true
         };
@@ -659,6 +839,11 @@ StopReason CortexM4::execute(
             // Interrupt epilogues may restore EXC_RETURN with LDR PC rather
             // than BX/POP. Pend the return before the scheduler unpacks the
             // exception frame, retaining this instruction's base writeback.
+            if (isReservedExceptionReturn(result.value())) {
+                raiseUsageFault(
+                    cortexm::SystemControl::cfsr_invpc, state_.currentInstrAddr());
+                return StopReason::step_complete;
+            }
             if (isExceptionReturn(result.value())) {
                 state_.pending_exc_return = result.value();
             } else if (!state_.branchWritePc(result.value())) {
@@ -680,6 +865,12 @@ StopReason CortexM4::execute(
     case InstrKind::ldrsb:
     case InstrKind::ldrsh: {
         const auto [address, writeback] = detail::singleTransferAddress(state_, instruction);
+        const bool halfword = instruction.kind == InstrKind::ldrh
+            || instruction.kind == InstrKind::strh
+            || instruction.kind == InstrKind::ldrsh;
+        if (unaligned_trap && halfword && alignmentFault(address, 1U)) {
+            return StopReason::step_complete;
+        }
         const mem::AccessContext context{
             isStore(instruction.kind) ? mem::AccessType::data_write : mem::AccessType::data_read,
             state_.currentInstrAddr(), true,
@@ -724,8 +915,14 @@ StopReason CortexM4::execute(
     case InstrKind::ldrd:
     case InstrKind::strd: {
         const bool load = instruction.kind == InstrKind::ldrd;
+        const std::uint32_t base = instruction.form == OperandForm::literal
+            ? (state_.architecturalPcForRead() & ~std::uint32_t{3})
+            : state_.readRegister(instruction.rn);
         const auto [address, writeback] =
-            detail::indexedAddress(instruction, state_.readRegister(instruction.rn), instruction.imm);
+            detail::indexedAddress(instruction, base, instruction.imm);
+        // A3.2.1: LDRD/STRD always require word alignment, independent of
+        // CCR.UNALIGN_TRP.
+        if (alignmentFault(address, 3U)) return StopReason::step_complete;
         const mem::AccessContext context{
             load ? mem::AccessType::data_read : mem::AccessType::data_write,
             state_.currentInstrAddr(), true,
@@ -757,6 +954,8 @@ StopReason CortexM4::execute(
         const bool load = instruction.kind == InstrKind::pop || instruction.kind == InstrKind::ldm;
         const std::uint32_t count = static_cast<std::uint32_t>(std::popcount(instruction.register_list));
         const auto [start, writeback] = detail::registerListAddress(state_, instruction, count);
+        // A3.2.1: LDM/STM/PUSH/POP require word alignment.
+        if (alignmentFault(start, 3U)) return StopReason::step_complete;
         const mem::AccessContext context{
             load ? mem::AccessType::data_read : mem::AccessType::data_write,
             state_.currentInstrAddr(), true,
@@ -785,6 +984,11 @@ StopReason CortexM4::execute(
         }
         if (instruction.writeback) state_.writeRegister(instruction.rn, writeback);
         if (load && (instruction.register_list & (std::uint16_t{1} << 15U)) != 0U) {
+            if (isReservedExceptionReturn(loaded[15])) {
+                raiseUsageFault(
+                    cortexm::SystemControl::cfsr_invpc, state_.currentInstrAddr());
+                return StopReason::step_complete;
+            }
             if (isExceptionReturn(loaded[15])) {
                 state_.pending_exc_return = loaded[15];
             } else if (!state_.branchWritePc(loaded[15])) {
@@ -808,6 +1012,11 @@ StopReason CortexM4::execute(
             ? (branchTarget(state_, instruction.branch_offset) | 1U)
             : state_.readRegister(instruction.rm);
         if (instruction.kind == InstrKind::blx) state_.r[14] = state_.r[15] | 1U;
+        if (instruction.kind == InstrKind::bx && isReservedExceptionReturn(target)) {
+            raiseUsageFault(
+                cortexm::SystemControl::cfsr_invpc, state_.currentInstrAddr());
+            return StopReason::step_complete;
+        }
         if (instruction.kind == InstrKind::bx && isExceptionReturn(target)) {
             state_.pending_exc_return = target;
             return StopReason::step_complete;
@@ -821,6 +1030,10 @@ StopReason CortexM4::execute(
         const std::uint32_t offset = state_.readRegister(instruction.rm);
         const std::uint32_t address = base
             + (instruction.kind == InstrKind::tbh ? offset * 2U : offset);
+        if (instruction.kind == InstrKind::tbh && unaligned_trap
+            && alignmentFault(address, 1U)) {
+            return StopReason::step_complete;
+        }
         const mem::AccessContext context{
             mem::AccessType::data_read, state_.currentInstrAddr(), true
         };
@@ -855,6 +1068,8 @@ StopReason CortexM4::execute(
             : state_.readRegister(instruction.rn);
         const std::uint32_t address = instruction.add
             ? base + instruction.imm : base - instruction.imm;
+        // A3.2.1: VLDR/VSTR always require word alignment.
+        if (alignmentFault(address, 3U)) return StopReason::step_complete;
         const std::uint32_t words = instruction.fp_double ? 2U : 1U;
         const mem::AccessContext context{
             load ? mem::AccessType::data_read : mem::AccessType::data_write,
@@ -890,21 +1105,67 @@ StopReason CortexM4::execute(
     case InstrKind::vmov_immediate:
         state_.s[instruction.rd] = std::bit_cast<float>(instruction.imm);
         return StopReason::step_complete;
+    case InstrKind::vmov_core_pair_to_fp:
+        state_.s[instruction.rd] = std::bit_cast<float>(state_.readRegister(instruction.rn));
+        state_.s[instruction.rd + 1U] = std::bit_cast<float>(state_.readRegister(instruction.ra));
+        return StopReason::step_complete;
+    case InstrKind::vmov_fp_to_core_pair:
+        state_.writeRegister(instruction.rn,
+            std::bit_cast<std::uint32_t>(state_.s[instruction.rd]));
+        state_.writeRegister(instruction.ra,
+            std::bit_cast<std::uint32_t>(state_.s[instruction.rd + 1U]));
+        return StopReason::step_complete;
+    case InstrKind::vcvtb_f32_f16:
+    case InstrKind::vcvtt_f32_f16: {
+        const std::uint32_t source =
+            std::bit_cast<std::uint32_t>(state_.s[instruction.rm]);
+        const std::uint16_t half = static_cast<std::uint16_t>(
+            instruction.fp_exact ? (source >> 16U) : (source & 0xffffU));
+        state_.s[instruction.rd] = halfBitsToFloat(half);
+        return StopReason::step_complete;
+    }
+    case InstrKind::vcvtb_f16_f32:
+    case InstrKind::vcvtt_f16_f32: {
+        std::uint32_t flags = 0U;
+        const std::uint16_t half = floatToHalfBits(state_.s[instruction.rm], flags);
+        std::uint32_t destination =
+            std::bit_cast<std::uint32_t>(state_.s[instruction.rd]);
+        if (instruction.fp_exact) {
+            destination = (destination & 0x0000ffffU)
+                | (static_cast<std::uint32_t>(half) << 16U);
+        } else {
+            destination = (destination & 0xffff0000U) | half;
+        }
+        state_.s[instruction.rd] = std::bit_cast<float>(destination);
+        state_.fpscr |= flags;
+        return StopReason::step_complete;
+    }
     case InstrKind::vcvt_f32_s32: {
         const std::int32_t value = std::bit_cast<std::int32_t>(
             std::bit_cast<std::uint32_t>(state_.s[instruction.rm])
         );
-        state_.s[instruction.rd] = evaluateFloat(state_, [value] {
+        const float converted = evaluateFloatRoundNearest(state_, [value] {
             return static_cast<float>(value);
         });
+        // Host fenv may hoist conversions across feclearexcept under the
+        // default FP model, so record integer-conversion inexactness exactly.
+        if (static_cast<double>(converted) != static_cast<double>(value)) {
+            state_.fpscr |= fpscr::ixc;
+        }
+        state_.s[instruction.rd] = converted;
         return StopReason::step_complete;
     }
-    case InstrKind::vcvt_f32_u32:
-        state_.s[instruction.rd] = evaluateFloat(state_, [this, &instruction] {
-            return static_cast<float>(
-                std::bit_cast<std::uint32_t>(state_.s[instruction.rm]));
+    case InstrKind::vcvt_f32_u32: {
+        const std::uint32_t value = std::bit_cast<std::uint32_t>(state_.s[instruction.rm]);
+        const float converted = evaluateFloatRoundNearest(state_, [value] {
+            return static_cast<float>(value);
         });
+        if (static_cast<double>(converted) != static_cast<double>(value)) {
+            state_.fpscr |= fpscr::ixc;
+        }
+        state_.s[instruction.rd] = converted;
         return StopReason::step_complete;
+    }
     case InstrKind::vcvt_s32_f32: {
         std::uint32_t flags = 0U;
         const std::uint32_t bits = floatToSignedIntegerBits(
@@ -985,9 +1246,15 @@ StopReason CortexM4::execute(
                 state_.s[instruction.rd]);
         });
         return StopReason::step_complete;
-    case InstrKind::vfnms:
+    case InstrKind::vfnma:
         state_.s[instruction.rd] = evaluateFloat(state_, [this, &instruction] {
             return std::fma(state_.s[instruction.rn], state_.s[instruction.rm],
+                -state_.s[instruction.rd]);
+        });
+        return StopReason::step_complete;
+    case InstrKind::vfnms:
+        state_.s[instruction.rd] = evaluateFloat(state_, [this, &instruction] {
+            return std::fma(-state_.s[instruction.rn], state_.s[instruction.rm],
                 -state_.s[instruction.rd]);
         });
         return StopReason::step_complete;
@@ -1011,8 +1278,17 @@ StopReason CortexM4::execute(
         const float right = instruction.form == OperandForm::immediate
             ? 0.0F : state_.s[instruction.rm];
         state_.fpscr &= 0x0fffffffU;
+        const auto signaling_nan = [](const float value) {
+            if (!std::isnan(value)) return false;
+            return (std::bit_cast<std::uint32_t>(value) & 0x00400000U) == 0U;
+        };
         if (std::isnan(left) || std::isnan(right)) {
-            state_.fpscr |= xpsr_c | xpsr_v | fpscr::ioc;
+            state_.fpscr |= xpsr_c | xpsr_v;
+            // VCMP (signaling compare) raises IOC for a signaling NaN;
+            // VCMPE (quiet compare) raises IOC for any NaN operand.
+            if (instruction.fp_exact || signaling_nan(left) || signaling_nan(right)) {
+                state_.fpscr |= fpscr::ioc;
+            }
         } else if (left == right) {
             state_.fpscr |= xpsr_z | xpsr_c;
         } else if (left < right) {
@@ -1040,6 +1316,8 @@ StopReason CortexM4::execute(
         const bool decrement_before = !instruction.add && instruction.index;
         const std::uint32_t start = decrement_before
             ? original_base - count * 4U : original_base;
+        // A3.2.1: VLDM/VSTM/VPUSH/VPOP always require word alignment.
+        if (alignmentFault(start, 3U)) return StopReason::step_complete;
         const mem::AccessContext context{
             load ? mem::AccessType::data_read : mem::AccessType::data_write,
             state_.currentInstrAddr(), true,
@@ -1069,8 +1347,17 @@ StopReason CortexM4::execute(
     }
     case InstrKind::mrs: {
         std::uint32_t value = 0U;
+        const std::uint32_t apsr = state_.xpsr & (xpsr_n | xpsr_z | xpsr_c | xpsr_v
+            | xpsr_q | xpsr_ge_mask);
+        const std::uint32_t epsr = state_.xpsr & (xpsr_t | xpsr_it_mask);
         switch (instruction.imm) {
+        case 0U: value = apsr; break;
+        case 1U: value = apsr | state_.ipsr(); break;
+        case 2U: value = apsr | epsr; break;
+        case 3U: value = state_.xpsr; break;
         case 5U: value = state_.ipsr(); break;
+        case 6U: value = epsr; break;
+        case 7U: value = state_.ipsr() | epsr; break;
         case 8U: value = state_.msp; break;
         case 9U: value = state_.psp; break;
         case 16U: value = state_.primask & 1U; break;
@@ -1089,6 +1376,24 @@ StopReason CortexM4::execute(
     case InstrKind::msr: {
         const std::uint32_t value = state_.readRegister(instruction.rn);
         switch (instruction.imm) {
+        case 0U:
+        case 1U:
+        case 2U:
+        case 3U: {
+            // MSR APSR/IAPSR/EAPSR/XPSR: only the APSR flag bytes selected by
+            // the mask field are writable; EPSR.T/IT are not writable.
+            std::uint32_t writable = 0U;
+            if ((instruction.msr_mask & 2U) != 0U) writable |= 0xff000000U;
+            if ((instruction.msr_mask & 1U) != 0U) writable |= 0x0000ff00U;
+            writable &= ~(xpsr_t | xpsr_it_mask);
+            state_.xpsr = (state_.xpsr & ~writable) | (value & writable);
+            break;
+        }
+        case 5U:
+        case 6U:
+        case 7U:
+            // IPSR/EPSR/IEPSR are read-only through MSR.
+            break;
         case 8U:
             state_.msp = value & ~std::uint32_t{3};
             if (&state_.activeSp() == &state_.msp) state_.r[13] = state_.msp;
@@ -1106,7 +1411,13 @@ StopReason CortexM4::execute(
             }
             break;
         }
-        case 19U: state_.faultmask = value & 1U; break;
+        case 19U:
+            // FAULTMASK can only be set when execution priority is >= 0
+            // (not in NMI or HardFault).
+            if ((value & 1U) == 0U || (state_.ipsr() != 2U && state_.ipsr() != 3U)) {
+                state_.faultmask = value & 1U;
+            }
+            break;
         case 20U: state_.control = value & 0x7U; break;
         default:
             diagnostic.bus_fault.reset();
@@ -1117,7 +1428,12 @@ StopReason CortexM4::execute(
     }
     case InstrKind::cps:
         if ((instruction.imm & 0x2U) != 0U) state_.primask = instruction.add ? 0U : 1U;
-        if ((instruction.imm & 0x1U) != 0U) state_.faultmask = instruction.add ? 0U : 1U;
+        if ((instruction.imm & 0x1U) != 0U) {
+            if (instruction.add
+                || (state_.ipsr() != 2U && state_.ipsr() != 3U)) {
+                state_.faultmask = instruction.add ? 0U : 1U;
+            }
+        }
         return StopReason::step_complete;
     case InstrKind::svc:
         state_.pending_exception = 11U;

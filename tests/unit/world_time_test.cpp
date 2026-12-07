@@ -133,7 +133,7 @@ bool configureSysTickIdleLoop(
     }
     return board->memory().write32(0xe000e014U, 31U).hasValue()
         && board->memory().write32(0xe000e018U, 0U).hasValue()
-        && board->memory().write32(0xe000e010U, 3U).hasValue();
+        && board->memory().write32(0xe000e010U, 7U).hasValue();
 }
 
 TEST(WorldTimeTest, CapsuleFailedConditionalPreservesInstructionBudgetCuts) {

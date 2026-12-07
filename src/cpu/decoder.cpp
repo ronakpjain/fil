@@ -286,7 +286,14 @@ struct ExpandedImmediate {
             if (raw == 0xbf00U) return base16(raw, InstrKind::nop);
             return std::nullopt;
         }
-        if (first_condition >= static_cast<std::uint8_t>(Condition::al)) return std::nullopt;
+        // A7.7.38: firstcond == AL is valid when exactly one mask bit is set
+        // (the one-instruction IT AL form used to suppress 16-bit flag
+        // updates without a condition).
+        if (first_condition == static_cast<std::uint8_t>(Condition::al)
+            && (mask & (mask - 1U)) != 0U) {
+            return std::nullopt;
+        }
+        if (first_condition > static_cast<std::uint8_t>(Condition::al)) return std::nullopt;
         auto result = base16(raw, InstrKind::it, OperandForm::immediate);
         result.condition = static_cast<Condition>(first_condition);
         result.imm = (static_cast<std::uint32_t>(first_condition) << 4U) | mask;
@@ -455,6 +462,7 @@ struct ExpandedImmediate {
         if (kind == InstrKind::and_) kind = InstrKind::tst;
         else if (kind == InstrKind::add) kind = InstrKind::cmn;
         else if (kind == InstrKind::sub) kind = InstrKind::cmp;
+        else if (kind == InstrKind::eor) kind = InstrKind::teq;
         else return std::nullopt;
     } else if (rn == 15U) {
         if (kind == InstrKind::orr) kind = InstrKind::mov;
@@ -463,7 +471,7 @@ struct ExpandedImmediate {
     }
 
     if (rd == 15U && kind != InstrKind::tst && kind != InstrKind::cmp
-        && kind != InstrKind::cmn) {
+        && kind != InstrKind::cmn && kind != InstrKind::teq) {
         return std::nullopt;
     }
     if (rn == 15U && kind != InstrKind::mov && kind != InstrKind::mvn) {
@@ -575,19 +583,26 @@ struct ExpandedImmediate {
     const std::uint16_t first,
     const std::uint16_t second
 ) {
-    InstrKind kind = InstrKind::undefined;
-    switch ((first >> 4U) & 0x7U) {
-    case 0U: kind = InstrKind::sxth; break;
-    case 1U: kind = InstrKind::uxth; break;
-    case 4U: kind = InstrKind::sxtb; break;
-    case 5U: kind = InstrKind::uxtb; break;
-    default: return std::nullopt;
+    const auto operation = static_cast<std::uint8_t>((first >> 4U) & 0x7U);
+    const auto rn = static_cast<std::uint8_t>(first & 0x0fU);
+    if (operation != 0U && operation != 1U && operation != 2U
+        && operation != 3U && operation != 4U && operation != 5U) {
+        return std::nullopt;
     }
-    auto result = base32(first, second, kind, OperandForm::register_value);
+    auto result = base32(
+        first, second, InstrKind::extend_accumulate, OperandForm::register_value);
+    result.rn = rn;
     result.rd = static_cast<std::uint8_t>((second >> 8U) & 0x0fU);
     result.rm = static_cast<std::uint8_t>(second & 0x0fU);
+    result.imm = operation;
     result.shift_amount = static_cast<std::uint8_t>(((second >> 4U) & 0x3U) * 8U);
     if (result.rd == 15U || result.rm == 15U) return std::nullopt;
+    // Rn == 15 selects the plain extends; other Rn selects the accumulate
+    // forms. Selectors 2/3 are the 16-bit (SXTB16/UXTB16) family.
+    if (operation == 0U && rn == 15U) result.kind = InstrKind::sxth;
+    else if (operation == 1U && rn == 15U) result.kind = InstrKind::uxth;
+    else if (operation == 4U && rn == 15U) result.kind = InstrKind::sxtb;
+    else if (operation == 5U && rn == 15U) result.kind = InstrKind::uxtb;
     return result;
 }
 
@@ -776,9 +791,15 @@ struct ExpandedImmediate {
     const auto amount = static_cast<std::uint8_t>((imm3 << 2U) | imm2);
     if (rn == 15U || rd == 15U) return std::nullopt;
 
+    // SSAT16/USAT16 share the SSAT/USAT encoding space. ASR #0 is not a valid
+    // SSAT shift (the assembler canonicalises it to LSL #0), so shift type
+    // 10 with amount zero uniquely identifies the 16-bit saturating forms.
+    const bool saturate16 = shift_encoding == 2U && amount == 0U;
+    InstrKind kind = unsigned_sat ? InstrKind::usat : InstrKind::ssat;
+    if (saturate16) kind = unsigned_sat ? InstrKind::usat16 : InstrKind::ssat16;
+
     auto result = base32(
-        first, second, unsigned_sat ? InstrKind::usat : InstrKind::ssat,
-        OperandForm::immediate
+        first, second, kind, OperandForm::immediate
     );
     result.rn = rn;
     result.rd = rd;
@@ -795,48 +816,158 @@ struct ExpandedImmediate {
     const auto op1 = static_cast<std::uint8_t>((first >> 4U) & 0x1fU);
     const auto op2 = static_cast<std::uint8_t>((second >> 4U) & 0x0fU);
     InstrKind kind = InstrKind::undefined;
-    switch (op1) {
-    case 8U:
-        if (op2 == 0U) kind = InstrKind::sadd8;
-        else if (op2 == 8U) kind = InstrKind::qadd;
-        else if (op2 == 9U) kind = InstrKind::qdadd;
-        else if (op2 == 10U) kind = InstrKind::qsub;
-        else if (op2 == 11U) kind = InstrKind::qdsub;
-        break;
-    case 9U:
-        if (op2 == 0U) kind = InstrKind::sadd16;
-        else if (op2 == 4U) kind = InstrKind::uadd16;
-        break;
-    case 10U:
-        if (op2 == 0U) kind = InstrKind::sasx;
-        else if (op2 == 4U) kind = InstrKind::uasx;
-        break;
-    case 12U:
-        if (op2 == 0U) kind = InstrKind::ssub8;
-        else if (op2 == 4U) kind = InstrKind::usub8;
-        break;
-    case 13U:
-        if (op2 == 0U) kind = InstrKind::ssub16;
-        else if (op2 == 4U) kind = InstrKind::usub16;
-        break;
-    case 14U:
-        if (op2 == 0U) kind = InstrKind::ssax;
-        else if (op2 == 4U) kind = InstrKind::usax;
-        break;
-    default:
-        break;
+    std::uint32_t dsp_imm = 0U;
+    const auto op_index = [](const std::uint8_t selector) -> std::uint32_t {
+        switch (selector) {
+        case 8U: return 0U; // add8
+        case 9U: return 1U; // add16
+        case 10U: return 2U; // asx
+        case 12U: return 3U; // sub8
+        case 13U: return 4U; // sub16
+        case 14U: return 5U; // sax
+        default: return 0xffU;
+        }
+    };
+    // Saturating and halving families share the op1 lane selector with the
+    // signed/unsigned parallel add/sub forms, distinguished by op2.
+    if ((op2 == 1U || op2 == 2U || op2 == 5U || op2 == 6U) && op_index(op1) != 0xffU) {
+        const std::uint32_t family = op2 == 1U ? 0U : op2 == 2U ? 1U : op2 == 5U ? 2U : 3U;
+        dsp_imm = family * 6U + op_index(op1);
+        kind = InstrKind::dsp_parallel;
+    } else {
+        switch (op1) {
+        case 8U:
+            if (op2 == 0U) kind = InstrKind::sadd8;
+            else if (op2 == 8U) kind = InstrKind::qadd;
+            else if (op2 == 9U) kind = InstrKind::qdadd;
+            else if (op2 == 10U) kind = InstrKind::qsub;
+            else if (op2 == 11U) kind = InstrKind::qdsub;
+            break;
+        case 9U:
+            if (op2 == 0U) kind = InstrKind::sadd16;
+            else if (op2 == 4U) kind = InstrKind::uadd16;
+            break;
+        case 10U:
+            if (op2 == 0U) kind = InstrKind::sasx;
+            else if (op2 == 4U) kind = InstrKind::uasx;
+            break;
+        case 12U:
+            if (op2 == 0U) kind = InstrKind::ssub8;
+            else if (op2 == 4U) kind = InstrKind::usub8;
+            break;
+        case 13U:
+            if (op2 == 0U) kind = InstrKind::ssub16;
+            else if (op2 == 4U) kind = InstrKind::usub16;
+            break;
+        case 14U:
+            if (op2 == 0U) kind = InstrKind::ssax;
+            else if (op2 == 4U) kind = InstrKind::usax;
+            break;
+        default:
+            break;
+        }
     }
     if (kind == InstrKind::undefined) return std::nullopt;
     auto result = base32(first, second, kind, OperandForm::register_value);
     result.rn = static_cast<std::uint8_t>(first & 0x0fU);
     result.rd = static_cast<std::uint8_t>((second >> 8U) & 0x0fU);
     result.rm = static_cast<std::uint8_t>(second & 0x0fU);
+    result.imm = dsp_imm;
     if (result.rn == 15U || result.rd == 15U || result.rm == 15U) return std::nullopt;
     return result;
 }
 
-[[nodiscard]] std::optional<DecodedInstruction> decodeUsad8(
+[[nodiscard]] std::optional<DecodedInstruction> decodeDspMultiply(
     const std::uint16_t first,
+    const std::uint16_t second
+) {
+    const auto group = static_cast<std::uint16_t>(first & 0xfff0U);
+    const auto nibble = static_cast<std::uint8_t>((second >> 4U) & 0xfU);
+    const auto rd = static_cast<std::uint8_t>((second >> 8U) & 0x0fU);
+    const auto ra = static_cast<std::uint8_t>((second >> 12U) & 0x0fU);
+    const auto rn = static_cast<std::uint8_t>(first & 0x0fU);
+    const auto rm = static_cast<std::uint8_t>(second & 0x0fU);
+    if (rn == 15U || rd == 15U || rm == 15U) return std::nullopt;
+
+    std::uint32_t operation = 0U;
+    switch (group) {
+    case 0xfb10U:
+        if (nibble > 3U) return std::nullopt;
+        operation = ra == 15U ? 4U + nibble : nibble;
+        break;
+    case 0xfb20U:
+        if (nibble > 1U) return std::nullopt;
+        operation = ra == 15U ? 14U + nibble : 12U + nibble;
+        break;
+    case 0xfb30U:
+        if (nibble > 1U) return std::nullopt;
+        operation = ra == 15U ? 10U + nibble : 8U + nibble;
+        break;
+    case 0xfb40U:
+        if (nibble > 1U) return std::nullopt;
+        operation = ra == 15U ? 18U + nibble : 16U + nibble;
+        break;
+    case 0xfb50U:
+        if (nibble > 1U) return std::nullopt;
+        operation = ra == 15U ? 22U + nibble : 20U + nibble;
+        break;
+    case 0xfb60U:
+        if (nibble > 1U) return std::nullopt;
+        operation = 24U + nibble;
+        break;
+    default:
+        return std::nullopt;
+    }
+
+    auto result = base32(first, second, InstrKind::dsp_multiply,
+        OperandForm::register_value);
+    result.rn = rn;
+    result.rm = rm;
+    result.rd = rd;
+    result.ra = ra;
+    result.imm = operation;
+    return result;
+}
+
+[[nodiscard]] std::optional<DecodedInstruction> decodeDspLongMultiply(
+    const std::uint16_t first,
+    const std::uint16_t second
+) {
+    const auto group = static_cast<std::uint16_t>(first & 0xfff0U);
+    const auto nibble = static_cast<std::uint8_t>((second >> 4U) & 0xfU);
+    const auto rd = static_cast<std::uint8_t>((second >> 12U) & 0x0fU);
+    const auto ra = static_cast<std::uint8_t>((second >> 8U) & 0x0fU);
+    const auto rn = static_cast<std::uint8_t>(first & 0x0fU);
+    const auto rm = static_cast<std::uint8_t>(second & 0x0fU);
+    if (rn == 15U || rm == 15U || rd == 15U || ra == 15U || rd == ra) {
+        return std::nullopt;
+    }
+
+    std::uint32_t operation = 0U;
+    if (group == 0xfbc0U) {
+        if (nibble >= 8U && nibble <= 11U) operation = nibble - 8U;
+        else if (nibble == 12U) operation = 4U; // SMLALD
+        else if (nibble == 13U) operation = 5U; // SMLALDX
+        else return std::nullopt;
+    } else if (group == 0xfbd0U) {
+        if (nibble == 12U) operation = 6U;       // SMLSLD
+        else if (nibble == 13U) operation = 7U;  // SMLSLDX
+        else return std::nullopt;
+    } else {
+        return std::nullopt;
+    }
+
+    auto result = base32(first, second, InstrKind::dsp_long_multiply,
+        OperandForm::register_value);
+    result.rn = rn;
+    result.rm = rm;
+    result.rd = rd;
+    result.ra = ra;
+    result.imm = operation;
+    return result;
+}
+
+[[nodiscard]] std::optional<DecodedInstruction> decodeUsad8(    const std::uint16_t first,
     const std::uint16_t second
 ) {
     const auto rn = static_cast<std::uint8_t>(first & 0x0fU);
@@ -874,7 +1005,9 @@ struct ExpandedImmediate {
     auto result = base32(first, second, InstrKind::mrs, OperandForm::immediate);
     result.rd = static_cast<std::uint8_t>((second >> 8U) & 0x0fU);
     result.imm = second & 0xffU;
-    const bool supported = result.imm == 5U || result.imm == 8U || result.imm == 9U
+    // A7.7.68: SYSm 0-3 (APSR/IAPSR/EAPSR/XPSR), 5 (IPSR), 6 (EPSR),
+    // 7 (IEPSR), 8/9 (MSP/PSP) and 16-20 (mask/control registers).
+    const bool supported = result.imm <= 3U || (result.imm >= 5U && result.imm <= 9U)
         || (result.imm >= 16U && result.imm <= 20U);
     if (result.rd == 15U || !supported) return std::nullopt;
     return result;
@@ -887,7 +1020,8 @@ struct ExpandedImmediate {
     auto result = base32(first, second, InstrKind::msr, OperandForm::register_value);
     result.rn = static_cast<std::uint8_t>(first & 0x0fU);
     result.imm = second & 0xffU;
-    const bool supported = result.imm == 8U || result.imm == 9U
+    result.msr_mask = static_cast<std::uint8_t>((second >> 10U) & 0x3U);
+    const bool supported = result.imm <= 3U || (result.imm >= 5U && result.imm <= 9U)
         || (result.imm >= 16U && result.imm <= 20U);
     if (result.rn == 15U || !supported) return std::nullopt;
     return result;
@@ -920,13 +1054,18 @@ struct ExpandedImmediate {
 ) {
     const std::uint32_t raw = (static_cast<std::uint32_t>(first) << 16U) | second;
     if ((raw & 0xfffff000U) == 0xf3ef8000U) return decodeMrs(first, second);
-    if ((raw & 0xfff0ff00U) == 0xf3808800U) return decodeMsr(first, second);
+    // MSR (register): 10 mask(2) SYSm(8); the mask field selects writable bytes.
+    if ((raw & 0xfff0f300U) == 0xf3808000U) return decodeMsr(first, second);
     if ((raw & 0xfffffff0U) == 0xf3bf8f40U
         || (raw & 0xfffffff0U) == 0xf3bf8f50U
         || (raw & 0xfffffff0U) == 0xf3bf8f60U) {
         return decodeBarrier(first, second);
     }
     if (raw == 0xf3af8000U) return decodeNopWide(first, second);
+    // DBG #0 and CSDB are NOP-compatible hints (A7.7.28/A7.7.38).
+    if (raw == 0xf3af80f0U || raw == 0xf3af8014U) {
+        return decodeNopWide(first, second);
+    }
     if (raw == 0xf3bf8f2fU) return base32(first, second, InstrKind::clrex);
     return decodeBranchWide(first, second);
 }
@@ -967,30 +1106,24 @@ struct ExpandedImmediate {
 ) {
     InstrKind kind = InstrKind::undefined;
     const std::uint16_t op = first & 0xfff0U;
-    const bool literal = (first & 0xff7fU) == 0xf85fU;
-    const bool literal_negative = literal && (first & 0x0080U) == 0U;
-    if (literal) {
-        kind = InstrKind::ldr;
-    } else {
-        switch (op) {
-        case 0xf8c0U: kind = InstrKind::str; break;
-        case 0xf8d0U: kind = InstrKind::ldr; break;
-        case 0xf880U: kind = InstrKind::strb; break;
-        case 0xf890U: kind = InstrKind::ldrb; break;
-        case 0xf8a0U: kind = InstrKind::strh; break;
-        case 0xf8b0U: kind = InstrKind::ldrh; break;
-        case 0xf990U: kind = InstrKind::ldrsb; break;
-        case 0xf9b0U: kind = InstrKind::ldrsh; break;
-        case 0xf840U: kind = InstrKind::str; break;
-        case 0xf850U: kind = InstrKind::ldr; break;
-        case 0xf800U: kind = InstrKind::strb; break;
-        case 0xf810U: kind = InstrKind::ldrb; break;
-        case 0xf820U: kind = InstrKind::strh; break;
-        case 0xf830U: kind = InstrKind::ldrh; break;
-        case 0xf910U: kind = InstrKind::ldrsb; break;
-        case 0xf930U: kind = InstrKind::ldrsh; break;
-        default: return std::nullopt;
-        }
+    switch (op) {
+    case 0xf8c0U: kind = InstrKind::str; break;
+    case 0xf8d0U: kind = InstrKind::ldr; break;
+    case 0xf880U: kind = InstrKind::strb; break;
+    case 0xf890U: kind = InstrKind::ldrb; break;
+    case 0xf8a0U: kind = InstrKind::strh; break;
+    case 0xf8b0U: kind = InstrKind::ldrh; break;
+    case 0xf990U: kind = InstrKind::ldrsb; break;
+    case 0xf9b0U: kind = InstrKind::ldrsh; break;
+    case 0xf840U: kind = InstrKind::str; break;
+    case 0xf850U: kind = InstrKind::ldr; break;
+    case 0xf800U: kind = InstrKind::strb; break;
+    case 0xf810U: kind = InstrKind::ldrb; break;
+    case 0xf820U: kind = InstrKind::strh; break;
+    case 0xf830U: kind = InstrKind::ldrh; break;
+    case 0xf910U: kind = InstrKind::ldrsb; break;
+    case 0xf930U: kind = InstrKind::ldrsh; break;
+    default: return std::nullopt;
     }
 
     // LDRB/LDRSB with Rt == PC encode the optional PLD/PLI prefetch hints.
@@ -1007,11 +1140,13 @@ struct ExpandedImmediate {
     result.rd = static_cast<std::uint8_t>((second >> 12U) & 0x0fU);
     result.imm = second & 0x0fffU;
 
-    if (literal || (result.rn == 15U && kind != InstrKind::str
-        && kind != InstrKind::strb && kind != InstrKind::strh)) {
+    if (result.rn == 15U && kind != InstrKind::str
+        && kind != InstrKind::strb && kind != InstrKind::strh) {
+        // Literal loads use PC+4 (aligned) plus or minus imm12. U is bit[7]
+        // of the first halfword for every literal load width.
         result.form = OperandForm::literal;
         result.rn = 15U;
-        result.add = !literal_negative;
+        result.add = (first & 0x0080U) != 0U;
         result.imm = second & 0x0fffU;
     } else if (op == 0xf840U || op == 0xf850U || op == 0xf800U || op == 0xf810U
         || op == 0xf820U || op == 0xf830U || op == 0xf910U || op == 0xf930U) {
@@ -1046,36 +1181,38 @@ struct ExpandedImmediate {
 ) {
     const std::uint32_t raw = (static_cast<std::uint32_t>(first) << 16U) | second;
     InstrKind kind = InstrKind::undefined;
-    if ((raw & 0xfff00fffU) == 0xe8500f00U) kind = InstrKind::ldrex;
+    // Word forms carry an imm8 byte offset (shifted left by two).
+    if ((raw & 0xfff00f00U) == 0xe8500f00U) kind = InstrKind::ldrex;
     else if ((raw & 0xfff00fffU) == 0xe8d00f4fU) kind = InstrKind::ldrex;
     else if ((raw & 0xfff00fffU) == 0xe8d00f5fU) kind = InstrKind::ldrex;
-    else if ((raw & 0xfff000ffU) == 0xe8400000U) kind = InstrKind::strex;
+    else if ((raw & 0xfff00000U) == 0xe8400000U) kind = InstrKind::strex;
     else if ((raw & 0xfff000f0U) == 0xe8c00040U) kind = InstrKind::strex;
     else if ((raw & 0xfff000f0U) == 0xe8c00050U) kind = InstrKind::strex;
     else return std::nullopt;
 
-    auto result = base32(first, second, kind, OperandForm::register_value);
+    auto result = base32(first, second, kind, OperandForm::immediate);
     result.rn = static_cast<std::uint8_t>(first & 0x0fU);
-    result.imm = 4U;
+    result.imm = 0U;
+    result.access_width = 4U;
     const bool store = kind == InstrKind::strex;
     if (store) {
         const std::uint32_t store_shape = raw & 0xfff000f0U;
         if (store_shape == 0xe8c00040U || store_shape == 0xe8c00050U) {
-            // STREXB/STREXH encode Rd in the low nibble.
+            // STREXB/STREXH encode Rd in the low nibble and have no offset.
             result.rd = static_cast<std::uint8_t>(second & 0x0fU);
             result.rm = static_cast<std::uint8_t>((second >> 12U) & 0x0fU);
+            result.access_width = store_shape == 0xe8c00040U ? 1U : 2U;
         } else {
-            // STREX encodes Rd in bits 11:8 and Rt in bits 15:12.
+            // STREX encodes Rd in bits 11:8, Rt in bits 15:12 and imm8 in 7:0.
             result.rd = static_cast<std::uint8_t>((second >> 8U) & 0x0fU);
             result.rm = static_cast<std::uint8_t>((second >> 12U) & 0x0fU);
+            result.imm = (second & 0xffU) << 2U;
         }
-        // imm is the access width selector for the shared instruction kind.
-        if (store_shape == 0xe8c00040U) result.imm = 1U;
-        else if (store_shape == 0xe8c00050U) result.imm = 2U;
     } else {
         result.rd = static_cast<std::uint8_t>((second >> 12U) & 0x0fU);
-        if ((raw & 0xfff00fffU) == 0xe8d00f4fU) result.imm = 1U;
-        else if ((raw & 0xfff00fffU) == 0xe8d00f5fU) result.imm = 2U;
+        if ((raw & 0xfff00fffU) == 0xe8d00f4fU) result.access_width = 1U;
+        else if ((raw & 0xfff00fffU) == 0xe8d00f5fU) result.access_width = 2U;
+        else result.imm = (second & 0xffU) << 2U;
     }
     if (result.rn == 15U || result.rd == 15U) return std::nullopt;
     if (store && result.rm == 15U) return std::nullopt;
@@ -1102,9 +1239,10 @@ struct ExpandedImmediate {
         return result;
     }
     if ((first & 0xfe40U) == 0xe840U) {
+        const bool load = (first & 0x0010U) != 0U;
         auto result = base32(
             first, second,
-            (first & 0x0010U) != 0U ? InstrKind::ldrd : InstrKind::strd,
+            load ? InstrKind::ldrd : InstrKind::strd,
             OperandForm::immediate
         );
         result.rn = static_cast<std::uint8_t>(first & 0x0fU);
@@ -1114,7 +1252,11 @@ struct ExpandedImmediate {
         result.index = (first & 0x0100U) != 0U;
         result.add = (first & 0x0080U) != 0U;
         result.writeback = (first & 0x0020U) != 0U;
-        if ((!result.index && !result.writeback) || result.rn == 15U
+        // LDRD has a literal form (Rn == 15, P == 1, W == 0); STRD does not.
+        if (result.rn == 15U) {
+            if (!load || !result.index || result.writeback) return std::nullopt;
+            result.form = OperandForm::literal;
+        } else if ((!result.index && !result.writeback)
             || result.rd == 15U || result.ra == 15U
             || (result.kind == InstrKind::ldrd && result.rd == result.ra)
             || (result.writeback && (result.rn == result.rd || result.rn == result.ra))) {
@@ -1153,6 +1295,26 @@ struct ExpandedImmediate {
     const std::uint16_t first,
     const std::uint16_t second
 ) {
+    const std::uint32_t raw = (static_cast<std::uint32_t>(first) << 16U) | second;
+    // VMOV between two core registers and two consecutive single-precision
+    // registers (A7.7.227): 1110 1100 010L Rt2 Rt 1010 00M1 Rm.
+    if ((raw & 0xfff00ff0U) == 0xec400a10U
+        || (raw & 0xfff00ff0U) == 0xec500a10U) {
+        const bool to_core = (raw & 0xfff00ff0U) == 0xec500a10U;
+        auto result = base32(
+            first, second,
+            to_core ? InstrKind::vmov_fp_to_core_pair : InstrKind::vmov_core_pair_to_fp,
+            OperandForm::register_value
+        );
+        result.rn = static_cast<std::uint8_t>((second >> 12U) & 0x0fU); // Rt
+        result.ra = static_cast<std::uint8_t>(first & 0x0fU);             // Rt2
+        result.rd = static_cast<std::uint8_t>((second & 0x0fU) * 2U);     // Sm
+        if (result.rn == 15U || result.ra == 15U || result.rd + 1U >= 32U) {
+            return std::nullopt;
+        }
+        return result;
+    }
+
     const bool single_precision = (second & 0x0f00U) == 0x0a00U;
     const bool double_precision = (second & 0x0f00U) == 0x0b00U;
     if (!single_precision && !double_precision) return std::nullopt;
@@ -1206,6 +1368,9 @@ struct ExpandedImmediate {
     result.add = increment_after;
     result.index = decrement_before;
     result.writeback = (first & 0x0020U) != 0U;
+    // FPv4-SP has no FLDMX/FSTMX; an odd imm8 for double transfers is the
+    // unsupported transfer-double encoding.
+    if (result.fp_double && (result.imm & 1U) != 0U) return std::nullopt;
     if (result.rn == 15U || result.imm == 0U
         || result.rd + result.imm > 32U) {
         return std::nullopt;
@@ -1285,6 +1450,22 @@ struct ExpandedImmediate {
 
     const std::uint16_t normalized_first = first & 0xffbfU;
     const std::uint16_t binary_first = first & 0xffb0U;
+
+    // VCVTB/VCVTT half-precision conversions (FPv4-SP).
+    if ((first & 0xffbeU) == 0xeeb2U
+        && ((second & 0x0ff0U) == 0x0a60U || (second & 0x0ff0U) == 0x0ae0U)) {
+        const bool to_half = (first & 0x1U) != 0U;
+        const bool top = (second & 0x0080U) != 0U;
+        InstrKind kind = InstrKind::undefined;
+        if (!to_half) kind = top ? InstrKind::vcvtt_f32_f16 : InstrKind::vcvtb_f32_f16;
+        else kind = top ? InstrKind::vcvtt_f16_f32 : InstrKind::vcvtb_f16_f32;
+        auto result = base32(first, second, kind, OperandForm::register_value);
+        result.rd = vfpSd(first, second);
+        result.rm = vfpSm(second);
+        result.fp_exact = top;
+        return result;
+    }
+
     if (binary_first == 0xeeb0U && (second & 0x0ff0U) == 0x0a00U) {
         auto result = base32(first, second, InstrKind::vmov_immediate, OperandForm::immediate);
         result.rd = vfpSd(first, second);
@@ -1329,13 +1510,15 @@ struct ExpandedImmediate {
     }
 
     if ((normalized_first == 0xeeb4U || normalized_first == 0xeeb5U)
-        && (second & 0x0f50U) == 0x0a40U) {
+        && ((second & 0x0fd0U) == 0x0a40U || (second & 0x0fd0U) == 0x0ac0U)) {
+        const bool exact = (second & 0x0080U) != 0U;
         auto result = base32(
             first, second, InstrKind::vcmp,
             normalized_first == 0xeeb5U ? OperandForm::immediate : OperandForm::register_value
         );
         result.rn = vfpSd(first, second);
         result.rm = vfpSm(second);
+        result.fp_exact = exact;
         return result;
     }
 
@@ -1348,8 +1531,9 @@ struct ExpandedImmediate {
         binary_kind = InstrKind::vdiv;
     } else if (binary_first == 0xeea0U) {
         binary_kind = (second & 0x0040U) != 0U ? InstrKind::vfms : InstrKind::vfma;
-    } else if (binary_first == 0xee90U && (second & 0x0040U) == 0U) {
-        binary_kind = InstrKind::vfnms;
+    } else if (binary_first == 0xee90U) {
+        // VFNMA negates the addend; VFNMS negates the addend and product.
+        binary_kind = (second & 0x0040U) != 0U ? InstrKind::vfnma : InstrKind::vfnms;
     }
     if (binary_kind != InstrKind::undefined && (second & 0x0f10U) == 0x0a00U) {
         auto result = base32(first, second, binary_kind, OperandForm::register_value);
@@ -1383,7 +1567,7 @@ constexpr std::array<DecodePattern16, 18> patterns16 = {{
     {0xf800U, 0xe000U, decodeUnconditionalBranch},
 }};
 
-constexpr std::array<DecodePattern32, 47> patterns32 = {{
+constexpr std::array<DecodePattern32, 93> patterns32 = {{
     {0xfbf08000U, 0xf2000000U, decodeAddSubWideImmediate},
     {0xfbf08000U, 0xf2a00000U, decodeAddSubWideImmediate},
     {0xfbf08000U, 0xf2400000U, decodeMovWide},
@@ -1396,7 +1580,7 @@ constexpr std::array<DecodePattern32, 47> patterns32 = {{
     {0xf800d000U, 0xf000d000U, decodeBranchWide},
     {0xfe008000U, 0xea000000U, decodeDataProcessingRegister},
     {0xff80f0f0U, 0xfa00f000U, decodeRegisterShift},
-    {0xff8ff0c0U, 0xfa0ff080U, decodeExtendWide},
+    {0xff80f0c0U, 0xfa00f080U, decodeExtendWide},
     {0xfff0f0f0U, 0xfa80f000U, decodeDspArithmetic},
     {0xfff0f0f0U, 0xfa90f000U, decodeDspArithmetic},
     {0xfff0f0f0U, 0xfaa0f000U, decodeDspArithmetic},
@@ -1412,6 +1596,55 @@ constexpr std::array<DecodePattern32, 47> patterns32 = {{
     {0xfff0f0f0U, 0xfa80f090U, decodeDspArithmetic},
     {0xfff0f0f0U, 0xfa80f0a0U, decodeDspArithmetic},
     {0xfff0f0f0U, 0xfa80f0b0U, decodeDspArithmetic},
+    // Saturating (Q) and halving (SH/UH) parallel add/sub families.
+    {0xfff0f0f0U, 0xfa80f010U, decodeDspArithmetic},
+    {0xfff0f0f0U, 0xfa90f010U, decodeDspArithmetic},
+    {0xfff0f0f0U, 0xfaa0f010U, decodeDspArithmetic},
+    {0xfff0f0f0U, 0xfac0f010U, decodeDspArithmetic},
+    {0xfff0f0f0U, 0xfad0f010U, decodeDspArithmetic},
+    {0xfff0f0f0U, 0xfae0f010U, decodeDspArithmetic},
+    {0xfff0f0f0U, 0xfa80f020U, decodeDspArithmetic},
+    {0xfff0f0f0U, 0xfa90f020U, decodeDspArithmetic},
+    {0xfff0f0f0U, 0xfaa0f020U, decodeDspArithmetic},
+    {0xfff0f0f0U, 0xfac0f020U, decodeDspArithmetic},
+    {0xfff0f0f0U, 0xfad0f020U, decodeDspArithmetic},
+    {0xfff0f0f0U, 0xfae0f020U, decodeDspArithmetic},
+    {0xfff0f0f0U, 0xfa80f050U, decodeDspArithmetic},
+    {0xfff0f0f0U, 0xfa90f050U, decodeDspArithmetic},
+    {0xfff0f0f0U, 0xfaa0f050U, decodeDspArithmetic},
+    {0xfff0f0f0U, 0xfac0f050U, decodeDspArithmetic},
+    {0xfff0f0f0U, 0xfad0f050U, decodeDspArithmetic},
+    {0xfff0f0f0U, 0xfae0f050U, decodeDspArithmetic},
+    {0xfff0f0f0U, 0xfa80f060U, decodeDspArithmetic},
+    {0xfff0f0f0U, 0xfa90f060U, decodeDspArithmetic},
+    {0xfff0f0f0U, 0xfaa0f060U, decodeDspArithmetic},
+    {0xfff0f0f0U, 0xfac0f060U, decodeDspArithmetic},
+    {0xfff0f0f0U, 0xfad0f060U, decodeDspArithmetic},
+    {0xfff0f0f0U, 0xfae0f060U, decodeDspArithmetic},
+    // Extend-and-accumulate and 16-bit extend families.
+    // ARMv7E-M dual 16-bit multiply/accumulate families.
+    {0xfff000f0U, 0xfb100000U, decodeDspMultiply},
+    {0xfff000f0U, 0xfb100010U, decodeDspMultiply},
+    {0xfff000f0U, 0xfb100020U, decodeDspMultiply},
+    {0xfff000f0U, 0xfb100030U, decodeDspMultiply},
+    {0xfff000f0U, 0xfb200000U, decodeDspMultiply},
+    {0xfff000f0U, 0xfb200010U, decodeDspMultiply},
+    {0xfff000f0U, 0xfb300000U, decodeDspMultiply},
+    {0xfff000f0U, 0xfb300010U, decodeDspMultiply},
+    {0xfff000f0U, 0xfb400000U, decodeDspMultiply},
+    {0xfff000f0U, 0xfb400010U, decodeDspMultiply},
+    {0xfff000f0U, 0xfb500000U, decodeDspMultiply},
+    {0xfff000f0U, 0xfb500010U, decodeDspMultiply},
+    {0xfff000f0U, 0xfb600000U, decodeDspMultiply},
+    {0xfff000f0U, 0xfb600010U, decodeDspMultiply},
+    {0xfff000f0U, 0xfbc00080U, decodeDspLongMultiply},
+    {0xfff000f0U, 0xfbc00090U, decodeDspLongMultiply},
+    {0xfff000f0U, 0xfbc000a0U, decodeDspLongMultiply},
+    {0xfff000f0U, 0xfbc000b0U, decodeDspLongMultiply},
+    {0xfff000f0U, 0xfbc000c0U, decodeDspLongMultiply},
+    {0xfff000f0U, 0xfbc000d0U, decodeDspLongMultiply},
+    {0xfff000f0U, 0xfbd000c0U, decodeDspLongMultiply},
+    {0xfff000f0U, 0xfbd000d0U, decodeDspLongMultiply},
     {0xfff000f0U, 0xfb700000U, decodeUsad8},
     {0xfff0f0f0U, 0xfa90f0a0U, decodeRbit},
     {0xfff000f0U, 0xfb000000U, decodeMultiply},

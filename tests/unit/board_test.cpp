@@ -1065,7 +1065,7 @@ TEST(BoardTest, ReversibleRamPrefixRespectsInstructionAndTimeBoundaries) {
     ASSERT_GT(tick_cycles, 0U);
     ASSERT_TRUE(tick_board.value()->memory().write32(
         0xe000e014U, static_cast<std::uint32_t>(tick_cycles - 1U)));
-    ASSERT_TRUE(tick_board.value()->memory().write32(0xe000e010U, 3U));
+    ASSERT_TRUE(tick_board.value()->memory().write32(0xe000e010U, 7U));
     EXPECT_FALSE(tick_board.value()->prepareReversibleRamPrefix(40U));
 }
 
@@ -1163,7 +1163,7 @@ TEST(BoardTest, DeferredPurePrefixStopsStrictlyBeforeEventAndSysTick) {
     ASSERT_GT(cycles_to_boundary, 0U);
     ASSERT_TRUE(tick_board.value()->memory().write32(
         0xe000e014U, static_cast<std::uint32_t>(cycles_to_boundary - 1U)));
-    ASSERT_TRUE(tick_board.value()->memory().write32(0xe000e010U, 3U));
+    ASSERT_TRUE(tick_board.value()->memory().write32(0xe000e010U, 7U));
     EXPECT_FALSE(tick_board.value()->prepareDeferredPurePrefix(8U));
 }
 

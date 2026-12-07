@@ -85,11 +85,10 @@ struct CpuState {
      *
      * Set on exception entry when the incoming task owns FP state but the
      * model defers pushing S0-S15/FPSCR until handler code first touches
-     * the FP register file. fp_lazy_base is the reserved area base and is
-     * valid only while fp_lazy_active. A nested entry while active falls
-     * back to eager stacking for that level (always memory-safe; exact
-     * except for FP use across more than one lazy nesting level, for which
-     * the core manual's nesting rule would require ARM ARM text to encode).
+     * the FP register file. fp_lazy_base is the S0 slot of the reserved FP
+     * area (exception frame SP + 0x20) and is valid only while
+     * fp_lazy_active. A nested basic exception preserves the reservation; a
+     * later handler FP touch materializes it (see ExecuteFPCheck()).
      */
     bool fp_lazy_active{false};
     std::uint32_t fp_lazy_base{0};
@@ -562,6 +561,12 @@ private:
         DiagnosticSnapshot& diagnostic
     );
     void raiseUsageFault(std::uint32_t cfsr_bits, std::uint32_t stacked_pc) noexcept;
+    /** @brief Requests a synchronous fault, applying ARMv7-M escalation/lockup. */
+    void requestFault(std::uint16_t exception_number) noexcept;
+    /** @brief Enters architectural lockup (PC = 0xFFFFFFFE, no exceptions). */
+    void enterLockup() noexcept;
+    /** @brief Whether the CPU can accept a fault exception right now. */
+    [[nodiscard]] bool faultCanPreempt(std::uint16_t exception_number) const noexcept;
     [[nodiscard]] bool escalateStopReason(
         StopReason reason, std::uint32_t pc, std::uint32_t instruction_size,
         const DiagnosticSnapshot& diagnostic

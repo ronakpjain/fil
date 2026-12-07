@@ -28,6 +28,7 @@ void SystemControl::reset(const std::uint32_t vector_base) {
     systick_load_ = 0;
     systick_value_ = 0;
     systick_cycles_to_wrap_ = 0;
+    systick_cycle_remainder_ = 0;
     systick_count_flag_ = false;
     vtor_ = vector_base & 0xffffff80U;
     aircr_ = 0;
@@ -43,12 +44,20 @@ void SystemControl::reset(const std::uint32_t vector_base) {
     demcr_ = 0;
     itm_trace_enable_ = 0;
     itm_trace_control_ = 0;
-    // Silicon reset leaves ASPEN/LSPEN clear; firmware opts into automatic
-    // FPCA tracking and lazy FP stacking with an explicit FPCCR write.
-    fpccr_ = 0;
-    dwt_ctrl_ = 0;
+    // Cortex-M4F reset: ASPEN and LSPEN are set so FP context is
+    // automatically claimed/stacked.
+    fpccr_ = fpccr_aspen | fpccr_lspen;
+    fpcar_ = 0;
+    fpdcsr_ = 0;
+    dfsr_ = 0;
+    afsr_ = 0;
+    fpb_ctrl_ = 0x00000150U; // 6 code + 2 literal comparators.
+    fpb_comparators_.fill(0);
+    // DWT_CTRL reset reports NUMCOMP=4 (bits 31:28 = 0b0100).
+    dwt_ctrl_ = 0x40000000U;
     dwt_cyccnt_ = 0;
     active_exception_ = 0;
+    nmi_pending_ = false;
     pendsv_pending_ = false;
     systick_pending_ = false;
     external_pending_enabled_ = false;
@@ -61,9 +70,21 @@ void SystemControl::advanceCycles(const std::uint64_t cycles) {
         return;
     }
 
+    // CLKSOURCE=0 selects HCLK/8 on STM32G4 (RM0440 SysTick clock tree);
+    // CLKSOURCE=1 selects the processor clock.
+    std::uint64_t ticks = cycles;
+    if ((systick_ctrl_ & 4U) == 0U) {
+        const std::uint64_t total = cycles + systick_cycle_remainder_;
+        ticks = total / 8U;
+        systick_cycle_remainder_ = static_cast<std::uint32_t>(total % 8U);
+    } else {
+        systick_cycle_remainder_ = 0U;
+    }
+    if (ticks == 0U) return;
+
     const std::uint32_t period = systick_load_ + 1U;
     if (systick_cycles_to_wrap_ == 0U) systick_cycles_to_wrap_ = period;
-    std::uint64_t remaining = cycles;
+    std::uint64_t remaining = ticks;
     if (remaining < systick_cycles_to_wrap_) {
         systick_cycles_to_wrap_ -= static_cast<std::uint32_t>(remaining);
         systick_value_ = systick_cycles_to_wrap_ - 1U;
@@ -90,13 +111,17 @@ void SystemControl::advanceCycles(const std::uint64_t cycles) {
 std::optional<std::uint64_t> SystemControl::cyclesUntilSysTickInterrupt() const noexcept {
     if (systick_pending_) return 0U;
     if ((systick_ctrl_ & 3U) != 3U || systick_load_ == 0U) return std::nullopt;
-    return systick_cycles_to_wrap_ == 0U
+    const std::uint64_t ticks = systick_cycles_to_wrap_ == 0U
         ? static_cast<std::uint64_t>(systick_load_) + 1U
         : systick_cycles_to_wrap_;
+    if ((systick_ctrl_ & 4U) != 0U) return ticks;
+    return ticks * 8U - systick_cycle_remainder_;
 }
 
 void SystemControl::pend(const std::uint16_t exception_number) {
-    if (exception_number == static_cast<std::uint16_t>(ExceptionNumber::pend_sv)) {
+    if (exception_number == static_cast<std::uint16_t>(ExceptionNumber::nmi)) {
+        nmi_pending_ = true;
+    } else if (exception_number == static_cast<std::uint16_t>(ExceptionNumber::pend_sv)) {
         pendsv_pending_ = true;
     } else if (exception_number == static_cast<std::uint16_t>(ExceptionNumber::sys_tick)) {
         systick_pending_ = true;
@@ -121,7 +146,9 @@ void SystemControl::setInterruptLine(const std::uint16_t irq, const bool asserte
 }
 
 void SystemControl::clearPending(const std::uint16_t exception_number) {
-    if (exception_number == static_cast<std::uint16_t>(ExceptionNumber::pend_sv)) {
+    if (exception_number == static_cast<std::uint16_t>(ExceptionNumber::nmi)) {
+        nmi_pending_ = false;
+    } else if (exception_number == static_cast<std::uint16_t>(ExceptionNumber::pend_sv)) {
         pendsv_pending_ = false;
     } else if (exception_number == static_cast<std::uint16_t>(ExceptionNumber::sys_tick)) {
         systick_pending_ = false;
@@ -166,6 +193,7 @@ void SystemControl::refreshPendingSummary() noexcept {
 }
 
 bool SystemControl::isPending(const std::uint16_t exception_number) const noexcept {
+    if (exception_number == static_cast<std::uint16_t>(ExceptionNumber::nmi)) return nmi_pending_;
     if (exception_number == static_cast<std::uint16_t>(ExceptionNumber::pend_sv)) return pendsv_pending_;
     if (exception_number == static_cast<std::uint16_t>(ExceptionNumber::sys_tick)) return systick_pending_;
     if (exception_number < 16U || exception_number >= 256U) return false;
@@ -190,6 +218,64 @@ std::uint8_t SystemControl::priority(const std::uint16_t exception_number) const
     return 0;
 }
 
+std::int32_t SystemControl::exceptionPriority(const std::uint16_t exception_number) const noexcept {
+    if (exception_number == static_cast<std::uint16_t>(ExceptionNumber::nmi)) return -2;
+    if (exception_number == static_cast<std::uint16_t>(ExceptionNumber::hard_fault)) return -1;
+    return static_cast<std::int32_t>(priority(exception_number));
+}
+
+std::int32_t SystemControl::executionPriority(
+    const std::uint32_t primask,
+    const std::uint32_t basepri,
+    const std::uint32_t faultmask
+) const noexcept {
+    if (faultmask != 0U) return -1;
+    if (active_exception_ != 0U) return exceptionPriority(active_exception_);
+    if (primask != 0U) return 0;
+    const std::uint32_t masked = basepri & 0xf0U;
+    if (masked != 0U) return static_cast<std::int32_t>(masked);
+    return 0x100;
+}
+
+bool SystemControl::canTake(
+    const std::uint16_t exception_number,
+    const std::uint32_t primask,
+    const std::uint32_t basepri,
+    const std::uint32_t faultmask
+) const noexcept {
+    if (exception_number == static_cast<std::uint16_t>(ExceptionNumber::nmi)) {
+        // FAULTMASK does not block NMI; NMI cannot preempt itself (that is a
+        // lockup condition handled by the caller).
+        return active_exception_ != static_cast<std::uint16_t>(ExceptionNumber::nmi);
+    }
+    if (faultmask != 0U) return false;
+    if (exception_number == static_cast<std::uint16_t>(ExceptionNumber::hard_fault)) {
+        return active_exception_ != static_cast<std::uint16_t>(ExceptionNumber::nmi)
+            && active_exception_ != static_cast<std::uint16_t>(ExceptionNumber::hard_fault);
+    }
+    if (primask != 0U) return false;
+    if (active_exception_ != 0U
+        && exceptionPriority(active_exception_) <= exceptionPriority(exception_number)) {
+        return false;
+    }
+    const std::uint32_t masked = basepri & 0xf0U;
+    if (masked != 0U && priority(exception_number) >= masked) return false;
+    return true;
+}
+
+bool SystemControl::faultEnabled(const std::uint16_t exception_number) const noexcept {
+    switch (exception_number) {
+    case static_cast<std::uint16_t>(ExceptionNumber::memory_management):
+        return memFaultEnabled();
+    case static_cast<std::uint16_t>(ExceptionNumber::bus_fault):
+        return busFaultEnabled();
+    case static_cast<std::uint16_t>(ExceptionNumber::usage_fault):
+        return usageFaultEnabled();
+    default:
+        return true;
+    }
+}
+
 std::optional<std::uint16_t> SystemControl::nextPending(
     const std::uint32_t primask,
     const std::uint32_t basepri,
@@ -197,25 +283,12 @@ std::optional<std::uint16_t> SystemControl::nextPending(
 ) const {
     if (!hasEnabledPending()) return std::nullopt;
 
-    const std::uint32_t effective_basepri = basepri & 0xf0U;
     std::optional<std::uint16_t> selected;
-    std::uint16_t selected_priority = 0x100U;
-    const auto architectural_priority = [this](const std::uint16_t exception_number) -> std::int32_t {
-        if (exception_number == static_cast<std::uint16_t>(ExceptionNumber::nmi)) return -2;
-        if (exception_number == static_cast<std::uint16_t>(ExceptionNumber::hard_fault)) return -1;
-        return static_cast<std::int32_t>(priority(exception_number));
-    };
+    std::int32_t selected_priority = 0x100;
     const auto consider = [&](const std::uint16_t exception_number) {
         if (!isPending(exception_number) || !isEnabled(exception_number)) return;
-        if (faultmask != 0 && exception_number != static_cast<std::uint16_t>(ExceptionNumber::nmi)) return;
-        if (primask != 0 && exception_number > static_cast<std::uint16_t>(ExceptionNumber::hard_fault)) return;
-        const std::uint16_t candidate_priority = priority(exception_number);
-        if (active_exception_ != 0U
-            && architectural_priority(exception_number) >= architectural_priority(active_exception_)) {
-            return;
-        }
-        if (effective_basepri != 0U && exception_number > static_cast<std::uint16_t>(ExceptionNumber::hard_fault)
-            && candidate_priority >= effective_basepri) return;
+        if (!canTake(exception_number, primask, basepri, faultmask)) return;
+        const std::int32_t candidate_priority = exceptionPriority(exception_number);
         if (!selected || candidate_priority < selected_priority
             || (candidate_priority == selected_priority && exception_number < *selected)) {
             selected = exception_number;
@@ -223,6 +296,8 @@ std::optional<std::uint16_t> SystemControl::nextPending(
         }
     };
 
+    consider(static_cast<std::uint16_t>(ExceptionNumber::nmi));
+    consider(static_cast<std::uint16_t>(ExceptionNumber::hard_fault));
     consider(static_cast<std::uint16_t>(ExceptionNumber::pend_sv));
     consider(static_cast<std::uint16_t>(ExceptionNumber::sys_tick));
     for (std::size_t word_index = 0; word_index < nvic_pending_.size(); ++word_index) {
@@ -275,6 +350,11 @@ mem::BusFault SystemControl::accessFault(
 std::uint32_t SystemControl::readWord(const std::uint32_t offset) {
     if (offset == 0x1000U) return dwt_ctrl_;
     if (offset == 0x1004U) return dwt_cyccnt_;
+    if (offset == 0x2000U) return fpb_ctrl_;
+    if (offset >= 0x2008U && offset < 0x2008U + 8U * 4U) {
+        return fpb_comparators_[(offset - 0x2008U) / 4U];
+    }
+    if (offset == 0x0e04U) return 3U; // ICTR: 102 external IRQs -> INTLINESNUM=3.
     if (offset == 0xe010U) {
         const std::uint32_t value = (systick_ctrl_ & 7U) | (systick_count_flag_ ? (1U << 16U) : 0U);
         systick_count_flag_ = false;
@@ -298,9 +378,26 @@ std::uint32_t SystemControl::readWord(const std::uint32_t offset) {
     if (offset == 0xed00U) return cpuid_value;
     if (offset == 0xed04U) {
         std::uint32_t value = active_exception_;
+        if (nmi_pending_) value |= 1U << 31U;
         if (pendsv_pending_) value |= 1U << 28U;
         if (systick_pending_) value |= 1U << 26U;
-        if (const auto pending = nextPending(0, 0, 0)) value |= static_cast<std::uint32_t>(*pending) << 12U;
+        bool any_external = false;
+        for (std::size_t index = 0; index < nvic_pending_.size(); ++index) {
+            if ((nvic_pending_[index] & nvic_enable_[index]) != 0U) any_external = true;
+        }
+        if (any_external) value |= 1U << 22U;
+        if (const auto pending = nextPending(0, 0, 0)) {
+            value |= static_cast<std::uint32_t>(*pending) << 12U;
+            if (*pending >= 16U) value |= 1U << 23U; // ISRPREEMPT
+        }
+        if (active_exception_ != 0U) {
+            std::uint32_t active_count = 0U;
+            for (std::size_t index = 0; index < nvic_active_.size(); ++index) {
+                active_count += static_cast<std::uint32_t>(
+                    std::popcount(nvic_active_[index]));
+            }
+            if (active_count <= 1U) value |= 1U << 11U; // RETTOBASE
+        }
         return value;
     }
     if (offset == 0xed08U) return vtor_;
@@ -317,13 +414,17 @@ std::uint32_t SystemControl::readWord(const std::uint32_t offset) {
     if (offset == 0xed24U) return shcsr_;
     if (offset == 0xed28U) return cfsr_;
     if (offset == 0xed2cU) return hfsr_;
+    if (offset == 0xed30U) return dfsr_;
     if (offset == 0xed34U) return mmfar_;
     if (offset == 0xed38U) return bfar_;
+    if (offset == 0xed3cU) return afsr_;
     if (offset == 0xed88U) return cpacr_;
     if (offset == 0xedfcU) return demcr_;
     if (offset == 0x0e00U) return itm_trace_enable_;
     if (offset == 0x0e80U) return itm_trace_control_;
     if (offset == 0xef34U) return fpccr_;
+    if (offset == 0xef38U) return fpcar_;
+    if (offset == 0xef3cU) return fpdcsr_;
     return 0;
 }
 
@@ -342,20 +443,31 @@ void SystemControl::writeWord(
         || (offset >= 0xe280U && offset < 0xe2a0U);
     if (offset == 0x1000U) dwt_ctrl_ = merge(dwt_ctrl_);
     else if (offset == 0x1004U) dwt_cyccnt_ = merge(dwt_cyccnt_);
+    else if (offset == 0x2000U) {
+        fpb_ctrl_ = (fpb_ctrl_ & ~0x00000101U)
+            | (merge(fpb_ctrl_) & 0x00000101U);
+    }
+    else if (offset >= 0x2008U && offset < 0x2008U + 8U * 4U) {
+        fpb_comparators_[(offset - 0x2008U) / 4U] = merge(
+            fpb_comparators_[(offset - 0x2008U) / 4U]);
+    }
     else if (offset == 0xe010U) {
         const bool was_enabled = (systick_ctrl_ & 1U) != 0U;
         systick_ctrl_ = merge(systick_ctrl_) & 7U;
         if ((systick_ctrl_ & 1U) == 0U || !was_enabled) systick_cycles_to_wrap_ = 0U;
+        systick_cycle_remainder_ = 0U;
     }
     else if (offset == 0xe014U) {
+        // Writing LOAD does not restart the current down-count; the new
+        // reload value takes effect on the next wrap.
         systick_load_ = merge(systick_load_) & 0x00ffffffU;
-        systick_cycles_to_wrap_ = 0U;
     }
     else if (offset == 0xe018U) {
-        // Writing VAL reloads the counter; COUNTFLAG is only cleared by a
-        // CTRL read (ARM DUI 0553B SysTick).
+        // B3.3.3: a write to VAL clears COUNTFLAG and reloads the counter.
         systick_value_ = 0;
         systick_cycles_to_wrap_ = 0U;
+        systick_cycle_remainder_ = 0U;
+        systick_count_flag_ = false;
     }
     else if (offset >= 0xe100U && offset < 0xe120U) nvic_enable_[(offset - 0xe100U) / 4U] |= value & lane_mask;
     else if (offset >= 0xe180U && offset < 0xe1a0U) nvic_enable_[(offset - 0xe180U) / 4U] &= ~(value & lane_mask);
@@ -373,6 +485,7 @@ void SystemControl::writeWord(
         const std::uint16_t irq = static_cast<std::uint16_t>(value & 0x1ffU);
         if (irq < 240U) pend(irq + 16U);
     } else if (offset == 0xed04U) {
+        if ((value & (1U << 31U)) != 0) nmi_pending_ = true;
         if ((value & (1U << 28U)) != 0) pendsv_pending_ = true;
         if ((value & (1U << 27U)) != 0) pendsv_pending_ = false;
         if ((value & (1U << 26U)) != 0) systick_pending_ = true;
@@ -394,13 +507,20 @@ void SystemControl::writeWord(
     } else if (offset == 0xed24U) shcsr_ = merge(shcsr_);
     else if (offset == 0xed28U) cfsr_ &= ~(value & lane_mask);
     else if (offset == 0xed2cU) hfsr_ &= ~(value & lane_mask);
+    else if (offset == 0xed30U) dfsr_ &= ~(value & lane_mask);
     else if (offset == 0xed34U) mmfar_ = merge(mmfar_);
     else if (offset == 0xed38U) bfar_ = merge(bfar_);
+    else if (offset == 0xed3cU) afsr_ = merge(afsr_);
     else if (offset == 0xed88U) { cpacr_ = merge(cpacr_); cpacr_configured_ = true; }
     else if (offset == 0xedfcU) demcr_ = merge(demcr_);
     else if (offset == 0x0e00U && itm_ports_ != nullptr) itm_trace_enable_ = merge(itm_trace_enable_);
     else if (offset == 0x0e80U && itm_ports_ != nullptr) itm_trace_control_ = merge(itm_trace_control_);
-    else if (offset == 0xef34U) fpccr_ = merge(fpccr_);
+    else if (offset == 0xef34U) {
+        fpccr_ = (merge(fpccr_) & fpccr_writable_mask)
+            | (fpccr_ & (fpccr_lspact | fpccr_thread));
+    }
+    else if (offset == 0xef38U) fpcar_ = merge(fpcar_) & ~7U;
+    else if (offset == 0xef3cU) fpdcsr_ = merge(fpdcsr_);
     if (mutates_external_pending) refreshPendingSummary();
 }
 

@@ -45,6 +45,8 @@ namespace {
     case InstrKind::strd:
     case InstrKind::stm:
     case InstrKind::push:
+    case InstrKind::vstr:
+    case InstrKind::vstm:
         return true;
     default:
         return false;
@@ -389,25 +391,51 @@ bool RunResult::succeeded() const noexcept {
         && reason != StopReason::invalid_state;
 }
 
+bool CortexM4::faultCanPreempt(const std::uint16_t exception_number) const noexcept {
+    if (system_ == nullptr) return true;
+    return system_->canTake(
+        exception_number, state_.primask, state_.basepri, state_.faultmask);
+}
+
+void CortexM4::enterLockup() noexcept {
+    state_.pending_exception.reset();
+    state_.pending_exc_return.reset();
+    state_.halted = true;
+    state_.r[15] = 0xfffffffeU;
+    state_.instruction_address = state_.r[15];
+    state_.thumb = true;
+}
+
+void CortexM4::requestFault(const std::uint16_t exception_number) noexcept {
+    if (system_ == nullptr) {
+        // Unit tests without an SCB still observe the architectural request.
+        state_.pending_exception = exception_number;
+        return;
+    }
+    if (system_->faultEnabled(exception_number)
+        && faultCanPreempt(exception_number)) {
+        state_.pending_exception = exception_number;
+        return;
+    }
+    // Escalation to HardFault. If even HardFault cannot be taken (already in
+    // HardFault/NMI, or FAULTMASK is set), the core locks up.
+    if (faultCanPreempt(static_cast<std::uint16_t>(cortexm::ExceptionNumber::hard_fault))) {
+        system_->setHfsrBits(cortexm::SystemControl::hfsr_forced);
+        state_.pending_exception = static_cast<std::uint16_t>(cortexm::ExceptionNumber::hard_fault);
+    } else {
+        enterLockup();
+    }
+}
+
 void CortexM4::raiseUsageFault(
     const std::uint32_t cfsr_bits, const std::uint32_t stacked_pc
 ) noexcept {
-    if (system_ != nullptr) {
-        system_->setCfsrBits(cfsr_bits);
-        if (system_->usageFaultEnabled()) {
-            state_.pending_exception = 6U;
-        } else {
-            system_->setHfsrBits(cortexm::SystemControl::hfsr_forced);
-            state_.pending_exception = 3U;
-        }
-    } else {
-        // Unit tests without SCB state still observe the architectural
-        // request; the board supplies the vector/stacking.
-        state_.pending_exception = 6U;
+    if (system_ != nullptr) system_->setCfsrBits(cfsr_bits);
+    requestFault(static_cast<std::uint16_t>(cortexm::ExceptionNumber::usage_fault));
+    if (!state_.halted) {
+        state_.r[15] = stacked_pc & ~std::uint32_t{1};
+        state_.instruction_address = state_.r[15];
     }
-    state_.r[15] = stacked_pc & ~std::uint32_t{1};
-    state_.instruction_address = state_.r[15];
-    state_.halted = false;
 }
 
 bool CortexM4::escalateStopReason(
@@ -423,23 +451,21 @@ bool CortexM4::escalateStopReason(
         raiseUsageFault(cortexm::SystemControl::cfsr_invstate, pc);
         return true;
     case StopReason::bus_fault: {
-        std::uint32_t bits = cortexm::SystemControl::cfsr_preciserr;
-        if (diagnostic.bus_fault && diagnostic.bus_fault->context.type
-            == mem::AccessType::instruction_fetch) {
-            bits = cortexm::SystemControl::cfsr_ibuserr;
-        } else if (diagnostic.bus_fault) {
-            system_->setBfar(diagnostic.bus_fault->address);
-        }
-        system_->setCfsrBits(bits);
-        if (system_->busFaultEnabled()) {
-            state_.pending_exception = 5U;
+        const bool fetch = diagnostic.bus_fault
+            && diagnostic.bus_fault->context.type == mem::AccessType::instruction_fetch;
+        if (fetch) {
+            system_->setCfsrBits(cortexm::SystemControl::cfsr_ibuserr);
         } else {
-            system_->setHfsrBits(cortexm::SystemControl::hfsr_forced);
-            state_.pending_exception = 3U;
+            system_->setCfsrBits(cortexm::SystemControl::cfsr_preciserr);
+            if (diagnostic.bus_fault) {
+                system_->setBfar(diagnostic.bus_fault->address);
+            }
         }
-        state_.r[15] = pc & ~std::uint32_t{1};
-        state_.instruction_address = state_.r[15];
-        state_.halted = false;
+        requestFault(static_cast<std::uint16_t>(cortexm::ExceptionNumber::bus_fault));
+        if (!state_.halted) {
+            state_.r[15] = pc & ~std::uint32_t{1};
+            state_.instruction_address = state_.r[15];
+        }
         return true;
     }
     default:
@@ -682,6 +708,17 @@ FastStepResult CortexM4::stepFastImpl(const bool use_jit, bool fast_handler_decl
     const std::uint32_t pc = state_.r[15];
     result.instruction_address = pc;
     if (!state_.thumb || (state_.xpsr & xpsr_t) == 0U || (pc & 1U) != 0U) [[unlikely]] {
+        if (system_ != nullptr) {
+            // INVSTATE is a UsageFault taken on the instruction fetch.
+            raiseUsageFault(cortexm::SystemControl::cfsr_invstate, pc);
+            if (!state_.halted) {
+                result.reason = StopReason::step_complete;
+                result.instructions = 1U;
+                result.cycles = 1U;
+                capture(last_diagnostic_);
+                return result;
+            }
+        }
         state_.halted = true;
         result.reason = StopReason::invalid_state;
         last_diagnostic_.instruction_address = pc;
@@ -769,6 +806,19 @@ FastStepResult CortexM4::stepFastImpl(const bool use_jit, bool fast_handler_decl
         const auto newly_decoded = wide
             ? decode32(first.value(), second_halfword) : decode16(first.value());
         if (!newly_decoded) {
+            // A7.3.2: an undefined instruction in a condition-failed IT slot
+            // is a NOP, not UNDEFINSTR.
+            if (inItBlock(state_.it_state)
+                && !conditionPasses(currentItCondition(state_.it_state), state_.xpsr)) {
+                state_.instruction_address = pc;
+                state_.r[15] = pc + instruction_size;
+                state_.advanceIt();
+                result.reason = StopReason::step_complete;
+                result.instructions = 1U;
+                result.cycles = 1U;
+                result.instruction_size = instruction_size;
+                return result;
+            }
             result.reason = StopReason::undefined_instruction;
             result.instruction_size = instruction_size;
             last_diagnostic_.instruction_address = pc;
@@ -873,6 +923,7 @@ FastStepResult CortexM4::stepFastImpl(const bool use_jit, bool fast_handler_decl
     if (need_restart) restart_state.emplace(state_);
     state_.instruction_address = pc;
     state_.r[15] = pc + instruction_size;
+    const bool had_pending_exception = state_.pending_exception.has_value();
     std::optional<DecodedInstruction> it_adjusted;
     if (was_in_it && decoded->set_flags && suppressImplicitFlagsInIt(decoded->kind)) {
         it_adjusted = *decoded;
@@ -909,8 +960,11 @@ FastStepResult CortexM4::stepFastImpl(const bool use_jit, bool fast_handler_decl
             else ++jit_stats_.single_generic;
         }
     }
-    if (decoded->kind != InstrKind::it && was_in_it) state_.advanceIt();
-
+    // A precise fault (UsageFault/BusFault request raised by this
+    // instruction) leaves ITSTATE at the faulting slot for the retry.
+    const bool raised_precise_fault = !had_pending_exception
+        && state_.pending_exception.has_value()
+        && *state_.pending_exception >= 3U && *state_.pending_exception <= 6U;
     result.reason = stop;
     result.instructions = 1;
     // Failed conditions retire for 1 cycle with no memory/branch effect.
@@ -940,6 +994,13 @@ FastStepResult CortexM4::stepFastImpl(const bool use_jit, bool fast_handler_decl
             result.cycles = base_cycles;
         }
         capture(last_diagnostic_);
+    }
+    const bool slot_completed = condition_passed
+        ? (stop == StopReason::step_complete && !raised_precise_fault
+            && result.instructions != 0U)
+        : true;
+    if (decoded->kind != InstrKind::it && was_in_it && slot_completed) {
+        state_.advanceIt();
     }
     return result;
 }
@@ -1113,6 +1174,10 @@ bool CortexM4::executeJitFast(
         // Decode proves ordinary registers, positive immediate indexing and
         // no writeback. Runtime memory guards still retain every bus effect.
         const auto address = state_.r[op.rn] + op.imm;
+        if (system_ != nullptr && (system_->ccr() & (1U << 3U)) != 0U
+            && (address & 3U) != 0U) {
+            return false; // CCR.UNALIGN_TRP: use the exact faulting path.
+        }
         std::uint32_t value = 0U;
         if (!memory_.tryFastRead32(address, value, {mem::AccessType::data_read, pc})) return false;
         state_.r[op.rd] = value;
@@ -1120,12 +1185,20 @@ bool CortexM4::executeJitFast(
     }
     case JitFast::str_word_gpr: {
         const auto address = state_.r[op.rn] + op.imm;
+        if (system_ != nullptr && (system_->ccr() & (1U << 3U)) != 0U
+            && (address & 3U) != 0U) {
+            return false;
+        }
         return memory_.tryFastWrite32(address, state_.r[op.rd], {mem::AccessType::data_write, pc});
     }
     case JitFast::ldr_imm:
     case JitFast::str_imm: {
         // A declined fast access leaves CPU state untouched for exact fallback.
         const auto [address, writeback] = detail::singleTransferAddress(state_, op);
+        if (system_ != nullptr && (system_->ccr() & (1U << 3U)) != 0U
+            && (address & 3U) != 0U) {
+            return false;
+        }
         if (fast == JitFast::ldr_imm) {
             const mem::AccessContext context{mem::AccessType::data_read, pc};
             std::uint32_t value = 0U;
@@ -1147,6 +1220,10 @@ bool CortexM4::executeJitFast(
             : op.kind == InstrKind::strb;
         const mem::AccessSize width = is_byte
             ? mem::AccessSize::byte : mem::AccessSize::halfword;
+        if (!is_byte && system_ != nullptr
+            && (system_->ccr() & (1U << 3U)) != 0U && (address & 1U) != 0U) {
+            return false;
+        }
         if (fast == JitFast::ldr_sub) {
             const mem::AccessContext context{mem::AccessType::data_read, pc};
             std::uint64_t raw = 0U;
@@ -1169,9 +1246,11 @@ bool CortexM4::executeJitFast(
     case JitFast::ldrd_strd: {
         // Mirrors execute()'s double-word transfer with one region probe
         // for both words: MMIO/faults decline before any effect.
+        if (op.form == OperandForm::literal) return false;
         const bool load = op.kind == InstrKind::ldrd;
         const auto [address, writeback] =
             detail::indexedAddress(op, state_.readRegister(op.rn), detail::transferOffset(state_, op));
+        if ((address & 3U) != 0U) return false; // Mandatory LDRD/STRD alignment.
         const mem::AccessContext context{
             load ? mem::AccessType::data_read : mem::AccessType::data_write, pc};
         std::array<std::uint32_t, 2> words{};
@@ -1202,6 +1281,7 @@ bool CortexM4::executeJitFast(
         const auto count = static_cast<std::uint32_t>(std::popcount(op.register_list));
         if (count == 0U) return false;
         const auto [start, writeback] = detail::registerListAddress(state_, op, count);
+        if ((start & 3U) != 0U) return false; // Mandatory LDM/STM/PUSH/POP alignment.
         const mem::AccessContext context{
             load ? mem::AccessType::data_read : mem::AccessType::data_write, pc};
         std::array<std::uint32_t, 16> dense{};

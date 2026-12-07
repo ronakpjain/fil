@@ -135,6 +135,39 @@ public:
         return (shcsr_ & shcsr_memfaultena) != 0U;
     }
 
+    /**
+     * @brief Architectural priority of one exception (-2 NMI, -1 HardFault).
+     *
+     * Returns the programmed 8-bit priority for configurable exceptions.
+     */
+    [[nodiscard]] std::int32_t exceptionPriority(std::uint16_t exception_number) const noexcept;
+
+    /**
+     * @brief Highest execution priority implied by masks/mode/active exception.
+     *
+     * Lower numeric values are more urgent. Mirrors ARMv7-M B1.5.4: FAULTMASK
+     * forces -1, an active exception uses its own priority, PRIMASK forces 0,
+     * and BASEPRI masks priorities >= the programmed value.
+     */
+    [[nodiscard]] std::int32_t executionPriority(
+        std::uint32_t primask, std::uint32_t basepri, std::uint32_t faultmask
+    ) const noexcept;
+
+    /**
+     * @brief Tests whether an exception can preempt now.
+     *
+     * NMI (priority -2) can only be blocked by being active. HardFault cannot
+     * preempt NMI and cannot preempt itself. FAULTMASK blocks every exception
+     * except NMI.
+     */
+    [[nodiscard]] bool canTake(
+        std::uint16_t exception_number,
+        std::uint32_t primask, std::uint32_t basepri, std::uint32_t faultmask
+    ) const noexcept;
+
+    /** @brief Fault-enable state for exception 4/5/6 (always true otherwise). */
+    [[nodiscard]] bool faultEnabled(std::uint16_t exception_number) const noexcept;
+
     /// SHCSR fault-enable bits (ARMv7-M B3.2.13).
     static constexpr std::uint32_t shcsr_memfaultena = 1U << 16U;
     static constexpr std::uint32_t shcsr_busfaultena = 1U << 17U;
@@ -152,6 +185,9 @@ public:
     static constexpr std::uint32_t cfsr_nocp = 1U << 19U;
     static constexpr std::uint32_t cfsr_unaligned = 1U << 24U;
     static constexpr std::uint32_t cfsr_divbyzero = 1U << 25U;
+    static constexpr std::uint32_t cfsr_unstkerr = 1U << 11U;
+    static constexpr std::uint32_t cfsr_stkerr = 1U << 12U;
+    static constexpr std::uint32_t cfsr_lsperr = 1U << 13U;
     /// HFSR bits.
     static constexpr std::uint32_t hfsr_vecttbl = 1U << 1U;
     static constexpr std::uint32_t hfsr_forced = 1U << 30U;
@@ -159,23 +195,49 @@ public:
     /** @brief Reads the FP context control register (ASPEN/LSPEN/LSPACT). */
     [[nodiscard]] std::uint32_t fpccr() const noexcept { return fpccr_; }
 
+    /** @brief Reads the FP context address register. */
+    [[nodiscard]] std::uint32_t fpcar() const noexcept { return fpcar_; }
+    /** @brief Reads the default FP status control register. */
+    [[nodiscard]] std::uint32_t fpdcsr() const noexcept { return fpdcsr_; }
+    /** @brief Sets/clears FPCCR.LSPACT. */
+    void setLspact(const bool active) noexcept {
+        fpccr_ = active ? (fpccr_ | fpccr_lspact) : (fpccr_ & ~fpccr_lspact);
+    }
+    /** @brief Sets FPCAR to the S0 slot of a reserved lazy frame. */
+    void setFpcar(const std::uint32_t address) noexcept { fpcar_ = address & ~7U; }
+    /** @brief Sets FPCCR.THREAD (read-only status bit). */
+    void setFpccrThread(const bool handler) noexcept {
+        fpccr_ = handler ? (fpccr_ | fpccr_thread) : (fpccr_ & ~fpccr_thread);
+    }
+
     /**
      * @brief Directly loads FPCCR (simulation control for tests/setup).
      * Firmware uses the MMIO write path; this bypass exists because the
      * register block's word accessors stay private to the memory bus.
      */
-    void setFpccr(const std::uint32_t value) noexcept { fpccr_ = value; }
+    void setFpccr(const std::uint32_t value) noexcept {
+        fpccr_ = (value & fpccr_writable_mask) | (fpccr_ & (fpccr_lspact | fpccr_thread));
+    }
 
     /// FPCCR bit positions (automatic and lazy FP state preservation).
+    static constexpr std::uint32_t fpccr_lspact = 1U << 0U;
+    static constexpr std::uint32_t fpccr_user = 1U << 1U;
+    static constexpr std::uint32_t fpccr_thread = 1U << 3U;
+    static constexpr std::uint32_t fpccr_hfrdy = 1U << 4U;
+    static constexpr std::uint32_t fpccr_mmrdy = 1U << 5U;
+    static constexpr std::uint32_t fpccr_bfrdy = 1U << 6U;
+    static constexpr std::uint32_t fpccr_monrdy = 1U << 8U;
     static constexpr std::uint32_t fpccr_aspen = 1U << 31U;
     static constexpr std::uint32_t fpccr_lspen = 1U << 30U;
+    static constexpr std::uint32_t fpccr_writable_mask = fpccr_aspen | fpccr_lspen
+        | fpccr_user | fpccr_hfrdy | fpccr_mmrdy | fpccr_bfrdy | fpccr_monrdy;
 
     /** @brief Gets the currently active exception number, or zero in thread mode. */
     [[nodiscard]] std::uint16_t activeException() const noexcept { return active_exception_; }
 
     /** @brief Fast conservative test for any enabled pending exception. */
     [[nodiscard]] bool hasEnabledPending() const noexcept {
-        return pendsv_pending_ || systick_pending_ || external_pending_enabled_;
+        return nmi_pending_ || pendsv_pending_ || systick_pending_ || external_pending_enabled_;
     }
 
     /** @brief Exact test for an enabled exception that can preempt now. */
@@ -224,6 +286,7 @@ private:
     std::uint32_t systick_load_{0};
     std::uint32_t systick_value_{0};
     std::uint32_t systick_cycles_to_wrap_{0};
+    std::uint32_t systick_cycle_remainder_{0};
     bool systick_count_flag_{false};
 
     std::uint32_t vtor_{0x08000000U};
@@ -241,10 +304,17 @@ private:
     std::uint32_t demcr_{0};
     std::uint32_t itm_trace_enable_{0};
     std::uint32_t itm_trace_control_{0};
-    std::uint32_t fpccr_{0xc0000000U};
-    std::uint32_t dwt_ctrl_{0};
+    std::uint32_t fpccr_{fpccr_aspen | fpccr_lspen};
+    std::uint32_t fpcar_{0};
+    std::uint32_t fpdcsr_{0};
+    std::uint32_t dfsr_{0};
+    std::uint32_t afsr_{0};
+    std::uint32_t fpb_ctrl_{0x00000150U};
+    std::array<std::uint32_t, 8> fpb_comparators_{};
+    std::uint32_t dwt_ctrl_{0x40000000U};
     std::uint32_t dwt_cyccnt_{0};
     std::uint16_t active_exception_{0};
+    bool nmi_pending_{false};
     bool pendsv_pending_{false};
     bool systick_pending_{false};
     bool external_pending_enabled_{false};

@@ -166,17 +166,36 @@ inline constexpr auto instruction_specs = [] {
         {vmrs_core, "vmrs", {2, fp_status}},
         {vcvtr_s32_f32, "vcvtr.s32.f32", {2, fp_register}},
         {vcvtr_u32_f32, "vcvtr.u32.f32", {2, fp_register}},
+        {teq, "teq", {1, integer}},
+        {ssat16, "ssat16", {1, pc_destination}},
+        {usat16, "usat16", {1, pc_destination}},
+        {vfnma, "vfnma.f32", {3, fp_register}},
+        {vcvtb_f32_f16, "vcvtb.f32.f16", {2, fp_register}},
+        {vcvtt_f32_f16, "vcvtt.f32.f16", {2, fp_register}},
+        {vcvtb_f16_f32, "vcvtb.f16.f32", {2, fp_register}},
+        {vcvtt_f16_f32, "vcvtt.f16.f32", {2, fp_register}},
+        {vmov_core_pair_to_fp, "vmov", {1, fp_register}},
+        {vmov_fp_to_core_pair, "vmov", {1, fp_register}},
+        {dsp_parallel, "dsp-parallel", {1, integer}},
+        {dsp_multiply, "dsp-multiply", {2, integer}},
+        {dsp_long_multiply, "dsp-long-multiply", {4, integer}},
+        {extend_accumulate, "extend-accumulate", {1, pc_destination}},
     });
 }();
 
 // VMRS accesses FPSCR, not the FP register file. Keep the hot interpreter
-// check cheap while covering the appended VCVTR kinds.
+// check cheap while covering the appended VCVTR/FPv4-SP kinds.
 [[nodiscard]] constexpr bool isFpRegisterAccess(const InstrKind kind) noexcept {
     return (kind >= InstrKind::vstm && kind <= InstrKind::vsqrt)
-        || kind == InstrKind::vcvtr_s32_f32 || kind == InstrKind::vcvtr_u32_f32;
+        || kind == InstrKind::vcvtr_s32_f32 || kind == InstrKind::vcvtr_u32_f32
+        || kind == InstrKind::vfnma
+        || kind == InstrKind::vcvtb_f32_f16 || kind == InstrKind::vcvtt_f32_f16
+        || kind == InstrKind::vcvtb_f16_f32 || kind == InstrKind::vcvtt_f16_f32
+        || kind == InstrKind::vmov_core_pair_to_fp
+        || kind == InstrKind::vmov_fp_to_core_pair;
 }
 
-static_assert(instruction_specs.size() == static_cast<std::size_t>(InstrKind::vcvtr_u32_f32) + 1U);
+static_assert(instruction_specs.size() == static_cast<std::size_t>(InstrKind::extend_accumulate) + 1U);
 static_assert([] {
     for (std::size_t i = 0; i < instruction_specs.size(); ++i) {
         const auto& spec = instruction_specs[i];

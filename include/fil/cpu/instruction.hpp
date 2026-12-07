@@ -23,6 +23,17 @@ namespace fil::cpu {
     }
 }
 
+/**
+ * @brief Tests whether a value is a reserved EXC_RETURN encoding.
+ *
+ * ARMv7-M B1.5.8 reserves every value with bits[31:5] all ones that is not one
+ * of the architecturally defined EXC_RETURN tokens; loading PC with one raises
+ * UsageFault INVPC.
+ */
+[[nodiscard]] constexpr bool isReservedExceptionReturn(const std::uint32_t value) noexcept {
+    return (value & 0xffffffe0U) == 0xffffffe0U && !isExceptionReturn(value);
+}
+
 /** @brief ARM condition-code encodings. */
 enum class Condition : std::uint8_t {
     eq = 0x0,
@@ -199,6 +210,21 @@ enum class InstrKind : std::uint8_t {
     // VCVTR variants use FPSCR.RMode; the non-R VCVT kinds above truncate.
     vcvtr_s32_f32,
     vcvtr_u32_f32,
+    // ARMv7E-M / FPv4-SP additions from the conformance audit.
+    teq,
+    ssat16,
+    usat16,
+    vfnma,
+    vcvtb_f32_f16,
+    vcvtt_f32_f16,
+    vcvtb_f16_f32,
+    vcvtt_f16_f32,
+    vmov_core_pair_to_fp,
+    vmov_fp_to_core_pair,
+    dsp_parallel,
+    dsp_multiply,
+    dsp_long_multiply,
+    extend_accumulate,
 };
 
 /** @brief Decoder output with operands normalized for instruction handlers. */
@@ -224,6 +250,12 @@ struct DecodedInstruction {
     bool fp_double{false};
     bool is_32bit{false};
     std::uint32_t raw{0};
+    /** @brief Access width for exclusive transfers (1/2/4 bytes). */
+    std::uint8_t access_width{4U};
+    /** @brief VCMPE (exact, quiet) selector / half-conversion top selector. */
+    bool fp_exact{false};
+    /** @brief MSR APSR byte-mask field (bits[11:10] of the second halfword). */
+    std::uint8_t msr_mask{0U};
 };
 
 /** @brief Result of an add-with-carry operation, including all APSR flags. */

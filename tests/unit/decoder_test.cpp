@@ -31,6 +31,7 @@ struct DecodeCase {
     std::optional<std::uint16_t> register_list{};
     std::optional<ShiftType> shift_type{};
     std::optional<std::uint8_t> shift_amount{};
+    std::optional<std::uint8_t> access_width{};
     std::optional<bool> set_flags{}, add{}, writeback{};
 };
 
@@ -62,6 +63,7 @@ void expectDecoded(std::initializer_list<DecodeCase> cases) {
         field(expected.register_list, decoded->register_list, "register list");
         field(expected.shift_type, decoded->shift_type, "shift type");
         field(expected.shift_amount, decoded->shift_amount, "shift amount");
+        field(expected.access_width, decoded->access_width, "access width");
         field(expected.set_flags, decoded->set_flags, "flag update");
         field(expected.add, decoded->add, "add");
         field(expected.writeback, decoded->writeback, "writeback");
@@ -192,16 +194,26 @@ TEST(DecoderTest, NormalizesThumb2DataProcessingAliasesConsistently) {
 // CLREX, A7.7.138/194 SMLAL/UMLAL, A7.7.152/196 SSAT/USAT, A7.7.93 PKH,
 // A7.7.121/122/156/190 parallel add/sub, A7.7.102/109 QADD/QSUB,
 // A7.7.195 USAD8/USADA8, A7.7.130 RBIT, A7.7.14 BFI, A7.7.126 SBFX.
-// MODEL CONTRACT: `imm` for LDREX/STREX encodes the access width (4/1/2),
-// not the architectural byte offset (which is zero in these encodings).
+// MODEL CONTRACT: `imm` is the LDREX/STREX byte offset and `access_width`
+// carries the transfer width (4/1/2).
 TEST(DecoderTest, DecodesExclusiveDspBitfieldAndBranchAdditions) {
     expectDecoded({
-        {.raw = 0xe8510f00U, .kind = ldrex, .rn = 1U, .rd = 0U, .imm = 4U},
-        {.raw = 0xe8d32f4fU, .kind = ldrex, .rn = 3U, .rd = 2U, .imm = 1U}, // LDREXB
-        {.raw = 0xe8d54f5fU, .kind = ldrex, .rn = 5U, .rd = 4U, .imm = 2U}, // LDREXH
-        {.raw = 0xe8410600U, .kind = strex, .rn = 1U, .rd = 6U, .rm = 0U, .imm = 4U},
-        {.raw = 0xe8c32f47U, .kind = strex, .rn = 3U, .rd = 7U, .rm = 2U, .imm = 1U},
-        {.raw = 0xe8c54f58U, .kind = strex, .rn = 5U, .rd = 8U, .rm = 4U, .imm = 2U},
+        {.raw = 0xe8510f00U, .kind = ldrex, .rn = 1U, .rd = 0U, .imm = 0U,
+            .access_width = 4U},
+        {.raw = 0xe8510f01U, .kind = ldrex, .rn = 1U, .rd = 0U, .imm = 4U,
+            .access_width = 4U},
+        {.raw = 0xe8d32f4fU, .kind = ldrex, .rn = 3U, .rd = 2U, .imm = 0U,
+            .access_width = 1U}, // LDREXB
+        {.raw = 0xe8d54f5fU, .kind = ldrex, .rn = 5U, .rd = 4U, .imm = 0U,
+            .access_width = 2U}, // LDREXH
+        {.raw = 0xe8410600U, .kind = strex, .rn = 1U, .rd = 6U, .rm = 0U, .imm = 0U,
+            .access_width = 4U},
+        {.raw = 0xe8432001U, .kind = strex, .rn = 3U, .rd = 0U, .rm = 2U, .imm = 4U,
+            .access_width = 4U},
+        {.raw = 0xe8c32f47U, .kind = strex, .rn = 3U, .rd = 7U, .rm = 2U, .imm = 0U,
+            .access_width = 1U},
+        {.raw = 0xe8c54f58U, .kind = strex, .rn = 5U, .rd = 8U, .rm = 4U, .imm = 0U,
+            .access_width = 2U},
         {0xf3bf8f2fU, clrex},
         {.raw = 0xfbc20103U, .kind = smlal, .rn = 2U, .rm = 3U, .rd = 0U, .ra = 1U},
         {.raw = 0xfbe64507U, .kind = umlal, .rn = 6U, .rm = 7U, .rd = 4U, .ra = 5U},
@@ -254,7 +266,57 @@ TEST(DecoderTest, DecodesExclusiveDspBitfieldAndBranchAdditions) {
     });
 }
 
-// Spec: DDI0403 A5.1/A7.7: a lone wide prefix is not an instruction;
+// Spec: DDI0403 A7.7 additions from the conformance audit: TEQ (A7.7.180),
+// IT AL (A7.7.38), DBG/CSDB hints (A7.7.28), MRS APSR/XPSR (A7.7.68),
+// SSAT16/USAT16 (A7.7.153/197), LDRD literal (A7.7.53), LDREX/STREX offsets
+// (A7.7.52/167), VFNMA (A7.7.234), VCVTB/VCVTT (A7.7.225) and the 64-bit
+// VMOV core/FP transfers (A7.7.227).
+TEST(DecoderTest, DecodesConformanceGapEncodings) {
+    expectDecoded({
+        {.raw = 0xea900f01U, .kind = teq, .rn = 0U, .rm = 1U, .set_flags = true},
+        {.raw = 0xf0900f05U, .kind = teq, .rn = 0U, .imm = 5U, .set_flags = true},
+        {.raw = 0xbfe8U, .kind = it, .condition = Condition::al},
+        {.raw = 0xf3af80f0U, .kind = nop}, // DBG #0
+        {.raw = 0xf3af8014U, .kind = nop}, // CSDB
+        {.raw = 0xf3ef8000U, .kind = mrs, .rd = 0U, .imm = 0U}, // APSR
+        {.raw = 0xf3ef8003U, .kind = mrs, .rd = 0U, .imm = 3U}, // XPSR
+        {.raw = 0xf3808800U, .kind = msr, .rn = 0U, .imm = 0U}, // MSR APSR
+        {.raw = 0xf3210007U, .kind = ssat16, .rn = 1U, .rd = 0U, .imm = 8U},
+        {.raw = 0xf3a10008U, .kind = usat16, .rn = 1U, .rd = 0U, .imm = 8U},
+        {.raw = 0xe9df0102U, .kind = ldrd, .form = OperandForm::literal,
+            .rd = 0U, .ra = 1U, .imm = 8U},
+        {.raw = 0xf81f0004U, .kind = ldrb, .form = OperandForm::literal, .add = false},
+        {.raw = 0xf83f0004U, .kind = ldrh, .form = OperandForm::literal, .add = false},
+        {.raw = 0xf91f0004U, .kind = ldrsb, .form = OperandForm::literal, .add = false},
+        {.raw = 0xf93f0004U, .kind = ldrsh, .form = OperandForm::literal, .add = false},
+        {.raw = 0xee900ac1U, .kind = vfnma},
+        {.raw = 0xeeb20a60U, .kind = vcvtb_f32_f16, .rd = 0U, .rm = 1U},
+        {.raw = 0xeeb20ae0U, .kind = vcvtt_f32_f16, .rd = 0U, .rm = 1U},
+        {.raw = 0xeeb30a60U, .kind = vcvtb_f16_f32, .rd = 0U, .rm = 1U},
+        {.raw = 0xeeb30ae0U, .kind = vcvtt_f16_f32, .rd = 0U, .rm = 1U},
+        {.raw = 0xec410a11U, .kind = vmov_core_pair_to_fp, .rd = 2U, .rn = 0U, .ra = 1U},
+        {.raw = 0xec510a11U, .kind = vmov_fp_to_core_pair, .rd = 2U, .rn = 0U, .ra = 1U},
+        {0xfb213002U, dsp_multiply},
+        {0xfb51f002U, dsp_multiply},
+        {0xfa41f082U, extend_accumulate},
+        {0xfa91f012U, dsp_parallel},
+        {0xfa81f022U, dsp_parallel},
+        {0xfbc20183U, dsp_long_multiply},
+        {0xfa81f052U, dsp_parallel},
+        {0xfa81f062U, dsp_parallel},
+        {0xfa2ff081U, extend_accumulate}, // SXTB16
+        {0xfa3ff081U, extend_accumulate}, // UXTB16
+    });
+    // VCMPE sets the E select bit, VCMP does not.
+    const auto vcmpe = decode(0xeeb40ae0U);
+    ASSERT_TRUE(vcmpe);
+    EXPECT_TRUE(vcmpe->fp_exact);
+    const auto vcmp = decode(0xeeb40a60U);
+    ASSERT_TRUE(vcmp);
+    EXPECT_FALSE(vcmp->fp_exact);
+}
+
+
 // UDF #0 is permanently undefined; empty PUSH, reserved BX low bits, and
 // reserved VMRS selectors are UNPREDICTABLE/undefined. YIELD (0xBF10) is a
 // valid hint (A7.7.263) and must decode, not be rejected.

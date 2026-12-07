@@ -1022,18 +1022,21 @@ TEST(CpuStepTest, ClaimsFpOwnershipOnRegisterAccess) {
         << "FP register access claims CONTROL.FPCA like ASPEN hardware";
 }
 
-// Spec: DDI0403 B1.5.7: VMRS APSR_nzcv,FPSCR transfers flags but does not
-// access the FP register file, so CONTROL.FPCA is not set.
-TEST(CpuStepTest, VmrsDoesNotClaimFpOwnership) {
+// Spec: DDI0403 B1.5.7: every FPU instruction, including VMRS/VMSR, calls
+// ExecuteFPCheck(); with ASPEN=1 and CONTROL.FPCA=0 it claims the FP context.
+TEST(CpuStepTest, VmrsClaimsFpOwnershipThroughExecuteFpCheck) {
     auto bus = basicBus();
     // VMRS APSR_nzcv,FPSCR moves FPSCR without touching the register file.
     EXPECT_TRUE(bus.loadBytes(flash_base, halfwords({0xeef1U, 0xfa10U})).hasValue())
         << "loads VMRS";
     fil::cpu::CortexM4 cpu(bus);
     prepare(cpu);
+    fil::cortexm::SystemControl system;
+    cpu.setSystemControl(&system);
+    EXPECT_EQ(system.fpccr(), 0xc0000000U) << "Cortex-M4F ASPEN reset default";
     EXPECT_TRUE(cpu.step().reason == fil::cpu::StopReason::step_complete) << "executes VMRS";
-    EXPECT_TRUE((cpu.state().control & 4U) == 0U)
-        << "VMRS leaves CONTROL.FPCA clear";
+    EXPECT_TRUE((cpu.state().control & 4U) != 0U)
+        << "VMRS runs ExecuteFPCheck and sets CONTROL.FPCA";
 }
 
 // Spec: DDI0403 B1.5.7 lazy FP stacking: a reserved lazy frame stores
@@ -1161,6 +1164,8 @@ TEST(CpuStepTest, ExecutesLongMultiplyAndSaturationAdditions) {
         0xf325U, 0x14d3U, // ssat r4, #20, r5, asr #7
         0xf387U, 0x0610U, // usat r6, #16, r7
         0xf389U, 0x0887U, // usat r8, #7, r9, lsl #2
+        0xf321U, 0x0007U, // ssat16 r0, #8, r1
+        0xf3a1U, 0x0008U, // usat16 r0, #8, r1
         0xbf00U,
     });
     ASSERT_TRUE(bus.loadBytes(flash_base, code).hasValue());
@@ -1184,21 +1189,44 @@ TEST(CpuStepTest, ExecutesLongMultiplyAndSaturationAdditions) {
     EXPECT_EQ(cpu.state().r[5], 2U) << "UMLAL carries into the high word";
 
     cpu.state().r[1] = 0x0001ffffU;
+    cpu.state().xpsr &= ~fil::cpu::xpsr_q;
     ASSERT_EQ(cpu.step().reason, fil::cpu::StopReason::step_complete);
     EXPECT_EQ(cpu.state().r[0], 0x7fffU) << "SSAT clips the positive overflow";
+    EXPECT_TRUE((cpu.state().xpsr & fil::cpu::xpsr_q) != 0U) << "SSAT sets Q on saturation";
 
     cpu.state().r[5] = static_cast<std::uint32_t>(-1280);
+    cpu.state().xpsr &= ~fil::cpu::xpsr_q;
     ASSERT_EQ(cpu.step().reason, fil::cpu::StopReason::step_complete);
     EXPECT_EQ(cpu.state().r[4], static_cast<std::uint32_t>(-10))
         << "SSAT applies ASR before saturation";
+    EXPECT_EQ((cpu.state().xpsr & fil::cpu::xpsr_q), 0U)
+        << "in-range SSAT leaves Q clear";
 
     cpu.state().r[7] = 0xffffffffU;
+    cpu.state().xpsr &= ~fil::cpu::xpsr_q;
     ASSERT_EQ(cpu.step().reason, fil::cpu::StopReason::step_complete);
     EXPECT_EQ(cpu.state().r[6], 0U) << "USAT clamps negative values to zero";
+    EXPECT_TRUE((cpu.state().xpsr & fil::cpu::xpsr_q) != 0U) << "USAT sets Q on saturation";
 
     cpu.state().r[9] = 100U;
+    cpu.state().xpsr &= ~fil::cpu::xpsr_q;
     ASSERT_EQ(cpu.step().reason, fil::cpu::StopReason::step_complete);
     EXPECT_EQ(cpu.state().r[8], 127U) << "USAT shifts then clamps to the field size";
+    EXPECT_TRUE((cpu.state().xpsr & fil::cpu::xpsr_q) != 0U);
+
+    cpu.state().r[1] = 0x12345678U;
+    cpu.state().xpsr &= ~fil::cpu::xpsr_q;
+    ASSERT_EQ(cpu.step().reason, fil::cpu::StopReason::step_complete);
+    EXPECT_EQ(cpu.state().r[0], 0x007f007fU)
+        << "SSAT16 saturates each halfword independently";
+    EXPECT_TRUE((cpu.state().xpsr & fil::cpu::xpsr_q) != 0U) << "SSAT16 sets Q";
+
+    cpu.state().r[1] = 0x12345678U;
+    cpu.state().xpsr &= ~fil::cpu::xpsr_q;
+    ASSERT_EQ(cpu.step().reason, fil::cpu::StopReason::step_complete);
+    EXPECT_EQ(cpu.state().r[0], 0x00ff00ffU)
+        << "USAT16 is not the 32-bit USAT encoding";
+    EXPECT_TRUE((cpu.state().xpsr & fil::cpu::xpsr_q) != 0U) << "USAT16 sets Q";
 }
 
 // Spec: DDI0403 A7.7.122 SADD8, A7.7.121 SADD16, A7.7.93 PKHBT, A7.7.156
@@ -1213,6 +1241,7 @@ TEST(CpuStepTest, ExecutesDspPackingParallelAndBitfieldAdditions) {
         0xeac7U, 0x1608U, // pkhbt r6, r7, r8, lsl #4
         0xfadaU, 0xf90bU, // ssub16 r9, r10, r11
         0xfa91U, 0xf042U, // uadd16 r0, r1, r2
+        0xfa91U, 0xf042U, // uadd16 r0, r1, r2 (carry GE case)
         0xfb74U, 0xf305U, // usad8 r3, r4, r5
         0xfb77U, 0x9608U, // usada8 r6, r7, r8, r9
         0xfa91U, 0xf0a1U, // rbit r0, r1
@@ -1259,6 +1288,14 @@ TEST(CpuStepTest, ExecutesDspPackingParallelAndBitfieldAdditions) {
     cpu.state().r[2] = 0x00030004U;
     ASSERT_EQ(cpu.step().reason, fil::cpu::StopReason::step_complete);
     EXPECT_EQ(cpu.state().r[0], 0x00040006U) << "UADD16 adds unsigned halfwords";
+
+    cpu.state().r[1] = 0x80008000U;
+    cpu.state().r[2] = 0x80008000U;
+    cpu.state().xpsr &= ~fil::cpu::xpsr_ge_mask;
+    ASSERT_EQ(cpu.step().reason, fil::cpu::StopReason::step_complete);
+    EXPECT_EQ(cpu.state().r[0], 0U) << "UADD16 wraps each halfword";
+    EXPECT_EQ(cpu.state().xpsr & fil::cpu::xpsr_ge_mask, 0x000f0000U)
+        << "UADD16 sets GE on carry out of each halfword";
 
     cpu.state().r[4] = 0x01020304U;
     cpu.state().r[5] = 0x00000000U;
@@ -1339,8 +1376,251 @@ TEST(CpuStepTest, ExecutesEventLatchPrefetchHintsAndImmediateBl) {
     EXPECT_FALSE(event_cpu.consumeEventRegister()) << "event consumption is one-shot";
 }
 
-// Spec: DDI0403 A7.7.229 VMSR/VMRS FPSCR transfers; FPSCR writable fields
-// are defined in A2.7.7 (RMode 23:22, FZ 24, DN 25).
+// Spec: DDI0403 A7.3.2: an undefined instruction in a condition-failed IT slot
+// is a NOP; IT advance must also not occur on a precise fault so the retried
+// instruction sees the same slot.
+TEST(CpuStepTest, HandlesUndefinedItSlotsAndPreservesItStateOnPreciseFaults) {
+    {
+        auto bus = basicBus();
+        ASSERT_TRUE(bus.loadBytes(flash_base, halfwords({
+            0xbf08U,          // it eq
+            0xde00U,          // udf #0 (must be a NOP when EQ is false)
+            0xbf00U,
+        })).hasValue());
+        fil::cpu::CortexM4 cpu(bus);
+        prepare(cpu);
+        cpu.state().xpsr &= ~fil::cpu::xpsr_z; // EQ false.
+        ASSERT_EQ(cpu.step().reason, fil::cpu::StopReason::step_complete);
+        const auto skipped = cpu.step();
+        EXPECT_EQ(skipped.reason, fil::cpu::StopReason::step_complete)
+            << "condition-failed undefined instruction retires as a NOP";
+        EXPECT_EQ(cpu.state().r[15], flash_base + 4U);
+        EXPECT_EQ(cpu.state().it_state, 0U) << "the false IT slot still advances";
+    }
+    {
+        auto bus = basicBus();
+        ASSERT_TRUE(bus.loadBytes(flash_base, halfwords({
+            0xbf08U,          // it eq
+            0xe851U, 0x0f00U, // ldrex r0, [r1] (unaligned below)
+        })).hasValue());
+        fil::cpu::CortexM4 cpu(bus);
+        prepare(cpu);
+        cpu.state().xpsr |= fil::cpu::xpsr_z; // EQ true.
+        ASSERT_EQ(cpu.step().reason, fil::cpu::StopReason::step_complete);
+        ASSERT_TRUE(fil::cpu::inItBlock(cpu.state().it_state));
+        const std::uint8_t slot = cpu.state().it_state;
+        cpu.state().r[1] = ram_base + 2U; // Unaligned LDREX.
+        ASSERT_EQ(cpu.step().reason, fil::cpu::StopReason::step_complete);
+        ASSERT_TRUE(cpu.state().pending_exception.has_value());
+        EXPECT_EQ(*cpu.state().pending_exception, 6U);
+        EXPECT_EQ(cpu.state().it_state, slot)
+            << "precise faults leave ITSTATE at the faulting slot";
+        EXPECT_EQ(cpu.state().r[15], flash_base + 2U)
+            << "stacked PC points at the faulting instruction";
+    }
+    {
+        auto bus = basicBus();
+        ASSERT_TRUE(bus.loadBytes(flash_base, halfwords({0xbfe8U, 0xbf00U})).hasValue());
+        fil::cpu::CortexM4 cpu(bus);
+        prepare(cpu);
+        ASSERT_EQ(cpu.step().reason, fil::cpu::StopReason::step_complete)
+            << "IT AL is a valid one-instruction IT block";
+        EXPECT_TRUE(fil::cpu::inItBlock(cpu.state().it_state));
+        EXPECT_EQ(fil::cpu::currentItCondition(cpu.state().it_state), fil::cpu::Condition::al);
+        ASSERT_EQ(cpu.step().reason, fil::cpu::StopReason::step_complete);
+        EXPECT_EQ(cpu.state().it_state, 0U);
+    }
+}
+
+// Spec: DDI0403 B1.5.4/B3.2: enabled faults that cannot preempt because of
+// PRIMASK/active priority escalate to HardFault with HFSR.FORCED; a fault in
+// HardFault/NMI locks up (PC = 0xFFFFFFFE, no further exceptions).
+TEST(CpuStepTest, EscalatesMaskedFaultsAndEntersLockup) {
+    auto bus = basicBus();
+    ASSERT_TRUE(bus.loadBytes(flash_base, halfwords({0xde00U})).hasValue())
+        << "loads UDF #0";
+    fil::cpu::CortexM4 cpu(bus);
+    prepare(cpu);
+    fil::cortexm::SystemControl system;
+    ASSERT_TRUE(system.write(0xed24U, fil::mem::AccessSize::word,
+        fil::cortexm::SystemControl::shcsr_usgfaultena, {}).hasValue());
+    cpu.setSystemControl(&system);
+
+    cpu.state().primask = 1U;
+    ASSERT_EQ(cpu.step().reason, fil::cpu::StopReason::step_complete);
+    ASSERT_TRUE(cpu.state().pending_exception.has_value());
+    EXPECT_EQ(*cpu.state().pending_exception, 3U)
+        << "PRIMASK-masked UsageFault escalates to HardFault";
+    EXPECT_TRUE((system.hfsr() & fil::cortexm::SystemControl::hfsr_forced) != 0U);
+    EXPECT_TRUE((system.cfsr() & fil::cortexm::SystemControl::cfsr_undefinstr) != 0U);
+
+    // Now execute the same fault from an active HardFault handler.
+    cpu.state().primask = 0U;
+    cpu.state().pending_exception.reset();
+    cpu.state().xpsr = (cpu.state().xpsr & ~fil::cpu::xpsr_ipsr_mask) | 3U;
+    system.enter(3U);
+    cpu.state().r[15] = flash_base;
+    cpu.state().instruction_address = flash_base;
+    ASSERT_EQ(cpu.step().reason, fil::cpu::StopReason::step_complete);
+    EXPECT_TRUE(cpu.state().halted) << "fault in HardFault enters lockup";
+    EXPECT_EQ(cpu.state().r[15], 0xfffffffeU);
+    EXPECT_FALSE(cpu.state().pending_exception.has_value());
+}
+
+// Spec: DDI0403 B3.2.7 CCR: UNALIGN_TRP traps unaligned LDR/STR/LDRH/TBH;
+// DIV_0_TRP traps UDIV/SDIV by zero. Mandatory alignment for LDM/STM/PUSH/POP,
+// LDRD/STRD and VLDR/VSTR/VLDM/VSTM applies regardless of UNALIGN_TRP.
+TEST(CpuStepTest, HonorsCcrTrapsAndMandatoryAlignment) {
+    const auto run_fault = [](const std::initializer_list<std::uint16_t>& code,
+                              const std::uint32_t ccr,
+                              const std::uint32_t base_register,
+                              const std::uint32_t address,
+                              const bool use_sp,
+                              const std::uint32_t expected_cfsr) {
+        SCOPED_TRACE(ccr);
+        auto bus = basicBus();
+        ASSERT_TRUE(bus.loadBytes(flash_base, halfwords(code)).hasValue());
+        fil::cpu::CortexM4 cpu(bus);
+        prepare(cpu);
+        fil::cortexm::SystemControl system;
+        ASSERT_TRUE(system.write(0xed14U, fil::mem::AccessSize::word, ccr, {}).hasValue());
+        ASSERT_TRUE(system.write(0xed24U, fil::mem::AccessSize::word,
+            fil::cortexm::SystemControl::shcsr_usgfaultena, {}).hasValue());
+        cpu.setSystemControl(&system);
+        if (use_sp) cpu.state().msp = cpu.state().r[13] = address;
+        else cpu.state().r[base_register] = address;
+        ASSERT_EQ(cpu.step().reason, fil::cpu::StopReason::step_complete);
+        ASSERT_TRUE(cpu.state().pending_exception.has_value());
+        EXPECT_EQ(*cpu.state().pending_exception, 6U);
+        EXPECT_TRUE((system.cfsr() & expected_cfsr) != 0U);
+    };
+
+    // CCR.UNALIGN_TRP applies to word and halfword loads.
+    run_fault({0x6808U}, 0x208U, 1U, ram_base + 1U, false,
+        fil::cortexm::SystemControl::cfsr_unaligned);
+    run_fault({0x8808U}, 0x208U, 1U, ram_base + 1U, false,
+        fil::cortexm::SystemControl::cfsr_unaligned);
+
+    // Mandatory word alignment with UNALIGN_TRP=0.
+    run_fault({0xb401U}, 0x200U, 0U, ram_base + 0x31U, true,
+        fil::cortexm::SystemControl::cfsr_unaligned);
+    run_fault({0xc802U}, 0x200U, 0U, ram_base + 1U, false,
+        fil::cortexm::SystemControl::cfsr_unaligned);
+    run_fault({0xe9d0U, 0x2300U}, 0x200U, 0U, ram_base + 2U, false,
+        fil::cortexm::SystemControl::cfsr_unaligned);
+    run_fault({0xed90U, 0x0a00U}, 0x200U, 0U, ram_base + 2U, false,
+        fil::cortexm::SystemControl::cfsr_unaligned);
+
+    // DIV_0_TRP.
+    {
+        auto bus = basicBus();
+        ASSERT_TRUE(bus.loadBytes(flash_base, halfwords({0xfbb1U, 0xf0f2U})).hasValue());
+        fil::cpu::CortexM4 cpu(bus);
+        prepare(cpu);
+        fil::cortexm::SystemControl system;
+        ASSERT_TRUE(system.write(0xed14U, fil::mem::AccessSize::word, 0x210U, {}).hasValue());
+        ASSERT_TRUE(system.write(0xed24U, fil::mem::AccessSize::word,
+            fil::cortexm::SystemControl::shcsr_usgfaultena, {}).hasValue());
+        cpu.setSystemControl(&system);
+        cpu.state().r[1] = 7U;
+        cpu.state().r[2] = 0U;
+        ASSERT_EQ(cpu.step().reason, fil::cpu::StopReason::step_complete);
+        ASSERT_TRUE(cpu.state().pending_exception.has_value());
+        EXPECT_EQ(*cpu.state().pending_exception, 6U);
+        EXPECT_TRUE((system.cfsr()
+            & fil::cortexm::SystemControl::cfsr_divbyzero) != 0U);
+    }
+}
+// Spec: DDI0403 A7.7.53/52/167: LDRD literal loads PC+4+imm (aligned) and
+// LDREX/STREX accept a multiple-of-four imm8 byte offset.
+TEST(CpuStepTest, ExecutesLdrdLiteralAndExclusiveOffsets) {
+    {
+        auto bus = basicBus();
+        ASSERT_TRUE(bus.loadBytes(flash_base, halfwords({0xe9dfU, 0x0102U})).hasValue());
+        ASSERT_TRUE(bus.loadBytes(flash_base + 0x0cU,
+            halfwords({0x3344U, 0x1122U, 0x7788U, 0x5566U})).hasValue());
+        fil::cpu::CortexM4 cpu(bus);
+        prepare(cpu);
+        ASSERT_EQ(cpu.step().reason, fil::cpu::StopReason::step_complete);
+        EXPECT_EQ(cpu.state().r[0], 0x11223344U) << "LDRD literal loads PC+4+imm";
+        EXPECT_EQ(cpu.state().r[1], 0x55667788U) << "LDRD literal loads the second word";
+    }
+    {
+        auto bus = basicBus();
+        ASSERT_TRUE(bus.loadBytes(flash_base, halfwords({
+            0xe851U, 0x0f01U, // ldrex r0, [r1, #4]
+            0xe843U, 0x2001U, // strex r0, r2, [r3, #4]
+            0xbf00U,
+        })).hasValue());
+        ASSERT_TRUE(bus.write32(ram_base + 4U, 0xaabbccddU).hasValue());
+        fil::cpu::CortexM4 cpu(bus);
+        prepare(cpu);
+        cpu.state().r[1] = ram_base;
+        cpu.state().r[3] = ram_base;
+        cpu.state().r[2] = 0x01020304U;
+        ASSERT_EQ(cpu.step().reason, fil::cpu::StopReason::step_complete);
+        EXPECT_EQ(cpu.state().r[0], 0xaabbccddU)
+            << "LDREX applies its imm8 byte offset";
+        ASSERT_EQ(cpu.step().reason, fil::cpu::StopReason::step_complete);
+        EXPECT_EQ(cpu.state().r[0], 0U) << "STREX with the matching offset succeeds";
+        const auto stored = bus.read32(ram_base + 4U);
+        ASSERT_TRUE(stored);
+        EXPECT_EQ(stored.value(), 0x01020304U);
+    }
+}
+
+// Spec: DDI0403E.e A7.7.103/107/154/157/166/199/203: exchange add/subtract
+// operates on the low halfword with the other operand's high halfword.
+// ASX forms subtract low and add high; SAX forms add low and subtract high.
+TEST(CpuStepTest, ExecutesExchangeAddSubtractInArmOrder) {
+    auto bus = basicBus();
+    ASSERT_TRUE(bus.loadBytes(flash_base, halfwords({
+        0xfaa1U, 0xf002U, // sasx r0, r1, r2
+        0xfae4U, 0xf305U, // ssax r3, r4, r5
+        0xfaa7U, 0xf648U, // uasx r6, r7, r8
+        0xfaeaU, 0xf94bU, // usax r9, r10, r11
+        0xfaa1U, 0xf012U, // qasx r0, r1, r2
+        0xfae1U, 0xf012U, // qsax r0, r1, r2
+    })).hasValue());
+    fil::cpu::CortexM4 cpu(bus);
+    prepare(cpu);
+    const auto set_operands = [&] {
+        cpu.state().r[1] = 0x00010002U;
+        cpu.state().r[2] = 0x00030004U;
+        cpu.state().r[4] = 0x00010002U;
+        cpu.state().r[5] = 0x00030004U;
+        cpu.state().r[7] = 0x00010002U;
+        cpu.state().r[8] = 0x00030004U;
+        cpu.state().r[10] = 0x00010002U;
+        cpu.state().r[11] = 0x00030004U;
+        cpu.state().xpsr &= ~fil::cpu::xpsr_ge_mask;
+    };
+
+    set_operands();
+    ASSERT_EQ(cpu.step().reason, fil::cpu::StopReason::step_complete);
+    EXPECT_EQ(cpu.state().r[0], 0x0005ffffU)
+        << "SASX: low = Rn.low - Rm.high, high = Rn.high + Rm.low";
+    EXPECT_EQ(cpu.state().xpsr & fil::cpu::xpsr_ge_mask, 0x000c0000U)
+        << "SASX GE: diff negative, sum positive";
+
+    ASSERT_EQ(cpu.step().reason, fil::cpu::StopReason::step_complete);
+    EXPECT_EQ(cpu.state().r[3], 0xfffd0005U)
+        << "SSAX: low = Rn.low + Rm.high, high = Rn.high - Rm.low";
+    EXPECT_EQ(cpu.state().xpsr & fil::cpu::xpsr_ge_mask, 0x00030000U)
+        << "SSAX GE: sum positive, diff negative";
+
+    ASSERT_EQ(cpu.step().reason, fil::cpu::StopReason::step_complete);
+    EXPECT_EQ(cpu.state().r[6], 0x0005ffffU) << "UASX uses the same lane order";
+    ASSERT_EQ(cpu.step().reason, fil::cpu::StopReason::step_complete);
+    EXPECT_EQ(cpu.state().r[9], 0xfffd0005U) << "USAX uses the same lane order";
+
+    set_operands();
+    ASSERT_EQ(cpu.step().reason, fil::cpu::StopReason::step_complete);
+    EXPECT_EQ(cpu.state().r[0], 0x0005ffffU) << "QASX matches SASX before saturation";
+    ASSERT_EQ(cpu.step().reason, fil::cpu::StopReason::step_complete);
+    EXPECT_EQ(cpu.state().r[0], 0xfffd0005U) << "QSAX matches SSAX before saturation";
+}
+
 TEST(CpuStepTest, ExecutesVmrsAndVmsrFpscrMoves) {
     auto bus = basicBus();
     const auto code = halfwords({
@@ -1359,7 +1639,282 @@ TEST(CpuStepTest, ExecutesVmrsAndVmsrFpscrMoves) {
     EXPECT_EQ(cpu.state().r[0], 0x00c00000U) << "VMRS reads the FPSCR into a core register";
 }
 
-// Spec: DDI0403 B3.2.20 CPACR CP10/CP11 gating: disabled access sets
+// Spec: ARMv7E-M DSP families from DDI0403 A7.7.113/117/180/184/196 and the
+// SMLAD/SMMUL/SMLALD/SXTAB sections: saturating and halving parallel ops set
+// APSR.Q on saturation, dual multiplies accumulate correctly, and TEQ updates
+// N/Z/C from EOR.
+TEST(CpuStepTest, ExecutesArmv7EmDspMultiplyAndSaturatingFamilies) {
+    auto bus = basicBus();
+    ASSERT_TRUE(bus.loadBytes(flash_base, halfwords({
+        0xfa81U, 0xf012U, // qadd8  r0, r1, r2
+        0xfa81U, 0xf022U, // shadd8 r0, r1, r2
+        0xfa81U, 0xf052U, // uqadd8 r0, r1, r2
+        0xfa81U, 0xf062U, // uhadd8 r0, r1, r2
+        0xfb21U, 0x3002U, // smlad  r0, r1, r2, r3
+        0xfb21U, 0x3002U, // smlad  r0, r1, r2, r3 (overflow case)
+        0xfb51U, 0xf002U, // smmul  r0, r1, r2
+        0xfbc2U, 0x01c3U, // smlald r0, r1, r2, r3
+        0xfa41U, 0xf082U, // sxtab  r0, r1, r2
+        0xfa2fU, 0xf081U, // sxtb16 r0, r1
+        0xea90U, 0x0f01U, // teq    r0, r1
+        0xfb31U, 0x3002U, // smlawb r0, r1, r2, r3
+        0xfb11U, 0x3002U, // smlabb r0, r1, r2, r3
+    })).hasValue());
+    fil::cpu::CortexM4 cpu(bus);
+    prepare(cpu);
+
+    cpu.state().r[1] = 0x7f7f7f7fU;
+    cpu.state().r[2] = 0x01010101U;
+    cpu.state().xpsr |= fil::cpu::xpsr_q;
+    ASSERT_EQ(cpu.step().reason, fil::cpu::StopReason::step_complete);
+    EXPECT_EQ(cpu.state().r[0], 0x7f7f7f7fU) << "QADD8 saturates each signed byte";
+    EXPECT_TRUE((cpu.state().xpsr & fil::cpu::xpsr_q) != 0U)
+        << "parallel saturating forms do not disturb APSR.Q";
+
+    cpu.state().xpsr &= ~fil::cpu::xpsr_q;
+    ASSERT_EQ(cpu.step().reason, fil::cpu::StopReason::step_complete);
+    EXPECT_EQ(cpu.state().r[0], 0x40404040U) << "SHADD8 halves each full-precision sum";
+    EXPECT_EQ((cpu.state().xpsr & fil::cpu::xpsr_q), 0U) << "halving does not set Q";
+
+    cpu.state().r[1] = 0xff00ff00U;
+    cpu.state().r[2] = 0x01020102U;
+    cpu.state().xpsr &= ~fil::cpu::xpsr_q;
+    ASSERT_EQ(cpu.step().reason, fil::cpu::StopReason::step_complete);
+    EXPECT_EQ(cpu.state().r[0], 0xff02ff02U) << "UQADD8 saturates unsigned bytes";
+    EXPECT_EQ((cpu.state().xpsr & fil::cpu::xpsr_q), 0U)
+        << "UQADD8 does not set Q";
+
+    ASSERT_EQ(cpu.step().reason, fil::cpu::StopReason::step_complete);
+    EXPECT_EQ(cpu.state().r[0], 0x80018001U) << "UHADD8 halves unsigned bytes";
+
+    cpu.state().r[1] = 0x00010002U;
+    cpu.state().r[2] = 0x00030004U;
+    cpu.state().r[3] = 10U;
+    ASSERT_EQ(cpu.step().reason, fil::cpu::StopReason::step_complete);
+    EXPECT_EQ(cpu.state().r[0], 21U) << "SMLAD accumulates two 16-bit products";
+
+    cpu.state().r[1] = 0x7fff7fffU;
+    cpu.state().r[2] = 0x7fff7fffU;
+    cpu.state().r[3] = 0x7fffffffU;
+    cpu.state().xpsr &= ~fil::cpu::xpsr_q;
+    ASSERT_EQ(cpu.step().reason, fil::cpu::StopReason::step_complete);
+    EXPECT_TRUE((cpu.state().xpsr & fil::cpu::xpsr_q) != 0U)
+        << "SMLAD sets Q on 32-bit accumulation overflow";
+
+    cpu.state().r[1] = 0x40000000U;
+    cpu.state().r[2] = 0x40000000U;
+    ASSERT_EQ(cpu.step().reason, fil::cpu::StopReason::step_complete);
+    EXPECT_EQ(cpu.state().r[0], 0x10000000U) << "SMMUL keeps the high product word";
+
+    cpu.state().r[0] = 5U;
+    cpu.state().r[1] = 0U;
+    cpu.state().r[2] = 0x00010002U;
+    cpu.state().r[3] = 0x00030004U;
+    ASSERT_EQ(cpu.step().reason, fil::cpu::StopReason::step_complete);
+    EXPECT_EQ(cpu.state().r[0], 16U) << "SMLALD accumulates into RdLo";
+    EXPECT_EQ(cpu.state().r[1], 0U) << "SMLALD carries the high word";
+
+    cpu.state().r[1] = 0x100U;
+    cpu.state().r[2] = 0x00000080U;
+    ASSERT_EQ(cpu.step().reason, fil::cpu::StopReason::step_complete);
+    EXPECT_EQ(cpu.state().r[0], 0x80U) << "SXTAB adds a sign-extended byte";
+
+    cpu.state().r[1] = 0x00000080U;
+    ASSERT_EQ(cpu.step().reason, fil::cpu::StopReason::step_complete);
+    EXPECT_EQ(cpu.state().r[0], 0x0000ff80U) << "SXTB16 sign-extends two bytes";
+
+    cpu.state().r[0] = 0xf0000000U;
+    cpu.state().r[1] = 0x0fffffffU;
+    cpu.state().xpsr |= fil::cpu::xpsr_c;
+    cpu.state().xpsr &= ~(fil::cpu::xpsr_n | fil::cpu::xpsr_z | fil::cpu::xpsr_v);
+    ASSERT_EQ(cpu.step().reason, fil::cpu::StopReason::step_complete);
+    EXPECT_TRUE((cpu.state().xpsr & fil::cpu::xpsr_n) != 0U) << "TEQ sets N from EOR";
+    EXPECT_TRUE((cpu.state().xpsr & fil::cpu::xpsr_z) == 0U);
+    EXPECT_TRUE((cpu.state().xpsr & fil::cpu::xpsr_c) != 0U)
+        << "TEQ with LSL #0 preserves carry";
+    EXPECT_TRUE((cpu.state().xpsr & fil::cpu::xpsr_v) == 0U);
+
+    cpu.state().r[1] = 0x7fffffffU;
+    cpu.state().r[2] = 1U;
+    cpu.state().r[3] = 0x7fffffffU;
+    cpu.state().xpsr &= ~fil::cpu::xpsr_q;
+    ASSERT_EQ(cpu.step().reason, fil::cpu::StopReason::step_complete);
+    EXPECT_TRUE((cpu.state().xpsr & fil::cpu::xpsr_q) != 0U)
+        << "SMLAW sets Q when the 48-bit accumulate overflows";
+
+    cpu.state().r[1] = 0x00007fffU;
+    cpu.state().r[2] = 0x00007fffU;
+    cpu.state().r[3] = 0x7fffffffU;
+    cpu.state().xpsr &= ~fil::cpu::xpsr_q;
+    ASSERT_EQ(cpu.step().reason, fil::cpu::StopReason::step_complete);
+    EXPECT_TRUE((cpu.state().xpsr & fil::cpu::xpsr_q) != 0U)
+        << "SMLABB sets Q when the 32-bit accumulate addition overflows";
+}
+
+// Spec: DDI0403 A7.7.228: VCVT integer->float always rounds to nearest
+// regardless of FPSCR.RMode; float->integer saturates, converts NaN to zero,
+// and sets IXC for inexact results. VCMPE raises IOC for a quiet NaN while
+// VCMP does not (A7.7.225). VFNMA/VFNMS negate the accumulate operand.
+TEST(CpuStepTest, ConvertsVcvtSaturatesAndComparesNanExactly) {
+    auto bus = basicBus();
+    ASSERT_TRUE(bus.loadBytes(flash_base, halfwords({
+        0xeeb8U, 0x0ae0U, // vcvt.f32.s32 s0, s1
+        0xeebdU, 0x0ae0U, // vcvt.s32.f32 s0, s1
+        0xeebcU, 0x0ae0U, // vcvt.u32.f32 s0, s1
+        0xeeb4U, 0x0ae0U, // vcmpe.f32 s0, s1
+        0xeeb4U, 0x0a60U, // vcmp.f32 s0, s1
+    })).hasValue());
+    fil::cpu::CortexM4 cpu(bus);
+    prepare(cpu);
+    const auto step_at = [&](const std::uint32_t offset) {
+        cpu.state().r[15] = flash_base + offset;
+        cpu.state().instruction_address = flash_base + offset;
+        return cpu.step().reason;
+    };
+
+    cpu.state().fpscr = 3U << 22U; // RZ: must be ignored for int->float.
+    cpu.state().s[1] = std::bit_cast<float>(0x7fffffffU);
+    ASSERT_EQ(step_at(0U), fil::cpu::StopReason::step_complete);
+    EXPECT_EQ(std::bit_cast<std::uint32_t>(cpu.state().s[0]), 0x4f000000U)
+        << "VCVT.F32.S32 rounds to nearest even under RMODE=RZ";
+    EXPECT_TRUE((cpu.state().fpscr & (1U << 4U)) != 0U) << "inexact conversion sets IXC";
+
+    cpu.state().fpscr = 0U;
+    cpu.state().s[1] = std::bit_cast<float>(0x7f800000U); // +inf
+    ASSERT_EQ(step_at(4U), fil::cpu::StopReason::step_complete);
+    EXPECT_EQ(std::bit_cast<std::uint32_t>(cpu.state().s[0]), 0x7fffffffU)
+        << "signed overflow saturates to INT32_MAX";
+    EXPECT_TRUE((cpu.state().fpscr & 1U) != 0U) << "overflow sets IOC";
+
+    cpu.state().fpscr = 0U;
+    cpu.state().s[1] = std::bit_cast<float>(0x7fc00000U); // quiet NaN
+    ASSERT_EQ(step_at(4U), fil::cpu::StopReason::step_complete);
+    EXPECT_EQ(std::bit_cast<std::uint32_t>(cpu.state().s[0]), 0U)
+        << "NaN converts to signed zero";
+    EXPECT_TRUE((cpu.state().fpscr & 1U) != 0U);
+
+    cpu.state().fpscr = 0U;
+    cpu.state().s[1] = 1.75F;
+    ASSERT_EQ(step_at(4U), fil::cpu::StopReason::step_complete);
+    EXPECT_EQ(std::bit_cast<std::uint32_t>(cpu.state().s[0]), 1U)
+        << "VCVT.S32.F32 truncates toward zero";
+    EXPECT_TRUE((cpu.state().fpscr & (1U << 4U)) != 0U) << "inexact float->int sets IXC";
+
+    cpu.state().fpscr = 0U;
+    cpu.state().s[1] = -0.5F;
+    ASSERT_EQ(step_at(8U), fil::cpu::StopReason::step_complete);
+    EXPECT_EQ(std::bit_cast<std::uint32_t>(cpu.state().s[0]), 0U);
+    EXPECT_TRUE((cpu.state().fpscr & 1U) == 0U) << "truncation to zero is not an invalid op";
+    EXPECT_TRUE((cpu.state().fpscr & (1U << 4U)) != 0U) << "IXC records the inexact result";
+
+    cpu.state().fpscr = 0U;
+    cpu.state().s[0] = std::bit_cast<float>(0x7fc00000U);
+    cpu.state().s[1] = 1.0F;
+    ASSERT_EQ(step_at(12U), fil::cpu::StopReason::step_complete);
+    EXPECT_TRUE((cpu.state().fpscr & 1U) != 0U) << "VCMPE raises IOC for a quiet NaN";
+    EXPECT_TRUE((cpu.state().fpscr & fil::cpu::xpsr_c) != 0U);
+    EXPECT_TRUE((cpu.state().fpscr & fil::cpu::xpsr_v) != 0U);
+
+    cpu.state().fpscr = 0U;
+    ASSERT_EQ(step_at(16U), fil::cpu::StopReason::step_complete);
+    EXPECT_TRUE((cpu.state().fpscr & 1U) == 0U)
+        << "VCMP does not raise IOC for a quiet NaN";
+    EXPECT_TRUE((cpu.state().fpscr & fil::cpu::xpsr_c) != 0U);
+    EXPECT_TRUE((cpu.state().fpscr & fil::cpu::xpsr_v) != 0U);
+}
+
+// Spec: DDI0403 A7.7.225/234/227: VFNMA/VFNMS, VCVTB/VCVTT half conversions,
+// and the 64-bit VMOV between two core and two single-precision registers.
+TEST(CpuStepTest, ExecutesVfnmaHalfConversionsAndVmovPairs) {
+    auto bus = basicBus();
+    ASSERT_TRUE(bus.loadBytes(flash_base, halfwords({
+        0xeea0U, 0x0a81U, // vfma.f32 s0, s1, s2
+        0xeea0U, 0x0ac1U, // vfms.f32 s0, s1, s2
+        0xee90U, 0x0ac1U, // vfnma.f32 s0, s1, s2
+        0xee90U, 0x0a81U, // vfnms.f32 s0, s1, s2
+        0xeeb2U, 0x0a60U, // vcvtb.f32.f16 s0, s1
+        0xeeb3U, 0x0ae0U, // vcvtt.f16.f32 s0, s1
+        0xec41U, 0x0a11U, // vmov s2, s3, r0, r1
+        0xec51U, 0x0a11U, // vmov r0, r1, s2, s3
+    })).hasValue());
+    fil::cpu::CortexM4 cpu(bus);
+    prepare(cpu);
+    const auto step_at = [&](const std::uint32_t offset) {
+        cpu.state().r[15] = flash_base + offset;
+        cpu.state().instruction_address = flash_base + offset;
+        return cpu.step().reason;
+    };
+
+    cpu.state().s[0] = 10.0F;
+    cpu.state().s[1] = 2.0F;
+    cpu.state().s[2] = 3.0F;
+    ASSERT_EQ(step_at(0U), fil::cpu::StopReason::step_complete);
+    EXPECT_EQ(cpu.state().s[0], 16.0F) << "VFMA: Rd + Rn*Rm";
+    cpu.state().s[0] = 10.0F;
+    ASSERT_EQ(step_at(4U), fil::cpu::StopReason::step_complete);
+    EXPECT_EQ(cpu.state().s[0], 4.0F) << "VFMS: Rd - Rn*Rm";
+    cpu.state().s[0] = 10.0F;
+    ASSERT_EQ(step_at(8U), fil::cpu::StopReason::step_complete);
+    EXPECT_EQ(cpu.state().s[0], -4.0F) << "VFNMA: -Rd + Rn*Rm";
+    cpu.state().s[0] = 10.0F;
+    ASSERT_EQ(step_at(12U), fil::cpu::StopReason::step_complete);
+    EXPECT_EQ(cpu.state().s[0], -16.0F) << "VFNMS: -Rd - Rn*Rm";
+
+    cpu.state().s[1] = std::bit_cast<float>(0x00003c00U); // low half 0x3c00 = 1.0
+    ASSERT_EQ(step_at(16U), fil::cpu::StopReason::step_complete);
+    EXPECT_EQ(std::bit_cast<std::uint32_t>(cpu.state().s[0]), 0x3f800000U)
+        << "VCVTB.F32.F16 converts the bottom half";
+    cpu.state().s[0] = 0.0F;
+    cpu.state().s[1] = 2.5F;
+    ASSERT_EQ(step_at(20U), fil::cpu::StopReason::step_complete);
+    EXPECT_EQ(std::bit_cast<std::uint32_t>(cpu.state().s[0]), 0x41000000U)
+        << "VCVTT.F16.F32 writes the top half and preserves the bottom half";
+
+    cpu.state().r[0] = 0x11223344U;
+    cpu.state().r[1] = 0x55667788U;
+    ASSERT_EQ(step_at(24U), fil::cpu::StopReason::step_complete);
+    EXPECT_EQ(std::bit_cast<std::uint32_t>(cpu.state().s[2]), 0x11223344U);
+    EXPECT_EQ(std::bit_cast<std::uint32_t>(cpu.state().s[3]), 0x55667788U);
+    cpu.state().r[0] = 0U;
+    cpu.state().r[1] = 0U;
+    ASSERT_EQ(step_at(28U), fil::cpu::StopReason::step_complete);
+    EXPECT_EQ(cpu.state().r[0], 0x11223344U) << "VMOV pair moves Rt from Sm";
+    EXPECT_EQ(cpu.state().r[1], 0x55667788U) << "VMOV pair moves Rt2 from Sm+1";
+}
+
+// Spec: DDI0403 A7.7.68: MRS APSR/IAPSR/EAPSR/XPSR/EPSR/IEPSR and masked MSR
+// APSR. Only the APSR flag bytes selected by the MSR mask are writable.
+TEST(CpuStepTest, MovesApsrAndXpsrThroughMrsAndMaskedMsr) {
+    auto bus = basicBus();
+    ASSERT_TRUE(bus.loadBytes(flash_base, halfwords({
+        0xf3efU, 0x8000U, // mrs r0, APSR
+        0xf3efU, 0x8103U, // mrs r1, XPSR
+        0xf380U, 0x8800U, // msr APSR, r0 (mask=10 -> bits 31:24)
+        0xf3efU, 0x8200U, // mrs r2, APSR
+    })).hasValue());
+    fil::cpu::CortexM4 cpu(bus);
+    prepare(cpu);
+    cpu.state().xpsr |= fil::cpu::xpsr_n | fil::cpu::xpsr_z | fil::cpu::xpsr_q
+        | (1U << 16U);
+    const std::uint32_t original = cpu.state().xpsr;
+    ASSERT_EQ(cpu.step().reason, fil::cpu::StopReason::step_complete);
+    EXPECT_EQ(cpu.state().r[0],
+        original & (fil::cpu::xpsr_n | fil::cpu::xpsr_z | fil::cpu::xpsr_c
+            | fil::cpu::xpsr_v | fil::cpu::xpsr_q | fil::cpu::xpsr_ge_mask));
+    ASSERT_EQ(cpu.step().reason, fil::cpu::StopReason::step_complete);
+    EXPECT_EQ(cpu.state().r[1], original) << "MRS XPSR returns the full xPSR";
+    cpu.state().r[0] = 0x88000000U; // N and Q, no Z/V.
+    ASSERT_EQ(cpu.step().reason, fil::cpu::StopReason::step_complete);
+    EXPECT_TRUE((cpu.state().xpsr & fil::cpu::xpsr_n) != 0U);
+    EXPECT_TRUE((cpu.state().xpsr & fil::cpu::xpsr_q) != 0U);
+    EXPECT_TRUE((cpu.state().xpsr & fil::cpu::xpsr_z) == 0U)
+        << "masked MSR APSR replaces the flag byte";
+    EXPECT_EQ(cpu.state().xpsr & fil::cpu::xpsr_ipsr_mask,
+        original & fil::cpu::xpsr_ipsr_mask);
+    ASSERT_EQ(cpu.step().reason, fil::cpu::StopReason::step_complete);
+    EXPECT_EQ(cpu.state().r[2] & fil::cpu::xpsr_z, 0U);
+}
+
 // CFSR.NOCP and escalates to HardFault when UsageFault is disabled (HFSR.FORCED).
 // FPSCR: FZ bit24 flushes subnormals and sets UFC bit3; DN bit25 selects the
 // default NaN 0x7FC00000 and sets IOC bit0; DZC is bit1; RMode 23:22 selects
@@ -1400,6 +1955,9 @@ TEST(CpuStepTest, EnforcesCpacrAndModelsFpscrFlagsRoundingAndNan) {
     cpu.state().pending_exception.reset();
     cpu.state().r[15] = flash_base;
     cpu.state().instruction_address = flash_base;
+    // Existing FP context (FPCA=1) so ExecuteFPCheck preserves FPSCR instead
+    // of creating a new context from FPDSCR.
+    cpu.state().control |= 4U;
 
     cpu.state().s[14] = std::bit_cast<float>(0x00000001U);
     cpu.state().s[1] = std::bit_cast<float>(0x00000001U);
