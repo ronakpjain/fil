@@ -181,9 +181,19 @@ constexpr std::uint32_t adcPostMask = 0x1FU;
     const std::uint64_t frequency_hz
 ) noexcept {
     if (to <= from || frequency_hz == 0U) return 0U;
+    // Exact 128-bit(ns*Hz) product: unsigned __int128 is supported by both
+    // GCC and Clang (MSVC never compiles this TU); mute -Wpedantic locally
+    // so the two compilers stay silent alike under -Werror.
+#if defined(__GNUC__)
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wpedantic"
+#endif
     const unsigned __int128 product =
         static_cast<unsigned __int128>(to - from) * frequency_hz;
     const auto ticks = product / 1'000'000'000ULL;
+#if defined(__GNUC__)
+#pragma GCC diagnostic pop
+#endif
     if (ticks > std::numeric_limits<std::uint64_t>::max()) {
         return std::numeric_limits<std::uint64_t>::max();
     }
@@ -195,9 +205,18 @@ constexpr std::uint32_t adcPostMask = 0x1FU;
     const std::uint64_t frequency_hz
 ) noexcept {
     if (ticks == 0U || frequency_hz == 0U) return 0U;
+    // See ticksBetween: same exact 128-bit conversion, same local -Wpedantic
+    // mute for identical GCC/Clang output.
+#if defined(__GNUC__)
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wpedantic"
+#endif
     unsigned __int128 duration =
         static_cast<unsigned __int128>(ticks) * 1'000'000'000ULL;
     duration = (duration + frequency_hz - 1U) / frequency_hz;
+#if defined(__GNUC__)
+#pragma GCC diagnostic pop
+#endif
     if (duration > std::numeric_limits<sim::SimTimeNs>::max()) {
         return std::numeric_limits<sim::SimTimeNs>::max();
     }
@@ -418,10 +437,18 @@ sim::SimTimeNs HrtimPeripheral::deadTimeNs(
     const std::uint32_t magnitude =
         (dead_time >> (rising ? 0U : dtDtfShift)) & dtDtrMask;
     // tDTG = 2^DTPRSC * tHRTIM / 8, so tDT = magnitude * 2^DTPRSC / (8 fHRTIM).
+    // Same exact 128-bit conversion rationale as ticksBetween.
+#if defined(__GNUC__)
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wpedantic"
+#endif
     const unsigned __int128 numerator = static_cast<unsigned __int128>(magnitude)
         * prescaler * 1'000'000'000ULL;
     const unsigned __int128 denominator = static_cast<unsigned __int128>(input_clock_hz_)
         * 8U;
+#if defined(__GNUC__)
+#pragma GCC diagnostic pop
+#endif
     if (denominator == 0U) return 0U;
     const auto duration = static_cast<sim::SimTimeNs>(
         (numerator + denominator - 1U) / denominator

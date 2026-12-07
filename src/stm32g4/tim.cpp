@@ -148,7 +148,17 @@ sim::SimTimeNs durationForTicks(
     if (frequency_hz == 0U) {
         return std::numeric_limits<sim::SimTimeNs>::max();
     }
+    // Exact 128-bit(ns*Hz) conversion; unsigned __int128 is a shared
+    // GCC/Clang extension, so mute -Wpedantic locally for identical
+    // silent output on both compilers under -Werror.
+#if defined(__GNUC__)
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wpedantic"
+#endif
     const unsigned __int128 numerator = static_cast<unsigned __int128>(ticks) * 1000000000U;
+#if defined(__GNUC__)
+#pragma GCC diagnostic pop
+#endif
     const auto duration = static_cast<std::uint64_t>(
         (numerator + frequency_hz - 1U) / frequency_hz
     );
@@ -164,9 +174,17 @@ sim::SimTimeNs durationForCounterTicks(
     if (frequency_hz == 0U) {
         return std::numeric_limits<sim::SimTimeNs>::max();
     }
+    // Same exact 128-bit conversion rationale as durationForTicks above.
+#if defined(__GNUC__)
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wpedantic"
+#endif
     const unsigned __int128 numerator = static_cast<unsigned __int128>(ticks)
         * static_cast<unsigned __int128>(std::max<std::uint64_t>(prescaler, 1U))
         * 1000000000U;
+#if defined(__GNUC__)
+#pragma GCC diagnostic pop
+#endif
     const auto duration = static_cast<std::uint64_t>(
         (numerator + frequency_hz - 1U) / frequency_hz
     );
@@ -850,6 +868,11 @@ void TimerPeripheral::refreshInterruptLevel() {
 
 std::uint64_t TimerPeripheral::counterTicksSinceEpoch(const sim::SimTimeNs now) const noexcept {
     if (input_clock_hz_ == 0U) return 0U;
+    // Same exact 128-bit conversion rationale as durationForTicks above.
+#if defined(__GNUC__)
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wpedantic"
+#endif
     unsigned __int128 numerator = counter_epoch_phase_;
     if (now > counter_epoch_ns_) {
         numerator += static_cast<unsigned __int128>(now - counter_epoch_ns_)
@@ -858,6 +881,9 @@ std::uint64_t TimerPeripheral::counterTicksSinceEpoch(const sim::SimTimeNs now) 
     const unsigned __int128 tDTS = numerator / 1000000000U;
     const unsigned __int128 total = static_cast<unsigned __int128>(prescaler_remainder_) + tDTS;
     const unsigned __int128 ticks = total / (static_cast<std::uint64_t>(psc_) + 1U);
+#if defined(__GNUC__)
+#pragma GCC diagnostic pop
+#endif
     if (ticks >= static_cast<unsigned __int128>(std::numeric_limits<std::uint64_t>::max())) {
         return std::numeric_limits<std::uint64_t>::max();
     }
