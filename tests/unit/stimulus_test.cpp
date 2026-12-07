@@ -581,9 +581,14 @@ TEST(ScriptedPeerTest, CanPeerInjectsFramesAndScriptsResponses) {
     EXPECT_EQ(peer.value()->sent().size(), 2U);
 
     fil::devices::CanFrame invalid;
-    invalid.dlc = 9U;
+    invalid.extended = false;
+    invalid.id = 0x800U; // exceeds the 11-bit standard identifier range
     const auto rejected = peer.value()->queueFrame(invalid);
     ASSERT_FALSE(rejected.hasValue());
+    invalid.id = 0x100U;
+    invalid.dlc = 9U; // classic CAN DLC 9-15 is legal and means 8 data bytes
+    EXPECT_TRUE(peer.value()->queueFrame(invalid).hasValue());
+    invalid.id = 0x800U; // exceeds the 11-bit standard identifier range
     const auto bad_script = peer.value()->addResponse(request, std::span<const fil::devices::CanFrame>(
         &invalid, 1U));
     EXPECT_FALSE(bad_script.hasValue());

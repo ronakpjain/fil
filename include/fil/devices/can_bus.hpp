@@ -70,12 +70,21 @@ struct CanFrame {
     bool remote{false};      ///< Remote (RTR) request; classic CAN only.
     bool fd{false};          ///< CAN-FD frame format flag.
     bool brs{false};         ///< CAN-FD bit-rate switching flag.
+    bool esi{false};         ///< CAN-FD error-state indicator (ignored for classic frames).
     std::uint8_t dlc{0};     ///< Encoded data-length code.
     std::array<std::uint8_t, 64> data{}; ///< Payload; bytes beyond decoded length are ignored.
 };
 
 /** @brief Converts a CAN DLC encoding to payload bytes. */
 [[nodiscard]] std::uint8_t dlcToLength(std::uint8_t dlc) noexcept;
+
+/**
+ * @brief Payload bytes represented by a frame.
+ *
+ * ISO 11898-1 classic frames encode DLC 9..15 as eight data bytes. CAN-FD
+ * frames use the full DLC-to-length mapping up to 64 bytes.
+ */
+[[nodiscard]] std::uint8_t payloadLength(const CanFrame& frame) noexcept;
 
 /** @brief Returns the smallest DLC capable of representing a payload length. */
 [[nodiscard]] std::optional<std::uint8_t> lengthToDlc(std::size_t length) noexcept;
@@ -128,6 +137,8 @@ public:
     /** @brief Bus-detected transmit error reported to a modelled node. */
     enum class BusError { no_acknowledgement };
     using CompletionCallback = std::function<void(std::uint64_t, bool)>;
+    /** @brief Notifies a sender when arbitration selects its frame (start of frame). */
+    using StartCallback = std::function<void(std::uint64_t)>;
     using NodeId = std::uint64_t; ///< Opaque attachment identifier.
     using ReceiveCallback = std::function<void(const CanFrame&, std::uint64_t)>;
     using TraceCallback = std::function<void(const CanTraceRecord&)>;
@@ -174,7 +185,8 @@ public:
 
     /** @brief Broadcasts a frame from an attached node. */
     [[nodiscard]] Result<void> send(NodeId sender, const CanFrame& frame, std::uint64_t time_ns,
-                                    CompletionCallback completion = {});
+                                    CompletionCallback completion = {},
+                                    StartCallback start = {});
 
     /** @brief Injects an external frame into every attached node. */
     [[nodiscard]] Result<void> inject(const CanFrame& frame, std::uint64_t time_ns,
@@ -212,6 +224,7 @@ private:
         std::uint64_t requested_ns{0};
         std::uint64_t sequence{0};
         CompletionCallback completion;
+        StartCallback start;
     };
 
     /** @brief Explicit timed-mode courier state. */

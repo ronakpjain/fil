@@ -148,11 +148,13 @@ public:
     static constexpr std::uint32_t dbtpOffset = 0x00cU;
     static constexpr std::uint32_t ecrOffset = 0x040U;
     static constexpr std::uint32_t psrOffset = 0x044U;
+    static constexpr std::uint32_t tdcrOffset = 0x048U;
     static constexpr std::uint32_t irOffset = 0x050U;
     static constexpr std::uint32_t ieOffset = 0x054U;
     static constexpr std::uint32_t ilsOffset = 0x058U;
     static constexpr std::uint32_t ileOffset = 0x05cU;
     static constexpr std::uint32_t rxgfcOffset = 0x080U;
+    static constexpr std::uint32_t xidamOffset = 0x084U;
     static constexpr std::uint32_t hpmsOffset = 0x088U;
     static constexpr std::uint32_t rxf0sOffset = 0x090U;
     static constexpr std::uint32_t rxf0aOffset = 0x094U;
@@ -162,8 +164,11 @@ public:
     static constexpr std::uint32_t txfqsOffset = 0x0c4U;
     static constexpr std::uint32_t txbrpOffset = 0x0c8U;
     static constexpr std::uint32_t txbarOffset = 0x0ccU;
+    static constexpr std::uint32_t txbcrOffset = 0x0d0U;
     static constexpr std::uint32_t txbtoOffset = 0x0d4U;
+    static constexpr std::uint32_t txbcfOffset = 0x0d8U;
     static constexpr std::uint32_t txbtieOffset = 0x0dcU;
+    static constexpr std::uint32_t txbcieOffset = 0x0e0U;
     static constexpr std::uint32_t txefsOffset = 0x0e4U;
     static constexpr std::uint32_t txefaOffset = 0x0e8U;
 
@@ -171,6 +176,9 @@ public:
     static constexpr std::uint32_t cccrCce = 1U << 1U;
     static constexpr std::uint32_t cccrCsa = 1U << 3U;
     static constexpr std::uint32_t cccrCsr = 1U << 4U;
+    static constexpr std::uint32_t cccrDar = 1U << 6U;
+    static constexpr std::uint32_t cccrFdoe = 1U << 8U;
+    static constexpr std::uint32_t cccrBrse = 1U << 9U;
     static constexpr std::uint32_t interruptRxFifo0New = 1U << 0U;
     static constexpr std::uint32_t interruptRxFifo0Full = 1U << 1U;
     static constexpr std::uint32_t interruptRxFifo0Lost = 1U << 2U;
@@ -179,9 +187,10 @@ public:
     static constexpr std::uint32_t interruptRxFifo1Lost = 1U << 5U;
     static constexpr std::uint32_t interruptHighPriority = 1U << 6U;
     static constexpr std::uint32_t interruptTransmissionComplete = 1U << 7U;
-    static constexpr std::uint32_t interruptTxEventFifoNew = 1U << 9U;
-    static constexpr std::uint32_t interruptTxEventFifoFull = 1U << 10U;
-    static constexpr std::uint32_t interruptTxEventFifoLost = 1U << 11U;
+    static constexpr std::uint32_t interruptTransmissionCancellationFinished = 1U << 8U;
+    static constexpr std::uint32_t interruptTxEventFifoNew = 1U << 10U;
+    static constexpr std::uint32_t interruptTxEventFifoFull = 1U << 11U;
+    static constexpr std::uint32_t interruptTxEventFifoLost = 1U << 12U;
     static constexpr std::uint32_t interruptBusOff = 1U << 19U;
     static constexpr std::uint32_t interruptErrorWarning = 1U << 18U;
     static constexpr std::uint32_t interruptErrorPassive = 1U << 17U;
@@ -279,6 +288,7 @@ private:
     struct FilterDecision {
         bool accepted{false};
         bool non_matching{true};
+        bool priority_only{false};
         std::uint8_t index{0x7fU};
         RxDestination destination{RxDestination::fifo0};
         bool high_priority{false};
@@ -308,31 +318,35 @@ private:
 
     [[nodiscard]] FilterDecision filter(const devices::CanFrame& frame) const noexcept;
     /** @brief Applies a CCCR write and its INIT/CSR/CCE side effects. */
-    void applyControllerControl(std::uint32_t value);
+    void applyControllerControl(std::uint32_t previous, std::uint32_t value);
     /** @brief Updates one TX buffer's explicit lifecycle state. */
     void setTxBufferState(std::uint32_t buffer_index, TxBufferState state) noexcept;
     [[nodiscard]] bool transmitBuffer(std::uint32_t buffer_index);
     void completeTransmission(std::uint32_t buffer_index, std::uint64_t generation,
                               const devices::CanFrame& frame, sim::SimTimeNs time_ns);
-    bool failTransmission(std::uint32_t buffer_index, std::uint64_t generation);
+    bool failTransmission(std::uint32_t buffer_index, std::uint64_t generation,
+                          bool cancellation = false);
     bool queueTransmission(const devices::CanFrame& frame);
     void acknowledgeRxFifo(RxFifoState& fifo, std::uint32_t acknowledged_index);
     bool receiveInto(RxFifoState& fifo, std::uint32_t element_offset,
                      const devices::CanFrame& frame, std::uint64_t time_ns,
                      const FilterDecision& decision);
     void updateRxFifoStatus(RxFifoState& fifo, std::uint32_t status_offset) noexcept;
-    void pushTxEvent(const devices::CanFrame& frame, sim::SimTimeNs time_ns);
+    void pushTxEvent(std::uint32_t buffer_index, const devices::CanFrame& frame,
+                     sim::SimTimeNs time_ns);
     void updateTxEventStatus() noexcept;
     void acknowledgeTxEvent(std::uint32_t acknowledged_index);
     void updateTxFifoStatus() noexcept;
     /** @brief Updates ECR/PSR and raises warning/passive/bus-off interrupts. */
     void updateErrorStatus();
+    [[nodiscard]] std::uint32_t psrValue() const noexcept;
     void addTransmitError(std::uint32_t amount);
     void addReceiveError(std::uint32_t amount);
     /** @brief Bus wire-error hook; returns true when the frame should be retried. */
     bool handleBusError(devices::VirtualCanBus::BusError error);
     void enterBusOff(sim::SimTimeNs now);
     void scheduleBusOffRecovery(sim::SimTimeNs now);
+    void cancelBusOffRecovery() noexcept;
     void finishBusOffRecovery(std::uint64_t generation);
     [[nodiscard]] static bool validBitTiming(const BitTiming& timing) noexcept;
     void setInterruptFlags(std::uint32_t flags);
@@ -355,6 +369,10 @@ private:
     std::uint32_t hpms_{0};
     std::array<TxBufferState, FdcanMessageRam::txFifoElementCount> tx_buffer_state_{};
     std::array<std::uint64_t, FdcanMessageRam::txFifoElementCount> tx_generation_{};
+    std::array<std::uint8_t, FdcanMessageRam::txFifoElementCount> tx_message_marker_{};
+    std::array<bool, FdcanMessageRam::txFifoElementCount> tx_event_enabled_{};
+    std::array<bool, FdcanMessageRam::txFifoElementCount> tx_esi_{};
+    std::array<sim::SimTimeNs, FdcanMessageRam::txFifoElementCount> tx_start_time_{};
     std::uint64_t clock_hz_{170'000'000U};
     std::uint32_t tec_{0};
     std::uint32_t rec_{0};
@@ -362,6 +380,11 @@ private:
     bool error_warning_{false};
     bool error_passive_{false};
     bool bus_off_{false};
+    bool psr_rfdf_{false};
+    bool psr_rbrs_{false};
+    bool psr_resi_{false};
+    bool psr_pxe_{false};
+    std::uint32_t psr_dlec_{7U};
     std::uint64_t recovery_generation_{0};
     sim::EventId recovery_event_{0};
     std::optional<sim::SimTimeNs> recovery_deadline_;

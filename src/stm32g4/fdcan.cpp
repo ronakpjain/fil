@@ -22,12 +22,13 @@ constexpr std::uint32_t tocc = 0x028U;
 constexpr std::uint32_t tocv = 0x02cU;
 constexpr std::uint32_t ecr = FdcanPeripheral::ecrOffset;
 constexpr std::uint32_t psr = FdcanPeripheral::psrOffset;
+constexpr std::uint32_t tdcr = FdcanPeripheral::tdcrOffset;
 constexpr std::uint32_t ir = FdcanPeripheral::irOffset;
 constexpr std::uint32_t ie = FdcanPeripheral::ieOffset;
 constexpr std::uint32_t ils = FdcanPeripheral::ilsOffset;
 constexpr std::uint32_t ile = FdcanPeripheral::ileOffset;
 constexpr std::uint32_t rxgfc = FdcanPeripheral::rxgfcOffset;
-constexpr std::uint32_t xidam = 0x084U;
+constexpr std::uint32_t xidam = FdcanPeripheral::xidamOffset;
 constexpr std::uint32_t hpms = FdcanPeripheral::hpmsOffset;
 constexpr std::uint32_t rxf0s = FdcanPeripheral::rxf0sOffset;
 constexpr std::uint32_t rxf0a = FdcanPeripheral::rxf0aOffset;
@@ -37,10 +38,11 @@ constexpr std::uint32_t txbc = FdcanPeripheral::txbcOffset;
 constexpr std::uint32_t txfqs = FdcanPeripheral::txfqsOffset;
 constexpr std::uint32_t txbrp = FdcanPeripheral::txbrpOffset;
 constexpr std::uint32_t txbar = FdcanPeripheral::txbarOffset;
-constexpr std::uint32_t txbcr = 0x0d0U;
+constexpr std::uint32_t txbcr = FdcanPeripheral::txbcrOffset;
 constexpr std::uint32_t txbto = FdcanPeripheral::txbtoOffset;
-constexpr std::uint32_t txbcf = 0x0d8U;
+constexpr std::uint32_t txbcf = FdcanPeripheral::txbcfOffset;
 constexpr std::uint32_t txbtie = FdcanPeripheral::txbtieOffset;
+constexpr std::uint32_t txbcie = FdcanPeripheral::txbcieOffset;
 constexpr std::uint32_t txefs = FdcanPeripheral::txefsOffset;
 constexpr std::uint32_t txefa = FdcanPeripheral::txefaOffset;
 
@@ -55,12 +57,23 @@ constexpr std::uint32_t tx_event_full = 1U << 24U;
 constexpr std::uint32_t tx_event_lost_flag = 1U << 25U;
 constexpr std::uint32_t tx_fifo_full = 1U << 21U;
 
+constexpr std::uint32_t psr_lec_mask = 0x7U;
+constexpr std::uint32_t psr_activity_mask = 0x3U << 3U;
+constexpr std::uint32_t psr_activity_idle = 1U << 3U;
+constexpr std::uint32_t psr_activity_transmitter = 3U << 3U;
+constexpr std::uint32_t psr_resi = 1U << 11U;
+constexpr std::uint32_t psr_rbrs = 1U << 12U;
+constexpr std::uint32_t psr_rfdf = 1U << 13U;
+constexpr std::uint32_t psr_pxe = 1U << 14U;
+
 constexpr std::uint32_t last_error_none = 0U;
+constexpr std::uint32_t last_error_form = 2U;
 constexpr std::uint32_t last_error_ack = 3U;
 constexpr std::uint32_t last_error_no_change = 7U;
 constexpr std::uint32_t error_warning_threshold = 96U;
 constexpr std::uint32_t error_passive_threshold = 128U;
 constexpr std::uint32_t bus_off_threshold = 256U;
+constexpr std::uint32_t bus_off_recovery_bus_idle_count = 129U;
 
 constexpr std::array<std::uint32_t, 7> interrupt_groups{
     0x000007U, // RX FIFO 0
@@ -69,7 +82,7 @@ constexpr std::array<std::uint32_t, 7> interrupt_groups{
     0x001e00U, // TX FIFO/event FIFO
     0x00e000U, // timestamp, message RAM, timeout
     0x030000U, // error logging and passive state
-    0x00ff0000U, // error logging, passive, warning, bus-off, protocol/access errors
+    0x00fc0000U, // protocol/access errors, warning, bus-off
 };
 
 std::uint32_t checkedControllerIndex(const std::uint32_t instance_number) {
@@ -115,15 +128,21 @@ bool extendedFilterMatches(const std::uint32_t filter_type, const std::uint32_t 
 }
 
 bool actionStoresInFifo0(const std::uint32_t action) noexcept {
-    return action == 1U || action == 5U || action == 7U;
+    // SFEC/EFEC 001 and 101 (RM0440 Table 418/420).
+    return action == 1U || action == 5U;
 }
 
 bool actionStoresInFifo1(const std::uint32_t action) noexcept {
     return action == 2U || action == 6U;
 }
 
-bool actionIsHighPriority(const std::uint32_t action) noexcept {
-    return action >= 5U && action <= 7U;
+bool actionSetsHighPriority(const std::uint32_t action) noexcept {
+    // 100 sets priority without storing; 101/110 set priority and store.
+    return action >= 4U && action <= 6U;
+}
+
+bool actionIsPriorityOnly(const std::uint32_t action) noexcept {
+    return action == 4U;
 }
 
 std::optional<FdcanPeripheral::BitTiming> decodeTiming(const std::uint32_t value,
@@ -298,9 +317,12 @@ Result<void> FdcanPeripheral::attachBus(devices::VirtualCanBus& bus, std::string
         bus_node_id_,
         [this]() -> devices::VirtualCanBus::NodeState {
             if (bus_off_) return devices::VirtualCanBus::NodeState::bus_off;
-            if (error_passive_ || controller_mode_ != ControllerMode::normal) {
-                return devices::VirtualCanBus::NodeState::error_passive;
+            if (controller_mode_ != ControllerMode::normal) {
+                // Initialization/sleep/clock-stop keeps the controller off the
+                // bus entirely: it neither receives nor acknowledges.
+                return devices::VirtualCanBus::NodeState::bus_off;
             }
+            if (error_passive_) return devices::VirtualCanBus::NodeState::error_passive;
             return devices::VirtualCanBus::NodeState::active;
         }
     );
@@ -352,8 +374,20 @@ bool FdcanPeripheral::operational() const noexcept {
     return false;
 }
 
-void FdcanPeripheral::applyControllerControl(const std::uint32_t value) {
+void FdcanPeripheral::applyControllerControl(const std::uint32_t previous,
+                                             const std::uint32_t value) {
+    // RM0440 §44.4.6: ASM/MON/DAR/TEST/FDOE/BRSE/PXHD/EFBI/TXP/NISO are
+    // write-protected unless INIT and CCE are both set.
+    constexpr std::uint32_t protected_control =
+        (1U << 2U) | (1U << 5U) | (1U << 6U) | (1U << 7U) | (1U << 8U) |
+        (1U << 9U) | (1U << 12U) | (1U << 13U) | (1U << 14U) | (1U << 15U);
     std::uint32_t control = value & cccr_writable_mask;
+    const bool configuration_enabled =
+        (((previous & cccrInit) != 0U && (previous & cccrCce) != 0U)
+         || ((control & cccrInit) != 0U && (control & cccrCce) != 0U));
+    if (!configuration_enabled) {
+        control = (control & ~protected_control) | (previous & protected_control);
+    }
     if ((control & cccrCsr) != 0U) {
         control |= cccrInit | cccrCsa;
     } else {
@@ -363,9 +397,17 @@ void FdcanPeripheral::applyControllerControl(const std::uint32_t value) {
         control &= ~cccrCce;
     }
     if (bus_off_) {
-        // Bus-off forces INIT until the recovery signalling completes.
-        setRegister(cccr, control | cccrInit);
+        // Bus-off has already forced INIT. Firmware now clears INIT to start
+        // the 129 x 11 recessive-bit recovery sequence. Re-asserting INIT
+        // pauses the sequence, and clearing it again restarts the full wait.
+        setRegister(cccr, control);
         controller_mode_ = ControllerMode::bus_off;
+        if ((control & cccrInit) != 0U) {
+            cancelBusOffRecovery();
+        } else if (recovery_event_ == 0U) {
+            scheduleBusOffRecovery(currentTime());
+        }
+        updateErrorStatus();
         return;
     }
     setRegister(cccr, control);
@@ -390,6 +432,7 @@ void FdcanPeripheral::applyControllerControl(const std::uint32_t value) {
     case ControllerMode::bus_off:
         break;
     }
+    updateErrorStatus();
 }
 
 void FdcanPeripheral::setTxBufferState(
@@ -404,7 +447,7 @@ FdcanPeripheral::filter(const devices::CanFrame& frame) const noexcept {
 
     // RRFE/RRFS: reject extended/standard remote request frames before matching.
     if (frame.remote && (global_filter & (frame.extended ? 1U : 2U)) != 0U) {
-        return FilterDecision{false, false, 0x7fU, RxDestination::reject, false};
+        return FilterDecision{false, false, false, 0x7fU, RxDestination::reject, false};
     }
 
     const auto decision_for = [](const std::uint32_t action, const std::uint8_t index,
@@ -412,7 +455,8 @@ FdcanPeripheral::filter(const devices::CanFrame& frame) const noexcept {
         FilterDecision decision;
         decision.non_matching = non_matching;
         decision.index = index;
-        decision.high_priority = actionIsHighPriority(action);
+        decision.high_priority = actionSetsHighPriority(action);
+        decision.priority_only = actionIsPriorityOnly(action);
         if (actionStoresInFifo1(action)) {
             decision.destination = RxDestination::fifo1;
         } else if (actionStoresInFifo0(action)) {
@@ -446,7 +490,7 @@ FdcanPeripheral::filter(const devices::CanFrame& frame) const noexcept {
                                      index * FdcanMessageRam::standardFilterElementSize);
             const std::uint32_t action = (element >> 27U) & 0x7U;
             const std::uint32_t filter_type = element >> 30U;
-            if (action == 0U || filter_type == 3U) {
+            if (action == 0U || action == 7U || filter_type == 3U) {
                 continue;
             }
             const std::uint32_t identifier1 = (element >> 16U) & 0x7ffU;
@@ -460,19 +504,25 @@ FdcanPeripheral::filter(const devices::CanFrame& frame) const noexcept {
 
     const std::uint32_t count =
         std::min((global_filter >> 24U) & 0xfU, FdcanMessageRam::extendedFilterCount);
+    // RM0440 §44.3.6 / Bosch M_CAN §3.4.1.5: XIDAM is ANDed with the
+    // received identifier before the filter list is executed. EFT=11 range
+    // filtering is the documented exception.
+    const std::uint32_t xidam_mask = registerValue(xidam) & 0x1fffffffU;
     for (std::uint32_t index = 0; index < count; ++index) {
         const std::uint32_t offset = FdcanMessageRam::extendedFilterOffset +
                                      index * FdcanMessageRam::extendedFilterElementSize;
         const std::uint32_t word0 = message_ram_.loadWord(instance_index_, offset);
         const std::uint32_t word1 = message_ram_.loadWord(instance_index_, offset + 4U);
         const std::uint32_t action = word0 >> 29U;
-        if (action == 0U) {
+        if (action == 0U || action == 7U) {
             continue;
         }
         const std::uint32_t filter_type = word1 >> 30U;
         const std::uint32_t identifier1 = word0 & 0x1fffffffU;
         const std::uint32_t identifier2 = word1 & 0x1fffffffU;
-        if (extendedFilterMatches(filter_type, frame.id, identifier1, identifier2)) {
+        const std::uint32_t filtered_id =
+            filter_type == 3U ? frame.id : (frame.id & xidam_mask);
+        if (extendedFilterMatches(filter_type, filtered_id, identifier1, identifier2)) {
             return decision_for(action, static_cast<std::uint8_t>(index), false);
         }
     }
@@ -504,6 +554,7 @@ bool FdcanPeripheral::receiveInto(RxFifoState& fifo, const std::uint32_t element
     std::uint32_t word0 =
         frame.extended ? ((frame.id & 0x1fffffffU) | (1U << 30U)) : ((frame.id & 0x7ffU) << 18U);
     if (frame.remote) word0 |= 1U << 29U;
+    if (frame.fd && frame.esi) word0 |= 1U << 31U;
     std::uint32_t word1 = static_cast<std::uint32_t>(time_ns & 0xffffU) |
                           (static_cast<std::uint32_t>(frame.dlc & 0x0fU) << 16U) |
                           (frame.brs ? (1U << 20U) : 0U) | (frame.fd ? (1U << 21U) : 0U) |
@@ -515,7 +566,7 @@ bool FdcanPeripheral::receiveInto(RxFifoState& fifo, const std::uint32_t element
     message_ram_.storeWord(instance_index_, offset + 4U, word1);
 
     if (!frame.remote) {
-        const std::uint32_t payload_length = devices::dlcToLength(frame.dlc);
+        const std::uint32_t payload_length = devices::payloadLength(frame);
         for (std::uint32_t byte_offset = 0; byte_offset < payload_length; byte_offset += 4U) {
             std::uint32_t data_word = 0;
             for (std::uint32_t byte = 0; byte < 4U && byte_offset + byte < payload_length; ++byte) {
@@ -558,10 +609,21 @@ bool FdcanPeripheral::receiveFrame(const devices::CanFrame& frame, const std::ui
     }
     if (!devices::validate(frame)) {
         // A malformed incoming frame is a receive form error: REC + 1.
+        last_error_code_ = last_error_form;
         addReceiveError(1U);
         updateErrorStatus();
         return false;
     }
+    // PSR.RFDF/RBRS/RESI capture the last received CAN-FD frame independently
+    // of acceptance filtering (RM0440 §44.4.13).
+    if (frame.fd) {
+        psr_rfdf_ = true;
+        psr_rbrs_ = frame.brs;
+        psr_resi_ = frame.esi;
+        if (frame.brs) psr_dlec_ = 0U; // Successful FD+BRS data phase.
+    }
+    // A successful frame transfer clears LEC to "no error".
+    last_error_code_ = last_error_none;
     // A valid frame is processed by the protocol engine even if a filter rejects
     // it, so successful-reception accounting happens before filtering.
     addReceiveError(0U);
@@ -569,6 +631,13 @@ bool FdcanPeripheral::receiveFrame(const devices::CanFrame& frame, const std::ui
 
     const FilterDecision decision = filter(frame);
     if (!decision.accepted) {
+        if (decision.priority_only) {
+            // SFEC/EFEC 100: set priority without storing (RM0440 Table 418).
+            // HPMS.MSI=00 (no FIFO), BIDX unused.
+            hpms_ = ((static_cast<std::uint32_t>(decision.index) & 0x1fU) << 8U) |
+                    ((frame.extended ? 1U : 0U) << 15U);
+            setInterruptFlags(interruptHighPriority);
+        }
         return false;
     }
 
@@ -610,7 +679,7 @@ bool FdcanPeripheral::receiveFrame(const devices::CanFrame& frame, const std::ui
     if (tracePasses("can_rx")) traceEvent("can_rx", {
                              {"id", std::to_string(frame.id)},
                              {"dlc", std::to_string(frame.dlc)},
-                             {"length", std::to_string(devices::dlcToLength(frame.dlc))},
+                             {"length", std::to_string(devices::payloadLength(frame))},
                          });
 
     if (frame.remote && remote_response_) {
@@ -636,10 +705,20 @@ bool FdcanPeripheral::transmitBuffer(const std::uint32_t buffer_index) {
     frame.id = frame.extended ? (word0 & 0x1fffffffU) : ((word0 >> 18U) & 0x7ffU);
     frame.remote = (word0 & (1U << 29U)) != 0U;
     frame.dlc = static_cast<std::uint8_t>((word1 >> 16U) & 0x0fU);
-    frame.brs = (word1 & (1U << 20U)) != 0U;
-    frame.fd = (word1 & (1U << 21U)) != 0U;
+    const std::uint32_t control = registerValue(cccr);
+    // CCCR.FDOE/BRSE gate the transmitted frame format (RM0440 §44.4.6).
+    // FDF is ignored for remote frames (RM0440 Table 414 note 2).
+    frame.fd = !frame.remote && (word1 & (1U << 21U)) != 0U
+        && (control & FdcanPeripheral::cccrFdoe) != 0U;
+    frame.brs = frame.fd && (word1 & (1U << 20U)) != 0U
+        && (control & FdcanPeripheral::cccrBrse) != 0U;
+    frame.esi = frame.fd
+        && ((word0 & (1U << 31U)) != 0U || error_passive_);
+    tx_message_marker_[buffer_index] = static_cast<std::uint8_t>(word1 >> 24U);
+    tx_event_enabled_[buffer_index] = (word1 & (1U << 23U)) != 0U;
+    tx_esi_[buffer_index] = (word0 & (1U << 31U)) != 0U;
     const std::uint32_t payload_length =
-        frame.remote ? 0U : devices::dlcToLength(frame.dlc);
+        frame.remote ? 0U : devices::payloadLength(frame);
     for (std::uint32_t byte_offset = 0; byte_offset < payload_length; byte_offset += 4U) {
         const std::uint32_t data_word =
             message_ram_.loadWord(instance_index_, element_offset + 8U + byte_offset);
@@ -654,28 +733,34 @@ bool FdcanPeripheral::transmitBuffer(const std::uint32_t buffer_index) {
         setInterruptFlags(interruptProtocolArbitrationError);
         return false;
     }
+    const bool dar_mode = (control & FdcanPeripheral::cccrDar) != 0U;
     if (bus_ != nullptr) {
         Result<void> sent;
         const std::uint64_t generation = ++tx_generation_[buffer_index];
-        const auto completion = [this, buffer_index, generation, frame](
+        tx_start_time_[buffer_index] = currentTime();
+        const auto completion = [this, buffer_index, generation, frame, dar_mode](
                                     const std::uint64_t time_ns, const bool success) {
             if (tx_generation_[buffer_index] != generation) return;
             if (success) {
                 completeTransmission(buffer_index, generation, frame, time_ns);
-            } else {
-                if (failTransmission(buffer_index, generation)) {
-                    setInterruptFlags(interruptProtocolArbitrationError);
-                }
+            } else if (failTransmission(buffer_index, generation, dar_mode)) {
+                // In DAR mode an unsuccessful transmission is reported as
+                // cancelled (TXBCF/IR.TCF), not as a protocol arbitration error.
+                if (!dar_mode) setInterruptFlags(interruptProtocolArbitrationError);
             }
+        };
+        const auto start = [this, buffer_index, generation](const std::uint64_t time_ns) {
+            if (tx_generation_[buffer_index] != generation) return;
+            tx_start_time_[buffer_index] = time_ns;
         };
         // Capture the submitting board's logical timestamp before entering the
         // shared domain; loop->now() in shared scope is a different clock.
         const sim::SimTimeNs request_time = currentTime();
         if (sim::EventLoop* const loop = eventLoop()) {
             auto shared_scope = loop->useOwner(sim::shared_event_owner);
-            sent = bus_->send(bus_node_id_, frame, request_time, completion);
+            sent = bus_->send(bus_node_id_, frame, request_time, completion, start);
         } else {
-            sent = bus_->send(bus_node_id_, frame, request_time, completion);
+            sent = bus_->send(bus_node_id_, frame, request_time, completion, start);
         }
         if (!sent) {
             if (failTransmission(buffer_index, generation)) {
@@ -686,7 +771,9 @@ bool FdcanPeripheral::transmitBuffer(const std::uint32_t buffer_index) {
     }
 
     if (bus_ == nullptr) {
-        completeTransmission(buffer_index, ++tx_generation_[buffer_index], frame, currentTime());
+        const std::uint64_t generation = ++tx_generation_[buffer_index];
+        tx_start_time_[buffer_index] = currentTime();
+        completeTransmission(buffer_index, generation, frame, currentTime());
     }
     return true;
 }
@@ -695,6 +782,7 @@ void FdcanPeripheral::completeTransmission(const std::uint32_t buffer_index,
                                             const std::uint64_t generation,
                                             const devices::CanFrame& frame,
                                             const sim::SimTimeNs time_ns) {
+    static_cast<void>(time_ns);
     if (tx_generation_[buffer_index] != generation) return;
     // Canceled or reset ownership leaves the buffer out of the pending state.
     if (tx_buffer_state_[buffer_index] != TxBufferState::pending) return;
@@ -702,7 +790,10 @@ void FdcanPeripheral::completeTransmission(const std::uint32_t buffer_index,
     setRegister(txbrp, registerValue(txbrp) & ~buffer_bit);
     setRegister(txbto, registerValue(txbto) | buffer_bit);
     setTxBufferState(buffer_index, TxBufferState::complete);
-    pushTxEvent(frame, time_ns);
+    if (tx_event_enabled_[buffer_index]) {
+        pushTxEvent(buffer_index, frame, tx_start_time_[buffer_index]);
+    }
+    if (frame.fd && frame.brs) psr_dlec_ = 0U;
     last_error_code_ = last_error_none;
     if (tec_ > 0U) --tec_;
     updateErrorStatus();
@@ -714,18 +805,25 @@ void FdcanPeripheral::completeTransmission(const std::uint32_t buffer_index,
     if (tracePasses(tx_trace_type)) traceEvent(std::string(tx_trace_type), {
         {"id", std::to_string(frame.id)},
         {"dlc", std::to_string(frame.dlc)},
-        {"length", std::to_string(devices::dlcToLength(frame.dlc))},
+        {"length", std::to_string(devices::payloadLength(frame))},
     });
 }
 
 bool FdcanPeripheral::failTransmission(const std::uint32_t buffer_index,
-                                       const std::uint64_t generation) {
+                                       const std::uint64_t generation,
+                                       const bool cancellation) {
     if (buffer_index >= tx_buffer_state_.size()) return false;
     if (tx_generation_[buffer_index] != generation) return false;
     if (tx_buffer_state_[buffer_index] != TxBufferState::pending) return false;
     const std::uint32_t buffer_bit = 1U << buffer_index;
     setRegister(txbrp, registerValue(txbrp) & ~buffer_bit);
     setTxBufferState(buffer_index, TxBufferState::idle);
+    if (cancellation) {
+        setRegister(txbcf, registerValue(txbcf) | buffer_bit);
+        if ((registerValue(txbcie) & buffer_bit) != 0U) {
+            setInterruptFlags(interruptTransmissionCancellationFinished);
+        }
+    }
     updateTxFifoStatus();
     return true;
 }
@@ -756,13 +854,14 @@ bool FdcanPeripheral::queueTransmission(const devices::CanFrame& frame) {
     std::uint32_t word0 =
         frame.extended ? ((frame.id & 0x1fffffffU) | (1U << 30U)) : ((frame.id & 0x7ffU) << 18U);
     if (frame.remote) word0 |= 1U << 29U;
+    if (frame.esi) word0 |= 1U << 31U;
     const std::uint32_t word1 = static_cast<std::uint32_t>(frame.dlc & 0x0fU) << 16U |
                                 (frame.brs ? (1U << 20U) : 0U) |
                                 (frame.fd ? (1U << 21U) : 0U);
     message_ram_.storeWord(instance_index_, element_offset, word0);
     message_ram_.storeWord(instance_index_, element_offset + 4U, word1);
     if (!frame.remote) {
-        const std::uint32_t payload_length = devices::dlcToLength(frame.dlc);
+        const std::uint32_t payload_length = devices::payloadLength(frame);
         for (std::uint32_t byte_offset = 0; byte_offset < payload_length; byte_offset += 4U) {
             std::uint32_t data_word = 0;
             for (std::uint32_t byte = 0; byte < 4U && byte_offset + byte < payload_length; ++byte) {
@@ -779,6 +878,7 @@ bool FdcanPeripheral::queueTransmission(const devices::CanFrame& frame) {
     tx_put_index_ = static_cast<std::uint8_t>(
         (index + 1U) % FdcanMessageRam::txFifoElementCount);
     setRegister(txbto, registerValue(txbto) & ~buffer_bit);
+    setRegister(txbcf, registerValue(txbcf) & ~buffer_bit);
     updateTxFifoStatus();
     return transmitBuffer(index);
 }
@@ -808,7 +908,9 @@ void FdcanPeripheral::updateRxFifoStatus(RxFifoState& fifo,
     setRegister(status_offset, status);
 }
 
-void FdcanPeripheral::pushTxEvent(const devices::CanFrame& frame, const sim::SimTimeNs time_ns) {
+void FdcanPeripheral::pushTxEvent(const std::uint32_t buffer_index,
+                                  const devices::CanFrame& frame,
+                                  const sim::SimTimeNs time_ns) {
     if (tx_event_fill_ >= FdcanMessageRam::txEventElementCount) {
         tx_event_lost_ = true;
         setInterruptFlags(interruptTxEventFifoLost);
@@ -818,14 +920,25 @@ void FdcanPeripheral::pushTxEvent(const devices::CanFrame& frame, const sim::Sim
     const std::uint32_t offset = FdcanMessageRam::txEventFifoOffset +
         static_cast<std::uint32_t>(tx_event_put_index_) *
             FdcanMessageRam::txEventElementSize;
-    const std::uint32_t word0 =
+    std::uint32_t word0 =
         frame.extended ? ((frame.id & 0x1fffffffU) | (1U << 30U)) : ((frame.id & 0x7ffU) << 18U);
-    // RM0440 §44.3.10 Table 415: E1 = MM[31:24], ET[23:22], EDL[21],
-    // BRS[20], DLC[19:16], TXTS[15:0].
-    const std::uint32_t word1 = static_cast<std::uint32_t>(time_ns & 0xffffU) |
-                                (static_cast<std::uint32_t>(frame.dlc & 0x0fU) << 16U) |
-                                (frame.brs ? (1U << 20U) : 0U) |
-                                (frame.fd ? (1U << 21U) : 0U);
+    if (frame.remote) word0 |= 1U << 29U;
+    // RM0440 §44.3.9 Table 415: E0.ESI carries the transmitting node's error
+    // state, ORed with the Tx element ESI bit.
+    if (frame.fd && (tx_esi_[buffer_index] || error_passive_)) word0 |= 1U << 31U;
+    // RM0440 §44.3.10 Table 416: E1 = MM[31:24], ET[23:22], EDL[21],
+    // BRS[20], DLC[19:16], TXTS[15:0]. ET=01 for a Tx event; M_CAN sets
+    // ET=10 for transmissions performed in DAR mode. TXTS is captured on
+    // start of frame transmission.
+    const std::uint32_t event_type =
+        (registerValue(cccr) & FdcanPeripheral::cccrDar) != 0U ? 2U : 1U;
+    const std::uint32_t word1 =
+        (static_cast<std::uint32_t>(tx_message_marker_[buffer_index]) << 24U) |
+        (event_type << 22U) |
+        (frame.fd ? (1U << 21U) : 0U) |
+        (frame.brs ? (1U << 20U) : 0U) |
+        (static_cast<std::uint32_t>(frame.dlc & 0x0fU) << 16U) |
+        static_cast<std::uint32_t>(time_ns & 0xffffU);
     message_ram_.storeWord(instance_index_, offset, word0);
     message_ram_.storeWord(instance_index_, offset + 4U, word1);
     tx_event_put_index_ = static_cast<std::uint8_t>(
@@ -933,24 +1046,53 @@ void FdcanPeripheral::addReceiveError(const std::uint32_t amount) {
     }
 }
 
+std::uint32_t FdcanPeripheral::psrValue() const noexcept {
+    std::uint32_t activity = psr_activity_idle;
+    if (controller_mode_ == ControllerMode::initialization
+        || controller_mode_ == ControllerMode::sleep
+        || bus_off_) {
+        // Initialization/sleep and the bus-off recovery sequence keep the CAN
+        // state machine out of Idle/Receiver/Transmitter.
+        activity = 0U;
+    } else if ((registerValue(txbrp) & tx_buffer_mask) != 0U) {
+        activity = psr_activity_transmitter;
+    }
+    std::uint32_t status = (last_error_code_ & psr_lec_mask) |
+                           (activity & psr_activity_mask) |
+                           ((psr_dlec_ & 0x7U) << 8U);
+    // PSR.TDCV reports the secondary sample point position (measured delay +
+    // TDCR.TDCO). The deterministic model has no measured transceiver delay.
+    if ((registerValue(dbtp) & (1U << 23U)) != 0U) {
+        status |= (registerValue(tdcr) & 0x7fU) << 16U;
+    }
+    if (error_passive_) status |= 1U << 5U;
+    if (error_warning_) status |= 1U << 6U;
+    if (bus_off_) status |= 1U << 7U;
+    if (psr_resi_) status |= psr_resi;
+    if (psr_rbrs_) status |= psr_rbrs;
+    if (psr_rfdf_) status |= psr_rfdf;
+    if (psr_pxe_) status |= psr_pxe;
+    return status;
+}
+
 void FdcanPeripheral::updateErrorStatus() {
     const bool new_warning =
         tec_ >= error_warning_threshold || rec_ >= error_warning_threshold;
     const bool new_passive =
-        tec_ >= error_passive_threshold || rec_ >= error_passive_threshold;
+        tec_ >= error_passive_threshold || rec_ >= error_passive_threshold
+        || bus_off_;
+    const bool old_warning = error_warning_;
+    const bool old_passive = error_passive_;
     std::uint32_t flags = 0U;
-    if (new_warning && !error_warning_) flags |= interruptErrorWarning;
-    if (new_passive && !error_passive_) flags |= interruptErrorPassive;
+    // IR.EW/EP are status-change flags: they are raised when the condition
+    // is entered and when it is left (RM0440 §44.4.15). IR.BO edges are
+    // reported explicitly by enterBusOff()/finishBusOffRecovery().
+    if (new_warning != old_warning) flags |= interruptErrorWarning;
+    if (new_passive != old_passive) flags |= interruptErrorPassive;
     error_warning_ = new_warning;
-    error_passive_ = new_passive || bus_off_;
+    error_passive_ = new_passive;
 
-    std::uint32_t status = (last_error_code_ & 0x7U) |
-                           ((bus_off_ ? 2U : error_passive_ ? 1U : 0U) << 3U) |
-                           (last_error_no_change << 8U);
-    if (error_passive_) status |= 1U << 5U;
-    if (error_warning_) status |= 1U << 6U;
-    if (bus_off_) status |= 1U << 7U;
-    setRegister(psr, status);
+    setRegister(psr, psrValue());
     setRegister(ecr, (std::min<std::uint32_t>(tec_, 0xffU)) |
                          (std::min<std::uint32_t>(rec_, 0xffU) << 8U));
     if (flags != 0U) setInterruptFlags(flags);
@@ -967,12 +1109,14 @@ bool FdcanPeripheral::handleBusError(const devices::VirtualCanBus::BusError erro
         enterBusOff(currentTime());
         return false;
     }
-    return true;
+    // CCCR.DAR disables automatic retransmission (ISO 11898-1 time-triggered
+    // operation): the current request is cancelled after this failed attempt.
+    return (registerValue(cccr) & FdcanPeripheral::cccrDar) == 0U;
 }
 
 void FdcanPeripheral::enterBusOff(const sim::SimTimeNs now) {
+    static_cast<void>(now);
     bus_off_ = true;
-    error_passive_ = true;
     tec_ = std::max<std::uint32_t>(tec_, bus_off_threshold);
     last_error_code_ = last_error_ack;
     controller_mode_ = ControllerMode::bus_off;
@@ -982,9 +1126,11 @@ void FdcanPeripheral::enterBusOff(const sim::SimTimeNs now) {
         if (state == TxBufferState::pending) state = TxBufferState::idle;
     }
     updateTxFifoStatus();
+    // IR.BO is a status-change flag: entering bus-off always reports it.
     setInterruptFlags(interruptBusOff);
     updateErrorStatus();
-    scheduleBusOffRecovery(now);
+    // The recovery sequence only starts once firmware clears CCCR.INIT.
+    cancelBusOffRecovery();
 }
 
 void FdcanPeripheral::scheduleBusOffRecovery(const sim::SimTimeNs now) {
@@ -993,12 +1139,24 @@ void FdcanPeripheral::scheduleBusOffRecovery(const sim::SimTimeNs now) {
     if (recovery_event_ != 0U) static_cast<void>(loop->cancel(recovery_event_));
     ++recovery_generation_;
     const std::uint64_t bit_time = nominalBitTimeNs();
-    const std::uint64_t delay = std::max<std::uint64_t>(bit_time * 11U * 128U, 1U);
+    // ISO 11898-1 / M_CAN: 129 Bus Idle occurrences (129 * 11 recessive bits)
+    // after CCCR.INIT has been cleared.
+    const std::uint64_t delay = std::max<std::uint64_t>(
+        bit_time * 11U * bus_off_recovery_bus_idle_count, 1U);
     recovery_deadline_ = now + delay;
     const std::uint64_t generation = recovery_generation_;
     recovery_event_ = loop->scheduleAt(recovery_deadline_.value(), [this, generation]() {
         finishBusOffRecovery(generation);
     });
+}
+
+void FdcanPeripheral::cancelBusOffRecovery() noexcept {
+    ++recovery_generation_;
+    if (sim::EventLoop* const loop = eventLoop(); loop != nullptr && recovery_event_ != 0U) {
+        static_cast<void>(loop->cancel(recovery_event_));
+    }
+    recovery_event_ = 0U;
+    recovery_deadline_.reset();
 }
 
 void FdcanPeripheral::finishBusOffRecovery(const std::uint64_t generation) {
@@ -1009,11 +1167,14 @@ void FdcanPeripheral::finishBusOffRecovery(const std::uint64_t generation) {
     tec_ = 0U;
     rec_ = 0U;
     last_error_code_ = last_error_none;
-    updateErrorStatus();
-    // INIT remains asserted by hardware; firmware clears it to resume.
+    // The recovery sequence runs with INIT cleared; resume operation when it
+    // completes unless firmware re-entered initialization in the meantime.
     controller_mode_ = ((registerValue(cccr) & cccrInit) != 0U)
         ? ControllerMode::initialization
         : ControllerMode::normal;
+    // Leaving bus-off is also a status change (IR.BO edge).
+    setInterruptFlags(interruptBusOff);
+    updateErrorStatus();
 }
 
 void FdcanPeripheral::setRemoteResponseCallback(RemoteResponseCallback callback) {
@@ -1084,8 +1245,20 @@ std::uint32_t FdcanPeripheral::loadRegister(const std::uint32_t word_offset,
         updateTxEventStatus();
     } else if (word_offset == hpms) {
         return hpms_;
+    } else if (word_offset == psr) {
+        const std::uint32_t value = psrValue();
+        // Any PSR read resets LEC to 7 and clears the FD receive-status group
+        // (RM0440 §44.4.13 / Bosch M_CAN PSR byte-0 read semantics).
+        last_error_code_ = last_error_no_change;
+        psr_dlec_ = 7U;
+        psr_rfdf_ = false;
+        psr_rbrs_ = false;
+        psr_resi_ = false;
+        psr_pxe_ = false;
+        setRegister(psr, psrValue());
+        return value;
     } else if (word_offset == txbar || word_offset == rxf0a || word_offset == rxf1a ||
-               word_offset == txbcr || word_offset == txbcf || word_offset == txefa) {
+               word_offset == txbcr || word_offset == txefa) {
         return 0;
     } else if (word_offset == ecr) {
         return registerValue(ecr);
@@ -1098,7 +1271,7 @@ void FdcanPeripheral::storeRegister(const std::uint32_t word_offset, const std::
                                     const mem::AccessContext& context) {
     static_cast<void>(context);
     if (word_offset == cccr) {
-        applyControllerControl(value);
+        applyControllerControl(previous, value);
     } else if (word_offset == ir) {
         const std::uint32_t cleared = value & write_mask & interrupt_mask;
         setRegister(ir, previous & ~cleared);
@@ -1137,6 +1310,14 @@ void FdcanPeripheral::storeRegister(const std::uint32_t word_offset, const std::
             return;
         }
         setRegister(word_offset, value);
+    } else if (word_offset == xidam) {
+        // RM0440 §44.4.20: XIDAM is write-protected by INIT+CCE.
+        if ((registerValue(cccr) & cccrInit) == 0U
+            || (registerValue(cccr) & cccrCce) == 0U) {
+            setRegister(word_offset, previous);
+            return;
+        }
+        setRegister(word_offset, value & 0x1fffffffU);
     } else if (word_offset == rxf0a) {
         acknowledgeRxFifo(rx_fifo0_, value & 0x7U);
         updateRxFifoStatus(rx_fifo0_, rxf0s);
@@ -1192,10 +1373,13 @@ void FdcanPeripheral::storeRegister(const std::uint32_t word_offset, const std::
                 (buffer + 1U) % FdcanMessageRam::txFifoElementCount);
             updateTxFifoStatus();
             setRegister(txbto, registerValue(txbto) & ~buffer_bit);
+            setRegister(txbcf, registerValue(txbcf) & ~buffer_bit);
             static_cast<void>(transmitBuffer(buffer));
         }
     } else if (word_offset == txbtie) {
         setRegister(txbtie, value & tx_buffer_mask);
+    } else if (word_offset == txbcie) {
+        setRegister(txbcie, value & tx_buffer_mask);
     } else if (word_offset == crel || word_offset == endn || word_offset == ecr ||
                word_offset == psr || word_offset == hpms || word_offset == rxf0s ||
                word_offset == rxf1s || word_offset == txfqs || word_offset == txbrp ||
@@ -1228,8 +1412,17 @@ void FdcanPeripheral::onReset() {
     error_warning_ = false;
     error_passive_ = false;
     bus_off_ = false;
+    psr_rfdf_ = false;
+    psr_rbrs_ = false;
+    psr_resi_ = false;
+    psr_pxe_ = false;
+    psr_dlec_ = 7U;
     controller_mode_ = ControllerMode::initialization;
     tx_buffer_state_.fill(TxBufferState::idle);
+    tx_message_marker_.fill(0);
+    tx_event_enabled_.fill(false);
+    tx_esi_.fill(false);
+    tx_start_time_.fill(0);
     interrupt_line_asserted_.reset();
     setRegister(cccr, cccrInit);
     setRegister(ir, 0);
@@ -1239,6 +1432,8 @@ void FdcanPeripheral::onReset() {
     setRegister(txbar, 0);
     setRegister(txbto, 0);
     setRegister(txbcr, 0);
+    setRegister(txbcf, 0);
+    setRegister(txbcie, 0);
     setRegister(txefa, 0);
     setRegister(hpms, 0);
     updateRxFifoStatus(rx_fifo0_, rxf0s);

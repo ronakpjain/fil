@@ -39,6 +39,12 @@ std::optional<std::uint8_t> lengthToDlc(const std::size_t length) noexcept {
     return std::nullopt;
 }
 
+std::uint8_t payloadLength(const CanFrame& frame) noexcept {
+    const std::uint8_t decoded = dlcToLength(frame.dlc);
+    // ISO 11898-1: classic DLC 9..15 all denote eight data bytes.
+    return frame.fd ? decoded : std::min<std::uint8_t>(decoded, 8U);
+}
+
 Result<void> validate(const CanFrame& frame) {
     if (frame.dlc > 15U) {
         return Error{ErrorCategory::invalid_argument, "CAN DLC exceeds 15", std::nullopt};
@@ -53,9 +59,6 @@ Result<void> validate(const CanFrame& frame) {
     if (frame.remote && frame.brs) {
         return Error{ErrorCategory::invalid_argument,
                      "remote request cannot enable bit-rate switching", std::nullopt};
-    }
-    if (!frame.fd && frame.dlc > 8U) {
-        return Error{ErrorCategory::invalid_argument, "classic CAN frame payload exceeds 8 bytes", std::nullopt};
     }
     if (!frame.fd && frame.brs) {
         return Error{ErrorCategory::invalid_argument, "classic CAN frame cannot enable bit-rate switching", std::nullopt};
@@ -103,7 +106,7 @@ Result<std::uint32_t> classicCanStuffedFrameBits(const CanFrame& frame) {
     }
     appendBits(bits, frame.dlc, 4U);
     if (!frame.remote) {
-        const std::uint8_t length = dlcToLength(frame.dlc);
+        const std::uint8_t length = payloadLength(frame);
         for (std::uint32_t byte = 0; byte < length; ++byte) {
             appendBits(bits, frame.data[byte], 8U);
         }
@@ -205,7 +208,7 @@ Result<FdBitCounts> fdBitCounts(const CanFrame& frame) {
     bits.push_back(true); // FDF
     bits.push_back(false); // res
     bits.push_back(frame.brs); // BRS
-    bits.push_back(false); // ESI
+    bits.push_back(frame.esi); // ESI
     appendBits(bits, frame.dlc, 4U);
     const std::uint32_t before_data = stuffedSize(bits);
 
@@ -372,7 +375,13 @@ bool VirtualCanBus::acknowledged(const Transmission& transmission) const {
     for (const Node& node : nodes_) {
         if (node.id == *transmission.sender) continue;
         any_other = true;
-        if (!node.state || node.state() == NodeState::active) return true;
+        // ISO 11898-1 error management: an error-passive node still
+        // acknowledges correctly received frames. Only a bus-off node has
+        // removed itself from bus activity.
+        if (!node.state || node.state() == NodeState::active
+            || node.state() == NodeState::error_passive) {
+            return true;
+        }
     }
     // An isolated controller has no peer to acknowledge it; retain the legacy
     // optimistic result instead of forcing every single-node bus into bus-off.
@@ -440,6 +449,7 @@ void VirtualCanBus::deliver(
 Result<void> VirtualCanBus::submit(Transmission transmission) {
     if (mode_ == DeliveryMode::immediate) {
         if (delivery_barrier_) delivery_barrier_(transmission.requested_ns);
+        if (transmission.start) transmission.start(transmission.requested_ns);
         trace(CanTraceRecord::Direction::transmit, transmission.requested_ns,
               transmission.sender_name, transmission.frame);
         deliver(transmission.frame, transmission.requested_ns, transmission.sender);
@@ -607,6 +617,12 @@ void VirtualCanBus::arbitrate() {
         start + frame_duration, {&VirtualCanBus::completionEvent, this});
     timed_state_ = TimedState::in_flight;
     trace(CanTraceRecord::Direction::transmit, start, in_flight_->sender_name, in_flight_->frame);
+    if (in_flight_ && in_flight_->start) {
+        // Copy before invoking: the callback may cancel this sender and clear
+        // the in-flight transmission slot.
+        const StartCallback start_callback = in_flight_->start;
+        start_callback(start);
+    }
 }
 
 void VirtualCanBus::completeInFlight() {
@@ -621,8 +637,9 @@ void VirtualCanBus::completeInFlight() {
         bool retry = sender != nullptr && sender->error
             ? sender->error(BusError::no_acknowledgement)
             : false;
-        if (sender != nullptr && sender->state
-            && sender->state() == NodeState::bus_off) {
+        const bool sender_bus_off = sender != nullptr && sender->state
+            && sender->state() == NodeState::bus_off;
+        if (sender_bus_off) {
             retry = false;
         }
         if (retry) {
@@ -631,7 +648,11 @@ void VirtualCanBus::completeInFlight() {
             scheduleArbitration();
             return;
         }
-        if (completed.sender) failSender(*completed.sender, at);
+        if (sender_bus_off) {
+            // A bus-off controller drops its queued requests as well.
+            failSender(*completed.sender, at);
+        }
+        // DAR (one-shot) drops only this request; later buffers stay queued.
         if (completed.completion
             && (!completed.sender || find(*completed.sender) != nullptr)) {
             completed.completion(at, false);
@@ -652,7 +673,8 @@ Result<void> VirtualCanBus::send(
     const NodeId sender,
     const CanFrame& frame,
     const std::uint64_t time_ns,
-    CompletionCallback completion
+    CompletionCallback completion,
+    StartCallback start
 ) {
     auto valid = validate(frame);
     if (!valid) return valid.error();
@@ -665,18 +687,20 @@ Result<void> VirtualCanBus::send(
         const std::string sender_name = node->name;
         auto* outbox = active_can_scope->outbox;
         outbox->push_back({staged_time, DeferredCanScope::boardIndex(), DeferredCanScope::nextSequence(),
-            DeferredCanCommand::Operation::send, [this, sender, frame, staged_time, sender_name, completion = std::move(completion)]() mutable {
+            DeferredCanCommand::Operation::send, [this, sender, frame, staged_time, sender_name, completion = std::move(completion), start = std::move(start)]() mutable {
                 if (find(sender) == nullptr) {
                     if (completion) completion(staged_time, false);
                     return Result<void>{Error{ErrorCategory::invalid_argument, "CAN sender detached before replay", std::nullopt}};
                 }
-                auto result = submit(Transmission{frame, sender, sender_name, staged_time, 0U, completion});
+                auto result = submit(Transmission{frame, sender, sender_name, staged_time, 0U,
+                                                  completion, start});
                 if (!result && completion) completion(staged_time, false);
                 return result;
             }});
         return {};
     }
-    return submit(Transmission{frame, sender, node->name, time_ns, 0U, std::move(completion)});
+    return submit(Transmission{frame, sender, node->name, time_ns, 0U, std::move(completion),
+                               std::move(start)});
 }
 
 Result<void> VirtualCanBus::inject(const CanFrame& frame, const std::uint64_t time_ns,
@@ -688,14 +712,15 @@ Result<void> VirtualCanBus::inject(const CanFrame& frame, const std::uint64_t ti
         auto* outbox = active_can_scope->outbox;
         outbox->push_back({staged_time, DeferredCanScope::boardIndex(), DeferredCanScope::nextSequence(),
             DeferredCanCommand::Operation::inject, [this, frame, staged_time, completion = std::move(completion)]() mutable {
-                auto result = submit(Transmission{frame, std::nullopt, "external", staged_time, 0U, completion});
+                auto result = submit(Transmission{frame, std::nullopt, "external", staged_time, 0U,
+                                                  completion, {}});
                 if (!result && completion) completion(staged_time, false);
                 return result;
             }});
         return {};
     }
     return submit(Transmission{frame, std::nullopt, "external", time_ns, 0U,
-                              std::move(completion)});
+                              std::move(completion), {}});
 }
 
 } // namespace fil::devices

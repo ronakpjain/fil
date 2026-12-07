@@ -554,7 +554,7 @@ TEST(CanBusTest, MissingAckRetriesUntilSenderReportsBusOff) {
     return attempts < 3U;
   });
   bus.setNodeStateProvider(silent.value(), [] {
-    return fil::devices::VirtualCanBus::NodeState::error_passive;
+    return fil::devices::VirtualCanBus::NodeState::bus_off;
   });
   fil::devices::CanFrame frame;
   frame.id = 0x123U;
@@ -567,6 +567,57 @@ TEST(CanBusTest, MissingAckRetriesUntilSenderReportsBusOff) {
   EXPECT_EQ(attempts, 3U);
   EXPECT_EQ(completions, 1U);
   EXPECT_EQ(bus.queuedTransmissions(), 0U);
+}
+
+TEST(CanBusTest, ErrorPassiveNodesStillAcknowledgeFrames) {
+  fil::sim::EventLoop loop;
+  fil::devices::VirtualCanBus bus("passive-ack", 500'000U,
+      fil::devices::VirtualCanBus::DeliveryMode::timed, 4U);
+  bus.setEventLoop(&loop);
+  const auto sender = bus.attach("sender", false, [](const auto&, auto) {});
+  const auto receiver = bus.attach("receiver", false, [](const auto&, auto) {});
+  ASSERT_TRUE(sender && receiver);
+  bus.setNodeStateProvider(sender.value(), [] {
+    return fil::devices::VirtualCanBus::NodeState::active;
+  });
+  bus.setNodeStateProvider(receiver.value(), [] {
+    return fil::devices::VirtualCanBus::NodeState::error_passive;
+  });
+  std::uint32_t failures = 0U;
+  fil::devices::CanFrame frame;
+  frame.id = 0x321U;
+  ASSERT_TRUE(bus.send(sender.value(), frame, 0U,
+      [&](auto, bool success) { if (!success) ++failures; }));
+  static_cast<void>(loop.runDueEvents(1'000'000U));
+  EXPECT_EQ(failures, 0U)
+      << "ISO 11898-1 error-passive nodes acknowledge correctly received frames";
+  EXPECT_EQ(bus.queuedTransmissions(), 0U);
+}
+
+TEST(CanBusTest, ClassicDlcNineToFifteenCarryEightDataBytes) {
+  fil::devices::CanFrame eight;
+  eight.id = 0x123U;
+  eight.dlc = 8U;
+  for (std::size_t i = 0; i < 8U; ++i) eight.data[i] = static_cast<std::uint8_t>(0x30U + i);
+  fil::devices::CanFrame long_dlc = eight;
+  long_dlc.dlc = 15U;
+
+  EXPECT_TRUE(fil::devices::validate(long_dlc))
+      << "ISO 11898-1 permits classic DLC 9..15";
+  EXPECT_EQ(fil::devices::payloadLength(long_dlc), 8U);
+  const auto eight_bits = fil::devices::classicCanStuffedFrameBits(eight);
+  const auto long_bits = fil::devices::classicCanStuffedFrameBits(long_dlc);
+  ASSERT_TRUE(eight_bits && long_bits);
+  EXPECT_LE(long_bits.value(), eight_bits.value() + 8U)
+      << "classic DLC 15 uses an eight-byte data field, not 64 bytes";
+  EXPECT_GE(long_bits.value() + 8U, eight_bits.value())
+      << "DLC nibble and CRC differences stay small";
+  const auto eight_ns = fil::devices::classicCanDurationNs(eight, 500'000U);
+  const auto long_ns = fil::devices::classicCanDurationNs(long_dlc, 500'000U);
+  ASSERT_TRUE(eight_ns && long_ns);
+  constexpr std::uint64_t tolerance_ns = 8U * 2'000U;
+  EXPECT_LE(long_ns.value(), eight_ns.value() + tolerance_ns);
+  EXPECT_GE(long_ns.value() + tolerance_ns, eight_ns.value());
 }
 
 TEST(CanBusTest, ValidatesFramesAndAttachments) {
