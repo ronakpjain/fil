@@ -51,7 +51,7 @@ void attachEraseToMemory(
 // RM0440 §3.3.3/Table 9 and §3.3.4 ART; the snapshot API is simulator-only.
 TEST(FlashTimingTest, ReversibleFetchSnapshotMatchesLiveTimingAtEveryBoundary) {
     fil::stm32g4::FlashPeripheral flash;
-    for (const auto [base, size] :
+    for (const auto& [base, size] :
          {std::pair{0x08100000U, 8192U}, std::pair{0U, 8192U}, std::pair{0x08000000U, 0U},
           std::pair{0xffffe000U, 8192U}, std::pair{0xfffffff0U, 32U}}) {
         flash.setEraseGeometry(base, 4096U, size);
