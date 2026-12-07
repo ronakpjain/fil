@@ -850,7 +850,7 @@ TEST(Stm32G4Test, ExtiDedicatedAndSharedInterruptOutputsAssertAndClear) {
         {0U, 0U}, {1U, 1U}, {2U, 2U}, {3U, 3U}, {4U, 4U},
         {5U, 5U}, {9U, 5U}, {10U, 6U}, {15U, 6U},
     }};
-    for (const auto [pin, output] : routes) {
+    for (const auto& [pin, output] : routes) {
         fil::stm32g4::ExtiPeripheral exti;
         std::vector<bool> transitions;
         exti.setInterruptLevelCallback([&](std::uint32_t line, bool level) {

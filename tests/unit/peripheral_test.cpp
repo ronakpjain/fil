@@ -1410,7 +1410,7 @@ TEST(PeripheralTest, UsartInterruptEnablesIndependentlyAssertAndDeassert) {
         {1U << 4U, 1U << 4U}, {1U << 5U, 1U << 5U},
         {1U << 6U, 1U << 6U}, {1U << 7U, 1U << 7U},
     }};
-    for (const auto [enable, flag] : gates) {
+    for (const auto& [enable, flag] : gates) {
         fil::sim::EventLoop loop;
         fil::stm32g4::UsartPeripheral uart("USART1", &loop);
         std::vector<bool> levels;
@@ -1523,7 +1523,7 @@ TEST(PeripheralTest, DmaByteHalfwordWordAndBothDirectionsHonorIncrementBits) {
     };
     for (const WidthCase width : widths) {
         for (const bool memory_to_peripheral : {false, true}) {
-            for (const auto [pinc, minc] : increment_modes) {
+            for (const auto& [pinc, minc] : increment_modes) {
                 fil::mem::MemoryBus bus;
                 ASSERT_TRUE(bus.mapRam(0x20000000U, 0x100U, "dma-width-matrix"));
                 fil::stm32g4::DmaPeripheral dma("DMA", 1U, &bus);

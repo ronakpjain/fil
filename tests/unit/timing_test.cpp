@@ -161,7 +161,7 @@ TEST(RealTimingTest, DataBusTimingAddsBlockingStallsSeparatelyFromFetch) {
         bool store;
         std::uint64_t data_stalls;
     };
-    for (const auto [address, store, data_stalls] : {
+    for (const auto& [address, store, data_stalls] : {
              Case{0x20000000U, false, 0U}, Case{0x20000001U, false, 1U},
              Case{0x08000000U, false, 4U}, Case{0x40000024U, false, 1U},
              Case{0x40000024U, true, 0U},
