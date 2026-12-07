@@ -457,7 +457,8 @@ inline void parallelSaturatingHalving(CpuState& state, const DecodedInstruction&
     const auto combine = [&](const std::int64_t value, const std::uint32_t bits) -> std::uint32_t {
         if (halving) {
             return static_cast<std::uint32_t>(signed_op
-                ? (value >> 1) : (static_cast<std::uint64_t>(value) >> 1));
+                ? static_cast<std::uint64_t>(value >> 1)
+                : (static_cast<std::uint64_t>(value) >> 1));
         }
         if (saturating) {
             return signed_op
@@ -563,7 +564,7 @@ inline void dspMultiply(CpuState& state, const DecodedInstruction& op) noexcept 
         const std::int64_t product = rn * halfword(rm_word, operation == 11U);
         result = static_cast<std::uint32_t>(product >> 16U);
     } else if (operation >= 12U && operation <= 19U) {
-        const bool multiply_only = operation >= 14U && operation <= 15U
+        const bool multiply_only = (operation >= 14U && operation <= 15U)
             || operation >= 18U;
         const bool subtract = operation >= 16U;
         const bool exchange = (operation & 1U) != 0U;

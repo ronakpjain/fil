@@ -218,7 +218,15 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
         -Wimplicit-fallthrough
         -Wconditional-uninitialized
         -Wnull-dereference
+        # GCC's -Wparentheses flags &&-inside-||; Clang keeps that in a
+        # separate group, so name it explicitly for the same coverage.
+        -Wlogical-op-parentheses
     )
+endif()
+if(NOT MSVC)
+    # GCC and Clang fail on warnings alike so either toolchain surfaces new
+    # diagnostics before CI does.
+    list(APPEND FIL_WARNING_FLAGS -Werror)
 endif()
 
 function(fil_set_project_options target)
