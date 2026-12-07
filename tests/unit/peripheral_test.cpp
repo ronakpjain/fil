@@ -156,7 +156,9 @@ TEST(PeripheralTest, ModelsRangeOneBoostControl) {
     pwr.reset();
     const auto reset = pwr.read(0x80U, fil::mem::AccessSize::word, read_context);
     ASSERT_TRUE(reset);
-    EXPECT_EQ(reset.value(), 1U << 8U);
+    // RM0440 §6.4.22: CR5 is reset by power-on reset only, so a system
+    // reset preserves the cleared R1MODE (boost) selection.
+    EXPECT_EQ(reset.value(), 0U);
     EXPECT_FALSE(pwr.read(0x84U, fil::mem::AccessSize::word, read_context));
 }
 
@@ -343,6 +345,10 @@ TEST(PeripheralTest, SequencesAdcChannelsWithRegisterDerivedTiming) {
                     .hasValue() &&
                 adc.write(0x30, fil::mem::AccessSize::word, sequence, write_context).hasValue())
         << "configures a two-rank ADC sequence with 640.5-cycle sampling";
+    // OVRMOD lets the second rank overwrite the first in DR (no DR read between ranks).
+    EXPECT_TRUE(adc.write(0x0c, fil::mem::AccessSize::word,
+                          (1U << 12U) | (1U << 31U), write_context).hasValue())
+        << "overrun overwrites DR";
     EXPECT_TRUE(
         adc.write(0x08, fil::mem::AccessSize::word, 1U | (1U << 2U), write_context).hasValue())
         << "starts a register-timed ADC sequence";
@@ -825,7 +831,8 @@ TEST(PeripheralTest, DecimatesContinuousAdcScansWithoutDriftingSchedule) {
     EXPECT_TRUE(
         adc.write(0x04, fil::mem::AccessSize::word, (1U << 2U) | (1U << 3U), write_context)
                 .hasValue() &&
-            adc.write(0x0c, fil::mem::AccessSize::word, 1U << 13U, write_context).hasValue())
+            adc.write(0x0c, fil::mem::AccessSize::word,
+                      (1U << 13U) | (1U << 12U) | (1U << 31U), write_context).hasValue())
         << "enables EOC/EOS interrupts and continuous mode";
     EXPECT_TRUE(
         adc.write(0x08, fil::mem::AccessSize::word, 1U | (1U << 2U), write_context).hasValue())
@@ -868,7 +875,8 @@ TEST(PeripheralTest, DecimationSkipsMultiRankScansAsWholeScans) {
     });
     const std::uint32_t sequence = 1U | (2U << 6U) | (3U << 12U);
     EXPECT_TRUE(
-        adc.write(0x0c, fil::mem::AccessSize::word, 1U << 13U, write_context).hasValue() &&
+        adc.write(0x0c, fil::mem::AccessSize::word,
+                  (1U << 13U) | (1U << 12U) | (1U << 31U), write_context).hasValue() &&
         adc.write(0x30, fil::mem::AccessSize::word, sequence, write_context).hasValue())
         << "configures continuous two-rank ADC sequence";
     EXPECT_TRUE(
@@ -1040,7 +1048,8 @@ TEST(PeripheralTest, PwrResetVoltageRangeAndBoostFieldAreStable) {
     EXPECT_EQ(pwr.read(0x80, word, read_context).value() & (1U << 8U), 0U);
     pwr.reset();
     EXPECT_EQ(pwr.read(0, word, read_context).value(), 1U << 9U);
-    EXPECT_EQ(pwr.read(0x80, word, read_context).value(), 1U << 8U);
+    // CR5 survives system reset (POR-only); R1MODE stays cleared.
+    EXPECT_EQ(pwr.read(0x80, word, read_context).value(), 0U);
     // VOSF is deliberately simplified to always complete immediately; no regulator delay modeled.
 }
 
@@ -1188,6 +1197,9 @@ TEST(PeripheralTest, AdcRegularSequenceCoversAllSixteenRanks) {
     }
     for (std::uint32_t i = 0; i < 4U; ++i)
         ASSERT_TRUE(adc.write(0x30U + i * 4U, fil::mem::AccessSize::word, sqr[i], write_context));
+    // OVRMOD keeps every rank visible in DR; JQDIS preserves the reset default.
+    ASSERT_TRUE(adc.write(0x0c, fil::mem::AccessSize::word,
+                          (1U << 12U) | (1U << 31U), write_context));
     ASSERT_TRUE(adc.write(0x08, fil::mem::AccessSize::word, 1U | (1U << 2U), write_context));
     ASSERT_EQ(loop.runDueEvents(16U).events_executed, 16U);
     ASSERT_EQ(seen.size(), 16U);

@@ -388,6 +388,8 @@ public:
 
     /** @brief Legacy notification used by timers before the named clock graph existed. */
     void setClockChangedCallback(std::function<void(std::uint64_t)> callback);
+    /** @brief Test/benchmark override of the computed clock graph rate. */
+    void forceSystemClockHz(std::uint64_t hz);
     /** Reports HCLK and independently gated ADC12/ADC345 kernel clocks. */
     void setAdcClockChangedCallback(
         std::function<void(std::uint64_t, std::uint64_t, std::uint64_t, bool, bool, bool)> callback

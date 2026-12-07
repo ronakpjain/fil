@@ -466,11 +466,8 @@ TEST(BoardTest, WholeRamNeutralHighClockKeepsBoundedStrictlyIncreasingTiming) {
     auto cached = fil::sim::Board::load(fixtureBoard());
     ASSERT_TRUE(exact && cached);
     for (auto* board : {exact.value().get(), cached.value().get()}) {
-        ASSERT_TRUE(board->memory().write32(0x4002100cU, 2U | (127U << 8U) | (1U << 24U)));
-        const auto cr = board->memory().read32(0x40021000U);
-        ASSERT_TRUE(cr);
-        ASSERT_TRUE(board->memory().write32(0x40021000U, cr.value() | (1U << 24U)));
-        ASSERT_TRUE(board->memory().write32(0x40021008U, 3U));
+        // Test hook: hold an extreme 1016 MHz graph rate without an illegal PLL program.
+        board->peripherals().rcc().forceSystemClockHz(1'016'000'000U);
         ASSERT_EQ(board->peripherals().rcc().systemClockHz(), 1'016'000'000U);
         ASSERT_TRUE(installWholeRamNeutralPeriod(*board, 29U));
     }
@@ -985,7 +982,10 @@ TEST(BoardTest, IdempotentPeriodCacheRejectsChangedFlashClockAndCodeGeneration) 
         static_cast<void>(board.value()->materializeReversibleRamPrefix(
             *old_prefix, old_prefix->count));
         const auto old_frequency = board.value()->peripherals().rcc().systemClockHz();
-        ASSERT_TRUE(board.value()->memory().write32(0x40021008U, 0U)); // select MSI
+        // SW=00 is reserved on G4 (RM0440 §7.4.3 keeps HSI); HSI and HSE are both
+        // 16 MHz here, so force a distinct rate through the test hook to exercise
+        // clock-change invalidation.
+        board.value()->peripherals().rcc().forceSystemClockHz(old_frequency + 8'000'000U);
         ASSERT_NE(board.value()->peripherals().rcc().systemClockHz(), old_frequency);
         const auto fresh = board.value()->prepareReversibleRamPrefix(8U);
         ASSERT_TRUE(fresh);

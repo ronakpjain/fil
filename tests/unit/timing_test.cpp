@@ -230,11 +230,15 @@ TEST(RealTimingTest, Pll170MHzProgramRequiresFourWaitStates) {
     auto loaded = fil::sim::Board::load(config, true);
     ASSERT_TRUE(loaded.hasValue());
     auto& board = *loaded.value();
-    // HSE 16 MHz, M=4, N=85, R=2 -> (16/4)*85/2 = 170 MHz.
-    const std::uint32_t pll_config = 3U | (3U << 4U) | (85U << 8U) | (0U << 25U);
+    // HSE 16 MHz, M=4, N=85, R=2, REN=1 -> (16/4)*85/2 = 170 MHz.
+    // 170 MHz needs Range-1 boost (R1MODE=0) per DS12288.
+    const std::uint32_t pll_config = 3U | (3U << 4U) | (85U << 8U) | (1U << 24U) | (0U << 25U);
     const fil::mem::AccessContext context{fil::mem::AccessType::data_write, 0U};
+    ASSERT_TRUE(board.memory().write32(0x40007080U, 0U));
     ASSERT_TRUE(board.peripherals().rcc().write(0x0cU, fil::mem::AccessSize::word, pll_config, context)
                     .hasValue());
+    ASSERT_TRUE(board.peripherals().rcc().write(0x00U, fil::mem::AccessSize::word,
+        (1U << 16U) | (1U << 24U), context).hasValue());
     ASSERT_TRUE(board.peripherals().rcc().write(0x08U, fil::mem::AccessSize::word, 3U, context)
                     .hasValue());
     EXPECT_EQ(board.peripherals().rcc().systemClockHz(), 170'000'000U);

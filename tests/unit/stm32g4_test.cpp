@@ -347,6 +347,8 @@ TEST(Stm32G4Test, AdcCommonClockTracksRccPllChanges) {
     constexpr auto half = fil::mem::AccessSize::halfword;
     // HSE=16 MHz, PLLM=3 (/4), PLLN=85 -> 340 MHz VCO, PLLR=00 (/2),
     // PLLREN=1 -> 170 MHz SYSCLK/HCLK (RM0440 §7.4.4; VCO must stay <=344 MHz).
+    // 170 MHz needs Range-1 boost (R1MODE=0) per DS12288.
+    ASSERT_TRUE(mcu.value()->router().write(0x7080U, word, 0U, {}));
     ASSERT_TRUE(mcu.value()->router().write(0x2100cU, word,
         3U | (3U << 4U) | (85U << 8U) | (1U << 24U) | (0U << 25U), {}));
     ASSERT_TRUE(mcu.value()->router().write(0x21000U, word,
@@ -389,6 +391,7 @@ TEST(Stm32G4Test, Adc5RoutesItsDmaRequestAndDedicatedInterrupt) {
     ASSERT_NE(adc5, nullptr);
     adc5->setChannelValue(0U, 0x5a5U);
     ASSERT_TRUE(adc5->write(0x04U, word, 1U << 2U, {})); // EOC interrupt.
+    ASSERT_TRUE(adc5->write(0x0cU, word, 1U, {})); // CFGR.DMAEN.
     ASSERT_TRUE(adc5->write(0x08U, word, 1U, {}));
     ASSERT_TRUE(adc5->write(0x08U, word, 1U | (1U << 2U), {}));
     ASSERT_EQ(events.runDueEvents(5000U).events_executed, 1U);

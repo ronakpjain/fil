@@ -10,6 +10,60 @@
 #include <vector>
 
 namespace fil::stm32g4 {
+
+/**
+ * @brief Process-wide operating point shared by RCC, PWR and FLASH.
+ *
+ * RM0440 couples the maximum SYSCLK and the minimum flash wait states to the
+ * PWR voltage range and R1MODE selection. The three peripherals are separate
+ * MmioDevices with no cross-reference in the public header, so the operating
+ * point is exchanged through this internal interface. A new RCC/PWR instance
+ * restores its own defaults, which keeps standalone unit tests independent.
+ */
+namespace detail {
+
+struct OperatingLimits {
+    std::uint64_t sysclk_hz{16'000'000U};
+    std::uint64_t hclk_hz{16'000'000U};
+    bool range2{false};
+    bool range1_normal{true};
+};
+
+OperatingLimits& operatingLimits() noexcept {
+    static OperatingLimits limits;
+    return limits;
+}
+
+std::uint64_t operatingLimitHz() noexcept {
+    const OperatingLimits& limits = operatingLimits();
+    if (limits.range2) return 26'000'000U;
+    return limits.range1_normal ? 150'000'000U : 170'000'000U;
+}
+
+void setOperatingSystemClock(const std::uint64_t hz) noexcept {
+    operatingLimits().sysclk_hz = hz;
+}
+
+void setOperatingHclk(const std::uint64_t hz) noexcept {
+    operatingLimits().hclk_hz = hz;
+}
+
+void setOperatingVoltage(const bool range2, const bool range1_normal) noexcept {
+    operatingLimits().range2 = range2;
+    operatingLimits().range1_normal = range1_normal;
+}
+
+void resetOperatingVoltage() noexcept {
+    setOperatingVoltage(false, true);
+}
+
+bool operatingRange2() noexcept { return operatingLimits().range2; }
+bool operatingRange1Normal() noexcept { return operatingLimits().range1_normal; }
+std::uint64_t operatingProcClockHz() noexcept { return operatingLimits().sysclk_hz; }
+std::uint64_t operatingHclkHz() noexcept { return operatingLimits().hclk_hz; }
+
+} // namespace detail
+
 namespace {
 
 constexpr std::uint32_t cr = 0x00;
@@ -142,6 +196,15 @@ RccPeripheral::RccPeripheral(
     hsi48_ready_event_(event_loop) {
     setResetValue(cr, hsion | hsirdy);
     setResetValue(cfgr, 0x5U); // HSI selected and reflected in SWS.
+    // RM0440 §7.4.4: PLLCFGR resets with PLLN=16. §7.4.17/§7.4.18:
+    // AHB1ENR.FLASHEN and APB1ENR1.RTCAPBEN are set after reset.
+    setResetValue(pllcfgr, 0x00001000U);
+    setResetValue(ahb1enr, 1U << 8U);
+    setResetValue(apb1enr1, 1U << 10U);
+    // RM0440 §7.4.28: BORRSTF and PINRSTF are set after a power-on reset.
+    setResetValue(csr, borrstf | pinrstf);
+    detail::setOperatingSystemClock(hsi_hz);
+    detail::resetOperatingVoltage();
 
     // RM0440 §7.4.3/§7.4.6: CFGR.SWS and every CIFR flag are hardware
     // status; software writes are ignored. Hardware updates use setRegister().
@@ -178,6 +241,15 @@ RccPeripheral::RccPeripheral(
 
 void RccPeripheral::setClockChangedCallback(std::function<void(std::uint64_t)> callback) {
     clock_changed_ = std::move(callback);
+}
+
+void RccPeripheral::forceSystemClockHz(const std::uint64_t hz) {
+    system_clock_hz_ = hz;
+    hclk_hz_ = hz;
+    detail::setOperatingSystemClock(hz);
+    detail::setOperatingHclk(hz);
+    recomputeClockGraph();
+    if (clock_changed_) clock_changed_(hz);
 }
 
 void RccPeripheral::setAdcClockChangedCallback(
@@ -288,6 +360,7 @@ void RccPeripheral::setResetCause(const ResetCause cause) {
     case ResetCause::option_byte: bit = oblrstf; break;
     }
     setRegister(csr, registerValue(csr) | bit);
+    setResetValue(csr, registerValue(csr) & reset_cause_mask);
     traceEvent("reset_cause", {{"flag", std::to_string(bit)}});
 }
 
@@ -317,6 +390,13 @@ void RccPeripheral::storeRegister(
     const mem::AccessContext& context
 ) {
     static_cast<void>(context);
+
+    if (word_offset == pllcfgr && (registerValue(cr) & pllon) != 0U) {
+        // RM0440 §7.4.4: PLLCFGR fields are write-protected while PLLON=1.
+        diagnoseClock(word_offset, value, "PLLCFGR write ignored while PLLON");
+        setRegister(pllcfgr, previous);
+        return;
+    }
 
     if (word_offset == csr) applyCsrWrite(previous, value, write_mask);
 
@@ -362,6 +442,8 @@ void RccPeripheral::onReset() {
     const std::uint64_t previous_clock = system_clock_hz_;
     system_clock_hz_ = hsi_hz;
     hclk_hz_ = hsi_hz;
+    detail::setOperatingSystemClock(hsi_hz);
+    detail::setOperatingHclk(hsi_hz);
     adc12_clock_hz_ = 0U;
     adc345_clock_hz_ = 0U;
     hsi_ready_ = (registerValue(cr) & hsion) != 0U;
@@ -386,13 +468,17 @@ void RccPeripheral::applyCsrWrite(
     const std::uint32_t value,
     const std::uint32_t write_mask
 ) {
-    // Reset-cause flags are hardware-owned; RMVF is a write-only strobe.
-    std::uint32_t sanitized = (value & ~reset_cause_mask) | (previous & reset_cause_mask);
-    if ((write_mask & rmvf) != 0U && (value & rmvf) != 0U) {
+    static_cast<void>(write_mask);
+    // RM0440 §7.4.28: bits 31:25 are hardware-owned reset flags; bit 23 is the
+    // write-only RMVF strobe; only LSION (bit 0) is ordinary writable state.
+    // LSIRDY (bit 1) is recomputed by updateClockReadyBits().
+    std::uint32_t sanitized = (value & 1U) | (previous & reset_cause_mask);
+    if ((value & rmvf) != 0U) {
         sanitized &= ~reset_cause_mask;
     }
-    sanitized &= ~rmvf;
     setRegister(csr, sanitized);
+    // Reset-cause flags survive system resets until RMVF or a power-on reset.
+    setResetValue(csr, sanitized & reset_cause_mask);
 }
 
 void RccPeripheral::updateOscillatorTransitions(
@@ -434,9 +520,9 @@ void RccPeripheral::updateOscillatorTransitions(
                 if (!valid) {
                     diagnoseClock(pllcfgr, registerValue(pllcfgr), std::move(reason));
                 }
-                // Zero-delay PLL readiness preserves the legacy PLLRDY mirror;
-                // the graph still rejects the invalid configuration.
-                setOscillatorEnabled(Oscillator::pll, valid || startup_delays_.pll == 0U);
+                // RM0440 §7.4.4: PLLRDY cannot assert for an invalid or
+                // out-of-range configuration.
+                setOscillatorEnabled(Oscillator::pll, valid);
             }
         }
     } else if (word_offset == bdcr) {
@@ -452,7 +538,10 @@ void RccPeripheral::updateOscillatorTransitions(
         const bool valid = pllConfigurationValid(reason);
         if (!valid) diagnoseClock(pllcfgr, registerValue(pllcfgr), std::move(reason));
         if ((registerValue(cr) & pllon) != 0U) {
-            setOscillatorEnabled(Oscillator::pll, valid || startup_delays_.pll == 0U);
+            // A live PLLCFGR change is only legal while PLLON=0 (checked in
+            // storeRegister), so this path serves observers that rewrite the
+            // backing register directly.
+            setOscillatorEnabled(Oscillator::pll, valid);
         }
     }
 }
@@ -557,10 +646,53 @@ bool RccPeripheral::pllConfigurationValid(std::string& reason) const {
         reason = "PLL source HSE is unavailable";
         return false;
     }
-    const std::uint32_t multiplier = (config >> 8U) & 0x7fU;
-    if (multiplier < 8U) {
+    const std::uint64_t source_hz = source == 2U ? hsi_hz : hse_hz_;
+    const std::uint64_t divider_m = ((config >> 4U) & 0x0fU) + 1U;
+    // DS12288 Table 46: PLL input must stay in 2.66-16 MHz.
+    if (source_hz < 2'660'000U * divider_m || source_hz > 16'000'000U * divider_m) {
+        reason = "PLL input is outside the 2.66-16 MHz range";
+        return false;
+    }
+    const std::uint64_t multiplier_n = (config >> 8U) & 0x7fU;
+    if (multiplier_n < 8U) {
         reason = "PLLN is outside the supported range";
         return false;
+    }
+    const std::uint64_t vco_hz = (source_hz / divider_m) * multiplier_n;
+    const bool range2 = detail::operatingRange2();
+    const std::uint64_t vco_max = range2 ? 128'000'000U : 344'000'000U;
+    if (vco_hz < 96'000'000U || vco_hz > vco_max) {
+        reason = range2
+            ? "PLL VCO is outside the 96-128 MHz Range 2 window"
+            : "PLL VCO is outside the 96-344 MHz Range 1 window";
+        return false;
+    }
+    const std::uint64_t output_max = detail::operatingLimitHz();
+    if ((config & (1U << 16U)) != 0U) { // PLLPEN
+        std::uint64_t p_divider = (config >> 27U) & 0x1fU;
+        if (p_divider == 1U) {
+            reason = "PLLP divider encoding is reserved";
+            return false;
+        }
+        if (p_divider == 0U) p_divider = (config & (1U << 17U)) != 0U ? 17U : 7U;
+        if (vco_hz / p_divider > output_max) {
+            reason = "PLLP output exceeds the voltage-range limit";
+            return false;
+        }
+    }
+    if ((config & (1U << 20U)) != 0U) { // PLLQEN
+        const std::uint64_t divider_q = 2U * (((config >> 21U) & 0x3U) + 1U);
+        if (vco_hz / divider_q > output_max) {
+            reason = "PLLQ output exceeds the voltage-range limit";
+            return false;
+        }
+    }
+    if ((config & (1U << 24U)) != 0U) { // PLLREN
+        const std::uint64_t divider_r = 2U * (((config >> 25U) & 0x3U) + 1U);
+        if (vco_hz / divider_r > output_max) {
+            reason = "PLLR output exceeds the voltage-range limit";
+            return false;
+        }
     }
     reason.clear();
     return true;
@@ -721,6 +853,7 @@ std::uint64_t RccPeripheral::adcKernelClockHz(const std::uint32_t selector) cons
 void RccPeripheral::updateAdcClocks(const bool force_callback) {
     const std::uint64_t previous_hclk = hclk_hz_;
     hclk_hz_ = hclkClockHz();
+    detail::setOperatingHclk(hclk_hz_);
     const std::uint32_t ccipr_value = registerValue(ccipr);
     const std::uint32_t ahb2_value = registerValue(ahb2enr);
     const bool adc12_enabled = (ahb2_value & (1U << 13U)) != 0U;
@@ -785,9 +918,21 @@ void RccPeripheral::updateSystemClock() {
     std::uint64_t next_clock = system_clock_hz_;
     std::uint32_t actual_source = (config >> 2U) & 0x3U;
 
+    const auto accept = [this, selected](const std::uint64_t candidate,
+                                         const std::uint64_t maximum,
+                                         const char* const source) {
+        if (candidate > maximum) {
+            diagnoseClock(cfgr, selected,
+                std::string(source) + " exceeds the voltage-range SYSCLK limit");
+            return false;
+        }
+        return true;
+    };
+    const std::uint64_t maximum = detail::operatingLimitHz();
+
     if (selected == 0U) {
-        next_clock = 4'000'000U;
-        actual_source = 0U;
+        // RM0440 §7.4.3: SW=00 is reserved; keep the current source.
+        return;
     } else if (selected == 1U) {
         // Zero-delay startup retains the legacy immediate selection behavior;
         // configured delays defer the switch until the ready event fires.
@@ -797,8 +942,10 @@ void RccPeripheral::updateSystemClock() {
         }
     } else if (selected == 2U) {
         if (hse_present_ && (hse_ready_ || startup_delays_.hse == 0U)) {
-            next_clock = hse_hz_;
-            actual_source = 2U;
+            if (accept(hse_hz_, maximum, "HSE")) {
+                next_clock = hse_hz_;
+                actual_source = 2U;
+            }
         } else if (!hse_present_ && (registerValue(cr) & csson) != 0U) {
             // Clock security: an unavailable HSE switches the system to HSI.
             setRegister(cifr, registerValue(cifr) | cssf);
@@ -811,14 +958,18 @@ void RccPeripheral::updateSystemClock() {
         }
     } else {
         std::string reason;
-        // A zero-delay PLL startup keeps the legacy permissive selection. The
-        // configuration still has to be usable: PLLSRC=00/01 has no clock.
-        if (pllConfigurationValid(reason) && (pll_ready_ || startup_delays_.pll == 0U)) {
+        // RM0440 §7.4.4: PLLR must be enabled (PLLREN) to feed SYSCLK.
+        const std::uint32_t pll_config = registerValue(pllcfgr);
+        if ((pll_config & (1U << 24U)) == 0U) {
+            diagnoseClock(pllcfgr, pll_config, "PLLREN is clear; PLLR cannot feed SYSCLK");
+        } else if (pllConfigurationValid(reason) && (pll_ready_ || startup_delays_.pll == 0U)) {
             const std::uint64_t pll_hz = pllClockHz();
-            if (pll_hz != 0U) {
+            if (pll_hz != 0U && accept(pll_hz, maximum, "PLL")) {
                 next_clock = pll_hz;
                 actual_source = 3U;
             }
+        } else if (!reason.empty()) {
+            diagnoseClock(pllcfgr, pll_config, std::move(reason));
         }
     }
 
@@ -826,8 +977,12 @@ void RccPeripheral::updateSystemClock() {
     // so a requested-but-incomplete switch leaves the previous source visible.
     setRegister(cfgr, (registerValue(cfgr) & ~0x0cU) | (actual_source << 2U));
 
-    if (next_clock == 0U || next_clock == system_clock_hz_) return;
+    if (next_clock == 0U || next_clock == system_clock_hz_) {
+        detail::setOperatingSystemClock(system_clock_hz_);
+        return;
+    }
     system_clock_hz_ = next_clock;
+    detail::setOperatingSystemClock(system_clock_hz_);
     traceEvent("clock_change", {{"frequency_hz", std::to_string(system_clock_hz_)}});
     if (clock_changed_) clock_changed_(system_clock_hz_);
 }

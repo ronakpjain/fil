@@ -74,6 +74,8 @@ TEST_F(RccClockTest, ComputesAhbApbTimerAndUartDomainsFromRegisters) {
 // software enables with read-only RDY bits. CONFLICT: model clears all three
 // (see CONFLICTS.md).
 TEST_F(RccClockTest, LegacyReadyFlagsMirrorEnableBits) {
+    // Valid PLL configuration so PLLRDY is meaningful: HSI/1*18/2 = 144 MHz.
+    ASSERT_TRUE(rcc.write(0x0cU, word, 2U | (18U << 8U) | (1U << 24U), {}));
     write(0x00U, (1U << 8U) | (1U << 16U) | (1U << 24U));
     const std::uint32_t ready = read(0x00U);
     EXPECT_NE(ready & (1U << 10U), 0U);
@@ -84,7 +86,6 @@ TEST_F(RccClockTest, LegacyReadyFlagsMirrorEnableBits) {
     const std::uint32_t stopped = read(0x00U);
     // RM0440 §7.4.1: HSION is forced to 1 while HSI16 is SYSCLK, so HSIRDY
     // cannot drop; HSE and PLL are ordinary enables and do drop.
-    // CONFLICT: model clears HSION/HSIRDY (yields 0 for all three bits).
     EXPECT_EQ(stopped & ((1U << 10U) | (1U << 17U) | (1U << 25U)), 1U << 10U);
 }
 
@@ -234,11 +235,12 @@ TEST_F(RccClockTest, InvalidPllProgrammingIsDiagnosedAndNotSelected) {
 
     // A valid HSI-sourced PLL becomes usable without an event-loop deadline.
     // RM0440 §7.4.4 requires PLL disabled for PLLCFGR writes and PLLREN=1.
+    // Default PWR reset is Range 1 normal, so the 150 MHz ceiling applies.
     write(0x00U, 1U << 8U); // PLL off, HSI on
-    write(0x0cU, 2U | (20U << 8U) | (1U << 24U));
+    write(0x0cU, 2U | (18U << 8U) | (1U << 24U)); // 16*18/2 = 144 MHz
     write(0x00U, (1U << 8U) | (1U << 24U)); // PLL on
-    EXPECT_EQ(rcc.systemClockHz(), 160'000'000U);
-    EXPECT_EQ(rcc.clockDomain("pll").hz, 160'000'000U);
+    EXPECT_EQ(rcc.systemClockHz(), 144'000'000U);
+    EXPECT_EQ(rcc.clockDomain("pll").hz, 144'000'000U);
     EXPECT_EQ(read(0x00U) & (1U << 25U), 1U << 25U);
 }
 
@@ -290,6 +292,9 @@ TEST_F(RccClockTest, WatchdogResetCausesAreRoAndRmvfIsAWriteStrobe) {
     rcc.setResetCause(fil::stm32g4::ResetCause::software);
     EXPECT_EQ(rcc.resetCauseFlags(), 1U << 28U);
     rcc.reset();
+    // RM0440 §7.4.28: reset causes survive a system reset until RMVF.
+    EXPECT_EQ(rcc.resetCauseFlags(), 1U << 28U);
+    write(0x94U, 1U << 23U); // RMVF
     EXPECT_EQ(rcc.resetCauseFlags(), 0U);
     // The board restart path records the watchdog after the peripheral reset.
     rcc.setWatchdogResetCause(true);
@@ -309,6 +314,74 @@ TEST_F(RccClockTest, UnmodeledRccReadbackSurvivesClockRecomputation) {
 
     write(0x88U, 2U << 28U);
     EXPECT_EQ(read(0x10U), 0x12345678U);
+}
+
+// RM0440 §7.4.28: power-on CSR carries BORRSTF and PINRSTF and the reserved
+// bits are not software-writable.
+TEST_F(RccClockTest, CsrResetValueAndReservedBits) {
+    EXPECT_EQ(read(0x94U), 0x0c000000U);
+    write(0x94U, 0xffffffffU);
+    EXPECT_EQ(read(0x94U) & 0xffffffe0U, 0U)
+        << "only LSION remains writable; RMVF clears the cause flags";
+}
+
+// DS12288 §5.3.1 / RM0440 §7.4.4: PLL VCO, output and SYSCLK limits.
+TEST_F(RccClockTest, PllAndSysclkLimitsAreDiagnosedAndRejected) {
+    std::vector<ClockDiagnostic> diagnostics;
+    rcc.setClockDiagnosticCallback([&diagnostics](const ClockDiagnostic& diagnostic) {
+        diagnostics.push_back(diagnostic);
+    });
+
+    // 16 MHz * 127 = 2032 MHz VCO, far above the 344 MHz Range-1 ceiling.
+    write(0x00U, 1U << 8U);
+    write(0x0cU, 2U | (127U << 8U) | (1U << 24U));
+    write(0x00U, (1U << 8U) | (1U << 24U));
+    EXPECT_FALSE(diagnostics.empty());
+    EXPECT_NE(diagnostics.back().reason.find("VCO"), std::string::npos);
+    EXPECT_EQ(rcc.systemClockHz(), 16'000'000U) << "invalid PLL never locks";
+
+    // VCO 320 MHz, PLLR=00 (/2) = 160 MHz exceeds Range 1 normal (150 MHz).
+    diagnostics.clear();
+    write(0x00U, 1U << 8U);
+    write(0x0cU, 2U | (20U << 8U) | (1U << 24U));
+    write(0x00U, (1U << 8U) | (1U << 24U));
+    EXPECT_FALSE(diagnostics.empty());
+    EXPECT_NE(diagnostics.back().reason.find("PLLR"), std::string::npos);
+    write(0x08U, 3U);
+    EXPECT_EQ(rcc.systemClockHz(), 16'000'000U)
+        << "out-of-range PLL output cannot become SYSCLK";
+
+    // PLLREN=0 disables PLLR as a SYSCLK source even with valid arithmetic.
+    diagnostics.clear();
+    write(0x00U, 1U << 8U);
+    write(0x0cU, 2U | (18U << 8U));
+    write(0x00U, (1U << 8U) | (1U << 24U));
+    EXPECT_EQ(read(0x00U) & (1U << 25U), 1U << 25U) << "the PLL itself can lock";
+    write(0x08U, 3U);
+    EXPECT_EQ(rcc.systemClockHz(), 16'000'000U);
+    EXPECT_FALSE(diagnostics.empty());
+    EXPECT_NE(diagnostics.back().reason.find("PLLREN"), std::string::npos);
+}
+
+// RM0440 §6.4.1/§6.4.22 + Table 38: the PWR range bounds the SYSCLK maximum.
+TEST_F(RccClockTest, PwrVoltageRangeBoundsPllConfiguration) {
+    fil::stm32g4::PwrPeripheral pwr(&loop, &trace);
+    ASSERT_TRUE(pwr.write(0x00U, word, 2U << 9U, {})); // Range 2 (<=26 MHz)
+    // 16 MHz * 10 / 2 = 80 MHz: legal VCO, illegal Range-2 output.
+    write(0x00U, 1U << 8U);
+    write(0x0cU, 2U | (10U << 8U) | (1U << 24U));
+    write(0x00U, (1U << 8U) | (1U << 24U));
+    EXPECT_EQ(rcc.systemClockHz(), 16'000'000U);
+    EXPECT_FALSE(rcc.clockDomain("pll").enabled);
+
+    // Range 1 boost (R1MODE=0) permits PLLR up to 170 MHz.
+    ASSERT_TRUE(pwr.write(0x00U, word, 1U << 9U, {}));
+    ASSERT_TRUE(pwr.write(0x80U, word, 0U, {}));
+    write(0x00U, 1U << 8U);
+    write(0x0cU, 2U | (20U << 8U) | (1U << 24U)); // 160 MHz
+    write(0x00U, (1U << 8U) | (1U << 24U));
+    write(0x08U, 3U);
+    EXPECT_EQ(rcc.systemClockHz(), 160'000'000U);
 }
 
 } // namespace

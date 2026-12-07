@@ -1,12 +1,22 @@
 #include "fil/stm32g4/peripheral.hpp"
 
 #include <cstdint>
+#include <string>
 #include <utility>
 
 namespace fil::stm32g4 {
+
+namespace detail {
+// Defined in rcc.cpp; the public header carries no PWR/RCC cross-reference.
+void setOperatingVoltage(bool range2, bool range1_normal) noexcept;
+std::uint64_t operatingProcClockHz() noexcept;
+std::uint64_t operatingLimitHz() noexcept;
+} // namespace detail
+
 namespace {
 
 constexpr std::uint32_t cr1 = 0x00U;
+constexpr std::uint32_t cr2 = 0x04U;
 constexpr std::uint32_t cr3 = 0x08U;
 constexpr std::uint32_t cr4 = 0x0cU;
 constexpr std::uint32_t sr1 = 0x10U;
@@ -30,6 +40,9 @@ constexpr std::uint32_t sbf = 1U << 8U;
 
 constexpr std::uint32_t vosf = 1U << 10U;
 constexpr std::uint32_t reglpf = 1U << 9U;
+constexpr std::uint32_t reglps = 1U << 8U;
+constexpr std::uint32_t flash_rdy = 1U << 7U;
+constexpr std::uint32_t r1mode = 1U << 8U;
 
 bool pinSource(const PwrPeripheral::WakeupSource source, std::uint32_t& pin) noexcept {
     using Source = PwrPeripheral::WakeupSource;
@@ -85,7 +98,8 @@ PwrPeripheral::PwrPeripheral(
     setResetValue(cr3, eiwul);
     // CR5 at offset 0x80 resets to Range 1 normal mode. Firmware clears
     // R1MODE to enable boost before selecting a clock above 150 MHz.
-    setResetValue(cr5, 1U << 8U);
+    setResetValue(cr5, r1mode);
+    detail::setOperatingVoltage(false, true);
     reset();
 }
 
@@ -94,6 +108,7 @@ PwrPeripheral::LowPowerMode PwrPeripheral::configuredLowPowerMode() const noexce
     case 0U: return LowPowerMode::stop0;
     case 1U: return LowPowerMode::stop1;
     case 3U: return LowPowerMode::standby;
+    case 2U: return LowPowerMode::stop0; // Reserved encoding; rejected on entry.
     default: return LowPowerMode::shutdown;
     }
 }
@@ -124,6 +139,17 @@ void PwrPeripheral::storeRegister(
         const std::uint32_t next = (value & ~vos_mask) | next_vos;
         setRegister(cr1, next);
 
+        detail::setOperatingVoltage(
+            (next & vos_mask) == vos_range2,
+            (registerValue(cr5) & r1mode) != 0U);
+        if (detail::operatingProcClockHz() > detail::operatingLimitHz()) {
+            traceEvent("clock_diagnostic", {
+                {"offset", "0"},
+                {"value", std::to_string(next)},
+                {"reason", "SYSCLK exceeds the selected PWR voltage-range limit"},
+            });
+        }
+
         if ((next & vos_mask) != (previous & vos_mask)) beginVoltageScaling();
 
         if ((next & lpr) != 0U) {
@@ -151,20 +177,47 @@ void PwrPeripheral::storeRegister(
         return;
     }
     if (word_offset == scr) {
-        const std::uint32_t clear = (value & (wuf_pin_mask | sbf | wuf_internal));
+        // RM0440 §6.4.7: CWUF1..CWUF5 (bits 4:0) and CSBF (bit 8); there is no
+        // CWUFI bit. WUFI drops only when all internal sources clear.
+        const std::uint32_t clear = (value & (wuf_pin_mask | sbf));
         setRegister(sr1, registerValue(sr1) & ~clear);
+        setResetValue(sr1, registerValue(sr1) & sbf);
         setRegister(scr, 0U);
         return;
     }
     if (word_offset == cr4) {
-        setRegister(cr4, value & (wp_mask | (3U << 8U)));
+        const std::uint32_t next = value & (wp_mask | (3U << 8U));
+        setRegister(cr4, next);
+        // RM0440 §6.4.4: CR4 is not reset by PWRRST (nor on Standby exit).
+        setResetValue(cr4, next);
         return;
     }
     if (word_offset == cr3) {
-        setRegister(cr3, value & (ewup_mask | eiwul | (0xfU << 8U) | (3U << 13U)));
+        const std::uint32_t next =
+            value & (ewup_mask | eiwul | (0xfU << 8U) | (3U << 13U));
+        setRegister(cr3, next);
+        // RM0440 §6.4.3: CR3 is not reset by PWRRST (nor on Standby exit).
+        setResetValue(cr3, next);
         return;
     }
-    // CR2 and CR5 are permissive storage; generic register merge already ran.
+    if (word_offset == cr5) {
+        // RM0440 §6.4.22: PWR_CR5 is reset only by a power-on reset.
+        const std::uint32_t next = value & r1mode;
+        setRegister(cr5, next);
+        setResetValue(cr5, next);
+        detail::setOperatingVoltage(
+            (registerValue(cr1) & vos_mask) == vos_range2,
+            (next & r1mode) != 0U);
+        if (detail::operatingProcClockHz() > detail::operatingLimitHz()) {
+            traceEvent("clock_diagnostic", {
+                {"offset", "128"},
+                {"value", std::to_string(next)},
+                {"reason", "R1MODE limits SYSCLK below the current frequency"},
+            });
+        }
+        return;
+    }
+    // CR2 is permissive storage; generic register merge already ran.
     static_cast<void>(write_mask);
 }
 
@@ -183,16 +236,21 @@ void PwrPeripheral::beginVoltageScaling() {
 
 void PwrPeripheral::setRegulatorState(const RegulatorState state) {
     regulator_state_ = state;
-    std::uint32_t status = registerValue(sr2) & ~(vosf | reglpf);
+    std::uint32_t status = registerValue(sr2) & ~(vosf | reglpf | reglps | flash_rdy);
+    // RM0440 §6.4.6: FLASH_RDY reads 1 whenever the flash is not in
+    // power-down (the model never powers it down); REGLPS reports the
+    // low-power regulator ready after POR or Standby.
+    status |= flash_rdy;
     switch (state) {
     case RegulatorState::ready:
+        status |= reglps;
         break;
     case RegulatorState::scaling:
-        status |= vosf;
+        status |= vosf | reglps;
         break;
     case RegulatorState::low_power:
     case RegulatorState::low_power_wakeup:
-        status |= reglpf;
+        status |= reglpf | reglps;
         break;
     }
     setRegister(sr2, status);
@@ -211,10 +269,17 @@ bool PwrPeripheral::wakeupPinActive(const std::uint32_t pin, const bool high) co
 
 bool PwrPeripheral::enterLowPower() {
     if (low_power_) return false;
+    // RM0440 §6.4.1: LPMS=010 is reserved; do not silently enter Shutdown.
+    if ((registerValue(cr1) & lpms_mask) == 2U) {
+        traceEvent("power_mode_rejected", {{"mode", "reserved_lpms_010"}});
+        return false;
+    }
     low_power_mode_ = configuredLowPowerMode();
     low_power_ = true;
     if (low_power_mode_ == LowPowerMode::standby) {
         setRegister(sr1, registerValue(sr1) | sbf);
+        // SBF survives every system reset until CSBF or a power-on reset.
+        setResetValue(sr1, registerValue(sr1) & sbf);
     }
     traceEvent("power_mode_enter", {{"mode", modeName(low_power_mode_)}});
     if (power_mode_callback_) power_mode_callback_(low_power_mode_, true);
@@ -237,6 +302,11 @@ bool PwrPeripheral::wake(const WakeupSource source) {
     const LowPowerMode mode = low_power_mode_;
     if (mode == LowPowerMode::standby) {
         setRegister(sr1, registerValue(sr1) | sbf);
+        setResetValue(sr1, registerValue(sr1) & sbf);
+        // RM0440 §6.4.1/§6.4.2: CR1 and CR2 are reset when exiting Standby.
+        setRegister(cr1, vos_range1);
+        setRegister(cr2, 0U);
+        detail::setOperatingVoltage(false, (registerValue(cr5) & r1mode) != 0U);
     }
     low_power_ = false;
     setRegulatorState(RegulatorState::ready);
@@ -292,7 +362,10 @@ void PwrPeripheral::onReset() {
     low_power_mode_ = LowPowerMode::stop0;
     wakeup_pin_levels_.fill(false);
     internal_wakeup_ = false;
-    setRegister(sr2, registerValue(sr2) & ~(vosf | reglpf));
+    // SBF is preserved through system resets via its reset-value image (see
+    // enterLowPower/wake). WUF flags are cleared by the generic reset.
+    detail::setOperatingVoltage(false, (registerValue(cr5) & r1mode) != 0U);
+    setRegulatorState(RegulatorState::ready);
 }
 
 } // namespace fil::stm32g4

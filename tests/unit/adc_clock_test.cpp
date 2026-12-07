@@ -410,7 +410,8 @@ TEST(AdcInjectedTest, ResultsApplyOffsetAndAlignment) {
     ASSERT_TRUE(loop.runDueEvents(100U).events_executed == 1U);
     EXPECT_EQ(adcRead(adc, 0x80U), 750U);
 
-    ASSERT_TRUE(adc.write(0x0cU, adc_word, 1U << 15U, {}));
+    // JQDIS stays set so JEXTEN=00 keeps selecting the software trigger.
+    ASSERT_TRUE(adc.write(0x0cU, adc_word, (1U << 15U) | (1U << 31U), {}));
     ASSERT_TRUE(adc.write(0x08U, adc_word, 1U | (1U << 3U), {}));
     ASSERT_TRUE(loop.runDueEvents(200U).events_executed == 1U);
     EXPECT_EQ(adcRead(adc, 0x80U), 750U << 4U);
@@ -519,6 +520,9 @@ TEST(AdcInjectedTest, PreemptsRegularAndResumesTheInterruptedRank) {
 
     ASSERT_TRUE(adc.write(0x30U, adc_word, 1U | (1U << 6U) | (2U << 12U), {}));
     ASSERT_TRUE(adc.write(0x4cU, adc_word, 7U << 9U, {}));
+    // OVRMOD=1 preserves every rank result for this ranking test; JQDIS keeps
+    // the injected software trigger path enabled.
+    ASSERT_TRUE(adc.write(0x0cU, adc_word, (1U << 12U) | (1U << 31U), {}));
     ASSERT_TRUE(adc.write(0x08U, adc_word, 1U | (1U << 2U), {}));
     ASSERT_TRUE(loop.runDueEvents(50U).events_executed == 0U);
 
@@ -618,7 +622,7 @@ TEST(AdcWatchdogTest, Aw1WindowLatchesFirstViolationAndClearsOnIsrWriteOne) {
     // AWD1 monitors channel 3, window [100, 200], regular scope, interrupt on.
     ASSERT_TRUE(adc.write(0x20U, adc_word, (200U << 16U) | 100U, {}));
     ASSERT_TRUE(adc.write(0x0cU, adc_word,
-        (1U << 23U) | (1U << 22U) | (3U << 26U), {}));
+        (1U << 23U) | (1U << 22U) | (3U << 26U) | (1U << 31U), {}));
     ASSERT_TRUE(adc.write(0x04U, adc_word, 1U << 7U, {}));
     ASSERT_TRUE(adc.write(0x30U, adc_word, 3U << 6U, {}));
 
@@ -671,7 +675,7 @@ TEST(AdcWatchdogTest, FlexibleWatchdogsUseChannelMasksAndInjectedScope) {
     ASSERT_TRUE(adc.write(0x00U, adc_word, 1U << 7U, {}));
     ASSERT_TRUE(adc.write(0x20U, adc_word, (200U << 16U) | 100U, {}));
     ASSERT_TRUE(adc.write(0x0cU, adc_word,
-        (1U << 24U) | (1U << 22U) | (4U << 26U), {}));
+        (1U << 24U) | (1U << 22U) | (4U << 26U) | (1U << 31U), {}));
     ASSERT_TRUE(adc.write(0x30U, adc_word, 4U << 6U, {}));
     ASSERT_TRUE(adc.write(0x08U, adc_word, 1U | (1U << 2U), {}));
     ASSERT_TRUE(loop.runDueEvents(300U).events_executed == 1U);
@@ -705,16 +709,38 @@ TEST(AdcOversamplingTest, RatioShiftAndTimingApplyToRegularResults) {
     ASSERT_EQ(adc.samples().size(), 1U);
     EXPECT_EQ(adc.samples().front().value, 1000U);
 
-    // TROVS turns continuous oversampling into one result per trigger.
-    ASSERT_TRUE(adc.write(0x0cU, adc_word, 1U << 13U, {}));
+    // TROVS: every raw conversion in the accumulation requires a new trigger.
+    // CONT=1 must not auto-relaunch the triggered oversampling sequence.
+    ASSERT_TRUE(adc.write(0x0cU, adc_word, (1U << 13U) | (1U << 31U), {}));
     ASSERT_TRUE(adc.write(0x10U, adc_word,
         1U | (1U << 2U) | (2U << 5U) | (1U << 9U), {}));
-    ASSERT_TRUE(adc.write(0x08U, adc_word, 1U | (1U << 2U), {}));
-    ASSERT_TRUE(loop.runDueEvents(799U).events_executed == 0U);
-    ASSERT_TRUE(loop.runDueEvents(800U).events_executed == 1U);
-    ASSERT_TRUE(loop.runDueEvents(1'600U).events_executed == 0U)
+    // Acknowledge the untriggered result before checking per-trigger EOC.
+    ASSERT_TRUE(adc.write(0x00U, adc_word, (1U << 3U) | (1U << 4U), {}));
+    ASSERT_EQ(adcRead(adc, 0x40U), 1000U);
+    ASSERT_EQ(adcRead(adc, 0x00U) & ((1U << 2U) | (1U << 3U) | (1U << 4U)), 0U);
+    std::uint32_t raw_triggers = 0U;
+    for (std::uint32_t index = 0U; index < 4U; ++index) {
+        ASSERT_TRUE(adc.write(0x08U, adc_word, 1U | (1U << 2U), {}));
+        ASSERT_TRUE(loop.runDueEvents(loop.now() + 100U).events_executed == 1U);
+        ++raw_triggers;
+        const std::uint32_t status = adcRead(adc, 0x00U);
+        if (index + 1U < 4U) {
+            EXPECT_EQ(status & (1U << 2U), 0U)
+                << "EOC only after the fourth triggered raw conversion";
+            EXPECT_EQ(adcRead(adc, 0x40U), 1000U)
+                << "DR retains the previous completed result";
+        }
+    }
+    EXPECT_EQ(raw_triggers, 4U);
+    EXPECT_EQ(provider_calls, 8U) << "four untriggered + four TROVS samples";
+    EXPECT_NE(adcRead(adc, 0x00U) & (1U << 2U), 0U);
+    EXPECT_NE(adcRead(adc, 0x00U) & (1U << 3U), 0U)
+        << "EOS follows the completed oversampled sequence";
+    EXPECT_EQ(adcRead(adc, 0x08U) & (1U << 2U), 0U)
+        << "a software-triggered TROVS sequence clears ADSTART at EOS";
+    EXPECT_EQ(adcRead(adc, 0x40U), 1000U) << "(4 * 1000) >> 2";
+    ASSERT_TRUE(loop.runDueEvents(loop.now() + 1'000U).events_executed == 0U)
         << "TROVS does not auto-relaunch the oversampled sequence";
-    EXPECT_EQ(adcRead(adc, 0x08U) & (1U << 2U), 0U);
 }
 
 TEST(AdcOversamplingTest, OffsetAndAlignmentApplyToRegularResults) {
@@ -800,6 +826,162 @@ TEST(AdcInjectedTest, ClockStopResumesInjectedSequenceProgress) {
     ASSERT_TRUE(loop.runDueEvents(1'099U).events_executed == 0U);
     ASSERT_TRUE(loop.runDueEvents(1'100U).events_executed == 1U);
     EXPECT_EQ(adcRead(adc, 0x80U), 555U);
+}
+
+// RM0440 §21.4.21/§21.7.4: JQDIS resets to 1 and the JSQR context queue is two
+// entries deep. A third write overflows (JQOVF), and JQM=1 empties the queue.
+TEST(AdcQueueTest, JqdisResetQueueOverflowAndJqmEmpty) {
+    fil::sim::EventLoop loop;
+    fil::stm32g4::AdcPeripheral adc("ADC1", &loop);
+    adc.setConversionDelay(100U);
+    adc.setChannelValue(5U, 1505U);
+    adc.setChannelValue(6U, 1606U);
+    EXPECT_EQ(adcRead(adc, 0x0cU), 0x80000000U) << "CFGR.JQDIS resets to 1";
+
+    // Enable the queue: the transition clears JSQR.
+    ASSERT_TRUE(adc.write(0x4cU, adc_word, 5U << 9U, {}));
+    ASSERT_TRUE(adc.write(0x0cU, adc_word, 0U, {}));
+    EXPECT_EQ(adcRead(adc, 0x4cU), 0U) << "JQDIS transition flushes JSQR";
+
+    // P1: JEXTEN=01, JEXTSEL=2, JSQ1=5. P2 selects channel 6.
+    const std::uint32_t p1 = (2U << 2U) | (1U << 7U) | (5U << 9U);
+    const std::uint32_t p2 = (2U << 2U) | (1U << 7U) | (6U << 9U);
+    ASSERT_TRUE(adc.write(0x4cU, adc_word, p1, {}));
+    ASSERT_TRUE(adc.write(0x4cU, adc_word, p2, {}));
+    ASSERT_TRUE(adc.write(0x4cU, adc_word, p1, {}));
+    EXPECT_EQ(adcRead(adc, 0x4cU), p1) << "overflowing write is ignored";
+    EXPECT_NE(adcRead(adc, 0x00U) & (1U << 10U), 0U) << "JQOVF on queue overflow";
+
+    ASSERT_TRUE(adc.write(0x08U, adc_word, 1U | (1U << 3U), {}));
+    adc.notifyTrigger(true, 2U, true, 10U);
+    ASSERT_TRUE(loop.runDueEvents(110U).events_executed == 1U);
+    EXPECT_EQ(adcRead(adc, 0x80U), 1505U);
+    EXPECT_EQ(adcRead(adc, 0x4cU), p2) << "P2 becomes active after P1 completes";
+
+    // JQM=1: consuming P2 leaves the queue empty and JSQR reads zero.
+    ASSERT_TRUE(adc.write(0x0cU, adc_word, (1U << 21U), {}));
+    adc.notifyTrigger(true, 2U, false, 120U);
+    adc.notifyTrigger(true, 2U, true, 130U);
+    ASSERT_TRUE(loop.runDueEvents(230U).events_executed == 1U);
+    EXPECT_EQ(adcRead(adc, 0x4cU), 0U);
+    ASSERT_TRUE(adc.write(0x00U, adc_word, (1U << 6U) | (1U << 10U), {}));
+    adc.notifyTrigger(true, 2U, false, 240U);
+    adc.notifyTrigger(true, 2U, true, 250U);
+    ASSERT_TRUE(loop.runDueEvents(500U).events_executed == 0U)
+        << "an empty JQM=1 queue ignores hardware triggers";
+    EXPECT_EQ(adcRead(adc, 0x00U) & (1U << 6U), 0U);
+}
+
+// RM0440 §21.4.23/§21.4.26: EOSMP on every regular sample and OVR handling.
+TEST(AdcStatusTest, EosmpOverrunAndOvrmod) {
+    fil::sim::EventLoop loop;
+    fil::stm32g4::AdcPeripheral adc("ADC1", &loop);
+    adc.setConversionDelay(100U);
+    auto convert = [&](const std::uint16_t value) {
+        adc.setChannelValue(0U, value);
+        EXPECT_TRUE(adc.write(0x08U, adc_word, 1U | (1U << 2U), {}));
+        EXPECT_EQ(loop.runDueEvents(loop.now() + 100U).events_executed, 1U);
+    };
+    ASSERT_TRUE(adc.write(0x30U, adc_word, 0U, {}));
+    convert(100U);
+    const std::uint32_t first = adcRead(adc, 0x00U);
+    EXPECT_NE(first & (1U << 1U), 0U) << "EOSMP after the sampling phase";
+    EXPECT_NE(first & (1U << 2U), 0U);
+    EXPECT_EQ(adcRead(adc, 0x40U), 100U);
+
+    // EOC is clear after the DR read. The second result sets EOC; the third
+    // completes while EOC is still set and is discarded under OVRMOD=0.
+    convert(200U);
+    convert(300U);
+    EXPECT_NE(adcRead(adc, 0x00U) & (1U << 4U), 0U) << "EOC still set raises OVR";
+    EXPECT_EQ(adcRead(adc, 0x40U), 200U) << "OVRMOD=0 preserves the old data";
+
+    ASSERT_TRUE(adc.write(0x00U, adc_word, (1U << 4U) | (1U << 3U), {}));
+    ASSERT_TRUE(adc.write(0x0cU, adc_word, (1U << 12U) | (1U << 31U), {}));
+    convert(400U);
+    convert(500U);
+    EXPECT_NE(adcRead(adc, 0x00U) & (1U << 4U), 0U);
+    EXPECT_EQ(adcRead(adc, 0x40U), 500U) << "OVRMOD=1 overwrites DR";
+}
+
+// RM0440 §21.7.8: AWDFILT requires N consecutive out-of-window detections.
+TEST(AdcWatchdogTest, AwdfiltRequiresConsecutiveViolations) {
+    fil::sim::EventLoop loop;
+    fil::stm32g4::AdcPeripheral adc("ADC1", &loop);
+    adc.setConversionDelay(10U);
+    adc.setChannelValue(0U, 10U);
+    ASSERT_TRUE(adc.write(0x30U, adc_word, 0U, {}));
+    // AWD1 channel 0, single channel, regular scope, window [100,200], filter 4.
+    ASSERT_TRUE(adc.write(0x20U, adc_word, (200U << 16U) | 100U | (3U << 12U), {}));
+    ASSERT_TRUE(adc.write(0x0cU, adc_word,
+        (1U << 23U) | (1U << 22U) | (1U << 31U), {}));
+    for (std::uint32_t sample = 1U; sample <= 4U; ++sample) {
+        ASSERT_TRUE(adc.write(0x08U, adc_word, 1U | (1U << 2U), {}));
+        ASSERT_TRUE(loop.runDueEvents(sample * 10U).events_executed == 1U);
+        if (sample < 4U) {
+            EXPECT_EQ(adcRead(adc, 0x00U) & (1U << 7U), 0U)
+                << "sample " << sample << " alone does not raise AWD1";
+        }
+    }
+    EXPECT_NE(adcRead(adc, 0x00U) & (1U << 7U), 0U)
+        << "four consecutive violations raise AWD1";
+
+    // An in-window sample breaks the consecutive sequence.
+    ASSERT_TRUE(adc.write(0x00U, adc_word, 1U << 7U, {}));
+    adc.setChannelValue(0U, 150U);
+    ASSERT_TRUE(adc.write(0x08U, adc_word, 1U | (1U << 2U), {}));
+    ASSERT_TRUE(loop.runDueEvents(50U).events_executed == 1U);
+    adc.setChannelValue(0U, 10U);
+    for (std::uint32_t sample = 1U; sample <= 3U; ++sample) {
+        ASSERT_TRUE(adc.write(0x08U, adc_word, 1U | (1U << 2U), {}));
+        ASSERT_TRUE(loop.runDueEvents(50U + sample * 10U).events_executed == 1U);
+    }
+    EXPECT_EQ(adcRead(adc, 0x00U) & (1U << 7U), 0U);
+}
+
+// RM0440 §21.4.26: negative offset results are sign-extended, 6-bit left
+// alignment is byte based, and oversampling rounds the shifted result.
+TEST(AdcFormatTest, SignedOffsetSixBitAlignmentAndOversamplingRounding) {
+    {
+        fil::sim::EventLoop loop;
+        fil::stm32g4::AdcPeripheral adc("ADC1", &loop);
+        adc.setConversionDelay(10U);
+        adc.setChannelValue(3U, 1000U);
+        ASSERT_TRUE(adc.write(0x30U, adc_word, 3U << 6U, {}));
+        ASSERT_TRUE(adc.write(0x60U, adc_word,
+            (1U << 31U) | (3U << 26U) | 1250U, {}));
+        ASSERT_TRUE(adc.write(0x08U, adc_word, 1U | (1U << 2U), {}));
+        ASSERT_TRUE(loop.runDueEvents(10U).events_executed == 1U);
+        EXPECT_EQ(adcRead(adc, 0x40U), 0xff06U)
+            << "1000 - 1250 is sign-extended to 16 bits";
+    }
+    {
+        fil::sim::EventLoop loop;
+        fil::stm32g4::AdcPeripheral adc("ADC1", &loop);
+        adc.setConversionDelay(10U);
+        adc.setChannelValue(0U, 0xfc0U);
+        ASSERT_TRUE(adc.write(0x30U, adc_word, 0U, {}));
+        // 6-bit resolution, left aligned; byte-based shift is 8.
+        ASSERT_TRUE(adc.write(0x0cU, adc_word, (3U << 3U) | (1U << 15U) | (1U << 31U), {}));
+        ASSERT_TRUE(adc.write(0x08U, adc_word, 1U | (1U << 2U), {}));
+        ASSERT_TRUE(loop.runDueEvents(10U).events_executed == 1U);
+        EXPECT_EQ(adcRead(adc, 0x40U), 0x3f00U);
+    }
+    {
+        fil::sim::EventLoop loop;
+        fil::stm32g4::AdcPeripheral adc("ADC1", &loop);
+        adc.setConversionDelay(10U);
+        std::uint32_t calls = 0U;
+        adc.setChannelProvider([&](const std::uint32_t, const fil::sim::SimTimeNs) {
+            return static_cast<std::uint16_t>(++calls == 1U ? 1U : 2U);
+        });
+        ASSERT_TRUE(adc.write(0x30U, adc_word, 0U, {}));
+        // ROVSE 2x, shift 1: (1 + 2) >> 1 rounds to 2.
+        ASSERT_TRUE(adc.write(0x10U, adc_word, 1U | (1U << 5U), {}));
+        ASSERT_TRUE(adc.write(0x08U, adc_word, 1U | (1U << 2U), {}));
+        ASSERT_TRUE(loop.runDueEvents(20U).events_executed == 1U);
+        EXPECT_EQ(adcRead(adc, 0x40U), 2U) << "oversampling rounds to nearest";
+    }
 }
 
 } // namespace

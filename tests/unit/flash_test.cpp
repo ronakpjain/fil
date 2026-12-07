@@ -140,11 +140,13 @@ TEST(FlashPeripheralTest, ErasesSelectedPageThroughMappedBacking) {
 
     unlockFlash(flash);
 
-    // Erase page 2 (PNB = 2): CR = PER | (2 << 3) | STRT.
+    // Erase page 2 (PNB = 2): CR = PER | (2 << 3) | STRT | EOPIE.
     constexpr std::uint32_t per = 1U << 1U;
     constexpr std::uint32_t strt = 1U << 16U;
+    constexpr std::uint32_t eopie = 1U << 24U;
     EXPECT_TRUE(
-        flash.write(flash_cr, fil::mem::AccessSize::word, per | (2U << 3U) | strt, write_context)
+        flash.write(flash_cr, fil::mem::AccessSize::word, per | (2U << 3U) | strt | eopie,
+                    write_context)
             .hasValue())
         << "starts a page erase through FLASH_CR";
 
@@ -244,7 +246,7 @@ TEST(FlashIntegrationTest, RoutesEraseThroughStm32G4) {
     constexpr std::uint32_t strt = 1U << 16U;
     EXPECT_TRUE(
         mcu.value()->router()
-            .write(0x00022014U, fil::mem::AccessSize::word, per | strt, write_context)
+            .write(0x00022014U, fil::mem::AccessSize::word, per | strt | (1U << 24U), write_context)
             .hasValue())
         << "routes a page-erase start";
     const auto busy =
@@ -335,7 +337,9 @@ TEST(FlashPeripheralTest, StatusW1cAndPageEraseMapsBankAndPage) {
     ASSERT_TRUE(flash.write(0x08, word, 0x45670123U, write_context));
     ASSERT_TRUE(flash.write(0x08, word, 0xcdef89abU, write_context));
     constexpr std::uint32_t per = 1U << 1U, start = 1U << 16U, bker = 1U << 11U;
-    ASSERT_TRUE(flash.write(0x14, word, per | start | (3U << 3U) | bker, write_context));
+    constexpr std::uint32_t eopie = 1U << 24U;
+    ASSERT_TRUE(flash.write(0x14, word, per | start | (3U << 3U) | bker | eopie,
+                            write_context));
     EXPECT_EQ(erased, (std::vector<std::pair<std::uint32_t, std::uint32_t>>{
                           {0x08000000U + 128U * 1024U + 3U * 2048U, 2048U}}));
     EXPECT_EQ(flash.read(0x10, word, read_context).value() & 1U, 1U);
@@ -471,7 +475,8 @@ TEST(FlashPeripheralTest, OptionByteReloadAppliesBootAndBankBits) {
     constexpr std::uint32_t obl_launch = 1U << 27U;
     flash.setEraseGeometry(0x08000000U, 4096U, 128U * 1024U);
     ASSERT_EQ(flash.bankSize(), 128U * 1024U);
-    ASSERT_EQ(flash.optionBytes() & dbank, 0U) << "single-bank reset image";
+    ASSERT_NE(flash.optionBytes() & dbank, 0U)
+        << "ST production image has DBANK=1";
 
     std::uint32_t observed = 0U;
     flash.setOptionReloadCallback([&](const std::uint32_t bits) { observed = bits; });
@@ -513,7 +518,9 @@ TEST(FlashPeripheralTest, EccInjectionSetsStatusAndGatesInterrupt) {
 
     ASSERT_TRUE(flash.write(0x18, word, 1U << 24U, write_context));
     EXPECT_TRUE(asserted) << "ECCCIE raises the FLASH interrupt";
-    ASSERT_TRUE(flash.write(0x18, word, 1U << 30U, write_context));
+    // ECCIE is a normal RW bit (RM0440 §3.7.7), so keep it set while clearing
+    // ECCC with a write-one.
+    ASSERT_TRUE(flash.write(0x18, word, (1U << 30U) | (1U << 24U), write_context));
     EXPECT_FALSE(flash.eccCorrectionFlag());
     EXPECT_FALSE(asserted) << "writing one clears ECCC and drops the interrupt";
 
@@ -540,7 +547,7 @@ TEST(FlashPeripheralTest, ProgramsWordPairAtScheduledCompletion) {
     });
 
     unlockFlash(flash);
-    ASSERT_TRUE(flash.write(flash_cr, word, pg, write_context));
+    ASSERT_TRUE(flash.write(flash_cr, word, pg | (1U << 24U), write_context));
     ASSERT_FALSE(flash.busy());
 
     flash.programData(0x08000010U, word, 0xc0000001U);
@@ -681,10 +688,153 @@ TEST(FlashPeripheralTest, ProgramCallbackFailureReportsProgerr) {
     const auto status = flash.read(flash_sr, fil::mem::AccessSize::word, read_context);
     ASSERT_TRUE(status);
     EXPECT_EQ(status.value() & 1U, 0U) << "failure does not report EOP";
-    EXPECT_NE(status.value() & (1U << 3U), 0U) << "failure sets PROGERR";
+    EXPECT_NE(status.value() & (1U << 1U), 0U)
+        << "a generic backing-program failure sets OPERR";
     EXPECT_TRUE(asserted) << "ERRIE raises the FLASH error interrupt";
-    ASSERT_TRUE(flash.write(flash_sr, word, 1U << 3U, write_context));
+    ASSERT_TRUE(flash.write(flash_sr, word, 1U << 1U, write_context));
     EXPECT_FALSE(asserted);
+}
+
+// RM0440 §3.7.5: EOP requires EOPIE and OPERR requires ERRIE.
+TEST(FlashPeripheralTest, CompletionAndErrorFlagsAreInterruptGated) {
+    fil::stm32g4::FlashPeripheral flash;
+    constexpr auto word = fil::mem::AccessSize::word;
+    unlockFlash(flash);
+    constexpr std::uint32_t per = 1U << 1U;
+    constexpr std::uint32_t strt = 1U << 16U;
+    // No EOPIE: the operation succeeds but EOP stays clear.
+    ASSERT_TRUE(flash.write(flash_cr, word, per | strt, write_context));
+    EXPECT_EQ(flash.read(flash_sr, word, read_context).value() & 1U, 0U)
+        << "EOP is set only when EOPIE=1";
+    ASSERT_TRUE(flash.write(flash_cr, word, per | strt | (1U << 24U), write_context));
+    EXPECT_NE(flash.read(flash_sr, word, read_context).value() & 1U, 0U);
+
+    fil::stm32g4::FlashPeripheral failing;
+    failing.setPageEraseCallback([](std::uint32_t, std::uint32_t) {
+        return fil::Error{fil::ErrorCategory::runtime, "erase failed", {}};
+    });
+    unlockFlash(failing);
+    // No ERRIE: the specific error is not reported as OPERR.
+    ASSERT_TRUE(failing.write(flash_cr, word, per | strt, write_context));
+    EXPECT_EQ(failing.read(flash_sr, word, read_context).value() & (1U << 1U), 0U)
+        << "OPERR is set only when ERRIE=1";
+    ASSERT_TRUE(failing.write(flash_cr, word, per | strt | (1U << 25U), write_context));
+    EXPECT_NE(failing.read(flash_sr, word, read_context).value() & (1U << 1U), 0U);
+}
+
+// RM0440 §3.3.6/§3.3.7: previous errors block new operations, PG cannot be
+// combined with an erase selection, and single-bank BKER/MER rules apply.
+TEST(FlashPeripheralTest, SequenceChecksRejectIllegalCommands) {
+    fil::stm32g4::FlashPeripheral flash;
+    constexpr auto word = fil::mem::AccessSize::word;
+    std::uint32_t erases = 0U;
+    flash.setEraseGeometry(0x08000000U, 2048U, 8U * 1024U);
+    flash.setPageEraseCallback([&](std::uint32_t, std::uint32_t) {
+        ++erases;
+        return fil::Result<void>{};
+    });
+    unlockFlash(flash);
+    constexpr std::uint32_t per = 1U << 1U;
+    constexpr std::uint32_t pg = 1U << 0U;
+    constexpr std::uint32_t strt = 1U << 16U;
+    // PG combined with PER is rejected and raises PGSERR.
+    ASSERT_TRUE(flash.write(flash_cr, word, pg | per | strt, write_context));
+    EXPECT_EQ(erases, 0U) << "PG combined with PER is a sequence error";
+    EXPECT_NE(flash.read(flash_sr, word, read_context).value() & (1U << 7U), 0U);
+    // The latched error blocks the next otherwise-valid erase.
+    ASSERT_TRUE(flash.write(flash_cr, word, per | strt, write_context));
+    EXPECT_EQ(erases, 0U) << "a prior error blocks a new erase";
+    ASSERT_TRUE(flash.write(flash_sr, word, 1U << 7U, write_context));
+    ASSERT_TRUE(flash.write(flash_cr, word, per | strt, write_context));
+    EXPECT_EQ(erases, 1U) << "clearing the error re-opens the command path";
+
+    // Select single-bank DBANK=0 through an option reload.
+    ASSERT_TRUE(flash.write(0x0cU, word, 0x08192a3bU, write_context));
+    ASSERT_TRUE(flash.write(0x0cU, word, 0x4c5d6e7fU, write_context));
+    const std::uint32_t single_bank = flash.optionBytes() & ~(1U << 22U);
+    ASSERT_TRUE(flash.write(0x20U, word, single_bank, write_context));
+    ASSERT_TRUE(flash.write(flash_cr, word, 1U << 27U, write_context));
+    ASSERT_TRUE(flash.write(flash_cr, word, per | (1U << 11U) | strt, write_context));
+    EXPECT_NE(flash.read(flash_sr, word, read_context).value() & (1U << 7U), 0U)
+        << "single-bank page erase requires BKER=0";
+    ASSERT_TRUE(flash.write(flash_sr, word, 1U << 7U, write_context));
+    ASSERT_TRUE(flash.write(flash_cr, word, (1U << 2U) | strt, write_context));
+    EXPECT_NE(flash.read(flash_sr, word, read_context).value() & (1U << 7U), 0U)
+        << "single-bank mass erase requires MER1 and MER2 together";
+}
+
+// RM0440 §3.3.6: MER1/MER2 mass-erase the selected bank(s) and both banks
+// together erase the whole device.
+TEST(FlashPeripheralTest, MassEraseSelectsBanks) {
+    fil::stm32g4::FlashPeripheral flash;
+    constexpr auto word = fil::mem::AccessSize::word;
+    std::vector<std::uint32_t> pages;
+    flash.setEraseGeometry(0x08000000U, 2048U, 8U * 1024U);
+    flash.reset(); // apply the DBANK=1 two-bank geometry to the configured size.
+    flash.setPageEraseCallback([&](std::uint32_t base, std::uint32_t size) {
+        pages.push_back(base);
+        EXPECT_EQ(size, 2048U);
+        return fil::Result<void>{};
+    });
+    unlockFlash(flash);
+    constexpr std::uint32_t mer1 = 1U << 2U;
+    constexpr std::uint32_t mer2 = 1U << 15U;
+    constexpr std::uint32_t strt = 1U << 16U;
+    constexpr std::uint32_t eopie = 1U << 24U;
+    ASSERT_TRUE(flash.write(flash_cr, word, mer1 | strt | eopie, write_context));
+    EXPECT_EQ(pages, (std::vector<std::uint32_t>{0x08000000U, 0x08000800U}));
+    pages.clear();
+    ASSERT_TRUE(flash.write(flash_cr, word, mer2 | strt | eopie, write_context));
+    EXPECT_EQ(pages, (std::vector<std::uint32_t>{0x08001000U, 0x08001800U}));
+}
+
+// RM0440 §3.3.2: erase/program are not possible in voltage Range 2.
+TEST(FlashPeripheralTest, ProgramAndEraseRejectRange2) {
+    fil::sim::EventLoop loop;
+    fil::sim::TraceRecorder trace;
+    fil::stm32g4::PwrPeripheral pwr(&loop, &trace);
+    ASSERT_TRUE(pwr.write(0x00U, fil::mem::AccessSize::word, 2U << 9U, write_context));
+    fil::stm32g4::FlashPeripheral flash(&loop, &trace);
+    constexpr auto word = fil::mem::AccessSize::word;
+    std::uint32_t erases = 0U;
+    flash.setPageEraseCallback([&](std::uint32_t, std::uint32_t) {
+        ++erases;
+        return fil::Result<void>{};
+    });
+    unlockFlash(flash);
+    ASSERT_TRUE(flash.write(flash_cr, word, (1U << 1U) | (1U << 16U), write_context));
+    EXPECT_EQ(erases, 0U);
+    EXPECT_NE(flash.read(flash_sr, word, read_context).value() & (1U << 7U), 0U);
+}
+
+// RM0440 §3.3.3 Table 9: LATENCY below the HCLK requirement is diagnosed.
+TEST(FlashPeripheralTest, LatencyBelowClockRequirementIsDiagnosed) {
+    fil::sim::EventLoop loop;
+    fil::sim::TraceRecorder trace;
+    fil::stm32g4::RccPeripheral rcc(true, 16'000'000U, &loop, &trace);
+    fil::stm32g4::PwrPeripheral pwr(&loop, &trace);
+    ASSERT_TRUE(pwr.write(0x80U, fil::mem::AccessSize::word, 0U, write_context)); // boost
+    // HSE 16 MHz /4 * 85 /2 = 170 MHz.
+    ASSERT_TRUE(rcc.write(0x0cU, fil::mem::AccessSize::word,
+        3U | (3U << 4U) | (85U << 8U) | (1U << 24U), write_context));
+    ASSERT_TRUE(rcc.write(0x00U, fil::mem::AccessSize::word,
+        (1U << 16U) | (1U << 24U), write_context));
+    ASSERT_TRUE(rcc.write(0x08U, fil::mem::AccessSize::word, 3U, write_context));
+    ASSERT_EQ(rcc.systemClockHz(), 170'000'000U);
+
+    fil::stm32g4::FlashPeripheral flash(&loop, &trace);
+    ASSERT_TRUE(flash.write(0x00U, fil::mem::AccessSize::word, 0U, write_context));
+    bool diagnosed = false;
+    for (const auto& record : trace.records()) {
+        if (record.source != "FLASH" || record.type != "clock_diagnostic") continue;
+        for (const auto& field : record.fields) {
+            if (field.first == "reason"
+                && field.second.find("LATENCY") != std::string::npos) {
+                diagnosed = true;
+            }
+        }
+    }
+    EXPECT_TRUE(diagnosed) << "0 wait states at 170 MHz is illegal";
 }
 
 } // namespace

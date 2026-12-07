@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <limits>
 #include <stdexcept>
+#include <unordered_map>
 #include <utility>
 
 namespace fil::stm32g4 {
@@ -32,8 +33,10 @@ constexpr std::uint32_t awd2cr = 0xa0;
 constexpr std::uint32_t awd3cr = 0xa4;
 
 constexpr std::uint32_t adrdy = 1U << 0U;
+constexpr std::uint32_t eosmp = 1U << 1U;
 constexpr std::uint32_t eoc = 1U << 2U;
 constexpr std::uint32_t eos = 1U << 3U;
+constexpr std::uint32_t ovr = 1U << 4U;
 constexpr std::uint32_t jeoc = 1U << 5U;
 constexpr std::uint32_t jeos = 1U << 6U;
 constexpr std::uint32_t awd1_flag = 1U << 7U;
@@ -41,7 +44,7 @@ constexpr std::uint32_t awd2_flag = 1U << 8U;
 constexpr std::uint32_t awd3_flag = 1U << 9U;
 constexpr std::uint32_t jqovf = 1U << 10U;
 constexpr std::uint32_t interrupt_mask =
-    adrdy | eoc | eos | jeoc | jeos | awd1_flag | awd2_flag | awd3_flag | jqovf;
+    adrdy | eosmp | eoc | eos | ovr | jeoc | jeos | awd1_flag | awd2_flag | awd3_flag | jqovf;
 
 constexpr std::uint32_t aden = 1U << 0U;
 constexpr std::uint32_t addis = 1U << 1U;
@@ -51,6 +54,9 @@ constexpr std::uint32_t adstp = 1U << 4U;
 constexpr std::uint32_t jadstp = 1U << 5U;
 constexpr std::uint32_t adcal = 1U << 31U;
 constexpr std::uint32_t continuous = 1U << 13U;
+constexpr std::uint32_t dmaen = 1U << 0U;
+constexpr std::uint32_t ovrmod = 1U << 12U;
+constexpr std::uint32_t jqdis = 1U << 31U;
 constexpr std::uint32_t extsel_shift = 5U;
 constexpr std::uint32_t extsel_mask = 0x1fU << extsel_shift;
 constexpr std::uint32_t exten_shift = 10U;
@@ -86,6 +92,10 @@ constexpr std::uint32_t saten = 1U << 25U;
 constexpr std::uint32_t offset_positive = 1U << 24U;
 constexpr std::uint32_t offset_mask = 0xfffU;
 
+bool triggeredRegularOversampling(const std::uint32_t cfgr2_value) noexcept {
+    return (cfgr2_value & (rovse | trovs)) == (rovse | trovs);
+}
+
 constexpr std::uint32_t tr_low_mask = 0xfffU;
 constexpr std::uint32_t tr_high_shift = 16U;
 constexpr std::uint32_t tr2_low_mask = 0xffU;
@@ -99,6 +109,32 @@ bool edgeMatches(const std::uint32_t polarity, const bool level) noexcept {
 bool isJdrOffset(const std::uint32_t word_offset) noexcept {
     return word_offset >= jdr1 && word_offset < jdr1 + 4U * 4U
         && ((word_offset - jdr1) % 4U) == 0U;
+}
+
+/**
+ * State that has no storage in the public AdcPeripheral declaration.
+ *
+ * The injected context queue needs two contexts (active + one pending) and the
+ * AWD1 digital filter needs a consecutive-detection counter. Both are kept in a
+ * per-instance side table until the class carries native members.
+ */
+struct AdcModelState {
+    bool queue_active_valid{false};
+    bool queue_pending_valid{false};
+    std::uint32_t queue_pending{0U};
+    std::uint32_t awd1_consecutive{0U};
+    std::uint32_t awd1_last_channel{std::numeric_limits<std::uint32_t>::max()};
+    // CFGR2.TROVS accumulation: one raw conversion per trigger.
+    std::uint32_t triggered_oversample_sum{0U};
+    std::uint32_t triggered_oversample_count{0U};
+    bool triggered_oversample_sequence{false};
+    bool result_ready{false};
+};
+
+std::unordered_map<const AdcPeripheral*, AdcModelState> adc_model_states;
+
+AdcModelState& modelState(const AdcPeripheral* const adc) {
+    return adc_model_states[adc];
 }
 
 } // namespace
@@ -115,10 +151,14 @@ AdcPeripheral::AdcPeripheral(
     setResetValue(tr1, 0x0fff0000U);
     setResetValue(tr2, 0x00ff0000U);
     setResetValue(tr3, 0x00ff0000U);
+    // RM0440 §21.7.4: ADC_CFGR resets with JQDIS=1 (injected queue disabled).
+    setResetValue(cfgr, 0x80000000U);
     reset();
 }
 
-AdcPeripheral::~AdcPeripheral() = default;
+AdcPeripheral::~AdcPeripheral() {
+    adc_model_states.erase(this);
+}
 
 AdcCommonPeripheral::AdcCommonPeripheral(
     std::string name, std::vector<AdcPeripheral*> members,
@@ -341,10 +381,14 @@ void AdcPeripheral::notifyGroupTrigger(
     if (((sequencer & jextsel_mask) >> jextsel_shift) != selection) return;
     if (!edgeMatches(polarity, level)) return;
     if ((control & jadstart) == 0U) return;
-    if (injected_active_) {
-        if ((registerValue(cfgr) & jm) != 0U) setStatusFlag(jqovf);
-        return;
+    const bool queue_disabled = (registerValue(cfgr) & jqdis) != 0U;
+    if (!queue_disabled) {
+        const auto& state = modelState(this);
+        // RM0440 §21.4.21: with JQM=1 an empty context queue disables hardware
+        // injected triggers until software writes a new context.
+        if (!state.queue_active_valid && (registerValue(cfgr) & jm) != 0U) return;
     }
+    if (injected_active_) return;
     startInjectedSequence(time_ns);
 }
 
@@ -554,6 +598,41 @@ void AdcPeripheral::storeRegister(
         setRegister(word_offset, previous);
         return;
     }
+    if (word_offset == cfgr) {
+        // RM0440 §21.7.4: a set or reset of JQDIS flushes the injected context
+        // queue and clears ADC_JSQR.
+        const bool queue_was_disabled = (previous & jqdis) != 0U;
+        const bool queue_now_disabled = (value & jqdis) != 0U;
+        if (queue_was_disabled != queue_now_disabled) {
+            setRegister(jsqr, 0U);
+            auto& state = modelState(this);
+            state.queue_active_valid = false;
+            state.queue_pending_valid = false;
+        }
+        return;
+    }
+    if (word_offset == jsqr) {
+        if ((registerValue(cfgr) & jqdis) != 0U) {
+            // Queue disabled: the register is the live injected context.
+            return;
+        }
+        // RM0440 §21.4.21: the first write becomes the active context, the next
+        // one is buffered. A third write while the two-entry queue is full is
+        // ignored and raises JQOVF.
+        auto& state = modelState(this);
+        if (!state.queue_active_valid) {
+            state.queue_active_valid = true;
+            setRegister(jsqr, value);
+        } else if (!state.queue_pending_valid) {
+            state.queue_pending = value;
+            state.queue_pending_valid = true;
+            setRegister(jsqr, previous);
+        } else {
+            setRegister(jsqr, previous);
+            setStatusFlag(jqovf);
+        }
+        return;
+    }
     if (word_offset != cr) {
         return;
     }
@@ -579,11 +658,23 @@ void AdcPeripheral::storeRegister(
         }
     }
 
+    // RM0440 §21.4.21: stopping injected conversions flushes the pending
+    // context. JQM=1 also empties the active context; JQM=0 keeps it.
+    const auto flush_queue_for_stop = [this]() {
+        auto& state = modelState(this);
+        state.queue_pending_valid = false;
+        if ((registerValue(cfgr) & jm) != 0U) {
+            state.queue_active_valid = false;
+            setRegister(jsqr, 0U);
+        }
+    };
+
     if ((control & addis) != 0U) {
         control &= ~(addis | aden | adstart | jadstart | adstp | jadstp | adcal);
         setRegister(isr, registerValue(isr) & ~adrdy);
         cancelConversion();
         cancelInjected();
+        flush_queue_for_stop();
         ready_event_.cancel();
         calibration_event_.cancel();
         calibrating_ = false;
@@ -600,6 +691,7 @@ void AdcPeripheral::storeRegister(
     if ((control & jadstp) != 0U) {
         control &= ~(jadstp | jadstart);
         cancelInjected();
+        flush_queue_for_stop();
         pending_injected_start_ = false;
         if (regular_preempted_) resumeRegular(currentTime());
     }
@@ -641,7 +733,10 @@ void AdcPeripheral::storeRegister(
     }
     if (now_enabled && (control & jadstart) != 0U && !was_injected_start) {
         const std::uint32_t polarity = (registerValue(jsqr) & jexten_mask) >> jexten_shift;
-        if (polarity == 0U) {
+        const bool queue_disabled = (registerValue(cfgr) & jqdis) != 0U;
+        // RM0440 Table 165: with JEXTEN=00 software triggers work only when
+        // the injected queue is disabled (JQDIS=1).
+        if (queue_disabled && polarity == 0U) {
             if (ready) startInjectedSequence(currentTime());
             else pending_injected_start_ = true;
         }
@@ -721,6 +816,7 @@ void AdcPeripheral::onReset() {
     scan_index_ = 0U;
     skip_scan_ = false;
     trigger_levels_.fill(0U);
+    adc_model_states.erase(this);
 }
 
 std::uint32_t AdcPeripheral::sequenceLength() const noexcept {
@@ -803,7 +899,11 @@ sim::SimTimeNs AdcPeripheral::conversionDelayForChannel(
 }
 
 sim::SimTimeNs AdcPeripheral::conversionDelayForRank(const std::uint32_t rank) const noexcept {
-    return conversionDelayForChannel(channelForRank(rank), oversamplingRatio(false));
+    // CFGR2.TROVS: a trigger starts one raw conversion; the accumulator only
+    // completes after OVSR+1 triggers.
+    const std::uint32_t samples = triggeredRegularOversampling(registerValue(cfgr2))
+        ? 1U : oversamplingRatio(false);
+    return conversionDelayForChannel(channelForRank(rank), samples);
 }
 
 sim::SimTimeNs AdcPeripheral::injectedDelayForRank(const std::uint32_t rank) const noexcept {
@@ -816,9 +916,12 @@ bool AdcPeripheral::continuousMode() const noexcept {
 }
 
 bool AdcPeripheral::conversionObservable() const noexcept {
-    const bool conversion_interrupt_enabled = (registerValue(ier) & (eoc | eos)) != 0U;
+    const bool conversion_interrupt_enabled =
+        (registerValue(ier) & (eosmp | eoc | eos | ovr)) != 0U;
+    const bool dma_observable = static_cast<bool>(sample_callback_)
+        && (!certified_sample_callback_ || (registerValue(cfgr) & dmaen) != 0U);
     return conversion_interrupt_enabled
-        || static_cast<bool>(sample_callback_)
+        || dma_observable
         || traceEnabled()
         || sample_history_enabled_;
 }
@@ -856,9 +959,23 @@ void AdcPeripheral::beginRegularSequence(const sim::SimTimeNs start_time) {
     }
     pending_regular_trigger_ = false;
     cancelConversion();
-    sequence_rank_ = 0U;
-    scan_index_ = 0U;
-    skip_scan_ = false;
+    auto& state = modelState(this);
+    if (triggeredRegularOversampling(registerValue(cfgr2))) {
+        // TROVS continues the current rank/sequence on each trigger; only a
+        // fresh sequence (after EOS) restarts at rank zero.
+        if (!state.triggered_oversample_sequence) {
+            sequence_rank_ = 0U;
+            scan_index_ = 0U;
+            skip_scan_ = false;
+            state.triggered_oversample_sequence = true;
+            state.triggered_oversample_sum = 0U;
+            state.triggered_oversample_count = 0U;
+        }
+    } else {
+        sequence_rank_ = 0U;
+        scan_index_ = 0U;
+        skip_scan_ = false;
+    }
     if (input_clock_hz_ == 0U) {
         if (conversion_delay_override_ns_ != 0U) {
             suspended_override_ns_ = conversion_delay_override_ns_;
@@ -983,6 +1100,7 @@ void AdcPeripheral::injectedEventThunk(void* const context) {
 void AdcPeripheral::completeInjectedConversion() {
     if (!injected_active_) return;
     const sim::SimTimeNs now = currentTime();
+    const std::uint32_t executing_context = registerValue(jsqr);
     const std::uint32_t rank = injected_rank_;
     const std::uint32_t channel = injectedChannelForRank(rank);
     const std::uint32_t samples = oversamplingRatio(true);
@@ -1024,8 +1142,22 @@ void AdcPeripheral::completeInjectedConversion() {
     injected_active_ = false;
     injected_state_ = InjectedState::idle;
     next_injected_ns_.reset();
-    if (((registerValue(jsqr) & jexten_mask) >> jexten_shift) == 0U) {
+    if (((executing_context & jexten_mask) >> jexten_shift) == 0U) {
         setRegister(cr, registerValue(cr) & ~jadstart);
+    }
+    // RM0440 §21.4.21: the next queued context becomes active after the
+    // injected sequence completes. JQM=0 keeps the last active context when
+    // the queue is empty; JQM=1 empties it and disables further triggers.
+    if ((registerValue(cfgr) & jqdis) == 0U) {
+        auto& state = modelState(this);
+        if (state.queue_pending_valid) {
+            setRegister(jsqr, state.queue_pending);
+            state.queue_pending_valid = false;
+            state.queue_active_valid = true;
+        } else if ((registerValue(cfgr) & jm) != 0U) {
+            setRegister(jsqr, 0U);
+            state.queue_active_valid = false;
+        }
     }
     if (regular_preempted_) {
         resumeRegular(now);
@@ -1070,7 +1202,14 @@ std::uint32_t AdcPeripheral::prepareSample(
     const std::uint32_t samples, const bool injected
 ) const noexcept {
     if (samples > 1U || oversamplingEnabled(injected)) {
-        return raw >> oversamplingShift();
+        // RM0440 §21.4.29: after the OVSS right shift the result is rounded to
+        // the nearest value using the bits shifted out.
+        std::uint32_t accumulated = raw;
+        const std::uint32_t shift = oversamplingShift();
+        if (shift != 0U) {
+            accumulated = (accumulated + (std::uint32_t{1U} << (shift - 1U))) >> shift;
+        }
+        return accumulated & 0xffffU;
     }
     const std::uint32_t resolution = (registerValue(cfgr) >> 3U) & 0x3U;
     const std::uint32_t bits = 12U - 2U * resolution;
@@ -1096,20 +1235,39 @@ std::uint32_t AdcPeripheral::formatSample(
     const std::uint32_t prepared, const std::uint32_t samples, const bool injected
 ) const noexcept {
     if (samples > 1U || oversamplingEnabled(injected)) {
-        // The oversampled result already occupies the 16-bit data domain.
+        // The oversampled result already occupies the 16-bit data domain and
+        // is always right-aligned; ALIGN is ignored in oversampling mode.
         return prepared & 0xffffU;
     }
     const std::uint32_t resolution = (registerValue(cfgr) >> 3U) & 0x3U;
     const std::uint32_t bits = 12U - 2U * resolution;
-    std::uint32_t data = prepared & ((std::uint32_t{1U} << bits) - 1U);
-    if ((registerValue(cfgr) & align) != 0U) data <<= (16U - bits);
-    return data;
+    // Table 171 inverts the data into the signed N-bit domain before alignment.
+    const std::int32_t result = static_cast<std::int32_t>(prepared) >> (12U - bits);
+    std::uint32_t data = 0U;
+    if ((registerValue(cfgr) & align) != 0U) {
+        // RM0440 Figure 117/118: left alignment is half-word based except for
+        // the 6-bit resolution, which is byte based (shift 8).
+        const std::uint32_t shift = bits == 6U ? 8U : 16U - bits;
+        data = static_cast<std::uint32_t>(result) << shift;
+    } else if (result < 0) {
+        // RM0440 Figure 116: an offset-enabled negative result is signed and
+        // carries SEXT through bit 15.
+        data = static_cast<std::uint32_t>(result);
+    } else {
+        data = static_cast<std::uint32_t>(result) & ((std::uint32_t{1U} << bits) - 1U);
+    }
+    return data & 0xffffU;
 }
 
 void AdcPeripheral::evaluateWatchdogs(
     const std::uint32_t channel, const std::uint32_t value, const bool injected
 ) {
     const std::uint32_t configuration = registerValue(cfgr);
+    const bool oversampled = oversamplingEnabled(injected);
+    // RM0440 §21.4.29: in oversampling mode the watchdog compares the most
+    // significant 12 bits of the 16-bit oversampled result.
+    const std::uint32_t compared12 =
+        oversampled ? ((value >> 4U) & 0xfffU) : (value & 0xfffU);
     const bool awd1_scope = (configuration & (injected ? jawd1en : awd1en)) != 0U;
     if (awd1_scope) {
         const bool single = (configuration & awd1sgl) != 0U;
@@ -1119,8 +1277,25 @@ void AdcPeripheral::evaluateWatchdogs(
             const std::uint32_t threshold = registerValue(tr1);
             const std::uint32_t low = threshold & tr_low_mask;
             const std::uint32_t high = (threshold >> tr_high_shift) & tr_low_mask;
-            const std::uint32_t compared = value & 0xfffU;
-            if (compared < low || compared > high) setStatusFlag(awd1_flag);
+            const bool violation = compared12 < low || compared12 > high;
+            // RM0440 §21.7.8 AWDFILT: 000 no filter; 001..111 require 2..8
+            // consecutive out-of-window detections before AWD1 is raised.
+            const std::uint32_t required =
+                ((registerValue(tr1) >> 12U) & 0x7U) + 1U;
+            auto& state = modelState(this);
+            if (state.awd1_last_channel != channel) {
+                state.awd1_last_channel = channel;
+                state.awd1_consecutive = 0U;
+            }
+            if (violation) {
+                ++state.awd1_consecutive;
+                if (state.awd1_consecutive >= required) {
+                    setStatusFlag(awd1_flag);
+                    state.awd1_consecutive = 0U;
+                }
+            } else {
+                state.awd1_consecutive = 0U;
+            }
         }
     }
     const std::uint32_t compared8 = (value & 0xfffU) >> 4U;
@@ -1153,6 +1328,7 @@ void AdcPeripheral::updateInterruptLevel() {
 }
 
 void AdcPeripheral::completeConversion() {
+    auto& state = modelState(this);
     const bool sequence_complete = sequence_rank_ + 1U >= sequenceLength();
     // Decimation is evaluated at scan granularity so multi-rank DMA
     // alignment is preserved: a skipped scan advances ranks and time
@@ -1164,10 +1340,29 @@ void AdcPeripheral::completeConversion() {
         keep = !skip_scan_;
     }
     if (keep) materializeConversion(currentTime(), true);
+    const bool result_ready = state.result_ready;
+    state.result_ready = false;
+    if (keep && !result_ready) {
+        // TROVS: the accumulator is waiting for the next trigger.
+        conversion_state_ = ConversionState::idle;
+        if (((registerValue(cfgr) & exten_mask) >> exten_shift) == 0U) {
+            setRegister(cr, registerValue(cr) & ~adstart);
+        }
+        return;
+    }
     sequence_rank_ = sequence_complete ? 0U : sequence_rank_ + 1U;
     if (sequence_complete) {
         ++scan_index_;
+        state.triggered_oversample_sequence = false;
         beginNextScan();
+        return;
+    }
+    if (triggeredRegularOversampling(registerValue(cfgr2))) {
+        // Each remaining rank/sub-conversion waits for its own trigger.
+        conversion_state_ = ConversionState::idle;
+        if (((registerValue(cfgr) & exten_mask) >> exten_shift) == 0U) {
+            setRegister(cr, registerValue(cr) & ~adstart);
+        }
         return;
     }
 
@@ -1270,15 +1465,47 @@ void AdcPeripheral::materializeConversion(
     const bool observable
 ) {
     const std::uint32_t channel = channelForRank(sequence_rank_);
-    const std::uint32_t samples = oversamplingRatio(false);
-    const std::uint32_t raw = sampleOversampled(channel, completion_time, samples);
-    const std::uint32_t prepared = prepareSample(channel, raw, samples, false);
+    auto& state = modelState(this);
+    const bool triggered = triggeredRegularOversampling(registerValue(cfgr2));
+    std::uint32_t samples = oversamplingRatio(false);
+    std::uint32_t prepared = 0U;
+    if (triggered) {
+        // One raw conversion per trigger; accumulate until the oversampling
+        // ratio is reached, then publish one result.
+        const std::uint32_t raw = sampleOversampled(channel, completion_time, 1U);
+        state.triggered_oversample_sum += raw;
+        ++state.triggered_oversample_count;
+        setRegister(isr, registerValue(isr) | eosmp);
+        updateInterruptLevel();
+        if (state.triggered_oversample_count < samples) {
+            state.result_ready = false;
+            return;
+        }
+        prepared = prepareSample(
+            channel, state.triggered_oversample_sum,
+            state.triggered_oversample_count, false);
+        state.triggered_oversample_sum = 0U;
+        state.triggered_oversample_count = 0U;
+    } else {
+        const std::uint32_t raw = sampleOversampled(channel, completion_time, samples);
+        prepared = prepareSample(channel, raw, samples, false);
+        setRegister(isr, registerValue(isr) | eosmp);
+        updateInterruptLevel();
+    }
     evaluateWatchdogs(channel, prepared, false);
     const auto value = static_cast<std::uint16_t>(formatSample(prepared, samples, false));
     const AdcSample sample{completion_time, channel, value, false};
-    setRegister(dr, value);
+    const std::uint32_t configuration = registerValue(cfgr);
+    const bool overrun = (registerValue(isr) & eoc) != 0U;
+    // RM0440 §21.4.26: OVR is raised when a conversion completes while EOC is
+    // still set. OVRMOD=0 discards the new data, OVRMOD=1 overwrites DR.
+    if (!overrun || (configuration & ovrmod) != 0U) {
+        setRegister(dr, value);
+    }
     const bool sequence_complete = sequence_rank_ + 1U >= sequenceLength();
-    setRegister(isr, registerValue(isr) | eoc | (sequence_complete ? eos : 0U));
+    setRegister(isr, registerValue(isr) | eoc
+        | (overrun ? ovr : 0U) | (sequence_complete ? eos : 0U));
+    state.result_ready = true;
     updateInterruptLevel();
     if (observable && sample_history_enabled_) samples_.push_back(sample);
     if (observable && traceEnabled() && tracePasses("adc_sample")) {
@@ -1287,7 +1514,10 @@ void AdcPeripheral::materializeConversion(
             {"value", std::to_string(value)},
         });
     }
-    if (observable && sample_callback_) {
+    // CFGR.DMAEN gates the DMA transfer request. Standalone sample observers
+    // are not DMA consumers and keep receiving every sample.
+    if (observable && sample_callback_
+        && (!certified_sample_callback_ || (configuration & dmaen) != 0U)) {
         sample_callback_(sample);
     }
     const std::uint32_t enabled_interrupts = registerValue(ier);

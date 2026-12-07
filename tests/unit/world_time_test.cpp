@@ -98,12 +98,9 @@ bool installIdleLoop(
 bool selectExtremePllClock(fil::sim::World& world, const std::string_view board_name) {
     fil::sim::Board* board = world.board(board_name);
     if (board == nullptr) return false;
-    auto& rcc = board->peripherals().rcc();
-    const std::uint32_t pll_config = 2U | (127U << 8U); // 16 MHz * 127 / 2.
-    const fil::mem::AccessContext context{fil::mem::AccessType::data_write, 0U};
-    return rcc.write(0x0cU, fil::mem::AccessSize::word, pll_config, context).hasValue()
-        && rcc.write(0x08U, fil::mem::AccessSize::word, 3U, context).hasValue()
-        && rcc.systemClockHz() == 1'016'000'000U;
+    // Test hook: hold an extreme 1016 MHz graph rate without an illegal PLL program.
+    board->peripherals().rcc().forceSystemClockHz(1'016'000'000U);
+    return board->peripherals().rcc().systemClockHz() == 1'016'000'000U;
 }
 
 bool configureSysTickIdleLoop(
