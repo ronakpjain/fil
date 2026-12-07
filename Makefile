@@ -26,6 +26,9 @@ CTEST_JOBS ?= $(JOBS)
 
 TESTS ?= ON
 DOCS ?= ON
+# Desktop client is opt-in: plain `make` never builds it. Use `make gui`
+# (or GUI=ON) to build the raylib client; requires raylib 5.5.
+GUI ?= OFF
 # Development default: skip IPO so incremental links stay fast. Use
 # `make release` (or IPO=ON) for the fully optimized binary.
 IPO ?= OFF
@@ -93,7 +96,7 @@ COMPARE_CONFIG ?= tests/fixtures/config/hardware_compare_board.json
 CONFIRM_STLINK ?= NO
 
 .DEFAULT_GOAL := all
-.PHONY: all configure build clean clean-all help fil cli app-help version \
+.PHONY: all configure build clean clean-all help fil cli gui app-help version \
         run run network watch inspect-config inspect-elf disasm-window \
         compare-stlink test check test-list test-debug test-sanitize \
         release debug sanitize benchmark docs firmware-tests fixtures \
@@ -105,7 +108,7 @@ all: build
 # dominates a one-file rebuild. Fingerprint the requested configuration and
 # configure only when the build tree is new or its options changed; CMake's own
 # regenerated rules still pick up CMakeLists.txt edits during the build.
-FIL_CONFIG_SIGNATURE := $(BUILD_TYPE)|$(TESTS)|$(DOCS)|$(IPO)|$(NATIVE)|$(ASAN)|$(UBSAN)|$(PGO_GENERATE)|$(FIL_PGO_PROFILE)|$(GENERATOR)|$(CMAKE_ARGS)
+FIL_CONFIG_SIGNATURE := $(BUILD_TYPE)|$(TESTS)|$(DOCS)|$(GUI)|$(IPO)|$(NATIVE)|$(ASAN)|$(UBSAN)|$(PGO_GENERATE)|$(FIL_PGO_PROFILE)|$(GENERATOR)|$(CMAKE_ARGS)
 FIL_CONFIG_STAMP = $(BUILD_PATH)/.fil-config-signature
 
 configure:
@@ -118,6 +121,7 @@ configure:
 			-DCMAKE_BUILD_TYPE="$(BUILD_TYPE)" \
 			-DFIL_BUILD_TESTS="$(TESTS)" \
 			-DFIL_BUILD_DOCS="$(DOCS)" \
+			-DFIL_BUILD_GUI="$(GUI)" \
 			-DFIL_ENABLE_IPO="$(IPO)" \
 			-DFIL_ENABLE_NATIVE="$(NATIVE)" \
 			-DFIL_ENABLE_ASAN="$(ASAN)" \
@@ -166,6 +170,10 @@ clean-all:
 
 # `make fil` builds the executable; `make cli CLI_ARGS='...'` runs arbitrary fil arguments.
 fil: build
+
+# Desktop client; excluded from the default build (see GUI above).
+gui:
+	$(MAKE) build GUI=ON
 
 cli: build
 	"$(FIL_PATH)" $(CLI_ARGS)
@@ -295,6 +303,7 @@ help:
 	@printf '%s\n' \
 	  'Build:          make [all] | configure | build | release | debug | sanitize' \
 	  '                make = fast Release dev build (no IPO); release = Release + IPO' \
+	  '                make gui = desktop client (opt-in, needs raylib 5.5)' \
 	  'Tests:          make test | test-list' \
 	  '                make test-debug | test-sanitize' \
 	  'App:            make cli CLI_ARGS="--help" | app-help | version' \
