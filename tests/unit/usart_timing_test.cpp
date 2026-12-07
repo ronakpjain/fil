@@ -41,7 +41,21 @@ constexpr std::uint32_t ore_flag = 1U << 3U;
 constexpr std::uint32_t rxne_flag = 1U << 5U;
 constexpr std::uint32_t tc_flag = 1U << 6U;
 constexpr std::uint32_t txe_flag = 1U << 7U;
+constexpr std::uint32_t ctsif_flag = 1U << 9U;
 constexpr std::uint32_t busy_flag = 1U << 16U;
+constexpr std::uint32_t txfe_flag = 1U << 23U;
+constexpr std::uint32_t rxff_flag = 1U << 24U;
+constexpr std::uint32_t rxft_flag = 1U << 26U;
+constexpr std::uint32_t txft_flag = 1U << 27U;
+
+constexpr std::uint32_t fifo_enable = 1U << 29U;
+constexpr std::uint32_t pe_interrupt = 1U << 8U;
+constexpr std::uint32_t eie_enable = 1U << 0U;
+constexpr std::uint32_t ctsie_enable = 1U << 10U;
+constexpr std::uint32_t txftie = 1U << 23U;
+constexpr std::uint32_t rxftie = 1U << 28U;
+constexpr std::uint32_t icr_txfe = 1U << 5U;
+constexpr std::uint32_t icr_ctscf = 1U << 9U;
 
 void configure115200(fil::stm32g4::UsartPeripheral& uart) {
     // USARTDIV=1.0: BRR=0x0010 (mantissa 1, fraction 0) -> 1.8432 MHz / 16
@@ -49,6 +63,13 @@ void configure115200(fil::stm32g4::UsartPeripheral& uart) {
     uart.setInputClockHz(1'843'200U);
     ASSERT_TRUE(uart.write(brr, word, 16U, write_context));
     ASSERT_TRUE(uart.write(cr1, word, ue | te | re, write_context));
+}
+
+void configureFifo115200(fil::stm32g4::UsartPeripheral& uart) {
+    uart.setInputClockHz(1'843'200U);
+    ASSERT_TRUE(uart.write(brr, word, 16U, write_context));
+    ASSERT_TRUE(uart.write(cr1, word, fifo_enable | te | re, write_context));
+    ASSERT_TRUE(uart.write(cr1, word, ue | te | re | fifo_enable, write_context));
 }
 
 // Spec: RM0440 §40.5.1/§40.8.5: USARTDIV=BRR[15:4]+BRR[3:0]/16; with
@@ -308,6 +329,141 @@ TEST(UsartTimingTest, RxLineSamplingAssemblesGpioDrivenFrames) {
     ASSERT_TRUE(received);
     EXPECT_EQ(received.value(), value);
 }
+
+// Spec: RM0440 §40.8.10: with FIFOEN=0, ISR bits 24:23 are reserved and the
+// reset value is 0x000000C0 (TC and TXE). RXFF (bit24) is the RXFIFO-full flag,
+// not an "empty" flag; TXFE (bit23) exists only with FIFOEN=1.
+TEST(UsartTimingTest, NonFifoIsrResetsToTcAndTxeOnly) {
+    fil::sim::EventLoop loop;
+    fil::stm32g4::UsartPeripheral uart("USART1", &loop);
+    EXPECT_EQ(uart.peekRegister(isr), tc_flag | txe_flag);
+    configure115200(uart);
+    EXPECT_EQ(uart.peekRegister(isr) & (txfe_flag | rxff_flag | rxft_flag | txft_flag), 0U);
+}
+
+// Spec: RM0440 §40.4/§40.8.10/§40.8.11: FIFO mode adds an 8-entry RXFIFO plus
+// RDR, TXFNF/RXFNE status, RXFF when the RXFIFO is full, RXFT/TXFT threshold
+// flags and ICR.TXFECF clearing TXFE.
+TEST(UsartTimingTest, FifoModeReportsNotFullNotEmptyAndThresholdFlags) {
+    fil::sim::EventLoop loop;
+    fil::stm32g4::UsartPeripheral uart("USART1", &loop);
+    uart.setInputClockHz(1'843'200U);
+    ASSERT_TRUE(uart.write(brr, word, 16U, write_context));
+    ASSERT_TRUE(uart.write(cr1, word, fifo_enable | te | re, write_context));
+    EXPECT_EQ(uart.peekRegister(isr), 0x008004C0U)
+        << "FIFO-enabled reset state: TC, TXFNF, TXFE and the idle-high CTS input";
+    ASSERT_TRUE(uart.write(cr1, word, ue | te | re | fifo_enable, write_context));
+    const fil::sim::SimTimeNs frame = uart.frameDurationNs();
+    EXPECT_NE(uart.peekRegister(isr) & txe_flag, 0U) << "TXFNF on an empty FIFO";
+    EXPECT_NE(uart.peekRegister(isr) & txfe_flag, 0U);
+    EXPECT_EQ(uart.peekRegister(isr) & rxff_flag, 0U);
+
+    ASSERT_TRUE(uart.write(icr, word, icr_txfe, write_context));
+    EXPECT_EQ(uart.peekRegister(isr) & txfe_flag, 0U) << "ICR.TXFECF clears TXFE";
+
+    ASSERT_TRUE(uart.write(tdr, byte, 'A', write_context));
+    EXPECT_EQ(uart.peekRegister(isr) & txfe_flag, 0U) << "a TDR write fills the TXFIFO";
+    static_cast<void>(loop.runDueEvents(frame));
+
+    const std::array<std::uint8_t, 8> fifo_bytes{
+        0x10U, 0x11U, 0x12U, 0x13U, 0x14U, 0x15U, 0x16U, 0x17U
+    };
+    uart.injectRx(fifo_bytes);
+    static_cast<void>(loop.runDueEvents(loop.now() + frame * 8U));
+    EXPECT_NE(uart.peekRegister(isr) & rxff_flag, 0U) << "RXFF at eight RXFIFO entries";
+    EXPECT_NE(uart.peekRegister(isr) & rxft_flag, 0U);
+    EXPECT_EQ(uart.peekRegister(isr) & ore_flag, 0U);
+
+    uart.injectRx(0x18U);
+    static_cast<void>(loop.runDueEvents(loop.now() + frame));
+    EXPECT_EQ(uart.peekRegister(isr) & ore_flag, 0U) << "the RDR still has room";
+    uart.injectRx(0x19U);
+    static_cast<void>(loop.runDueEvents(loop.now() + frame));
+    EXPECT_NE(uart.peekRegister(isr) & ore_flag, 0U) << "RDR plus FIFO are full";
+
+    ASSERT_TRUE(uart.write(rqr, word, 1U << 3U, write_context)); // RXFRQ
+    EXPECT_FALSE(uart.hasRxData());
+    EXPECT_EQ(uart.peekRegister(isr) & (rxne_flag | rxff_flag), 0U);
+}
+
+// Spec: RM0440 §40.5.4: RXFTCFG sets the received-data level for RXFT and its
+// interrupt; reading RDR below the threshold deasserts it.
+TEST(UsartTimingTest, FifoReceiveThresholdDrivesRxftAndInterrupt) {
+    fil::sim::EventLoop loop;
+    fil::stm32g4::UsartPeripheral uart("USART1", &loop);
+    configureFifo115200(uart);
+    const fil::sim::SimTimeNs frame = uart.frameDurationNs();
+    // RXFTCFG=010 selects half the FIFO depth, i.e. four received data.
+    ASSERT_TRUE(uart.write(0x08U, word, rxftie | (2U << 25U), write_context));
+
+    const std::array<std::uint8_t, 4> bytes{0x01U, 0x02U, 0x03U, 0x04U};
+    uart.injectRx(bytes);
+    static_cast<void>(loop.runDueEvents(frame * 4U));
+    EXPECT_NE(uart.peekRegister(isr) & rxft_flag, 0U);
+    EXPECT_TRUE(uart.irqLevel(0U));
+
+    static_cast<void>(uart.read(rdr, byte, read_context));
+    EXPECT_EQ(uart.peekRegister(isr) & rxft_flag, 0U);
+    EXPECT_FALSE(uart.irqLevel(0U));
+}
+
+// Spec: RM0440 §40.5.4: TXFTCFG sets the number of empty TXFIFO locations at
+// which TXFT is raised; the reset 1/8 threshold fires at one empty slot.
+TEST(UsartTimingTest, FifoTransmitThresholdDrivesTxftAndInterrupt) {
+    fil::sim::EventLoop loop;
+    fil::stm32g4::UsartPeripheral uart("USART1", &loop);
+    configureFifo115200(uart);
+    const fil::sim::SimTimeNs frame = uart.frameDurationNs();
+    ASSERT_TRUE(uart.write(0x08U, word, txftie, write_context));
+
+    for (std::uint8_t value = 0U; value < 8U; ++value) {
+        ASSERT_TRUE(uart.write(tdr, byte, value, write_context));
+    }
+    EXPECT_EQ(uart.peekRegister(isr) & txft_flag, 0U) << "TXFIFO is full";
+    static_cast<void>(loop.runDueEvents(frame));
+    EXPECT_NE(uart.peekRegister(isr) & txft_flag, 0U)
+        << "one empty TXFIFO location matches the 1/8 threshold";
+    EXPECT_TRUE(uart.irqLevel(0U));
+}
+
+
+// Spec: RM0440 §40.8.10/§40.8.11: CTSIF is set on any CTS toggle while CTSE=1
+// and cleared by ICR.CTSCF (bit 9).
+TEST(UsartTimingTest, CtsToggleRaisesCtsifAndIcrClearsIt) {
+    fil::sim::EventLoop loop;
+    fil::stm32g4::UsartPeripheral uart("USART1", &loop);
+    ASSERT_TRUE(uart.write(cr1, word, ue | te | re, write_context));
+    ASSERT_TRUE(uart.write(0x08U, word, cts_enable | ctsie_enable, write_context));
+    uart.setCts(false);
+    EXPECT_NE(uart.peekRegister(isr) & ctsif_flag, 0U);
+    EXPECT_TRUE(uart.irqLevel(0U)) << "CTSIE gates CTSIF onto the interrupt line";
+    ASSERT_TRUE(uart.write(icr, word, icr_ctscf, write_context));
+    EXPECT_EQ(uart.peekRegister(isr) & ctsif_flag, 0U);
+    EXPECT_FALSE(uart.irqLevel(0U));
+}
+
+// Spec: RM0440 §40.8.2: PEIE enables only PE; EIE enables FE, ORE and NE.
+TEST(UsartTimingTest, PeieGatesParityAndEieGatesFramingErrors) {
+    fil::sim::EventLoop loop;
+    fil::stm32g4::UsartPeripheral uart("USART1", &loop);
+    ASSERT_TRUE(uart.write(cr1, word, ue | re | pe_interrupt, write_context));
+    ASSERT_TRUE(uart.write(icr, word, 0xffffffffU, write_context));
+
+    uart.injectRxWithError(0x11U, fil::stm32g4::UsartRxError::framing);
+    EXPECT_FALSE(uart.irqLevel(0U)) << "PEIE must not gate a framing error";
+    ASSERT_TRUE(uart.write(0x08U, word, eie_enable, write_context));
+    EXPECT_TRUE(uart.irqLevel(0U)) << "EIE gates FE";
+    ASSERT_TRUE(uart.write(icr, word, fe_flag, write_context));
+    ASSERT_TRUE(uart.write(0x08U, word, 0U, write_context));
+    EXPECT_FALSE(uart.irqLevel(0U));
+
+    uart.injectRxWithError(0x22U, fil::stm32g4::UsartRxError::parity);
+    EXPECT_TRUE(uart.irqLevel(0U)) << "PEIE gates PE";
+    ASSERT_TRUE(uart.write(cr1, word, ue | re, write_context));
+    ASSERT_TRUE(uart.write(0x08U, word, eie_enable, write_context));
+    EXPECT_FALSE(uart.irqLevel(0U)) << "EIE must not gate a parity error";
+}
+
 
 // MODEL CONTRACT (spec-undefined): BRR=0 makes the baud rate undefined;
 // the model keeps a legacy zero-time transmit path. RM0440 §40.8.5 gives no

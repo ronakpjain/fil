@@ -30,8 +30,9 @@ constexpr std::uint32_t spe = 1U << 6U;
 constexpr std::uint32_t lsb_first = 1U << 7U;
 constexpr std::uint32_t ssi = 1U << 8U;
 constexpr std::uint32_t ssm = 1U << 9U;
-constexpr std::uint32_t crcnext = 1U << 13U;
-constexpr std::uint32_t crcen = 1U << 14U;
+[[maybe_unused]] constexpr std::uint32_t crcl = 1U << 11U; // 8/16-bit CRC select
+constexpr std::uint32_t crcnext = 1U << 12U;
+constexpr std::uint32_t crcen = 1U << 13U;
 constexpr std::uint32_t ssoe = 1U << 2U;
 constexpr std::uint32_t err_irq = 1U << 5U;
 constexpr std::uint32_t rxneie = 1U << 6U;
@@ -39,15 +40,23 @@ constexpr std::uint32_t txeie = 1U << 7U;
 constexpr std::uint32_t rx_dma = 1U << 0U;
 constexpr std::uint32_t tx_dma = 1U << 1U;
 
+// RM0440 §42.9.2: CR2.DS[3:0] encodes frame length - 1 (4..16 bits).
+constexpr std::uint32_t ds_shift = 8U;
+constexpr std::uint32_t ds_mask = 0x0fU << ds_shift;
+constexpr std::uint32_t cr2_reset = 0x00000700U; // DS=0111: 8-bit frames
+
 // Internal latch stored in the unused high bits of the DR register image:
 // RM0440 §42.5.10 clears OVR only after a DR read followed by an SR read.
 // DR holds at most 16 data bits, so bit 31 is free for model bookkeeping.
 constexpr std::uint32_t ovr_ack_armed = 1U << 31U;
 
-std::uint32_t frameByteCount(const std::uint32_t write_mask) noexcept {
-    return (write_mask & 0xffff0000U) != 0U ? 4U
-        : (write_mask & 0xffffff00U) != 0U ? 2U
-        : 1U;
+std::uint32_t frameBitCount(const std::uint32_t ds) noexcept {
+    // DS values 0..2 are reserved; hardware's smallest frame is 4 bits.
+    return ds < 3U ? 4U : (ds + 1U);
+}
+
+std::uint32_t frameByteCount(const std::uint32_t ds) noexcept {
+    return (frameBitCount(ds) + 7U) / 8U;
 }
 
 } // namespace
@@ -59,6 +68,7 @@ SpiPeripheral::SpiPeripheral(
 ) : RegisterPeripheral(std::move(name), 0x24, event_loop, trace),
     transfer_event_(event_loop) {
     setResetValue(crcpr, 0x00000007U);
+    setResetValue(cr2, cr2_reset);
     setResetValue(sr, txe);
     reset();
 }
@@ -279,10 +289,20 @@ void SpiPeripheral::onReset() {
 }
 
 void SpiPeripheral::transferWord(const std::uint32_t value, const std::uint32_t write_mask) {
-    const std::uint32_t byte_count = frameByteCount(write_mask);
+    const std::uint32_t ds = (registerValue(cr2) & ds_mask) >> ds_shift;
+    const std::uint32_t byte_count = frameByteCount(ds);
+    const std::uint32_t bits = frameBitCount(ds);
     std::vector<std::uint8_t> transmitted(byte_count, 0);
     for (std::uint32_t index = 0; index < byte_count; ++index) {
-        transmitted[index] = static_cast<std::uint8_t>((value >> (index * 8U)) & 0xffU);
+        const std::uint32_t bit_offset = index * 8U;
+        const std::uint32_t lane_mask = 0xffU << bit_offset;
+        std::uint32_t lane = (write_mask & lane_mask) != 0U
+            ? (value >> bit_offset) & 0xffU
+            : 0U;
+        // RM0440 §42.9.2: DS frames are 4..16 bits; unused high bits are zero.
+        if (bit_offset >= bits) lane = 0U;
+        else if (bit_offset + 8U > bits) lane &= (1U << (bits - bit_offset)) - 1U;
+        transmitted[index] = static_cast<std::uint8_t>(lane);
     }
 
     setRegister(sr, (registerValue(sr) | bsy) & ~txe);
@@ -328,11 +348,20 @@ void SpiPeripheral::enqueueTimedWord(const std::uint32_t value, const std::uint3
         signalRequests();
         return;
     }
-    const std::uint32_t byte_count = frameByteCount(write_mask);
+    const std::uint32_t ds = (registerValue(cr2) & ds_mask) >> ds_shift;
+    const std::uint32_t byte_count = frameByteCount(ds);
+    const std::uint32_t bits = frameBitCount(ds);
     QueuedFrame frame;
     frame.bytes.resize(byte_count);
     for (std::uint32_t index = 0; index < byte_count; ++index) {
-        frame.bytes[index] = static_cast<std::uint8_t>((value >> (index * 8U)) & 0xffU);
+        const std::uint32_t bit_offset = index * 8U;
+        const std::uint32_t lane_mask = 0xffU << bit_offset;
+        std::uint32_t lane = (write_mask & lane_mask) != 0U
+            ? (value >> bit_offset) & 0xffU
+            : 0U;
+        if (bit_offset >= bits) lane = 0U;
+        else if (bit_offset + 8U > bits) lane &= (1U << (bits - bit_offset)) - 1U;
+        frame.bytes[index] = static_cast<std::uint8_t>(lane);
     }
     tx_frames_.push_back(std::move(frame));
     updateStatus();
@@ -396,7 +425,8 @@ void SpiPeripheral::edgeEvent(const sim::SimTimeNs now) {
     const std::uint32_t control = registerValue(cr1);
     const bool leading = (shift_edge_ % 2U) == 0U;
     const bool sample = ((control & cpha) != 0U) ? !leading : leading;
-    const std::uint32_t total_bits = static_cast<std::uint32_t>(shift_tx_.size() * 8U);
+    const std::uint32_t ds = (registerValue(cr2) & ds_mask) >> ds_shift;
+    const std::uint32_t total_bits = frameBitCount(ds);
     if (sample && sample_bit_ < total_bits) {
         const std::uint32_t byte_index = sample_bit_ / 8U;
         const std::uint32_t bit_index = sample_bit_ % 8U;

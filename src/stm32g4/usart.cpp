@@ -31,7 +31,9 @@ constexpr std::uint32_t busy_flag = 1U << 16U;
 constexpr std::uint32_t teack_flag = 1U << 21U;
 constexpr std::uint32_t reack_flag = 1U << 22U;
 constexpr std::uint32_t txfe_flag = 1U << 23U;
-constexpr std::uint32_t rxfe_flag = 1U << 24U;
+constexpr std::uint32_t rxff_flag = 1U << 24U;
+constexpr std::uint32_t rxft_flag = 1U << 26U;
+constexpr std::uint32_t txft_flag = 1U << 27U;
 
 constexpr std::uint32_t ue = 1U << 0U;
 constexpr std::uint32_t re = 1U << 2U;
@@ -45,6 +47,9 @@ constexpr std::uint32_t pce = 1U << 10U;
 constexpr std::uint32_t m0 = 1U << 12U;
 constexpr std::uint32_t over8 = 1U << 15U;
 constexpr std::uint32_t m1 = 1U << 28U;
+constexpr std::uint32_t fifoen = 1U << 29U;
+constexpr std::uint32_t txfeie = 1U << 30U;
+constexpr std::uint32_t rxffie = 1U << 31U;
 
 constexpr std::uint32_t ctsie = 1U << 10U;
 constexpr std::uint32_t dmacr_rx = 1U << 6U;
@@ -52,6 +57,36 @@ constexpr std::uint32_t dmacr_tx = 1U << 7U;
 constexpr std::uint32_t rtse = 1U << 8U;
 constexpr std::uint32_t ctse = 1U << 9U;
 constexpr std::uint32_t eie = 1U << 0U;
+constexpr std::uint32_t txftie = 1U << 23U;
+constexpr std::uint32_t rxtcfg_shift = 25U;
+constexpr std::uint32_t rxftie = 1U << 28U;
+constexpr std::uint32_t txtcfg_shift = 29U;
+
+constexpr std::uint32_t icr_txfe = 1U << 5U;
+constexpr std::uint32_t fifo_capacity = 8U;
+constexpr std::uint32_t rx_capacity = fifo_capacity + 1U; // RXFIFO plus RDR
+
+std::uint32_t receiveThreshold(const std::uint32_t cr3) noexcept {
+    switch ((cr3 >> rxtcfg_shift) & 0x7U) {
+    case 0U: return 1U; // 1/8
+    case 1U: return 2U; // 1/4
+    case 2U: return 4U; // 1/2
+    case 3U: return 6U; // 3/4
+    case 4U: return 7U; // 7/8
+    default: return fifo_capacity;
+    }
+}
+
+std::uint32_t transmitThreshold(const std::uint32_t cr3) noexcept {
+    switch ((cr3 >> txtcfg_shift) & 0x7U) {
+    case 0U: return 1U; // 1/8
+    case 1U: return 2U; // 1/4
+    case 2U: return 4U; // 1/2
+    case 3U: return 6U; // 3/4
+    case 4U: return 7U; // 7/8
+    default: return fifo_capacity;
+    }
+}
 
 constexpr std::uint32_t rqr_sbk = 1U << 1U;
 constexpr std::uint32_t rqr_rxfrq = 1U << 3U;
@@ -79,7 +114,7 @@ UsartPeripheral::UsartPeripheral(
     rx_event_(event_loop),
     tx_line_event_(event_loop),
     rx_line_event_(event_loop) {
-    setResetValue(isr, tc_flag | txe_flag | txfe_flag);
+    setResetValue(isr, tc_flag | txe_flag);
     reset();
 }
 
@@ -227,6 +262,10 @@ void UsartPeripheral::setCts(const bool high) {
     cts_high_ = high;
     setRegister(isr, high ? (registerValue(isr) | cts_flag)
                           : (registerValue(isr) & ~cts_flag));
+    // RM0440 §40.8.10: CTSIF is set on any CTS toggle while CTSE=1.
+    if ((registerValue(cr3) & ctse) != 0U) {
+        setRegister(isr, registerValue(isr) | ctsif_flag);
+    }
     if (high) startNextTimedTx(currentTime());
     updateStatus();
     signalInterruptIfEnabled();
@@ -325,10 +364,15 @@ void UsartPeripheral::storeRegister(
     static_cast<void>(context);
     if (word_offset == tdr) {
         const std::uint8_t byte = static_cast<std::uint8_t>(value & 0xffU);
+        const bool fifo = (registerValue(cr1) & fifoen) != 0U;
         if (baudTimingEnabled()) {
-            const bool can_accept = tx_queue_.empty() || dma_suppress_ || !clock_enabled_;
+            const std::uint32_t tx_level = static_cast<std::uint32_t>(tx_queue_.size())
+                + (tx_shift_active_ ? 1U : 0U);
+            const bool can_accept = fifo
+                ? tx_level < fifo_capacity
+                : (tx_queue_.empty() || dma_suppress_ || !clock_enabled_);
             if (can_accept) {
-                setRegister(isr, registerValue(isr) & ~tc_flag);
+                setRegister(isr, registerValue(isr) & ~(tc_flag | txfe_flag));
                 if (!tx_shift_active_ && tx_queue_.empty() && canTransmit() && clock_enabled_) {
                     beginTimedTx(byte, currentTime());
                 } else {
@@ -342,14 +386,18 @@ void UsartPeripheral::storeRegister(
             const UsartTxByte output{currentTime(), byte};
             emitTxByte(byte, output.time_ns);
             setRegister(isr, registerValue(isr) | tc_flag); // Instantaneous TX completion.
+            if (fifo) setRegister(isr, registerValue(isr) | txfe_flag);
             updateStatus();
             signalInterruptIfEnabled();
         }
     } else if (word_offset == icr) {
         constexpr std::uint32_t clearable =
             parity_error | framing_error | noise_error | overrun_error | idle_flag |
-            rxne_flag | tc_flag | ctsif_flag;
-        setRegister(isr, registerValue(isr) & ~(value & clearable));
+            tc_flag | ctsif_flag;
+        std::uint32_t status = registerValue(isr) & ~(value & clearable);
+        // RM0440 §40.8.11: ICR.TXFECF (bit 5) clears ISR.TXFE (bit 23).
+        if ((value & icr_txfe) != 0U) status &= ~txfe_flag;
+        setRegister(isr, status);
         setRegister(icr, 0);
         updateStatus();
         signalInterruptIfEnabled();
@@ -363,6 +411,9 @@ void UsartPeripheral::storeRegister(
             tx_break_active_ = false;
             break_pending_ = false;
             setRegister(isr, registerValue(isr) | txe_flag);
+            if ((registerValue(cr1) & fifoen) != 0U) {
+                setRegister(isr, registerValue(isr) | txfe_flag);
+            }
         }
         if ((value & rqr_sbk) != 0U) {
             if (baudTimingEnabled() && eventLoop() != nullptr) {
@@ -378,6 +429,14 @@ void UsartPeripheral::storeRegister(
         signalInterruptIfEnabled();
         signalDmaRequests();
     } else if (word_offset == cr1) {
+        const bool fifo_before = (previous & fifoen) != 0U;
+        const bool fifo_now = (value & fifoen) != 0U;
+        if (fifo_now && !fifo_before) {
+            // FIFO-enabled reset state: TXFIFO empty, TXFNF set.
+            setRegister(isr, registerValue(isr) | txfe_flag);
+        } else if (!fifo_now && fifo_before) {
+            setRegister(isr, registerValue(isr) & ~(txfe_flag | rxff_flag | rxft_flag | txft_flag));
+        }
         if ((value & ue) == 0U || (value & te) == 0U) {
             tx_queue_.clear();
             cancelTimedTx();
@@ -436,7 +495,7 @@ void UsartPeripheral::onReset() {
     rx_line_data_ = 0U;
     rx_line_sample_ = 0U;
     tx_line_level_ = true;
-    setRegister(isr, tc_flag | txe_flag | txfe_flag);
+    setRegister(isr, tc_flag | txe_flag);
     updateRts();
 }
 
@@ -478,10 +537,12 @@ void UsartPeripheral::scheduleTimedRx() {
 }
 
 void UsartPeripheral::deliverDueRx(const sim::SimTimeNs now) {
+    const bool fifo = (registerValue(cr1) & fifoen) != 0U;
+    const std::size_t capacity = fifo ? rx_capacity : 1U;
     while (!rx_scheduled_.empty() && rx_scheduled_.front().arrival_ns <= now) {
         const TimedRxByte incoming = rx_scheduled_.front();
         rx_scheduled_.pop_front();
-        if (rx_queue_.empty()) {
+        if (fifo ? rx_queue_.size() < capacity : rx_queue_.empty()) {
             rx_queue_.push_back(incoming.value);
             setRegister(isr, registerValue(isr) | incoming.error_flags);
             if (incoming.is_break) traceEvent("uart_break_rx");
@@ -500,22 +561,53 @@ void UsartPeripheral::deliverDueRx(const sim::SimTimeNs now) {
 
 void UsartPeripheral::updateStatus() {
     std::uint32_t status = registerValue(isr);
+    const std::uint32_t control = registerValue(cr1);
+    const bool fifo = (control & fifoen) != 0U;
     const bool timed = baudTimingEnabled();
     if (timed) {
-        const bool transmitter_empty = tx_queue_.empty();
-        status = transmitter_empty ? (status | txe_flag | txfe_flag)
-                                   : (status & ~(txe_flag | txfe_flag));
+        const std::uint32_t tx_level = static_cast<std::uint32_t>(tx_queue_.size())
+            + (tx_shift_active_ ? 1U : 0U);
+        if (fifo) {
+            // RM0440 §40.8.10: ISR.TXE is TXFNF and follows the 8-entry FIFO.
+            status = tx_level < fifo_capacity
+                ? (status | txe_flag)
+                : (status & ~txe_flag);
+        } else {
+            status = tx_queue_.empty()
+                ? (status | txe_flag)
+                : (status & ~txe_flag);
+            status &= ~txfe_flag;
+        }
         status = tx_shift_active_ ? (status | busy_flag) : (status & ~busy_flag);
     } else {
-        status |= txe_flag | txfe_flag;
+        status |= txe_flag;
         status &= ~busy_flag;
+        if (!fifo) status &= ~(txfe_flag | txft_flag);
     }
-    if (rx_queue_.empty()) {
-        status = (status | rxfe_flag) & ~rxne_flag;
+    if (fifo) {
+        status = rx_queue_.empty() ? (status & ~rxne_flag) : (status | rxne_flag);
+        status = rx_queue_.size() >= fifo_capacity
+            ? (status | rxff_flag)
+            : (status & ~rxff_flag);
+        status = rx_queue_.size() >= receiveThreshold(registerValue(cr3))
+            ? (status | rxft_flag)
+            : (status & ~rxft_flag);
+        const std::uint32_t tx_level = static_cast<std::uint32_t>(tx_queue_.size())
+            + (tx_shift_active_ ? 1U : 0U);
+        // RM0440 §40.5.4/§40.8.9: TXFT is set when the number of empty TXFIFO
+        // locations reaches the programmed threshold.
+        const std::uint32_t empty_locations = tx_level >= fifo_capacity
+            ? 0U
+            : fifo_capacity - tx_level;
+        status = empty_locations == transmitThreshold(registerValue(cr3))
+            ? (status | txft_flag)
+            : (status & ~txft_flag);
     } else {
-        status = (status & ~rxfe_flag) | rxne_flag;
+        status = rx_queue_.empty()
+            ? (status & ~(rxne_flag | rxff_flag))
+            : (status | rxne_flag);
+        status &= ~(rxff_flag | rxft_flag | txft_flag);
     }
-    const std::uint32_t control = registerValue(cr1);
     const bool enabled = (control & ue) != 0U;
     status = (enabled && (control & te) != 0U) ? (status | teack_flag) : (status & ~teack_flag);
     status = (enabled && (control & re) != 0U) ? (status | reack_flag) : (status & ~reack_flag);
@@ -525,8 +617,11 @@ void UsartPeripheral::updateStatus() {
 }
 
 void UsartPeripheral::updateRts() {
-    const bool should_assert = (registerValue(cr3) & rtse) != 0U &&
-        (!rx_queue_.empty() || !rx_scheduled_.empty());
+    const bool fifo = (registerValue(cr1) & fifoen) != 0U;
+    // RM0440 §40.5.8: RTS is asserted only when the receive register (or the
+    // RXFIFO in FIFO mode) is full, not merely when a frame is in flight.
+    const bool full = fifo ? rx_queue_.size() >= fifo_capacity : !rx_queue_.empty();
+    const bool should_assert = (registerValue(cr3) & rtse) != 0U && full;
     if (should_assert == rts_asserted_) return;
     rts_asserted_ = should_assert;
     if (rts_callback_) rts_callback_(rts_asserted_);
@@ -536,14 +631,21 @@ void UsartPeripheral::signalInterruptIfEnabled() {
     const std::uint32_t control = registerValue(cr1);
     const std::uint32_t control3 = registerValue(cr3);
     const std::uint32_t status = registerValue(isr);
-    const std::uint32_t receiver_errors = status & (parity_error | framing_error | noise_error);
-    const bool pending = (((control & idleie) != 0U) && ((status & idle_flag) != 0U))
-        || (((control & rxneie) != 0U) && ((status & rxne_flag) != 0U))
+    const bool pending =
+        (((control & idleie) != 0U) && ((status & idle_flag) != 0U))
+        // RM0440 §40.8.2: RXNEIE also fires for ORE.
+        || (((control & rxneie) != 0U) && ((status & (rxne_flag | overrun_error)) != 0U))
         || (((control & tcie) != 0U) && ((status & tc_flag) != 0U))
         || (((control & txeie) != 0U) && ((status & txe_flag) != 0U))
-        || (((control & peie) != 0U) && receiver_errors != 0U)
-        || (((control3 & eie) != 0U) && ((receiver_errors | (status & overrun_error)) != 0U))
-        || (((control3 & ctsie) != 0U) && ((status & ctsif_flag) != 0U));
+        // PEIE enables only PE; EIE enables FE, ORE and NE.
+        || (((control & peie) != 0U) && ((status & parity_error) != 0U))
+        || (((control3 & eie) != 0U) &&
+            ((status & (framing_error | overrun_error | noise_error)) != 0U))
+        || (((control3 & ctsie) != 0U) && ((status & ctsif_flag) != 0U))
+        || (((control & txfeie) != 0U) && ((status & txfe_flag) != 0U))
+        || (((control & rxffie) != 0U) && ((status & rxff_flag) != 0U))
+        || (((control3 & txftie) != 0U) && ((status & txft_flag) != 0U))
+        || (((control3 & rxftie) != 0U) && ((status & rxft_flag) != 0U));
     setInterruptLevel(0, pending);
     if (pending && interrupt_callback_) {
         interrupt_callback_();
@@ -676,6 +778,10 @@ void UsartPeripheral::startNextTimedTx(const sim::SimTimeNs now) {
     if (!canTransmit() || tx_queue_.empty()) {
         if (tx_queue_.empty()) {
             setRegister(isr, registerValue(isr) | tc_flag);
+            // RM0440 §40.8.10: TXFE is set when the TXFIFO becomes empty.
+            if ((registerValue(cr1) & fifoen) != 0U) {
+                setRegister(isr, registerValue(isr) | txfe_flag);
+            }
         }
         updateStatus();
         signalInterruptIfEnabled();
@@ -882,7 +988,9 @@ void UsartPeripheral::rxLineEvent(const sim::SimTimeNs now) {
 }
 
 void UsartPeripheral::deliverLineRx(const std::uint32_t data, const std::uint32_t error_flags) {
-    if (rx_queue_.empty()) {
+    const bool fifo = (registerValue(cr1) & fifoen) != 0U;
+    const std::size_t capacity = fifo ? rx_capacity : 1U;
+    if (fifo ? rx_queue_.size() < capacity : rx_queue_.empty()) {
         rx_queue_.push_back(static_cast<std::uint8_t>(data & 0xffU));
         setRegister(isr, registerValue(isr) | error_flags);
         traceEvent("uart_rx", {{"byte", std::to_string(data & 0xffU)}});

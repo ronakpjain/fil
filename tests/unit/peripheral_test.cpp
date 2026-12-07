@@ -242,11 +242,13 @@ TEST(PeripheralTest, ModelsUsartAndSpiDataPaths) {
 
     fil::stm32g4::SpiPeripheral spi("SPI1", &loop, &trace);
     spi.setEcho(true);
-    // 16-bit frames (DFF=1) with software NSS held high: RM0440 §42.9.1.
+    // 16-bit frames via CR2.DS=1111 with software NSS held high: RM0440 §42.9.1.
     EXPECT_TRUE(spi.write(0x00, fil::mem::AccessSize::word,
                           (1U << 6U) | (1U << 2U) | (1U << 11U) | (1U << 9U) | (1U << 8U),
                           write_context).hasValue())
         << "configures an SPI master for 16-bit frames";
+    EXPECT_TRUE(spi.write(0x04, fil::mem::AccessSize::word, 0xfU << 8U, write_context).hasValue())
+        << "CR2.DS=1111 selects 16-bit frames";
     EXPECT_TRUE(spi.write(0x0c, fil::mem::AccessSize::halfword, 0x1234U, write_context).hasValue())
         << "SPI accepts a frame";
     // SPE selects the timed engine: advance one full 16-bit frame before reading.
@@ -1435,12 +1437,12 @@ TEST(PeripheralTest, SpiConsumesFramesAndSignalsReceiveDma) {
         seen.assign(tx.begin(), tx.end());
         return std::vector<std::uint8_t>{0xa5U, 0x5aU};
     });
-    // 16-bit frames (DFF=1) so the halfword DR access in this test matches the
-    // configured data frame size; software NSS held high (RM0440 §42.9.1).
+    // 16-bit frames via CR2.DS=1111 so the halfword DR access in this test
+    // matches the configured data frame size; software NSS held high (RM0440 §42.9.1).
     ASSERT_TRUE(spi.write(0x00, fil::mem::AccessSize::word,
                           (1U << 6U) | (1U << 2U) | (1U << 11U) | (1U << 9U) | (1U << 8U),
                           write_context));
-    ASSERT_TRUE(spi.write(0x04, fil::mem::AccessSize::word, 1U, write_context)); // RXDMAEN
+    ASSERT_TRUE(spi.write(0x04, fil::mem::AccessSize::word, (0xfU << 8U) | 1U, write_context)); // DS + RXDMAEN
     ASSERT_TRUE(spi.write(0x0c, fil::mem::AccessSize::halfword, 0x1234U, write_context));
     // The callback receives the frame buffer in model byte order (low byte first).
     EXPECT_EQ(seen, (std::vector<std::uint8_t>{0x34U, 0x12U}));

@@ -214,6 +214,7 @@ TEST(WorldTest, StreamsPeripheralDiagnosticsWithoutRetainingCopies) {
 
     ASSERT_TRUE(board->memory().write32(0x48000018U, 1U)); // GPIOA BSRR
     ASSERT_TRUE(board->memory().write8(0x40013828U, 0x5aU)); // USART1 TDR
+    ASSERT_TRUE(board->memory().write32(0x40013004U, 0xf00U)); // SPI1 CR2.DS=1111 16-bit
     ASSERT_TRUE(board->memory().write16(0x4001300cU, 0x1234U)); // SPI1 DR
     ASSERT_TRUE(board->memory().write32(0x40000014U, 1U)); // TIM2 EGR
     EXPECT_TRUE(gpio->output(0));

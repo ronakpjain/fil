@@ -34,8 +34,8 @@ constexpr std::uint32_t spe = 1U << 6U;
 constexpr std::uint32_t lsb_first = 1U << 7U;
 constexpr std::uint32_t ssi = 1U << 8U;
 constexpr std::uint32_t ssm = 1U << 9U;
-constexpr std::uint32_t crcnext = 1U << 13U;
-constexpr std::uint32_t crcen = 1U << 14U;
+constexpr std::uint32_t crcnext = 1U << 12U;
+constexpr std::uint32_t crcen = 1U << 13U;
 constexpr std::uint32_t ssoe = 1U << 2U;
 constexpr std::uint32_t rx_dma = 1U << 0U;
 constexpr std::uint32_t tx_dma = 1U << 1U;
@@ -69,7 +69,7 @@ TEST(SpiTimingTest, CpolCphaMatrixControlsClockAndNssSequencing) {
         fil::sim::EventLoop loop;
         fil::stm32g4::SpiPeripheral spi("SPI1", &loop);
         spi.setEcho(true);
-        ASSERT_TRUE(spi.write(cr2, word, ssoe, write_context));
+        ASSERT_TRUE(spi.write(cr2, word, ssoe | (7U << 8U), write_context));
         configureTiming(spi, mode);
         std::vector<bool> nss_levels;
         spi.setNssCallback([&](const bool asserted) { nss_levels.push_back(asserted); });
@@ -112,6 +112,36 @@ TEST(SpiTimingTest, LsbFirstTransfersStillCompleteAtTheFrameBoundary) {
     ASSERT_EQ(loop.runDueEvents(frame).events_executed, 16U);
     ASSERT_EQ(spi.transferLog().size(), 1U);
     EXPECT_EQ(spi.transferLog().front().received.front(), 0x81U);
+}
+
+// Spec: RM0440 §42.9.2 CR2.DS[3:0] selects the frame length (DS+1 bits) and is
+// independent of the CPU access width. DS=1111 is a 16-bit frame.
+TEST(SpiTimingTest, Cr2DsSelectsFrameSizeIndependentlyOfAccessWidth) {
+    fil::sim::EventLoop loop;
+    fil::stm32g4::SpiPeripheral spi("SPI1", &loop);
+    spi.setEcho(true);
+    configureTiming(spi);
+    ASSERT_TRUE(spi.write(cr2, word, 15U << 8U, write_context));
+    const fil::sim::SimTimeNs frame = spi.sckPeriodNs() * 16U;
+
+    ASSERT_TRUE(spi.write(dr, byte, 0x34U, write_context));
+    ASSERT_EQ(loop.runDueEvents(frame).events_executed, 32U);
+    ASSERT_EQ(spi.transferLog().size(), 1U);
+    EXPECT_EQ(spi.transferLog().front().transmitted,
+              (std::vector<std::uint8_t>{0x34U, 0x00U}))
+        << "a byte access supplies only the low 8 bits of a 16-bit frame";
+    const auto first = spi.read(dr, word, read_context);
+    ASSERT_TRUE(first);
+    EXPECT_EQ(first.value() & 0xffffU, 0x0034U);
+
+    ASSERT_TRUE(spi.write(dr, word, 0x1234U, write_context));
+    ASSERT_EQ(loop.runDueEvents(loop.now() + frame).events_executed, 32U);
+    ASSERT_EQ(spi.transferLog().size(), 2U);
+    EXPECT_EQ(spi.transferLog().back().transmitted,
+              (std::vector<std::uint8_t>{0x34U, 0x12U}));
+    const auto received = spi.read(dr, word, read_context);
+    ASSERT_TRUE(received);
+    EXPECT_EQ(received.value() & 0xffffU, 0x1234U);
 }
 
 // Spec: RM0440 §42.4.1: in slave mode with SSM=0 the frame starts when NSS
@@ -176,7 +206,7 @@ TEST(SpiTimingTest, ReceiveFifoOverrunIsStickyUntilDrRead) {
 }
 
 // Spec: RM0440 §42.4.4/§42.5.14/§42.9.5: SPI CRC uses polynomial 0x07 for 8-bit
-// frames, CRCPR reset 0x07, CRCEN bit14, CRCNEXT bit13, TXCRCR at 0x18.
+// frames, CRCPR reset 0x07, CRCEN bit13, CRCNEXT bit12, TXCRCR at 0x18.
 // CRCERR (SR bit4) is set when the received CRC does not match RXCRCR.
 // MODEL CONTRACT: the scripted transfer callback supplies the CRC byte.
 TEST(SpiTimingTest, CrcRegistersAndMismatchFlagFollowCompletedFrames) {
@@ -249,7 +279,7 @@ TEST(SpiTimingTest, DmaRequestsFollowFifoThresholds) {
     configureTiming(spi);
     std::vector<bool> requests;
     spi.setDmaRequestCallback([&](const bool transmit) { requests.push_back(transmit); });
-    ASSERT_TRUE(spi.write(cr2, word, rx_dma | tx_dma, write_context));
+    ASSERT_TRUE(spi.write(cr2, word, (7U << 8U) | rx_dma | tx_dma, write_context));
     EXPECT_TRUE(!requests.empty() && requests.back()) << "TXE requests when the FIFO has room";
     const std::size_t before_frame = requests.size();
     const fil::sim::SimTimeNs frame = spi.sckPeriodNs() * 8U;

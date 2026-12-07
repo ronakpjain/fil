@@ -22,6 +22,7 @@ constexpr std::uint32_t addr = 1U << 3U;
 constexpr std::uint32_t nackf = 1U << 4U;
 constexpr std::uint32_t stopf = 1U << 5U;
 constexpr std::uint32_t tc = 1U << 6U;
+constexpr std::uint32_t tcr = 1U << 7U;
 constexpr std::uint32_t berr = 1U << 8U;
 constexpr std::uint32_t arlo = 1U << 9U;
 constexpr std::uint32_t ovr = 1U << 10U;
@@ -160,18 +161,8 @@ std::uint32_t I2cPeripheral::loadRegister(
         const std::uint32_t value = registerValue(rxdr);
         setRegister(isr, registerValue(isr) & ~rxne);
         if (state_ == State::read_wait) {
-            if (nack_pending_ || target_nack_) {
-                setRegister(isr, registerValue(isr) | nackf);
-                if (autoend_ || stop_pending_) scheduleStop(currentTime());
-                else state_ = State::nack_wait;
-            } else if (!pending_read_.empty()) {
-                beginReadPhase(currentTime());
-            } else {
-                // The master NACKs the final byte before an automatic STOP.
-                setRegister(isr, registerValue(isr) | nackf);
-                if (autoend_ || stop_pending_) scheduleStop(currentTime());
-                else state_ = State::nack_wait;
-            }
+            // Another byte remains in this NBYTES segment.
+            beginReadPhase(currentTime());
         }
         updateStatus();
         signalInterrupts();
@@ -198,13 +189,23 @@ void I2cPeripheral::storeRegister(
     static_cast<void>(context);
     if (word_offset == cr1) {
         if ((value & pe) == 0U) {
+            // RM0440 §39.4.6: PE=0 releases the bus and resets every status
+            // flag plus CR2 START/STOP/NACK/PECBYTE.
             event_.cancel();
+            event_paused_ = false;
+            event_remaining_ns_ = 0U;
             state_ = State::idle;
             write_buffer_.clear();
             pending_read_.clear();
+            current_read_ = false;
+            autoend_ = false;
+            reload_ = false;
             stop_pending_ = false;
             nack_pending_ = false;
-            setRegister(isr, registerValue(isr) & ~(busy_flag | dir));
+            target_nack_ = false;
+            stretch_remaining_ns_ = 0U;
+            setRegister(cr2, 0U);
+            setRegister(isr, txe);
         }
         updateStatus();
         signalInterrupts();
@@ -215,25 +216,68 @@ void I2cPeripheral::storeRegister(
         const bool requested_nack = (value & nack_bit) != 0U;
         if (requested_nack) nack_pending_ = true;
         if (requested_start && (registerValue(cr1) & pe) != 0U) {
-            const bool phase_active = state_ == State::start_phase ||
-                state_ == State::address_phase || state_ == State::write_phase ||
-                state_ == State::read_phase || state_ == State::stop_phase;
-            if (phase_active) {
-                setRegister(isr, registerValue(isr) | arlo);
-                traceEvent("i2c_arbitration_lost");
-            } else {
-                const std::uint16_t address = static_cast<std::uint16_t>(value & 0x03ffU);
-                const bool read = (value & rd_wrn) != 0U;
-                const bool ten_bit = (value & add10) != 0U;
-                startTransaction(read, address, ten_bit,
-                    (value & autoend_bit) != 0U, (value & reload_bit) != 0U);
+            // RM0440 §39.4.4: a repeated START is legal while the bus is
+            // active. Finish the current address/data segment without a STOP,
+            // keep BUSY asserted, and begin the new address phase.
+            if (state_ != State::idle) {
+                if (!current_read_ && !write_buffer_.empty()) {
+                    if (target_callback_) {
+                        static_cast<void>(target_callback_(
+                            current_address_, false, write_buffer_, currentTime()
+                        ));
+                    }
+                    if (target_write_callback_) target_write_callback_(write_buffer_, currentTime());
+                    if (retain_transactions_) {
+                        transactions_.push_back(I2cTransaction{
+                            currentTime(), current_address_, false, write_buffer_
+                        });
+                    }
+                    write_buffer_.clear();
+                }
+                traceEvent("i2c_repeated_start", {
+                    {"address", std::to_string(current_address_)},
+                });
+                event_.cancel();
+                event_paused_ = false;
+                pending_read_.clear();
+                stop_pending_ = false;
+                nack_pending_ = false;
+                target_nack_ = false;
+                stretch_remaining_ns_ = 0U;
+                setRegister(isr, registerValue(isr) & ~(tc | tcr));
             }
+            const std::uint32_t raw_address = value & 0x03ffU;
+            const bool read = (value & rd_wrn) != 0U;
+            const bool ten_bit = (value & add10) != 0U;
+            // RM0440 §39.9.2: in 7-bit mode SADD[7:1] holds the address and
+            // SADD[0] is the R/W bit, so HAL-style values are addr << 1.
+            const std::uint16_t address = ten_bit
+                ? static_cast<std::uint16_t>(raw_address)
+                : static_cast<std::uint16_t>((raw_address >> 1U) & 0x007fU);
+            startTransaction(read, address, ten_bit,
+                (value & autoend_bit) != 0U, (value & reload_bit) != 0U);
         }
         if (requested_stop) {
             stop_pending_ = true;
             if (state_ == State::address_wait || state_ == State::write_wait ||
                 state_ == State::read_wait || state_ == State::nack_wait) {
                 scheduleStop(currentTime());
+            }
+        }
+        // RELOAD segment boundary: NBYTES rewritten while TCR is set releases
+        // the stretched bus and starts the next segment.
+        if ((registerValue(isr) & tcr) != 0U &&
+            (state_ == State::nack_wait) && !requested_stop) {
+            setRegister(isr, registerValue(isr) & ~tcr);
+            autoend_ = (value & autoend_bit) != 0U;
+            reload_ = (value & reload_bit) != 0U;
+            nack_pending_ = false;
+            target_nack_ = false;
+            if (current_read_) {
+                beginReadPhase(currentTime());
+            } else {
+                state_ = State::write_wait;
+                setRegister(isr, registerValue(isr) | txe | txis);
             }
         }
         setRegister(cr2, value & ~(start_bit | stop_bit | nack_bit));
@@ -259,13 +303,6 @@ void I2cPeripheral::storeRegister(
             addr | nackf | stopf | berr | arlo | ovr | pecerr | timeout;
         setRegister(isr, registerValue(isr) & ~(value & clearable));
         setRegister(icr, 0U);
-        if ((value & addr) != 0U && state_ == State::address_wait) {
-            if (current_read_) beginReadPhase(currentTime());
-            else {
-                setRegister(isr, registerValue(isr) | txe | txis);
-                state_ = State::write_wait;
-            }
-        }
         updateStatus();
         signalInterrupts();
         signalDmaRequests();
@@ -313,8 +350,9 @@ void I2cPeripheral::startTransaction(
     write_buffer_.clear();
     pending_read_.clear();
     state_ = State::start_phase;
-    setRegister(isr, (registerValue(isr) | busy_flag) |
-        (read ? dir : 0U));
+    // RM0440 §39.4.4: BUSY covers START through STOP. ADDR/DIR are target-mode
+    // flags and are not raised by controller transactions.
+    setRegister(isr, (registerValue(isr) | busy_flag) & ~(tc | tcr | dir));
     traceEvent("i2c_start", {
         {"address", std::to_string(address)},
         {"read", read ? "1" : "0"},
@@ -381,8 +419,10 @@ void I2cPeripheral::completeAddressPhase(const sim::SimTimeNs now) {
         target_nack_ = true;
         setRegister(isr, registerValue(isr) | nackf);
         traceEvent("i2c_nack", {{"address", std::to_string(current_address_)}});
+        // RM0440 §39.4.4: a received NACK terminates the transfer with an
+        // automatic STOP even when AUTOEND is clear.
         state_ = State::nack_wait;
-        if (autoend_ || stop_pending_) scheduleStop(now);
+        scheduleStop(now);
         updateStatus();
         signalInterrupts();
         signalDmaRequests();
@@ -403,25 +443,37 @@ void I2cPeripheral::completeAddressPhase(const sim::SimTimeNs now) {
             setRegister(isr, registerValue(isr) | nackf);
             traceEvent("i2c_nack", {{"address", std::to_string(current_address_)}});
             state_ = State::nack_wait;
-            if (autoend_ || stop_pending_) scheduleStop(now);
+            scheduleStop(now);
             updateStatus();
             signalInterrupts();
             signalDmaRequests();
             return;
         }
-        // RM0440 §41.7.2: NBYTES bounds the number of received bytes.
+        // RM0440 §39.7.2: NBYTES bounds the number of received bytes. RELOAD
+        // segments re-program NBYTES, so only the non-reload case is bounded
+        // here.
         const std::uint32_t nbytes = (registerValue(cr2) & nbytes_mask) >> nbytes_shift;
-        if (pending_read_.size() > nbytes) pending_read_.resize(nbytes);
+        if (!reload_ && nbytes != 0U) {
+            if (pending_read_.size() > nbytes) pending_read_.resize(nbytes);
+            // An unacknowledged/absent target leaves the SDA line high.
+            while (pending_read_.size() < nbytes) pending_read_.push_back(0xffU);
+        }
+        traceEvent("i2c_address", {
+            {"address", std::to_string(current_address_)},
+            {"read", "1"},
+        });
+        // A controller receiver begins clocking data as soon as the address is
+        // acknowledged; there is no ADDR flag to clear in master mode.
+        beginReadPhase(now);
+        return;
     }
 
-    setRegister(isr, (registerValue(isr) | addr) |
-        (current_read_ ? dir : 0U));
     state_ = State::address_wait;
     traceEvent("i2c_address", {
         {"address", std::to_string(current_address_)},
-        {"read", current_read_ ? "1" : "0"},
+        {"read", "0"},
     });
-    if (!current_read_) setRegister(isr, registerValue(isr) | txe | txis);
+    setRegister(isr, registerValue(isr) | txe | txis);
     updateStatus();
     signalInterrupts();
     signalDmaRequests();
@@ -434,13 +486,13 @@ void I2cPeripheral::beginWritePhase(const sim::SimTimeNs now) {
 }
 
 void I2cPeripheral::completeWritePhase(const sim::SimTimeNs now) {
-    const bool acknowledged = target_acknowledge_ && !nack_pending_ && !target_nack_;
+    const bool acknowledged = target_acknowledge_ && !target_nack_;
     if (!acknowledged) {
         target_nack_ = true;
         setRegister(isr, registerValue(isr) | nackf);
         traceEvent("i2c_nack", {{"address", std::to_string(current_address_)}});
-        if (autoend_ || stop_pending_) scheduleStop(now);
-        else state_ = State::nack_wait;
+        state_ = State::nack_wait;
+        scheduleStop(now); // a received NACK always terminates with STOP
         updateStatus();
         signalInterrupts();
         signalDmaRequests();
@@ -449,11 +501,47 @@ void I2cPeripheral::completeWritePhase(const sim::SimTimeNs now) {
 
     const std::uint8_t byte = write_buffer_.empty() ? 0U : write_buffer_.back();
     traceEvent("i2c_write", {{"byte", std::to_string(byte)}});
-    // RM0440 §41.7.2/§41.7.3: AUTOEND only generates STOP after NBYTES bytes.
+    // RM0440 §39.4.4/§39.7.2: NBYTES counts the bytes of the current segment.
     const std::uint32_t nbytes = (registerValue(cr2) & nbytes_mask) >> nbytes_shift;
-    const bool nbytes_complete = write_buffer_.size() >= nbytes;
-    if (stop_pending_ || (autoend_ && !reload_ && nbytes_complete)) {
+    const bool nbytes_complete = nbytes != 0U && write_buffer_.size() >= nbytes;
+    if (stop_pending_) {
         scheduleStop(now);
+        return;
+    }
+    if (nbytes_complete) {
+        if (autoend_ && !reload_) {
+            // AUTOEND generates STOP at NBYTES; STOPF is raised, TC is not.
+            scheduleStop(now);
+            return;
+        }
+        if (reload_) {
+            // Segment complete with RELOAD=1: stretch the bus and raise TCR.
+            // The programmed target receives each segment as it completes.
+            if (target_callback_) {
+                static_cast<void>(target_callback_(
+                    current_address_, false, write_buffer_, now
+                ));
+            }
+            if (target_write_callback_) target_write_callback_(write_buffer_, now);
+            if (retain_transactions_) {
+                transactions_.push_back(I2cTransaction{
+                    now, current_address_, false, write_buffer_
+                });
+            }
+            write_buffer_.clear();
+            setRegister(isr, (registerValue(isr) & ~(txe | txis)) | tcr);
+            state_ = State::nack_wait;
+            updateStatus();
+            signalInterrupts();
+            signalDmaRequests();
+            return;
+        }
+        // Software-end transfer: TC is set when NBYTES have been transferred.
+        setRegister(isr, (registerValue(isr) & ~(txe | txis)) | tc);
+        state_ = State::nack_wait;
+        updateStatus();
+        signalInterrupts();
+        signalDmaRequests();
         return;
     }
     state_ = State::write_wait;
@@ -470,24 +558,44 @@ void I2cPeripheral::beginReadPhase(const sim::SimTimeNs now) {
 }
 
 void I2cPeripheral::completeReadPhase(const sim::SimTimeNs now) {
-    if (nack_pending_ || target_nack_ || !target_acknowledge_ || pending_read_.empty()) {
-        target_nack_ = true;
+    if (target_nack_ || !target_acknowledge_) {
         setRegister(isr, registerValue(isr) | nackf);
         traceEvent("i2c_nack", {{"address", std::to_string(current_address_)}});
-        if (autoend_ || stop_pending_) scheduleStop(now);
-        else state_ = State::nack_wait;
+        state_ = State::nack_wait;
+        scheduleStop(now);
         updateStatus();
         signalInterrupts();
         signalDmaRequests();
         return;
     }
 
-    const std::uint8_t byte = pending_read_.front();
-    pending_read_.pop_front();
+    // The simulated bus floats high when the scripted target supplies no data.
+    const std::uint8_t byte = pending_read_.empty() ? 0xffU : pending_read_.front();
+    if (!pending_read_.empty()) pending_read_.pop_front();
     setRegister(rxdr, byte);
     setRegister(isr, registerValue(isr) | rxne);
-    state_ = State::read_wait;
     traceEvent("i2c_read", {{"byte", std::to_string(byte)}});
+
+    const bool final_nack = nack_pending_;
+    nack_pending_ = false;
+    const bool segment_complete = final_nack || pending_read_.empty();
+    if (segment_complete) {
+        if (autoend_ && !reload_) {
+            // The controller NACKs its final byte; NACKF tracks a NACK received
+            // from the target, not the controller's own NACK.
+            scheduleStop(now);
+            return;
+        }
+        if (reload_) {
+            setRegister(isr, registerValue(isr) | tcr);
+        } else {
+            // Software-end transfer: TC denotes NBYTES transferred.
+            setRegister(isr, registerValue(isr) | tc);
+        }
+        state_ = State::nack_wait;
+    } else {
+        state_ = State::read_wait;
+    }
     updateStatus();
     signalInterrupts();
     signalDmaRequests();
@@ -507,11 +615,12 @@ void I2cPeripheral::finishTransaction(const sim::SimTimeNs now, const bool gener
         }
         if (target_write_callback_) target_write_callback_(write_buffer_, now);
     }
-    if (retain_transactions_) {
+    if (retain_transactions_ && (current_read_ || !write_buffer_.empty())) {
         transactions_.push_back(I2cTransaction{now, current_address_, current_read_, write_buffer_});
     }
     if (generate_stop) {
-        setRegister(isr, registerValue(isr) | stopf | tc);
+        // RM0440 §39.7.2: STOPF marks the STOP; TC/TCR are cleared by STOP.
+        setRegister(isr, (registerValue(isr) & ~(tc | tcr)) | stopf);
         traceEvent("i2c_stop", {{"address", std::to_string(current_address_)}});
     }
     state_ = State::idle;
@@ -524,7 +633,6 @@ void I2cPeripheral::finishTransaction(const sim::SimTimeNs now, const bool gener
     write_buffer_.clear();
     pending_read_.clear();
     stretch_remaining_ns_ = 0U;
-    setRegister(isr, registerValue(isr) & ~(busy_flag | dir));
     updateStatus();
     signalInterrupts();
     signalDmaRequests();
@@ -532,9 +640,10 @@ void I2cPeripheral::finishTransaction(const sim::SimTimeNs now, const bool gener
 
 void I2cPeripheral::updateStatus() {
     std::uint32_t status = registerValue(isr);
-    const bool active = state_ != State::idle && state_ != State::nack_wait;
-    status = active ? (status | busy_flag) : (status & ~busy_flag);
-    status = (active && current_read_) ? (status | dir) : (status & ~dir);
+    // BUSY spans START through STOP, including a NACK wait.
+    status = state_ != State::idle ? (status | busy_flag) : (status & ~busy_flag);
+    // DIR is a target-mode flag only.
+    status &= ~dir;
     setRegister(isr, status);
 }
 
