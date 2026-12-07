@@ -188,4 +188,30 @@ TEST(GpioElectricalTest, AlternateFunctionOpenDrainOnlyPullsLow) {
         << "open-drain AF low overrides the pull-up";
 }
 
+// §9.4.1/§9.4.3/§9.4.4: port-specific reset values and OTYPER reserved bits.
+TEST(GpioElectricalTest, ResetElectricalStateAndOtyperMask) {
+    fil::stm32g4::GpioPeripheral port_a("GPIOA"), port_b("GPIOB"), port_c("GPIOC");
+    EXPECT_EQ(port_a.read(0x08U, word, read_context).value(), 0x0c000000U);
+    EXPECT_EQ(port_a.read(0x0cU, word, read_context).value(), 0x64000000U);
+    EXPECT_EQ(port_b.read(0x0cU, word, read_context).value(), 0x00000100U);
+    EXPECT_EQ(port_c.read(0x08U, word, read_context).value(), 0U);
+    EXPECT_EQ(port_c.read(0x0cU, word, read_context).value(), 0U);
+
+    ASSERT_TRUE(port_c.write(0x04U, word, 0xffffffffU, write_context));
+    EXPECT_EQ(port_c.read(0x04U, word, read_context).value(), 0x0000ffffU)
+        << "OTYPER bits 31:16 are reserved and read zero";
+    port_a.reset();
+    EXPECT_EQ(port_a.read(0x08U, word, read_context).value(), 0x0c000000U);
+}
+
+// §9.3.5: analog mode disconnects the digital input path.
+TEST(GpioElectricalTest, AnalogModeIgnoresExternalDigitalDrive) {
+    fil::stm32g4::GpioPeripheral gpio("GPIOC");
+    ASSERT_TRUE(gpio.write(0x00U, word, 3U << 2U, write_context)); // pin1 analog
+    gpio.setInput(1, true);
+    EXPECT_EQ(inputLevels(gpio) & (1U << 1U), 0U)
+        << "IDR reads zero in analog mode even with an external drive";
+    EXPECT_EQ(gpio.contentionCount(1U), 0U);
+}
+
 } // namespace

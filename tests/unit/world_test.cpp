@@ -850,7 +850,10 @@ TEST(WorldTest, ServeNetworkUsesBinaryStdioFramesForControlsAndTraces) {
     EXPECT_EQ(frames[4].kind, fil::cli::network_protocol::MessageKind::gpio_state);
     EXPECT_EQ(frames[4].request_id, 7U);
     ASSERT_EQ(frames[4].payload.size(), 18U);
-    EXPECT_EQ(frames[4].payload[12], 1U << 5U); // Effective input level.
+    // PA5 resets to analog (RM0440 §11.4), which disconnects the digital input
+    // path, so an external drive is recorded in the external mask but reads 0
+    // in the effective input level until firmware programs MODER to input.
+    EXPECT_EQ(frames[4].payload[12], 0U); // Effective input level (analog disconnect).
     EXPECT_EQ(frames[4].payload[14], 0U);       // Firmware output latch untouched.
     EXPECT_EQ(frames[4].payload[16], 1U << 5U); // Externally driven.
     EXPECT_EQ(frames[5].request_id, 4U);

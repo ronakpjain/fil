@@ -740,6 +740,7 @@ TEST(Stm32G4Test, ExtiRoutesGpioEdgeToNvic) {
     ASSERT_TRUE(mcu.value()->router().write(0x00010408U, word, 1U << 0U, {})); // RTSR1.RT0
     auto* gpiob = mcu.value()->gpio("GPIOB");
     ASSERT_NE(gpiob, nullptr);
+    ASSERT_TRUE(gpiob->write(0x00U, word, 0U, {})); // PB0 digital input.
     gpiob->setInput(0, false);
     EXPECT_FALSE(rig.system.hasEnabledPending());
     gpiob->setInput(0, true); // Rising edge on PB0 -> EXTI0.
@@ -762,6 +763,7 @@ TEST(Stm32G4Test, ExtiIgnoresUnroutedPortAndFallingWithoutTrigger) {
     ASSERT_TRUE(mcu.value()->router().write(0x00010408U, word, 1U << 0U, {}));
     auto* gpiob = mcu.value()->gpio("GPIOB");
     ASSERT_NE(gpiob, nullptr);
+    ASSERT_TRUE(gpiob->write(0x00U, word, 0U, {})); // PB0 digital input.
     gpiob->setInput(0, false);
     gpiob->setInput(0, true);
     EXPECT_FALSE(rig.system.hasEnabledPending());
@@ -791,6 +793,8 @@ TEST(Stm32G4Test, ExtiSharedLinesOrIntoSingleIrq) {
     auto* gpioc = mcu.value()->gpio("GPIOC");
     ASSERT_NE(gpioa, nullptr);
     ASSERT_NE(gpioc, nullptr);
+    ASSERT_TRUE(gpioa->write(0x00U, word, 0U, {})); // PA5 digital input.
+    ASSERT_TRUE(gpioc->write(0x00U, word, 0U, {})); // PC6 digital input.
     gpioa->setInput(5, false);
     gpioc->setInput(6, false);
     gpioa->setInput(5, true);

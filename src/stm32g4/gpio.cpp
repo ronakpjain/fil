@@ -34,7 +34,13 @@ GpioPeripheral::GpioPeripheral(
 ) : RegisterPeripheral(name, 0x2c, event_loop, trace) {
     const std::uint32_t reset_moder = name == "GPIOA" ? 0xabffffffU
         : name == "GPIOB" ? 0xfffffebfU : 0xffffffffU;
+    // RM0440 §9.4.3/§9.4.4: debug/USB pin electrical reset state.
+    const std::uint32_t reset_ospeedr = name == "GPIOA" ? 0x0c000000U : 0U;
+    const std::uint32_t reset_pupdr = name == "GPIOA" ? 0x64000000U
+        : name == "GPIOB" ? 0x00000100U : 0U;
     setResetValue(moder, reset_moder);
+    setResetValue(ospeedr, reset_ospeedr);
+    setResetValue(pupdr, reset_pupdr);
     reset();
 }
 
@@ -195,7 +201,11 @@ void GpioPeripheral::storeRegister(
     } else if (word_offset == idr) {
         // IDR is read-only: keep the last sampled value in backing storage.
         setRegister(idr, previous & 0xffffU);
-    } else if (word_offset == moder || word_offset == otyper ||
+    } else if (word_offset == otyper) {
+        // RM0440 §9.4.2: bits 31:16 are reserved and read as zero.
+        setRegister(otyper, value & 0xffffU);
+        recomputePins(true);
+    } else if (word_offset == moder ||
                word_offset == ospeedr || word_offset == pupdr ||
                word_offset == afrl || word_offset == afrh) {
         recomputePins(true);
@@ -278,6 +288,13 @@ GpioPeripheral::PinResolution GpioPeripheral::resolvePin(const std::uint32_t pin
         }
     }
 
+    if (mode == mode_analog) {
+        // RM0440 §9.3.5: analog mode disconnects the digital input path, so an
+        // external digital drive cannot appear in IDR.
+        resolution.external_drive = false;
+        resolution.level = false;
+        return resolution;
+    }
     if (resolution.external_drive) {
         resolution.level = resolution.external_level;
         resolution.contention = resolution.internal_drive &&
@@ -286,11 +303,6 @@ GpioPeripheral::PinResolution GpioPeripheral::resolvePin(const std::uint32_t pin
     }
     if (resolution.internal_drive) {
         resolution.level = resolution.internal_level;
-        return resolution;
-    }
-    if (mode == mode_analog) {
-        // The digital input path is disconnected in analog mode.
-        resolution.level = false;
         return resolution;
     }
 

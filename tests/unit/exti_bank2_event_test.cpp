@@ -9,6 +9,7 @@
 namespace {
 
 constexpr fil::mem::AccessContext write_context{fil::mem::AccessType::data_write, 0};
+constexpr fil::mem::AccessContext read_context{fil::mem::AccessType::data_read, 0};
 constexpr auto word = fil::mem::AccessSize::word;
 
 std::uint32_t pending1(fil::stm32g4::ExtiPeripheral& exti) {
@@ -85,8 +86,9 @@ TEST(ExtiEventTest, RisingFallingSoftwareAndEventModesAreDistinct) {
     EXPECT_EQ(levels, (std::vector<std::pair<std::uint32_t, bool>>{{5U, true}}));
 }
 
-// §9.3: bank-2 registers model lines 32-39; their pending sources OR onto the
-// spare device-local interrupt line (7 in this peripheral).
+// §9.3: bank-2 registers model lines 32-37 and 40-43; only the configurable
+// lines 32,33,40,41 have PR/SWIER/RTSR/FTSR bits. Their pending sources OR
+// onto the spare device-local interrupt line (7 in this peripheral).
 TEST(ExtiEventTest, Bank2LinesUseSecondRegistersAndShareOneOutput) {
     fil::stm32g4::ExtiPeripheral exti;
     std::vector<std::pair<std::uint32_t, bool>> levels;
@@ -118,14 +120,18 @@ TEST(ExtiEventTest, Bank2LinesUseSecondRegistersAndShareOneOutput) {
     EXPECT_EQ(levels.back().first, 7U);
     EXPECT_FALSE(levels.back().second);
 
-    // SWIER2 also uses write-one-to-set and the bank-2 pending register.
-    ASSERT_TRUE(exti.write(0x20U, word, 0x7U, write_context));
+    // SWIER2 uses the same configurable-line mask: line 40 (bit 8) works,
+    // line 34 is a direct line and has no PR/SWIER bit.
+    ASSERT_TRUE(exti.write(0x20U, word, (1U << 8U) | (1U << 2U), write_context));
     levels.clear();
-    ASSERT_TRUE(exti.write(0x30U, word, 1U << 2U, write_context)); // line 34
-    EXPECT_TRUE(exti.linePending(34U));
-    EXPECT_NE(exti.peekRegister(0x34U) & (1U << 2U), 0U);
+    ASSERT_TRUE(exti.write(0x30U, word, 1U << 2U, write_context)); // line 34 ignored
+    EXPECT_FALSE(exti.linePending(34U));
+    EXPECT_EQ(levels.size(), 0U);
+    ASSERT_TRUE(exti.write(0x30U, word, 1U << 8U, write_context)); // line 40
+    EXPECT_TRUE(exti.linePending(40U));
+    EXPECT_NE(exti.peekRegister(0x34U) & (1U << 8U), 0U);
     EXPECT_EQ(levels, (std::vector<std::pair<std::uint32_t, bool>>{{7U, true}}));
-    ASSERT_TRUE(exti.write(0x34U, word, 1U << 2U, write_context));
+    ASSERT_TRUE(exti.write(0x34U, word, 1U << 8U, write_context));
 }
 
 // §9.3: bank-2 event mode latches events without asserting the NVIC output.
@@ -139,18 +145,18 @@ TEST(ExtiEventTest, Bank2EventModeLatchesWithoutInterrupt) {
     exti.setEventCallback([&](const std::uint32_t line, const fil::sim::SimTimeNs) {
         events.push_back(line);
     });
-    ASSERT_TRUE(exti.write(0x24U, word, 1U << 3U, write_context)); // EMR2 line 35
-    ASSERT_TRUE(exti.write(0x28U, word, 1U << 3U, write_context)); // RTSR2 line 35
+    ASSERT_TRUE(exti.write(0x24U, word, 1U << 8U, write_context)); // EMR2 line 40
+    ASSERT_TRUE(exti.write(0x28U, word, 1U << 8U, write_context)); // RTSR2 line 40
     levels.clear();
-    exti.notifyLine(35U, true);
-    EXPECT_NE(exti.peekRegister(0x34U) & (1U << 3U), 0U);
-    EXPECT_FALSE(exti.linePending(35U));
+    exti.notifyLine(40U, true);
+    EXPECT_NE(exti.peekRegister(0x34U) & (1U << 8U), 0U);
+    EXPECT_FALSE(exti.linePending(40U));
     EXPECT_TRUE(levels.empty()) << "no IMR2 bit means no shared NVIC assertion";
-    EXPECT_NE(exti.eventLatch() & (std::uint64_t{1U} << 35U), 0U);
-    EXPECT_EQ(events, (std::vector<std::uint32_t>{35U}));
-    exti.clearEventLatch(std::uint64_t{1U} << 35U);
-    exti.notifyLine(35U, true);
-    EXPECT_EQ(events, (std::vector<std::uint32_t>{35U, 35U}));
+    EXPECT_NE(exti.eventLatch() & (std::uint64_t{1U} << 40U), 0U);
+    EXPECT_EQ(events, (std::vector<std::uint32_t>{40U}));
+    exti.clearEventLatch(std::uint64_t{1U} << 40U);
+    exti.notifyLine(40U, true);
+    EXPECT_EQ(events, (std::vector<std::uint32_t>{40U, 40U}));
 }
 
 // §9.3: PR1 and PR2 are independent W1C banks; clearing one bank leaves the
@@ -176,6 +182,31 @@ TEST(ExtiEventTest, BankPendingRegistersAreIndependentAndOutOfRangeLinesIgnored)
     EXPECT_EQ(exti.eventLatch(), before);
     EXPECT_FALSE(exti.linePending(40U));
     EXPECT_EQ(exti.peekRegister(0x34U) & 0x3U, 1U << 1U);
+}
+
+// §15.5.1/§15.5.7: direct-line IMR reset values and bank-2 writable masks.
+TEST(ExtiEventTest, ImrResetAndBank2MasksFollowTheLineMap) {
+    fil::stm32g4::ExtiPeripheral exti;
+    EXPECT_EQ(exti.read(0x00U, word, read_context).value(), 0x1f840000U)
+        << "IMR1 direct lines 18 and 23-28 are unmasked after reset";
+    EXPECT_EQ(exti.read(0x20U, word, read_context).value(), 0x00000c3cU)
+        << "IMR2 direct lines 34-37, 42 and 43 are unmasked after reset";
+
+    ASSERT_TRUE(exti.write(0x20U, word, 0xffffffffU, write_context));
+    EXPECT_EQ(exti.read(0x20U, word, read_context).value(), 0x00000f3fU)
+        << "lines 38/39 are reserved";
+    ASSERT_TRUE(exti.write(0x28U, word, 0xffffffffU, write_context));
+    EXPECT_EQ(exti.read(0x28U, word, read_context).value(), 0x00000303U);
+    ASSERT_TRUE(exti.write(0x2cU, word, 0xffffffffU, write_context));
+    EXPECT_EQ(exti.read(0x2cU, word, read_context).value(), 0x00000303U);
+
+    // Line 40/41 pending bits exist even though they are outside the old
+    // 32-39 range.
+    ASSERT_TRUE(exti.write(0x20U, word, (1U << 8U) | (1U << 9U), write_context));
+    ASSERT_TRUE(exti.write(0x28U, word, (1U << 8U) | (1U << 9U), write_context));
+    exti.notifyLine(41U, true);
+    EXPECT_TRUE(exti.linePending(41U));
+    EXPECT_NE(exti.peekRegister(0x34U) & (1U << 9U), 0U);
 }
 
 } // namespace
