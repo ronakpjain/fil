@@ -218,8 +218,11 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
         -Wimplicit-fallthrough
         -Wconditional-uninitialized
         -Wnull-dereference
-        # GCC's -Wparentheses flags &&-inside-||; Clang keeps that in a
-        # separate group, so name it explicitly for the same coverage.
+        # GCC's -Wtype-limits flags tautological unsigned comparisons that
+        # Clang's -Wall misses; name the Clang spelling for the same coverage.
+        -Wtautological-unsigned-zero-compare
+        # GCC's -Wparentheses flags &&-inside-||; Clang keeps that diagnostic
+        # in a separate group, so name it explicitly as well.
         -Wlogical-op-parentheses
     )
 endif()
