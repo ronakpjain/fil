@@ -1,7 +1,7 @@
 #pragma once
 
 /** @file hrtim.hpp
- *  @brief Deterministic STM32G4 high-resolution timer model (RM0440 section 2).
+ *  @brief Deterministic STM32G4 high-resolution timer model (RM0440 section 28).
  */
 
 #include "fil/stm32g4/scheduled_peripheral.hpp"
@@ -9,6 +9,7 @@
 #include <array>
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <optional>
 #include <string>
 #include <vector>
@@ -137,13 +138,20 @@ public:
 
     /** @brief Observes a final electrical pin level, including OENR and polarity. */
     void setOutputCallback(OutputCallback callback);
-    /** @brief Observes ADC trigger line @p adc (1..4) at the exact event timestamp. */
+    /** @brief Observes HRTIM ADC trigger line @p adc (1..10) at the event timestamp. */
     void setAdcTriggerCallback(AdcTriggerCallback callback);
 
-    /** @brief Drives a modeled fault input (1..6); asserted forces enabled units idle. */
-    void injectFault(std::uint32_t index, bool asserted);
+    /**
+     * @brief Drives a modeled fault input (1..6) to an electrical level.
+     *
+     * The active level is selected by FLTxP (0 = active low, the reset value).
+     * A fault remains latched until software writes OENR again.
+     */
+    void injectFault(std::uint32_t index, bool level);
     /** @brief Drives an external event input (1..10) for crossbar/ADC/capture use. */
     void injectExternalEvent(std::uint32_t index, bool asserted);
+    /** @brief Pulses one hrtim_upd_en[3:1] update-enable input (index 1..3). */
+    void injectUpdateEnableInput(std::uint32_t input);
 
     /** @brief Overrides the deterministic DLL calibration completion delay. */
     void setDllCalibrationDelay(sim::SimTimeNs delay_ns) noexcept {
@@ -202,23 +210,32 @@ private:
     };
 
     struct OutputRuntime {
-        bool active{false};
+        bool active{false};      ///< RUN-state logical level (output 1 reference or independent output).
         bool pending{false};
+        bool pending_level{true};
         bool last_high{false};
+        bool fault{false};       ///< Latched FAULT state selected by OUTxR.FAULTx.
+        bool idle{false};        ///< Burst-mode IDLE state applied through OUTxR.IDLEMx.
         sim::SimTimeNs apply_ns{0};
     };
 
     struct UnitRuntime {
         CounterRuntime counter;
+        std::uint32_t period_shadow{0xffffU};
         std::array<std::uint32_t, 4> compare_shadow{};
         std::uint32_t repetition_shadow{0};
         std::uint32_t repetition{0};
+        std::uint32_t dt_shadow{0};
+        std::uint32_t dt_active{0};
+        bool reference{false};   ///< Crossbar output-1 reference state.
         std::array<OutputRuntime, 2> outputs{};
         bool single_shot_stopped{false};
+        std::uint32_t update_enable_pending{0}; ///< hrtim_upd_en[3:1] bits awaiting the next update.
     };
 
     struct MasterRuntime {
         CounterRuntime counter;
+        std::uint32_t period_shadow{0xffffU};
         std::array<std::uint32_t, 4> compare_shadow{};
         std::uint32_t repetition_shadow{0};
         std::uint32_t repetition{0};
@@ -238,6 +255,10 @@ private:
         compare4,
         period,
         reset,
+        rollover_reset, ///< Reset or counter roll-over (ADCER sources).
+        update,
+        repetition,
+        master_repetition,
         external1,
         external2,
         external3,
@@ -270,10 +291,10 @@ private:
     [[nodiscard]] std::optional<sim::SimTimeNs> nextPendingOutput() const;
     [[nodiscard]] std::optional<sim::SimTimeNs> nextDllEvent() const;
     [[nodiscard]] sim::SimTimeNs deadTimeNs(
-        std::uint32_t unit, std::uint32_t output
+        std::uint32_t unit, bool rising
     ) const noexcept;
     [[nodiscard]] std::uint32_t deadTimeTicks(
-        std::uint32_t unit, std::uint32_t output
+        std::uint32_t unit, bool rising
     ) const noexcept;
 
     void captureUnit(std::uint32_t unit, sim::SimTimeNs now) noexcept;
@@ -287,6 +308,16 @@ private:
     void processUnitAt(std::uint32_t unit, sim::SimTimeNs time_ns);
     void processDueOutputs(sim::SimTimeNs time_ns);
     void completeDllCalibration(sim::SimTimeNs time_ns);
+    void processDllEvent(sim::SimTimeNs time_ns);
+
+    void loadMasterPreloads();
+    void loadUnitPreloads(std::uint32_t unit);
+    void transferMasterPreloads();
+    void transferUnitPreloads(std::uint32_t unit);
+    void applyMasterUpdate(sim::SimTimeNs time_ns, std::uint32_t visited);
+    void applyUnitUpdate(std::uint32_t unit, sim::SimTimeNs time_ns, std::uint32_t visited);
+    void beginDllCalibration(sim::SimTimeNs time_ns);
+    void armDllPeriodicCalibration(sim::SimTimeNs time_ns);
 
     void applyCrossbar(
         std::uint32_t unit,
@@ -302,8 +333,17 @@ private:
     );
     void emitOutputPin(std::uint32_t unit, std::uint32_t output, sim::SimTimeNs time_ns);
     void applyFaultAll(std::uint32_t fault, sim::SimTimeNs time_ns);
+    void updateFaultState(std::uint32_t fault, bool active, sim::SimTimeNs time_ns);
+    void applyFaultToUnit(std::uint32_t unit, sim::SimTimeNs time_ns);
+    void refreshFaultsForUnit(std::uint32_t unit, sim::SimTimeNs time_ns);
     void finishUnitPeriod(std::uint32_t unit, sim::SimTimeNs time_ns);
-    void loadUnitPreloads(std::uint32_t unit);
+    void applyBurstOutputs(sim::SimTimeNs time_ns);
+    void maybeBurstTrigger(const EventRef& event, sim::SimTimeNs time_ns);
+    void processBurstClock(const EventRef& event, sim::SimTimeNs time_ns);
+    void enterBurst(sim::SimTimeNs time_ns);
+    void exitBurst(sim::SimTimeNs time_ns);
+    [[nodiscard]] std::uint32_t adcPostScaler(std::uint32_t adc) const noexcept;
+    [[nodiscard]] bool adcPostScalerDue(std::uint32_t adc) noexcept;
     void recordEvent(
         HrtimEventRecord::Kind kind,
         std::uint32_t unit,
@@ -329,12 +369,23 @@ private:
     std::vector<HrtimEventRecord> event_history_;
     bool retain_event_history_{true};
     bool burst_active_{false};
+    bool burst_idle_{false};
+    std::uint32_t burst_counter_{0};
+    std::uint32_t bmcmpr_shadow_{0};
+    std::uint32_t bmper_shadow_{0};
     std::uint32_t fault_inputs_{0};
+    std::uint32_t fault_active_mask_{0};
+    std::array<std::unique_ptr<sim::ScheduledEvent>, 6> fault_filter_events_{};
+    std::array<bool, 6> fault_level_valid_{};
+    std::array<std::uint64_t, 6> fault_filter_sequence_{};
     std::uint32_t external_inputs_{0};
     std::uint32_t dll_flags_{0};
     bool dll_calibrating_{false};
     sim::SimTimeNs dll_ready_ns_{0};
     sim::SimTimeNs dll_calibration_delay_ns_{32U};
+    sim::SimTimeNs dll_next_calibration_ns_{0};
+    bool dll_periodic_armed_{false};
+    std::array<std::uint8_t, 10> adc_post_count_{};
 };
 
 } // namespace fil::stm32g4
