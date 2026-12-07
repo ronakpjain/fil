@@ -1874,6 +1874,11 @@ TEST(PeripheralTest, TimerComplementaryOutputsInsertDeadTime) {
     // MOE with DTG=4 tDTS.
     ASSERT_TRUE(timer.write(0x44, fil::mem::AccessSize::word, (1U << 15U) | 4U, write_context));
     ASSERT_TRUE(timer.write(0x00, fil::mem::AccessSize::word, 1U, write_context));
+    // The first rising edge is delayed by DTG even from the idle state.
+    EXPECT_FALSE(timer.channelOutput(0));
+    EXPECT_FALSE(timer.complementaryOutput(0));
+    ASSERT_EQ(loop.runDueEvents(3'999U).events_executed, 0U);
+    ASSERT_EQ(loop.runDueEvents(4'000U).events_executed, 1U);
     EXPECT_TRUE(timer.channelOutput(0));
     EXPECT_FALSE(timer.complementaryOutput(0));
 
@@ -2148,10 +2153,9 @@ TEST(PeripheralTest, TimerEncoderQuadratureCountsAndDirection) {
     fil::sim::EventLoop loop;
     fil::stm32g4::TimerPeripheral timer("TIM3", 1'000'000U, &loop);
     ASSERT_TRUE(timer.write(0x2c, fil::mem::AccessSize::word, 99U, write_context));
-    // CC1S=01, CC2S=01, SMS=011 (encoder mode 3).
-    ASSERT_TRUE(timer.write(0x18, fil::mem::AccessSize::word, 1U, write_context));
-    ASSERT_TRUE(timer.write(0x1c, fil::mem::AccessSize::word, 1U << 8U, write_context));
-    ASSERT_TRUE(timer.write(0x08, fil::mem::AccessSize::word, 3U << 4U, write_context));
+    // CC1S=01, CC2S=01 (both in CCMR1), SMS=011 (encoder mode 3).
+    ASSERT_TRUE(timer.write(0x18, fil::mem::AccessSize::word, 1U | (1U << 8U), write_context));
+    ASSERT_TRUE(timer.write(0x08, fil::mem::AccessSize::word, 3U, write_context));
     ASSERT_TRUE(timer.write(0x00, fil::mem::AccessSize::word, 1U, write_context));
 
     // Forward 00 -> 10 -> 11 -> 01 -> 00.
@@ -2176,13 +2180,15 @@ TEST(PeripheralTest, TimerEncoderQuadratureCountsAndDirection) {
     ASSERT_EQ(loop.runDueEvents(10'000U).events_executed, 0U);
     EXPECT_EQ(timer.read(0x24, fil::mem::AccessSize::word, read_context).value(), 0U);
 
-    // Encoder mode 1 counts only TI2 edges.
-    ASSERT_TRUE(timer.write(0x08, fil::mem::AccessSize::word, 1U << 4U, write_context));
-    timer.setCaptureInput(0U, true);  // TI1 only: ignored
+    // Encoder mode 1 (SMS=001) counts TI1 edges; TI2 only selects direction.
+    ASSERT_TRUE(timer.write(0x08, fil::mem::AccessSize::word, 1U, write_context));
+    timer.setCaptureInput(1U, true);  // TI2 only: ignored
     EXPECT_EQ(timer.read(0x24, fil::mem::AccessSize::word, read_context).value(), 0U);
-    timer.setCaptureInput(1U, true);  // TI2 edge with TI1 high: +1
+    timer.setCaptureInput(1U, false);
+    EXPECT_EQ(timer.read(0x24, fil::mem::AccessSize::word, read_context).value(), 0U);
+    timer.setCaptureInput(0U, true);  // TI1 rising: +1
     EXPECT_EQ(timer.read(0x24, fil::mem::AccessSize::word, read_context).value(), 1U);
-    timer.setCaptureInput(1U, false); // reverse edge: -1
+    timer.setCaptureInput(0U, false); // TI1 falling: -1
     EXPECT_EQ(timer.read(0x24, fil::mem::AccessSize::word, read_context).value(), 0U);
 }
 
@@ -2229,10 +2235,10 @@ TEST(PeripheralTest, TimerInternalTriggerSourcesAndGatedMode) {
     fil::sim::EventLoop loop;
     fil::stm32g4::TimerPeripheral reset_mode("TIM2", 1'000'000U, &loop);
     ASSERT_TRUE(reset_mode.write(0x2c, fil::mem::AccessSize::word, 9U, write_context));
-    ASSERT_TRUE(reset_mode.write(0x08, fil::mem::AccessSize::word, 4U << 4U, write_context));
+    // SMS=100 reset mode, TS=ITR0 (0).
+    ASSERT_TRUE(reset_mode.write(0x08, fil::mem::AccessSize::word, 4U, write_context));
     ASSERT_TRUE(reset_mode.write(0x24, fil::mem::AccessSize::word, 5U, write_context));
-    ASSERT_TRUE(reset_mode.write(0x00, fil::mem::AccessSize::word, 1U, write_context));
-    ASSERT_EQ(loop.runDueEvents(2'000U).events_executed, 0U);
+    ASSERT_TRUE(reset_mode.write(0x00, fil::mem::AccessSize::word, 1U, write_context));    ASSERT_EQ(loop.runDueEvents(2'000U).events_executed, 0U);
     ASSERT_EQ(reset_mode.read(0x24, fil::mem::AccessSize::word, read_context).value(), 7U);
     reset_mode.setInternalTriggerInput(0U, true);
     EXPECT_EQ(reset_mode.read(0x24, fil::mem::AccessSize::word, read_context).value(), 0U);
@@ -2243,8 +2249,10 @@ TEST(PeripheralTest, TimerInternalTriggerSourcesAndGatedMode) {
     fil::stm32g4::TimerPeripheral gated("TIM3", 1'000'000U, &gated_loop);
     ASSERT_TRUE(gated.write(0x2c, fil::mem::AccessSize::word, 9U, write_context));
     // SMS=101 gated, TS=ITR1 (1), so ITR0 must not start it.
-    ASSERT_TRUE(gated.write(0x08, fil::mem::AccessSize::word, (5U << 4U) | 1U,
+    ASSERT_TRUE(gated.write(0x08, fil::mem::AccessSize::word, 5U | (1U << 4U),
                             write_context));
+    // Gated mode requires CEN armed by software; the trigger only gates.
+    ASSERT_TRUE(gated.write(0x00, fil::mem::AccessSize::word, 1U, write_context));
     gated.setInternalTriggerInput(0U, true);
     ASSERT_EQ(gated_loop.runDueEvents(1'000U).events_executed, 0U);
     EXPECT_EQ(gated.read(0x24, fil::mem::AccessSize::word, read_context).value(), 0U)
