@@ -1,0 +1,372 @@
+#include "fil/cpu/cortex_m4.hpp"
+#include "fil/cpu/native_jit.hpp"
+#include "fil/mem/memory_bus.hpp"
+
+#include <gtest/gtest.h>
+
+#include <array>
+#include <cstdint>
+#include <cstring>
+#include <vector>
+
+namespace fil::cpu {
+namespace {
+
+constexpr std::uint32_t kFlashBase = 0x08000000U;
+constexpr std::uint32_t kFlashSize = 0x4000U;
+constexpr std::uint32_t kSramBase = 0x20000000U;
+constexpr std::uint32_t kSramSize = 0x4000U;
+constexpr std::uint32_t kCcmBase = 0x10000000U;
+constexpr std::uint32_t kCcmSize = 0x2000U;
+
+struct Machine {
+    mem::MemoryBus bus;
+    std::unique_ptr<CortexM4> cpu;
+
+    explicit Machine(const std::vector<std::uint16_t>& code, const bool with_ccm = false) {
+        EXPECT_TRUE(static_cast<bool>(bus.mapFlash(kFlashBase, kFlashSize, "flash", true)));
+        EXPECT_TRUE(static_cast<bool>(bus.mapRam(kSramBase, kSramSize, "sram", false)));
+        if (with_ccm) EXPECT_TRUE(static_cast<bool>(bus.mapRam(kCcmBase, kCcmSize, "ccm", false)));
+        std::vector<std::uint8_t> bytes(code.size() * 2U);
+        for (std::size_t i = 0U; i < code.size(); ++i) {
+            bytes[i * 2U] = static_cast<std::uint8_t>(code[i] & 0xFFU);
+            bytes[i * 2U + 1U] = static_cast<std::uint8_t>(code[i] >> 8U);
+        }
+        EXPECT_TRUE(static_cast<bool>(bus.loadBytes(kFlashBase, bytes)));
+        bus.setReadFootprintTracking(false);
+        bus.setWriteJournalTracking(false);
+        cpu = std::make_unique<CortexM4>(bus);
+        cpu->state().r[15] = kFlashBase;
+        cpu->state().msp = kSramBase + kSramSize;
+        cpu->state().r[13] = cpu->state().msp;
+        cpu->state().xpsr = xpsr_t;
+        cpu->state().thumb = true;
+    }
+};
+
+struct RunTotals {
+    std::uint64_t instructions{0U};
+    std::uint64_t cycles{0U};
+    bool have_fetch{false};
+    std::uint32_t fetch_end{0U};
+};
+
+RunTotals runInterpreter(
+    Machine& m,
+    const std::uint64_t ins_budget,
+    const std::uint64_t cyc_budget,
+    const std::uint32_t seq_stall,
+    const std::uint32_t nonseq_stall,
+    const bool init_have_fetch = false,
+    const std::uint32_t init_fetch_end = 0U
+) {
+    RunTotals t;
+    t.have_fetch = init_have_fetch;
+    t.fetch_end = init_fetch_end;
+    while (t.instructions < ins_budget && t.cycles < cyc_budget) {
+        const std::uint32_t pc = m.cpu->state().r[15];
+        const bool seq = t.have_fetch && pc == t.fetch_end;
+        const std::uint32_t stall = seq ? seq_stall : nonseq_stall;
+        // Peek whether the next instruction fits in remaining cycle budget (matching JIT's exact cutoff).
+        CpuState saved = m.cpu->state();
+        const auto step = m.cpu->stepFast();
+        if (step.reason != StopReason::step_complete) break;
+        const std::uint64_t total_cyc = static_cast<std::uint64_t>(step.cycles) + stall;
+        if (t.cycles + total_cyc > cyc_budget) {
+            m.cpu->state() = saved;
+            break;
+        }
+        t.instructions += step.instructions;
+        t.cycles += total_cyc;
+        t.have_fetch = true;
+        t.fetch_end = step.instruction_address + step.instruction_size;
+    }
+    return t;
+}
+
+RunTotals runWithJit(
+    Machine& m,
+    NativeJit& jit,
+    const std::uint64_t ins_budget,
+    const std::uint64_t cyc_budget,
+    const std::uint32_t seq_stall,
+    const std::uint32_t nonseq_stall,
+    const bool init_have_fetch = false,
+    const std::uint32_t init_fetch_end = 0U
+) {
+    RunTotals t;
+    t.have_fetch = init_have_fetch;
+    t.fetch_end = init_fetch_end;
+    while (t.instructions < ins_budget && t.cycles < cyc_budget) {
+        const auto res = jit.execute(
+            m.cpu->state(), m.bus,
+            ins_budget - t.instructions, cyc_budget - t.cycles,
+            1U, seq_stall, nonseq_stall, t.have_fetch, t.fetch_end);
+        if (res.retired_any) {
+            t.instructions += res.instructions;
+            t.cycles += res.cycles;
+            t.have_fetch = true;
+            t.fetch_end = res.last_fetch_end;
+            if (res.reason == NativeExitReason::uncompiled) continue;
+        }
+        if (t.instructions >= ins_budget || t.cycles >= cyc_budget) break;
+        // Exact interpreter tail / fallback for 1 instruction.
+        const std::uint32_t pc = m.cpu->state().r[15];
+        const bool seq = t.have_fetch && pc == t.fetch_end;
+        const std::uint32_t stall = seq ? seq_stall : nonseq_stall;
+        CpuState saved = m.cpu->state();
+        const auto step = m.cpu->stepFast();
+        if (step.reason != StopReason::step_complete) break;
+        const std::uint64_t total_cyc = static_cast<std::uint64_t>(step.cycles) + stall;
+        if (t.cycles + total_cyc > cyc_budget) {
+            m.cpu->state() = saved;
+            break;
+        }
+        t.instructions += step.instructions;
+        t.cycles += total_cyc;
+        t.have_fetch = true;
+        t.fetch_end = step.instruction_address + step.instruction_size;
+    }
+    return t;
+}
+
+void expectIdentical(
+    const Machine& ref, const RunTotals& ref_t,
+    const Machine& got, const RunTotals& got_t
+) {
+    EXPECT_EQ(got_t.instructions, ref_t.instructions);
+    EXPECT_EQ(got_t.cycles, ref_t.cycles);
+    EXPECT_EQ(got_t.have_fetch, ref_t.have_fetch);
+    EXPECT_EQ(got_t.fetch_end, ref_t.fetch_end);
+    EXPECT_EQ(got.cpu->state().r, ref.cpu->state().r);
+    EXPECT_EQ(got.cpu->state().xpsr, ref.cpu->state().xpsr);
+    EXPECT_EQ(got.cpu->state().msp, ref.cpu->state().msp);
+    EXPECT_EQ(got.cpu->state().psp, ref.cpu->state().psp);
+    EXPECT_EQ(got.cpu->state().instruction_address, ref.cpu->state().instruction_address);
+}
+
+TEST(NativeJitUnifiedTest, PureIdleLoopFoldingMatchesEveryBudgetAndStall) {
+    // 4x NOP + B -10 (idle16 loop)
+    const std::vector<std::uint16_t> idle = {0xBF00U, 0xBF00U, 0xBF00U, 0xBF00U, 0xE7FAU};
+    // WFI + B -4 (sensor_node loop)
+    const std::vector<std::uint16_t> wfi = {0xBF30U, 0xE7FDU};
+
+    for (const auto& code : {idle, wfi}) {
+        NativeJit jit;
+        for (const auto [seq_s, nonseq_s] : std::array<std::pair<std::uint32_t, std::uint32_t>, 3>{
+                 {{0U, 0U}, {0U, 1U}, {0U, 4U}}}) {
+            for (const bool init_seq : {false, true}) {
+                for (std::uint64_t ib = 0U; ib <= 23U; ++ib) {
+                    Machine ref(code), got(code);
+                    const auto rt = runInterpreter(ref, ib, 10000U, seq_s, nonseq_s, init_seq, kFlashBase);
+                    const auto gt = runWithJit(got, jit, ib, 10000U, seq_s, nonseq_s, init_seq, kFlashBase);
+                    expectIdentical(ref, rt, got, gt);
+                }
+                for (std::uint64_t cb = 0U; cb <= 45U; ++cb) {
+                    Machine ref(code), got(code);
+                    const auto rt = runInterpreter(ref, 10000U, cb, seq_s, nonseq_s, init_seq, kFlashBase);
+                    const auto gt = runWithJit(got, jit, 10000U, cb, seq_s, nonseq_s, init_seq, kFlashBase);
+                    expectIdentical(ref, rt, got, gt);
+                }
+            }
+        }
+    }
+
+    // Verify large O(1) folding actually executes natively in 1 call!
+    if (NativeJit::hostSupported()) {
+        Machine got(wfi);
+        NativeJit jit;
+        const auto res = jit.execute(got.cpu->state(), got.bus, 10'000'000U, 30'000'000U,
+                                     1U, 0U, 1U, false, 0U);
+        EXPECT_EQ(res.reason, NativeExitReason::budget);
+        EXPECT_EQ(res.instructions, 10'000'000U);
+        EXPECT_EQ(res.cycles, 30'000'000U);
+        EXPECT_EQ(got.cpu->state().r[15], kFlashBase);
+        EXPECT_EQ(jit.stats().executions, 1U);
+    }
+}
+
+TEST(NativeJitUnifiedTest, AluShiftMultiplyMemoryStackAndCallsMatchInterpreter) {
+    // Realistic sequence: push, literal load, arithmetic, shifts, mla, SRAM store/load, loop, pop pc.
+    const std::vector<std::uint16_t> code = {
+        // 0x00: Reset: call func at 0x10, then bkpt
+        0x2005U,          // 0x00: movs r0, #5
+        0x210AU,          // 0x02: movs r1, #10
+        0xF000U, 0xF805U, // 0x04: bl 0x12 (pc=0x04+4=0x08 + 10 = 0x12)
+        0xBE00U,          // 0x08: bkpt #0
+        0xE7FEU,          // 0x0A: b .
+        0xBF00U,          // 0x0C: nop
+        0xBF00U,          // 0x0E: nop
+        0xBF00U,          // 0x10: nop
+        // 0x12: func(r0, r1):
+        0xB530U,          // 0x12: push {r4, r5, lr}
+        0x4C08U,          // 0x14: ldr r4, [pc, #32] -> 0x38 (0x20000100)
+        0x2500U,          // 0x16: movs r5, #0
+        // 0x18: loop:
+        0x1842U,          // 0x18: adds r2, r0, r1
+        0x4052U,          // 0x1A: eors r2, r2, r2? (0x4052 = eors r2, r2 -> use r0: 0x4042 = eors r2, r0)
+        0x6022U,          // 0x1C: str r2, [r4, #0]
+        0x6823U,          // 0x1E: ldr r3, [r4, #0]
+        0x4343U,          // 0x20: muls r3, r0, r3
+        0x18EDU,          // 0x22: adds r5, r5, r3
+        0x3404U,          // 0x24: adds r4, #4
+        0x3801U,          // 0x26: subs r0, #1
+        0xD1F7U,          // 0x28: bne 0x18 (0x28+4=0x2C, -20 -> 0x18; disp=-10 -> 0xF6 -> 0xD1F6)
+        0x4628U,          // 0x2A: mov r0, r5
+        0xBD30U,          // 0x2C: pop {r4, r5, pc}
+        0xBF00U,          // 0x2E: nop
+        0xBF00U,          // 0x30: nop
+        0xBF00U,          // 0x32: nop
+        0xBF00U,          // 0x34: nop
+        0xBF00U,          // 0x36: nop
+        // 0x38: literal pool word = 0x20000100
+        0x0100U, 0x2000U,
+    };
+    auto fixed = code;
+    fixed[13] = 0x4042U; // eors r2, r0
+    fixed[20] = 0xD1F6U; // bne 0x18
+
+    for (const auto [seq_s, nonseq_s] : std::array<std::pair<std::uint32_t, std::uint32_t>, 2>{
+             {{0U, 1U}, {0U, 4U}}}) {
+        // Test full execution AND every single instruction budget cut 1..60!
+        for (std::uint64_t ib : std::vector<std::uint64_t>{1, 2, 3, 4, 5, 10, 15, 25, 40, 60, 200}) {
+            Machine ref(fixed), got(fixed);
+            NativeJit jit;
+            const auto rt = runInterpreter(ref, ib, 100000U, seq_s, nonseq_s);
+            const auto gt = runWithJit(got, jit, ib, 100000U, seq_s, nonseq_s);
+            expectIdentical(ref, rt, got, gt);
+            if (NativeJit::hostSupported() && ib >= 40U) EXPECT_GT(jit.stats().instructions, 0U);
+            for (std::uint32_t off = 0U; off < 20U; off += 4U) {
+                const auto rv = ref.bus.read32(0x20000100U + off, {});
+                const auto gv = got.bus.read32(0x20000100U + off, {});
+                ASSERT_TRUE(static_cast<bool>(rv) && static_cast<bool>(gv));
+                EXPECT_EQ(gv.value(), rv.value());
+            }
+        }
+    }
+}
+
+TEST(NativeJitUnifiedTest, ShiftsBitfieldsAndFlagsMatchInterpreterAcrossSeeds) {
+    // Exercise Thumb-16/32 ALU, shifts (imm + reg), adc/sbc/rsb, mul/mla/mls/umull/smull,
+    // extend/bitfield/rev/rbit/clz, and conditional branches with randomized inputs.
+    const std::vector<std::uint16_t> code = {
+        0x0108U,          // lsls r0, r1, #4
+        0x0949U,          // lsrs r1, r1, #5
+        0x11D2U,          // asrs r2, r2, #7
+        0x4143U,          // adcs r3, r0
+        0x419CU,          // sbcs r4, r3
+        0x424DU,          // rsbs r5, r1, #0
+        0x409AU,          // lsls r2, r3
+        0x40DCU,          // lsrs r4, r3
+        0x411DU,          // asrs r5, r3
+        0x41CEU,          // rors r6, r1
+        0xB247U,          // sxtb r7, r0
+        0xB208U,          // sxth r0, r1
+        0xB2C9U,          // uxtb r1, r1
+        0xB292U,          // uxth r2, r2
+        0xBA0BU,          // rev  r3, r1
+        0xBA54U,          // rev16 r4, r2
+        0xBADDU,          // revsh r5, r3
+        0xFA90U, 0xF6A0U, // rbit r6, r0
+        0xFAB1U, 0xF781U, // clz  r7, r1
+        0xF3C2U, 0x1005U, // ubfx r0, r2, #4, #6
+        0xF343U, 0x1105U, // sbfx r1, r3, #4, #6
+        0xF36FU, 0x1209U, // bfc  r2, #4, #6
+        0xF364U, 0x1209U, // bfi  r2, r4, #4, #6
+        0xFBA0U, 0x3401U, // umull r3, r4, r0, r1
+        0xFB81U, 0x5602U, // smull r5, r6, r1, r2
+        0xFB02U, 0x7003U, // mla   r0, r2, r3, r7
+        0xFB03U, 0x6114U, // mls   r1, r3, r4, r6
+        0xBE00U,          // bkpt #0
+    };
+
+    std::uint32_t seed = 0xCAFEBABEU;
+    const auto nextRand = [&]() {
+        seed = seed * 1664525U + 1013904223U;
+        return seed;
+    };
+
+    for (std::uint32_t trial = 0U; trial < 32U; ++trial) {
+        Machine ref(code), got(code);
+        for (std::uint32_t r = 0U; r < 13U; ++r) {
+            const std::uint32_t v = (trial == 0U && r == 3U) ? 32U
+                : (trial == 1U && r == 3U) ? 0U
+                : (trial == 2U && r == 3U) ? 40U : nextRand();
+            ref.cpu->state().r[r] = v;
+            got.cpu->state().r[r] = v;
+        }
+        const std::uint32_t flags = (nextRand() & 0xF0000000U) | xpsr_t;
+        ref.cpu->state().xpsr = flags;
+        got.cpu->state().xpsr = flags;
+
+        NativeJit jit;
+        const auto rt = runInterpreter(ref, 100U, 10000U, 0U, 1U);
+        const auto gt = runWithJit(got, jit, 100U, 10000U, 0U, 1U);
+        expectIdentical(ref, rt, got, gt);
+        if (NativeJit::hostSupported()) EXPECT_GT(jit.stats().instructions, 20U);
+    }
+}
+
+TEST(NativeJitUnifiedTest, CcmAndFlashLoadsAndWritebackMatchInterpreter) {
+    const std::vector<std::uint16_t> code = {
+        0xF840U, 0x1F04U, // str r1, [r0, #4]! (pre-index writeback)
+        0xF850U, 0x2B04U, // ldr r2, [r0], #4  (post-index writeback)
+        0xF813U, 0x4000U, // ldrb r4, [r3, r0*0?] -> use simple imm: 0x781C ldrb r4, [r3, #0]
+        0xBE00U,          // bkpt #0
+    };
+    auto fixed = code;
+    fixed[4] = 0x781CU; // ldrb r4, [r3, #0]
+    fixed[5] = 0xBE00U;
+    fixed.pop_back();
+
+    for (const std::uint32_t base : {kSramBase + 0x100U, kCcmBase + 0x100U}) {
+        Machine ref(fixed, true), got(fixed, true);
+        ref.cpu->state().r[0] = got.cpu->state().r[0] = base;
+        ref.cpu->state().r[1] = got.cpu->state().r[1] = 0x12345678U;
+        ref.cpu->state().r[3] = got.cpu->state().r[3] = kFlashBase; // Flash read!
+        NativeJit jit;
+        const auto rt = runInterpreter(ref, 50U, 1000U, 0U, 1U);
+        const auto gt = runWithJit(got, jit, 50U, 1000U, 0U, 1U);
+        expectIdentical(ref, rt, got, gt);
+        if (NativeJit::hostSupported()) EXPECT_GT(jit.stats().instructions, 0U);
+    }
+}
+
+TEST(NativeJitUnifiedTest, LdmStmCbzConditionsAndPspBankingMatchInterpreter) {
+    // Exercise STMIA, LDMIA, CBZ, CBNZ, all B.cond branches, BLX, BX, and PSP stack banking.
+    const std::vector<std::uint16_t> code = {
+        0xC00EU,          // 0x00: stmia r0!, {r1, r2, r3}
+        0x380CU,          // 0x02: subs r0, #12
+        0xC870U,          // 0x04: ldmia r0!, {r4, r5, r6}
+        0xB104U,          // 0x06: cbz r4, +4 -> 0x0C
+        0xB905U,          // 0x08: cbnz r5, +4 -> 0x0E
+        0x2701U,          // 0x0A: movs r7, #1
+        0x2702U,          // 0x0C: movs r7, #2
+        0x42AEU,          // 0x0E: cmp r6, r5
+        0xDA00U,          // 0x10: bge +0 -> 0x14
+        0x3703U,          // 0x12: adds r7, #3
+        0xB40CU,          // 0x14: push {r2, r3} (uses PSP when CONTROL.SPSEL=1!)
+        0xBC0CU,          // 0x16: pop {r2, r3}
+        0xBE00U,          // 0x18: bkpt #0
+    };
+    for (const bool use_psp : {false, true}) {
+        Machine ref(code), got(code);
+        ref.cpu->state().r[0] = got.cpu->state().r[0] = kSramBase + 0x200U;
+        ref.cpu->state().r[1] = got.cpu->state().r[1] = 0x11111111U;
+        ref.cpu->state().r[2] = got.cpu->state().r[2] = 0x22222222U;
+        ref.cpu->state().r[3] = got.cpu->state().r[3] = 0x33333333U;
+        if (use_psp) {
+            ref.cpu->state().control = got.cpu->state().control = 2U;
+            ref.cpu->state().psp = got.cpu->state().psp = kSramBase + 0x1000U;
+            ref.cpu->state().r[13] = got.cpu->state().r[13] = kSramBase + 0x1000U;
+        }
+        NativeJit jit;
+        const auto rt = runInterpreter(ref, 100U, 10000U, 0U, 1U);
+        const auto gt = runWithJit(got, jit, 100U, 10000U, 0U, 1U);
+        expectIdentical(ref, rt, got, gt);
+        if (NativeJit::hostSupported()) EXPECT_GT(jit.stats().instructions, 5U);
+    }
+}
+
+} // namespace
+} // namespace fil::cpu

@@ -34,6 +34,7 @@ add_executable(fil_tests
     unit/micro_jit_ir_test.cpp
     unit/native_execution_test.cpp
     unit/native_jit_test.cpp
+    unit/native_jit_unified_test.cpp
     unit/native_region_test.cpp
     unit/memory_bus_test.cpp
     unit/monitor_test.cpp
