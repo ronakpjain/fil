@@ -19,6 +19,7 @@
 #include <span>
 #include <sstream>
 #include <stdexcept>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -132,29 +133,37 @@ TEST(StimulusTest, ParsesCanOutputExpectationsAndRejectsInvalidWindows) {
     EXPECT_FALSE(fil::sim::loadStimulusScript(invalid).hasValue());
 }
 
-TEST(StimulusTest, ExpectationMatchesExactBusAndFirmwareOrigin) {
+struct ExpectationMatchCase {
+    const char* name;
+    std::function<void(fil::sim::TraceRecord&)> mutate;
+    bool expected_match;
+};
+
+const std::vector<ExpectationMatchCase> can_expectation_match_cases{
+    {"NestedBusFirmware", [](fil::sim::TraceRecord&) {}, false},
+    {"ParentBusFirmware", [](fil::sim::TraceRecord& record) { record.fields[0].second = "vehicle"; }, true},
+    {"NestedExternalInjection", [](fil::sim::TraceRecord& record) { record.fields[1].second = "external"; }, false},
+};
+
+class StimulusCanMatchTest : public testing::TestWithParam<ExpectationMatchCase> {};
+
+TEST_P(StimulusCanMatchTest, ExpectationMatchesExactBusAndFirmwareOrigin) {
     const fil::sim::CanExpectation expected{"vehicle", 0x123U, false, {1U}, 0U, 10U};
     const fil::sim::TraceRecord nested_firmware{5'000'000U, 0U, "vehicle/sub/node", "can_tx", {
         {"bus", "vehicle/sub"}, {"origin", "node"}, {"id", "0x123"},
         {"extended", "false"}, {"data", "01"},
     }};
-    struct CanMatchCase {
-        const char* label;
-        std::function<void(fil::sim::TraceRecord&)> mutate;
-        bool expected_match;
-    };
-    const std::vector<CanMatchCase> cases{
-        {"nested-bus firmware", [](fil::sim::TraceRecord&) {}, false},
-        {"parent-bus firmware", [](fil::sim::TraceRecord& record) { record.fields[0].second = "vehicle"; }, true},
-        {"nested external injection", [](fil::sim::TraceRecord& record) { record.fields[1].second = "external"; }, false},
-    };
-    for (const auto& match_case : cases) {
-        SCOPED_TRACE(match_case.label);
-        auto record = nested_firmware;
-        match_case.mutate(record);
-        EXPECT_EQ(fil::sim::matchesCanExpectation(expected, record), match_case.expected_match);
-    }
+    const auto match_case = GetParam();
+    auto record = nested_firmware;
+    match_case.mutate(record);
+    EXPECT_EQ(fil::sim::matchesCanExpectation(expected, record), match_case.expected_match);
 }
+
+INSTANTIATE_TEST_SUITE_P(StimulusTest, StimulusCanMatchTest,
+    testing::ValuesIn(can_expectation_match_cases),
+    [](const testing::TestParamInfo<ExpectationMatchCase>& info) {
+        return std::string(info.param.name);
+    });
 
 TEST(StimulusTest, ParsesGpioOutputExpectations) {
     TempStimulusFiles files;
@@ -180,31 +189,35 @@ TEST(StimulusTest, ParsesGpioOutputExpectations) {
     EXPECT_FALSE(fil::sim::loadStimulusScript(invalid).hasValue());
 }
 
-TEST(StimulusTest, GpioExpectationMatchesFirmwareOutputRecord) {
+const std::vector<ExpectationMatchCase> gpio_expectation_match_cases{
+    {"CorrectOutput", [](fil::sim::TraceRecord&) {}, true},
+    {"WrongLevel", [](fil::sim::TraceRecord& record) { record.fields[1].second = "0"; }, false},
+    {"WrongPort", [](fil::sim::TraceRecord& record) { record.source = "dashboard.GPIOA"; }, false},
+    {"WrongTime", [](fil::sim::TraceRecord& record) { record.time_ns = 4'000'000U; }, false},
+    {"WrongType", [](fil::sim::TraceRecord& record) { record.type = "gpio_input"; }, false},
+};
+
+class StimulusGpioMatchTest : public testing::TestWithParam<ExpectationMatchCase> {};
+
+TEST_P(StimulusGpioMatchTest, GpioExpectationMatchesFirmwareOutputRecord) {
     const fil::sim::GpioExpectation expectation{"dashboard", "GPIOB", 14U, true, 2U, 1U};
     const fil::sim::TraceRecord output{3'000'000U, 0U, "dashboard.GPIOB", "gpio_output", {
         {"pin", "14"}, {"value", "1"},
     }};
-    EXPECT_TRUE(fil::sim::matchesGpioExpectation(expectation, output));
-    EXPECT_TRUE(fil::sim::matchesExpectation(fil::sim::Expectation{expectation}, output));
-
-    struct MismatchCase {
-        const char* label;
-        std::function<void(fil::sim::TraceRecord&)> mutate;
-    };
-    const std::vector<MismatchCase> cases{
-        {"wrong level", [](fil::sim::TraceRecord& record) { record.fields[1].second = "0"; }},
-        {"wrong port", [](fil::sim::TraceRecord& record) { record.source = "dashboard.GPIOA"; }},
-        {"wrong time", [](fil::sim::TraceRecord& record) { record.time_ns = 4'000'000U; }},
-        {"wrong type", [](fil::sim::TraceRecord& record) { record.type = "gpio_input"; }},
-    };
-    for (const auto& mismatch_case : cases) {
-        SCOPED_TRACE(mismatch_case.label);
-        auto record = output;
-        mismatch_case.mutate(record);
-        EXPECT_FALSE(fil::sim::matchesGpioExpectation(expectation, record));
+    const auto match_case = GetParam();
+    auto record = output;
+    match_case.mutate(record);
+    EXPECT_EQ(fil::sim::matchesGpioExpectation(expectation, record), match_case.expected_match);
+    if (match_case.expected_match) {
+        EXPECT_TRUE(fil::sim::matchesExpectation(fil::sim::Expectation{expectation}, record));
     }
 }
+
+INSTANTIATE_TEST_SUITE_P(StimulusTest, StimulusGpioMatchTest,
+    testing::ValuesIn(gpio_expectation_match_cases),
+    [](const testing::TestParamInfo<ExpectationMatchCase>& info) {
+        return std::string(info.param.name);
+    });
 
 /** @brief Wires an evaluator into the trace, collecting expectation record types. */
 void observeExpectations(fil::sim::TraceRecorder& trace,
@@ -432,42 +445,50 @@ TEST(StimulusTest, SchedulesCanGpioAdcAndUsartInputs) {
     EXPECT_EQ(adc_data.value(), 2048U);
 }
 
-TEST(StimulusTest, ValidatesTargetsBeforeScheduling) {
-    struct TargetCase {
-        const char* label;
-        bool expectation_target;
-        std::string_view expected_message;
-    };
-    const std::array<TargetCase, 2> cases{{
-        {"expectation-bus", true, "expectation names undeclared CAN bus"},
-        {"event-bus", false, "undeclared CAN bus 'missing'"},
-    }};
-    for (const auto& target_case : cases) {
-        SCOPED_TRACE(target_case.label);
-        TempStimulusFiles files;
-        auto world = fil::sim::World::load(files.network(files.writeBoard("alpha")));
-        ASSERT_TRUE(world.hasValue());
+struct TargetCase {
+    const char* name;
+    bool expectation_target;
+    std::string_view expected_message;
+};
 
-        fil::sim::StimulusScript script;
-        script.name = target_case.expectation_target ? "bad-expectation-target" : "bad-target";
-        script.source_path = files.write("target.json", "{}");
-        if (target_case.expectation_target) {
-            script.events.push_back(fil::sim::StimulusEvent{
-                1U, 0U, 1U, fil::sim::UsartStimulus{"alpha", "USART1", {}}
-            });
-            script.expect.push_back(fil::sim::CanExpectation{"missing", 1U, false, {}, 0U, 1U});
-        } else {
-            script.events.push_back(fil::sim::StimulusEvent{
-                1U, 0U, 1U, fil::sim::CanStimulus{"missing", 0x123U, false, false, false, {1U}}
-            });
-        }
-        const std::size_t pending_before = world.value()->eventLoop().pending();
-        const auto result = fil::sim::scheduleStimulusScript(script, *world.value());
-        ASSERT_FALSE(result.hasValue());
-        EXPECT_NE(result.error().message.find(target_case.expected_message), std::string::npos);
-        EXPECT_EQ(world.value()->eventLoop().pending(), pending_before);
+const std::array<TargetCase, 2> stimulus_target_cases{{
+    {"ExpectationBus", true, "expectation names undeclared CAN bus"},
+    {"EventBus", false, "undeclared CAN bus 'missing'"},
+}};
+
+class StimulusTargetTest : public testing::TestWithParam<TargetCase> {};
+
+TEST_P(StimulusTargetTest, ValidatesTargetsBeforeScheduling) {
+    const auto target_case = GetParam();
+    TempStimulusFiles files;
+    auto world = fil::sim::World::load(files.network(files.writeBoard("alpha")));
+    ASSERT_TRUE(world.hasValue());
+
+    fil::sim::StimulusScript script;
+    script.name = target_case.expectation_target ? "bad-expectation-target" : "bad-target";
+    script.source_path = files.write("target.json", "{}");
+    if (target_case.expectation_target) {
+        script.events.push_back(fil::sim::StimulusEvent{
+            1U, 0U, 1U, fil::sim::UsartStimulus{"alpha", "USART1", {}}
+        });
+        script.expect.push_back(fil::sim::CanExpectation{"missing", 1U, false, {}, 0U, 1U});
+    } else {
+        script.events.push_back(fil::sim::StimulusEvent{
+            1U, 0U, 1U, fil::sim::CanStimulus{"missing", 0x123U, false, false, false, {1U}}
+        });
     }
+    const std::size_t pending_before = world.value()->eventLoop().pending();
+    const auto result = fil::sim::scheduleStimulusScript(script, *world.value());
+    ASSERT_FALSE(result.hasValue());
+    EXPECT_NE(result.error().message.find(target_case.expected_message), std::string::npos);
+    EXPECT_EQ(world.value()->eventLoop().pending(), pending_before);
 }
+
+INSTANTIATE_TEST_SUITE_P(StimulusTest, StimulusTargetTest,
+    testing::ValuesIn(stimulus_target_cases),
+    [](const testing::TestParamInfo<TargetCase>& info) {
+        return std::string(info.param.name);
+    });
 
 TEST(ScriptedPeerTest, UartQueuesBytesAndReleasesDelayedResponses) {
     fil::devices::ScriptedUartPeer peer("console");

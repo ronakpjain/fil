@@ -13,6 +13,8 @@
 #include <memory>
 #include <optional>
 #include <span>
+#include <string>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -438,26 +440,32 @@ TEST(Stm32G4Test, CertifiesOnlyTrustedAdcEventsAndRechecksPendingHooks) {
         << "a public provider replacement invalidates certification before dispatch";
 }
 
-TEST(Stm32G4Test, PublicAdcHookChangesForceGlobalDispatch) {
-    for (const std::uint32_t mutation : {0U, 1U, 2U}) {
-        AdcDmaRig rig;
-        ASSERT_NO_FATAL_FAILURE(rig.configure());
-        rig.adc->setChannelValue(0U, 321U);
-        ASSERT_NO_FATAL_FAILURE(rig.start());
-        if (mutation == 0U) {
-            rig.adc->setSampleCallback([](const fil::stm32g4::AdcSample&) {});
-        } else if (mutation == 1U) {
-            rig.adc->setInterruptCallback([]() {});
-        } else {
-            rig.adc->setInterruptLevelCallback([](std::uint32_t, bool) {});
-        }
-        rig.observe();
-        ASSERT_EQ(rig.events.runOwnedEvents(rig.owner, 10U).events_executed, 1U);
-        ASSERT_EQ(rig.observations.size(), 1U);
-        EXPECT_EQ(rig.observations.front(), fil::sim::EventObservation::global)
-            << "public ADC hook mutation " << mutation << " invalidates owner-local trust";
+class Stm32G4HookMutationTest : public testing::TestWithParam<std::uint32_t> {};
+
+TEST_P(Stm32G4HookMutationTest, PublicAdcHookChangesForceGlobalDispatch) {
+    const std::uint32_t mutation = GetParam();
+    AdcDmaRig rig;
+    ASSERT_NO_FATAL_FAILURE(rig.configure());
+    rig.adc->setChannelValue(0U, 321U);
+    ASSERT_NO_FATAL_FAILURE(rig.start());
+    if (mutation == 0U) {
+        rig.adc->setSampleCallback([](const fil::stm32g4::AdcSample&) {});
+    } else if (mutation == 1U) {
+        rig.adc->setInterruptCallback([]() {});
+    } else {
+        rig.adc->setInterruptLevelCallback([](std::uint32_t, bool) {});
     }
+    rig.observe();
+    ASSERT_EQ(rig.events.runOwnedEvents(rig.owner, 10U).events_executed, 1U);
+    ASSERT_EQ(rig.observations.size(), 1U);
+    EXPECT_EQ(rig.observations.front(), fil::sim::EventObservation::global)
+        << "public ADC hook mutation " << mutation << " invalidates owner-local trust";
 }
+
+INSTANTIATE_TEST_SUITE_P(Stm32G4Test, Stm32G4HookMutationTest, testing::Values(0U, 1U, 2U),
+    [](const testing::TestParamInfo<std::uint32_t>& info) {
+        return "mutation_" + std::to_string(info.param);
+    });
 
 TEST(Stm32G4Test, ObservationBarrierRechecksAfterProviderReplacement) {
     AdcDmaRig rig;
@@ -814,59 +822,89 @@ TEST(Stm32G4Test, ExtiSharedLinesOrIntoSingleIrq) {
     EXPECT_FALSE(rig.system.hasEnabledPending());
 }
 
-TEST(Stm32G4Test, SyscfgRoutesEveryExtiLineAcrossAllPortsAndRejectsReserved) {
+class Stm32G4SyscfgLineTest : public testing::TestWithParam<std::uint32_t> {};
+
+TEST_P(Stm32G4SyscfgLineTest, SyscfgRoutesEveryExtiLineAcrossPorts) {
+    const std::uint32_t line = GetParam();
     fil::stm32g4::SyscfgPeripheral syscfg;
     fil::stm32g4::ExtiPeripheral exti;
     exti.setSyscfg(&syscfg);
     ASSERT_TRUE(exti.write(0x00U, fil::mem::AccessSize::word, 0xffffU, write_context));
     ASSERT_TRUE(exti.write(0x08U, fil::mem::AccessSize::word, 0xffffU, write_context));
-    for (std::uint32_t line = 0; line < 16U; ++line) {
-        const std::uint32_t register_offset = 0x08U + (line / 4U) * 4U;
-        const std::uint32_t shift = (line % 4U) * 4U;
-        const std::uint32_t port = line % 7U;
-        const std::uint32_t old_value = syscfg.peekRegister(register_offset);
-        ASSERT_TRUE(syscfg.write(register_offset, fil::mem::AccessSize::word,
-                                 (old_value & ~(0xfU << shift)) | (port << shift), write_context));
-        EXPECT_EQ(syscfg.portForLine(line), static_cast<std::int32_t>(port));
-        exti.notifyGpioEdge(port, line, true);
-        EXPECT_NE(exti.peekRegister(0x14U) & (1U << line), 0U) << "EXTI line=" << line;
-        ASSERT_TRUE(exti.write(0x14U, fil::mem::AccessSize::word, 1U << line, write_context));
-        EXPECT_EQ(exti.peekRegister(0x14U) & (1U << line), 0U);
-    }
-    for (std::uint32_t line = 0; line < 16U; ++line) {
-        const std::uint32_t register_offset = 0x08U + (line / 4U) * 4U;
-        const std::uint32_t shift = (line % 4U) * 4U;
-        for (std::uint32_t reserved = 7U; reserved < 16U; ++reserved) {
-            const std::uint32_t old_value = syscfg.peekRegister(register_offset);
-            ASSERT_TRUE(syscfg.write(register_offset, fil::mem::AccessSize::word,
-                                     (old_value & ~(0xfU << shift)) | (reserved << shift), write_context));
-            EXPECT_EQ(syscfg.portForLine(line), -1);
-            for (std::uint32_t port = 0; port < 7U; ++port) exti.notifyGpioEdge(port, line, true);
-            EXPECT_EQ(exti.peekRegister(0x14U) & (1U << line), 0U)
-                << "reserved EXTICR selector=" << reserved << " line=" << line;
-        }
-    }
+    const std::uint32_t register_offset = 0x08U + (line / 4U) * 4U;
+    const std::uint32_t shift = (line % 4U) * 4U;
+    const std::uint32_t port = line % 7U;
+    const std::uint32_t old_value = syscfg.peekRegister(register_offset);
+    ASSERT_TRUE(syscfg.write(register_offset, fil::mem::AccessSize::word,
+                             (old_value & ~(0xfU << shift)) | (port << shift), write_context));
+    EXPECT_EQ(syscfg.portForLine(line), static_cast<std::int32_t>(port));
+    exti.notifyGpioEdge(port, line, true);
+    EXPECT_NE(exti.peekRegister(0x14U) & (1U << line), 0U) << "EXTI line=" << line;
+    ASSERT_TRUE(exti.write(0x14U, fil::mem::AccessSize::word, 1U << line, write_context));
+    EXPECT_EQ(exti.peekRegister(0x14U) & (1U << line), 0U);
 }
 
-TEST(Stm32G4Test, ExtiDedicatedAndSharedInterruptOutputsAssertAndClear) {
-    constexpr std::array<std::pair<std::uint32_t, std::uint32_t>, 9> routes{{
-        {0U, 0U}, {1U, 1U}, {2U, 2U}, {3U, 3U}, {4U, 4U},
-        {5U, 5U}, {9U, 5U}, {10U, 6U}, {15U, 6U},
-    }};
-    for (const auto& [pin, output] : routes) {
-        fil::stm32g4::ExtiPeripheral exti;
-        std::vector<bool> transitions;
-        exti.setInterruptLevelCallback([&](std::uint32_t line, bool level) {
-            if (line == output) transitions.push_back(level);
-        });
-        transitions.clear();
-        ASSERT_TRUE(exti.write(0x00U, fil::mem::AccessSize::word, 1U << pin, write_context));
-        ASSERT_TRUE(exti.write(0x10U, fil::mem::AccessSize::word, 1U << pin, write_context));
-        EXPECT_EQ(transitions, (std::vector<bool>{true})) << "pin=" << pin;
-        ASSERT_TRUE(exti.write(0x14U, fil::mem::AccessSize::word, 1U << pin, write_context));
-        EXPECT_EQ(transitions, (std::vector<bool>{true, false})) << "pin=" << pin;
-    }
+INSTANTIATE_TEST_SUITE_P(Stm32G4Test, Stm32G4SyscfgLineTest, testing::Range(0U, 16U),
+    [](const testing::TestParamInfo<std::uint32_t>& info) {
+        return "line_" + std::to_string(info.param);
+    });
+
+class Stm32G4SyscfgReservedTest
+    : public testing::TestWithParam<std::tuple<std::uint32_t, std::uint32_t>> {};
+
+TEST_P(Stm32G4SyscfgReservedTest, SyscfgRejectsReservedSelectorsForEveryLine) {
+    const auto [line, reserved] = GetParam();
+    fil::stm32g4::SyscfgPeripheral syscfg;
+    fil::stm32g4::ExtiPeripheral exti;
+    exti.setSyscfg(&syscfg);
+    ASSERT_TRUE(exti.write(0x00U, fil::mem::AccessSize::word, 0xffffU, write_context));
+    ASSERT_TRUE(exti.write(0x08U, fil::mem::AccessSize::word, 0xffffU, write_context));
+    const std::uint32_t register_offset = 0x08U + (line / 4U) * 4U;
+    const std::uint32_t shift = (line % 4U) * 4U;
+    const std::uint32_t old_value = syscfg.peekRegister(register_offset);
+    ASSERT_TRUE(syscfg.write(register_offset, fil::mem::AccessSize::word,
+                             (old_value & ~(0xfU << shift)) | (reserved << shift), write_context));
+    EXPECT_EQ(syscfg.portForLine(line), -1);
+    for (std::uint32_t port = 0; port < 7U; ++port) exti.notifyGpioEdge(port, line, true);
+    EXPECT_EQ(exti.peekRegister(0x14U) & (1U << line), 0U)
+        << "reserved EXTICR selector=" << reserved << " line=" << line;
 }
+
+INSTANTIATE_TEST_SUITE_P(Stm32G4Test, Stm32G4SyscfgReservedTest,
+    testing::Combine(testing::Range(0U, 16U), testing::Range(7U, 16U)),
+    [](const testing::TestParamInfo<std::tuple<std::uint32_t, std::uint32_t>>& info) {
+        return "line_" + std::to_string(std::get<0>(info.param)) + "_reserved_"
+            + std::to_string(std::get<1>(info.param));
+    });
+
+constexpr std::array<std::pair<std::uint32_t, std::uint32_t>, 9> exti_output_routes{{
+    {0U, 0U}, {1U, 1U}, {2U, 2U}, {3U, 3U}, {4U, 4U},
+    {5U, 5U}, {9U, 5U}, {10U, 6U}, {15U, 6U},
+}};
+
+class Stm32G4ExtiRouteTest
+    : public testing::TestWithParam<std::pair<std::uint32_t, std::uint32_t>> {};
+
+TEST_P(Stm32G4ExtiRouteTest, ExtiDedicatedAndSharedInterruptOutputsAssertAndClear) {
+    const auto [pin, output] = GetParam();
+    fil::stm32g4::ExtiPeripheral exti;
+    std::vector<bool> transitions;
+    exti.setInterruptLevelCallback([&](std::uint32_t line, bool level) {
+        if (line == output) transitions.push_back(level);
+    });
+    transitions.clear();
+    ASSERT_TRUE(exti.write(0x00U, fil::mem::AccessSize::word, 1U << pin, write_context));
+    ASSERT_TRUE(exti.write(0x10U, fil::mem::AccessSize::word, 1U << pin, write_context));
+    EXPECT_EQ(transitions, (std::vector<bool>{true})) << "pin=" << pin;
+    ASSERT_TRUE(exti.write(0x14U, fil::mem::AccessSize::word, 1U << pin, write_context));
+    EXPECT_EQ(transitions, (std::vector<bool>{true, false})) << "pin=" << pin;
+}
+
+INSTANTIATE_TEST_SUITE_P(Stm32G4Test, Stm32G4ExtiRouteTest, testing::ValuesIn(exti_output_routes),
+    [](const testing::TestParamInfo<std::pair<std::uint32_t, std::uint32_t>>& info) {
+        return "pin_" + std::to_string(info.param.first) + "_output_"
+            + std::to_string(info.param.second);
+    });
 
 TEST(Stm32G4Test, IntegratedUsartAndSpiTransfersReachDmaThroughDmamux) {
     fil::sim::EventLoop loop;

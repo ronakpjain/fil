@@ -33,6 +33,8 @@ void spinUntil(Predicate&& predicate) {
     while (!predicate()) std::this_thread::yield();
 }
 
+class EventLoopTest : public testing::TestWithParam<fil::sim::EventOwner> {};
+
 TEST(ScheduledPeripheralTest, ReplacesDeadlineInInsertionOrderAndMatchesTraceFixture) {
     fil::sim::EventLoop loop;
     fil::sim::TraceRecorder trace;
@@ -485,33 +487,31 @@ TEST(EventLoopTest, ObservationHorizonsIncludeOwnerAndGlobalEventsAndPruneCancel
     EXPECT_EQ(loop.nextObservationTime(fil::sim::shared_event_owner), 5U);
 }
 
-TEST(EventLoopTest, InsertionPrunesGloballyRetiredOwnerCallbacks) {
-    for (const fil::sim::EventOwner owner : {0U, 63U, 64U, 1000U}) {
-        SCOPED_TRACE(owner);
-        fil::sim::EventLoop loop;
-        std::vector<std::int32_t> order;
-        auto payload = std::make_shared<std::int32_t>(1);
-        const std::weak_ptr<std::int32_t> lifetime = payload;
-        {
-            auto scope = loop.useOwner(owner);
-            static_cast<void>(loop.scheduleAt(5U, [payload, &order] {
-                order.push_back(*payload);
-            }));
-        }
-        payload.reset();
-        EXPECT_EQ(loop.runDueEvents(5U).events_executed, 1U);
-        {
-            auto scope = loop.useOwner(owner);
-            static_cast<void>(loop.scheduleAt(10U, [&order] { order.push_back(2); }));
-            static_cast<void>(loop.scheduleAt(10U, [&order] { order.push_back(3); }));
-        }
-        EXPECT_TRUE(lifetime.expired()) << "retired callback captures must not accumulate";
-        EXPECT_EQ(loop.pending(), 2U);
-        EXPECT_EQ(loop.nextScheduledTime(owner), 10U);
-        EXPECT_EQ(loop.runOwnedEvents(owner, 10U).events_executed, 2U);
-        EXPECT_EQ(order, (std::vector<std::int32_t>{1, 2, 3}));
-        EXPECT_EQ(loop.runDueEvents(10U).events_executed, 0U);
+TEST_P(EventLoopTest, InsertionPrunesGloballyRetiredOwnerCallbacks) {
+    const fil::sim::EventOwner owner = GetParam();
+    fil::sim::EventLoop loop;
+    std::vector<std::int32_t> order;
+    auto payload = std::make_shared<std::int32_t>(1);
+    const std::weak_ptr<std::int32_t> lifetime = payload;
+    {
+        auto scope = loop.useOwner(owner);
+        static_cast<void>(loop.scheduleAt(5U, [payload, &order] {
+            order.push_back(*payload);
+        }));
     }
+    payload.reset();
+    EXPECT_EQ(loop.runDueEvents(5U).events_executed, 1U);
+    {
+        auto scope = loop.useOwner(owner);
+        static_cast<void>(loop.scheduleAt(10U, [&order] { order.push_back(2); }));
+        static_cast<void>(loop.scheduleAt(10U, [&order] { order.push_back(3); }));
+    }
+    EXPECT_TRUE(lifetime.expired()) << "retired callback captures must not accumulate";
+    EXPECT_EQ(loop.pending(), 2U);
+    EXPECT_EQ(loop.nextScheduledTime(owner), 10U);
+    EXPECT_EQ(loop.runOwnedEvents(owner, 10U).events_executed, 2U);
+    EXPECT_EQ(order, (std::vector<std::int32_t>{1, 2, 3}));
+    EXPECT_EQ(loop.runDueEvents(10U).events_executed, 0U);
 }
 
 TEST(EventLoopTest, SharedRendezvousLeavesOwnerClockAndCallbacksUntouched) {
@@ -572,35 +572,35 @@ TEST(EventLoopTest, SharedRendezvousReportsSameTimeLivelockWithoutRunningOwnerWo
     loop.clear();
 }
 
-TEST(EventLoopTest, CountsOnlySuccessfullyDispatchedCallbacksAcrossDenseAndSparseOwners) {
-    for (const fil::sim::EventOwner owner : {0U, 63U, 64U, 1000U}) {
-        SCOPED_TRACE(owner);
-        fil::sim::EventLoop loop;
-        std::vector<int> order;
-        EXPECT_EQ(loop.executedCallbacks(), 0U);
-        const auto canceled = [&] {
-            auto scope = loop.useOwner(owner);
-            return loop.scheduleAt(4U, [&] { order.push_back(99); });
-        }();
-        EXPECT_TRUE(loop.cancel(canceled));
-        {
-            auto scope = loop.useOwner(owner);
-            static_cast<void>(loop.scheduleAt(5U, [&] {
-                order.push_back(1);
-                static_cast<void>(loop.scheduleAfter(0U, [&] { order.push_back(3); }));
-            }));
-            static_cast<void>(loop.scheduleAt(5U, [&] { order.push_back(2); }));
-        }
-        static_cast<void>(loop.scheduleAt(5U, [&] { order.push_back(4); }));
-
-        EXPECT_EQ(loop.runOwnedEvents(owner, 5U).events_executed, 3U);
-        EXPECT_EQ(loop.executedCallbacks(), 3U);
-        EXPECT_EQ(order, (std::vector<int>{1, 2, 3}));
-        EXPECT_EQ(loop.runSharedEvents(5U).events_executed, 1U);
-        EXPECT_EQ(loop.executedCallbacks(), 4U);
-        EXPECT_EQ(order, (std::vector<int>{1, 2, 3, 4}));
+TEST_P(EventLoopTest, CountsOnlySuccessfullyDispatchedCallbacksAcrossDenseAndSparseOwners) {
+    const fil::sim::EventOwner owner = GetParam();
+    fil::sim::EventLoop loop;
+    std::vector<int> order;
+    EXPECT_EQ(loop.executedCallbacks(), 0U);
+    const auto canceled = [&] {
+        auto scope = loop.useOwner(owner);
+        return loop.scheduleAt(4U, [&] { order.push_back(99); });
+    }();
+    EXPECT_TRUE(loop.cancel(canceled));
+    {
+        auto scope = loop.useOwner(owner);
+        static_cast<void>(loop.scheduleAt(5U, [&] {
+            order.push_back(1);
+            static_cast<void>(loop.scheduleAfter(0U, [&] { order.push_back(3); }));
+        }));
+        static_cast<void>(loop.scheduleAt(5U, [&] { order.push_back(2); }));
     }
+    static_cast<void>(loop.scheduleAt(5U, [&] { order.push_back(4); }));
 
+    EXPECT_EQ(loop.runOwnedEvents(owner, 5U).events_executed, 3U);
+    EXPECT_EQ(loop.executedCallbacks(), 3U);
+    EXPECT_EQ(order, (std::vector<int>{1, 2, 3}));
+    EXPECT_EQ(loop.runSharedEvents(5U).events_executed, 1U);
+    EXPECT_EQ(loop.executedCallbacks(), 4U);
+    EXPECT_EQ(order, (std::vector<int>{1, 2, 3, 4}));
+}
+
+TEST(EventLoopTest, DoesNotCountThrowingCallbackAsDispatched) {
     fil::sim::EventLoop throwing_loop;
     static_cast<void>(throwing_loop.scheduleAt(1U, [] {
         throw std::runtime_error("callback failed");
@@ -933,40 +933,42 @@ TEST(EventLoopTest, AdvancesOneOwnerIndependently) {
         << "global execution skips an owner event already committed locally";
 }
 
-TEST(EventLoopTest, DenseAndSparseOwnerClocksPreserveSharedClamp) {
-    for (const fil::sim::EventOwner owner : {0U, 63U, 64U, 1000U}) {
-        SCOPED_TRACE(owner);
-        fil::sim::EventLoop loop;
-        static_cast<void>(loop.runOwnedEvents(owner, 20U));
-        EXPECT_EQ(loop.now(owner), 20U);
-        static_cast<void>(loop.runDueEvents(10U));
-        EXPECT_EQ(loop.now(owner), 20U);
-        static_cast<void>(loop.runOwnedEvents(owner, 30U));
-        EXPECT_EQ(loop.now(owner), 30U);
-        EXPECT_EQ(loop.now(), 10U);
-        static_cast<void>(loop.runDueEvents(40U));
-        EXPECT_EQ(loop.now(owner), 40U);
-    }
+TEST_P(EventLoopTest, DenseAndSparseOwnerClocksPreserveSharedClamp) {
+    const fil::sim::EventOwner owner = GetParam();
+    fil::sim::EventLoop loop;
+    static_cast<void>(loop.runOwnedEvents(owner, 20U));
+    EXPECT_EQ(loop.now(owner), 20U);
+    static_cast<void>(loop.runDueEvents(10U));
+    EXPECT_EQ(loop.now(owner), 20U);
+    static_cast<void>(loop.runOwnedEvents(owner, 30U));
+    EXPECT_EQ(loop.now(owner), 30U);
+    EXPECT_EQ(loop.now(), 10U);
+    static_cast<void>(loop.runDueEvents(40U));
+    EXPECT_EQ(loop.now(owner), 40U);
 }
 
-TEST(EventLoopTest, DenseAndSparseQueuesPreserveCancellationAndClear) {
-    for (const fil::sim::EventOwner owner : {0U, 63U, 64U, 1000U}) {
-        SCOPED_TRACE(owner);
-        fil::sim::EventLoop loop;
-        std::uint32_t calls = 0U;
-        {
-            auto scope = loop.useOwner(owner);
-            const auto canceled = loop.scheduleAt(5U, [&] { ++calls; });
-            static_cast<void>(loop.scheduleAt(10U, [&] { ++calls; }));
-            EXPECT_TRUE(loop.cancel(canceled));
-        }
-        EXPECT_EQ(loop.nextScheduledTime(owner), 10U);
-        loop.clear();
-        EXPECT_FALSE(loop.nextScheduledTime(owner).has_value());
-        EXPECT_EQ(loop.runOwnedEvents(owner, 20U).events_executed, 0U);
-        EXPECT_EQ(calls, 0U);
+TEST_P(EventLoopTest, DenseAndSparseQueuesPreserveCancellationAndClear) {
+    const fil::sim::EventOwner owner = GetParam();
+    fil::sim::EventLoop loop;
+    std::uint32_t calls = 0U;
+    {
+        auto scope = loop.useOwner(owner);
+        const auto canceled = loop.scheduleAt(5U, [&] { ++calls; });
+        static_cast<void>(loop.scheduleAt(10U, [&] { ++calls; }));
+        EXPECT_TRUE(loop.cancel(canceled));
     }
+    EXPECT_EQ(loop.nextScheduledTime(owner), 10U);
+    loop.clear();
+    EXPECT_FALSE(loop.nextScheduledTime(owner).has_value());
+    EXPECT_EQ(loop.runOwnedEvents(owner, 20U).events_executed, 0U);
+    EXPECT_EQ(calls, 0U);
 }
+
+INSTANTIATE_TEST_SUITE_P(OwnerSweep, EventLoopTest,
+    testing::Values(0U, 63U, 64U, 1000U),
+    [](const testing::TestParamInfo<fil::sim::EventOwner>& info) {
+        return "owner_" + std::to_string(info.param);
+    });
 
 TEST(EventLoopTest, CancelsAndRejectsInvalidTime) {
     fil::sim::EventLoop loop;
@@ -1091,5 +1093,3 @@ TEST(EventLoopTest, DisablesTraceCollectionWithoutDisturbingSequence) {
 }
 
 } // namespace
-
-/** @brief Runs deterministic event-loop and trace unit tests. */
