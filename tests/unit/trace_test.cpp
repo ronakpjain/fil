@@ -11,7 +11,7 @@
 
 namespace {
 
-/** @brief Observer input remains valid when its callback recursively appends records. */
+/** @brief Observer input remains valid while streaming without retaining records. */
 TEST(TraceRecorderTest, ObserverCanStreamWithoutRetainingHistory) {
     fil::sim::TraceRecorder trace;
     trace.setRetainRecords(false);

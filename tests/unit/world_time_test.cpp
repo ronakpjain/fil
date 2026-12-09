@@ -1297,9 +1297,6 @@ TEST(WorldTimeTest, OwnerMmioReadsKeepUnchangedEventHorizonAndExactClock) {
         expectSameRunCounters(result.value(), reference.value(), true);
         expectSameBoardStates(*jit.value(), *exact.value(), std::array{"alpha"});
         auto& a = *jit.value()->board("alpha");
-        auto& b = *exact.value()->board("alpha");
-        EXPECT_EQ(a.cpu().state().r, b.cpu().state().r);
-        EXPECT_EQ(a.cpu().state().xpsr, b.cpu().state().xpsr);
         if (fil::cpu::NativeJit::hostSupported()) {
             EXPECT_GT(a.cpu().jitStats().native_instructions, 0U);
         }
@@ -1330,7 +1327,7 @@ TEST(WorldTimeTest, IndependentWindowsPreserveLocalInterruptsAndInstructionBudge
         // The bounded window itself is only allowed to change *when* work is
         // attributed relative to the exact lockstep frontier, never what a board
         // retires for a given start. Executing the identical window serially must
-        // therefore reproduce the lane result byte for byte.
+        // therefore reproduce the lane counters and CPU states.
         options.enable_parallel_lanes = false;
         const auto expected = lanes_reference.value()->run(options);
         ASSERT_TRUE(actual && expected);

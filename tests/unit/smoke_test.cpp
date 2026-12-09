@@ -98,7 +98,6 @@ TEST(SmokeTest, ExecutionSlowdownSwitchesAreRejected) {
     for (const std::string_view command : {"run", "watch", "serve"}) {
         for (const std::string_view option : {
                  "--no-ram-capsules", "--deferred-prefixes", "--ram-capsules"}) {
-            if (command == "run" && option == "--no-ram-capsules") continue;
             std::vector<std::string_view> args{command, "missing-jit-config.json", option};
             std::ostringstream out;
             std::ostringstream err;

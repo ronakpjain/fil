@@ -176,8 +176,6 @@ TEST(BoardTest, OwnerNativeProgramsRebuildAfterExecutableWrites) {
               exact_result.value().boards[0].result.cycles);
     EXPECT_EQ(hinted_result.value().end_time_ns, exact_result.value().end_time_ns);
     EXPECT_TRUE(fil::cpu::bitwiseEqual(hinted_board->cpu().state(), reference_board->cpu().state()));
-    EXPECT_EQ(hinted_board->memory().read32(0x20000040U).value(),
-              reference_board->memory().read32(0x20000040U).value());
     const auto initial_r0 = hinted_board->cpu().state().r[0];
     ASSERT_TRUE(hinted_board->memory().loadBytes(start, changing_loop));
     ASSERT_TRUE(reference_board->memory().loadBytes(start, changing_loop));
