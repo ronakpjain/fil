@@ -24,8 +24,7 @@ std::uint32_t referenceCrc32Mpeg2(std::span<const std::uint8_t> bytes) {
     for (const std::uint8_t byte : bytes) {
         crc ^= static_cast<std::uint32_t>(byte) << 24U;
         for (std::uint32_t bit = 0U; bit < 8U; ++bit) {
-            crc = (crc & 0x80000000U) != 0U
-                ? (crc << 1U) ^ 0x04c11db7U
+            crc = (crc & 0x80000000U) != 0U ? (crc << 1U) ^ 0x04c11db7U
                 : (crc << 1U);
         }
     }
@@ -34,16 +33,13 @@ std::uint32_t referenceCrc32Mpeg2(std::span<const std::uint8_t> bytes) {
 
 /** @brief Independent byte-wise CRC reference with a caller-chosen polynomial. */
 std::uint32_t referenceCrc32Mpeg2(
-    std::span<const std::uint8_t> bytes,
-    const std::uint32_t polynomial,
-    const std::uint32_t initial
-) {
+    std::span<const std::uint8_t> bytes, const std::uint32_t polynomial,
+    const std::uint32_t initial ) {
     std::uint32_t crc = initial;
     for (const std::uint8_t byte : bytes) {
         crc ^= static_cast<std::uint32_t>(byte) << 24U;
         for (std::uint32_t bit = 0U; bit < 8U; ++bit) {
-            crc = (crc & 0x80000000U) != 0U
-                ? (crc << 1U) ^ polynomial
+            crc = (crc & 0x80000000U) != 0U ? (crc << 1U) ^ polynomial
                 : (crc << 1U);
         }
     }
@@ -58,8 +54,7 @@ TEST(CrcPeripheralTest, MatchesCrc32Mpeg2Reference) {
     const std::vector<std::uint8_t> check{
         '1', '2', '3', '4', '5', '6', '7', '8', '9',
     };
-    EXPECT_EQ(referenceCrc32Mpeg2(check), 0x0376e6e7U)
-        << "reference implements CRC-32/MPEG-2";
+    EXPECT_EQ(referenceCrc32Mpeg2(check), 0x0376e6e7U) << "reference implements CRC-32/MPEG-2";
 
     // Feed "123456789" as 32-bit words; the final word is zero-padded.
     EXPECT_TRUE(crc.write(crc_cr, fil::mem::AccessSize::word, 1U, write_context).hasValue())
@@ -76,8 +71,7 @@ TEST(CrcPeripheralTest, MatchesCrc32Mpeg2Reference) {
     };
     const auto result = crc.read(crc_dr, fil::mem::AccessSize::word, read_context);
     EXPECT_TRUE(result.hasValue()) << "CRC DR read succeeds";
-    EXPECT_EQ(result.value(), referenceCrc32Mpeg2(padded))
-        << "word-wise DR writes match the byte-wise reference";
+    EXPECT_EQ(result.value(), referenceCrc32Mpeg2(padded)) << "word-wise DR writes match the byte-wise reference";
     EXPECT_EQ(crc.crc(), result.value()) << "accessor exposes the current CRC";
 }
 
@@ -85,8 +79,7 @@ TEST(CrcPeripheralTest, MatchesCrc32Mpeg2Reference) {
 TEST(CrcPeripheralTest, ResetsFromConfiguredInit) {
     fil::stm32g4::CrcPeripheral crc;
     auto initial = crc.read(crc_dr, fil::mem::AccessSize::word, read_context);
-    EXPECT_TRUE(initial && initial.value() == 0xffffffffU)
-        << "CRC starts at the default 0xFFFFFFFF initial value";
+    EXPECT_TRUE(initial && initial.value() == 0xffffffffU) << "CRC starts at the default 0xFFFFFFFF initial value";
 
     EXPECT_TRUE(
         crc.write(crc_dr, fil::mem::AccessSize::word, 0x12345678U, write_context).hasValue());
@@ -94,14 +87,11 @@ TEST(CrcPeripheralTest, ResetsFromConfiguredInit) {
     ASSERT_TRUE(advanced.hasValue());
     EXPECT_NE(advanced.value(), 0xffffffffU) << "feeding DR advances the CRC";
 
-    EXPECT_TRUE(crc.write(crc_cr, fil::mem::AccessSize::word, 1U, write_context).hasValue())
-        << "sets the CR RESET bit";
+    EXPECT_TRUE(crc.write(crc_cr, fil::mem::AccessSize::word, 1U, write_context).hasValue()) << "sets the CR RESET bit";
     const auto reset = crc.read(crc_dr, fil::mem::AccessSize::word, read_context);
-    EXPECT_TRUE(reset && reset.value() == 0xffffffffU)
-        << "CR RESET restores the initial value";
+    EXPECT_TRUE(reset && reset.value() == 0xffffffffU) << "CR RESET restores the initial value";
 
-    EXPECT_TRUE(crc.write(crc_init, fil::mem::AccessSize::word, 0xaaaaaaaaU, write_context)
-            .hasValue())
+    EXPECT_TRUE(crc.write(crc_init, fil::mem::AccessSize::word, 0xaaaaaaaaU, write_context) .hasValue())
         << "stores a new INIT register value";
     EXPECT_TRUE(
         crc.write(crc_dr, fil::mem::AccessSize::word, 0x12345678U, write_context).hasValue());
@@ -111,13 +101,11 @@ TEST(CrcPeripheralTest, ResetsFromConfiguredInit) {
         << "sets the architectural REV_OUT bit";
     const auto configured = crc.read(crc_dr, fil::mem::AccessSize::word, read_context);
     ASSERT_TRUE(configured.hasValue());
-    EXPECT_EQ(configured.value(), before_config.value())
-        << "CRC configuration bits do not reload INIT";
+    EXPECT_EQ(configured.value(), before_config.value()) << "CRC configuration bits do not reload INIT";
 
     EXPECT_TRUE(crc.write(crc_cr, fil::mem::AccessSize::word, 1U, write_context).hasValue());
     const auto reloaded = crc.read(crc_dr, fil::mem::AccessSize::word, read_context);
-    EXPECT_TRUE(reloaded && reloaded.value() == 0xaaaaaaaaU)
-        << "CR RESET reloads the configured INIT value";
+    EXPECT_TRUE(reloaded && reloaded.value() == 0xaaaaaaaaU) << "CR RESET reloads the configured INIT value";
     EXPECT_EQ(crc.initValue(), 0xaaaaaaaaU) << "exposes the configured initial value";
 
     ASSERT_TRUE(crc.write(crc_pol, fil::mem::AccessSize::word, 0x1021U, write_context).hasValue());
@@ -131,8 +119,7 @@ TEST(CrcPeripheralTest, ResetsFromConfiguredInit) {
 TEST(CrcPeripheralTest, HonorsPolynomialRegister) {
     fil::stm32g4::CrcPeripheral crc;
     constexpr std::uint32_t custom_poly = 0x1021U; // CRC-16/CCITT-style width kept as 32-bit
-    EXPECT_TRUE(crc.write(crc_pol, fil::mem::AccessSize::word, custom_poly, write_context)
-            .hasValue())
+    EXPECT_TRUE(crc.write(crc_pol, fil::mem::AccessSize::word, custom_poly, write_context) .hasValue())
         << "stores a custom POL register value";
     EXPECT_TRUE(crc.write(crc_cr, fil::mem::AccessSize::word, 1U, write_context).hasValue())
         << "resets before the custom computation";
@@ -159,8 +146,7 @@ TEST(CrcIntegrationTest, RoutesThroughStm32G4) {
         mcu.value()->router().read(0x00023000U, fil::mem::AccessSize::word, read_context);
     EXPECT_TRUE(initial && initial.value() == 0xffffffffU);
     EXPECT_TRUE(
-        mcu.value()->router()
-            .write(0x00023000U, fil::mem::AccessSize::word, 0x31323334U, write_context)
+        mcu.value()->router() .write(0x00023000U, fil::mem::AccessSize::word, 0x31323334U, write_context)
             .hasValue());
 }
 

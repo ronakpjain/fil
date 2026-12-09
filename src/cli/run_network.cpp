@@ -73,8 +73,7 @@ int expectationRank(const std::string_view status) noexcept {
 
 /** @brief Builds the expectation report rows, most severe status first. */
 std::vector<ExpectationRow> buildExpectationRows(
-    const std::vector<sim::ExpectationCheck>& expectations, const sim::ExpectationEvaluator& evaluator
-) {
+    const std::vector<sim::ExpectationCheck>& expectations, const sim::ExpectationEvaluator& evaluator ) {
     std::vector<ExpectationRow> rows;
     rows.reserve(expectations.size());
     for (std::size_t index = 0; index < expectations.size(); ++index) {
@@ -92,8 +91,7 @@ std::vector<ExpectationRow> buildExpectationRows(
             std::move(marker), std::move(status), check.script, describeExpectation(check.expectation), window.str()
         });
     }
-    std::stable_sort(rows.begin(), rows.end(),
-        [](const ExpectationRow& left, const ExpectationRow& right) {
+    std::stable_sort(rows.begin(), rows.end(), [](const ExpectationRow& left, const ExpectationRow& right) {
             return expectationRank(left.status) < expectationRank(right.status);
         });
     return rows;
@@ -121,10 +119,8 @@ std::string summarizeExpectationRows(const std::vector<ExpectationRow>& rows) {
     return summary;
 }
 
-/** @brief Picks the header color for the expectation summary value. */
-std::string_view expectationSummaryColor(
-    const std::vector<ExpectationRow>& rows, const ReportStyle& style
-) {
+/** @brief Picks the header color for the expectation summary value. */ std::string_view expectationSummaryColor(
+    const std::vector<ExpectationRow>& rows, const ReportStyle& style ) {
     bool failed = false;
     bool incomplete = false;
     for (const ExpectationRow& row : rows) {
@@ -136,10 +132,8 @@ std::string_view expectationSummaryColor(
     return style.green();
 }
 
-/** @brief Prints expectation rows in aligned columns, failures first. */
-void printExpectationRows(
-    std::ostream& out, const std::vector<ExpectationRow>& rows,
-    const ReportStyle& style ) {
+/** @brief Prints expectation rows in aligned columns, failures first. */ void printExpectationRows(
+    std::ostream& out, const std::vector<ExpectationRow>& rows, const ReportStyle& style ) {
     std::size_t marker_width = 0U, script_width = 0U, description_width = 0U;
     for (const ExpectationRow& row : rows) {
         marker_width = std::max(marker_width, row.marker.size());
@@ -161,19 +155,15 @@ void printExpectationRows(
 }
 
 } // namespace
-
-ExitCode runNetworkCommand(
-    const std::span<const std::string_view> args, std::ostream& out,
-    std::ostream& err ) {
+ ExitCode runNetworkCommand(
+    const std::span<const std::string_view> args, std::ostream& out, std::ostream& err ) {
     if (args.size() < 2) {
         err << "fil: run requires a config path\n";
         return ExitCode::usage_error;
     }
-
-    RunArguments run;
+ RunArguments run;
     std::vector<PendingCanInjection> injections;
-
-    for (std::size_t index = 2; index < args.size(); ++index) {
+ for (std::size_t index = 2; index < args.size(); ++index) {
         const std::string_view option = args[index];
         const auto consumed = run.consume(args, index, RunMode::network);
         if (!consumed) {
@@ -197,8 +187,7 @@ ExitCode runNetworkCommand(
         }
         injections.push_back(std::move(injection).value());
     }
-
-    auto network_config = loadNetworkView(args[1]);
+ auto network_config = loadNetworkView(args[1]);
     if (!network_config) {
         err << "fil: " << formatError(network_config.error()) << '\n';
         return ExitCode::config_error;
@@ -226,8 +215,7 @@ ExitCode runNetworkCommand(
             expectation_evaluator.observe(record);
         });
     }
-
-    for (const PendingCanInjection& injection : injections) {
+ for (const PendingCanInjection& injection : injections) {
         devices::VirtualCanBus* bus = world->canBus(injection.bus);
         if (bus == nullptr) {
             err << "fil: CAN injection names undeclared bus: " << injection.bus << '\n';
@@ -238,17 +226,14 @@ ExitCode runNetworkCommand(
             return ExitCode::usage_error;
         }
         sim::EventLoop* loop = &world->eventLoop();
-        static_cast<void>(loop->scheduleAfter(
-            injection.at_ms * 1'000'000ULL, [bus, loop, frame = injection.frame]() {
+        static_cast<void>(loop->scheduleAfter( injection.at_ms * 1'000'000ULL, [bus, loop, frame = injection.frame]() {
                 static_cast<void>(bus->inject(frame, loop->now()));
             }
         ));
     }
-
-    if (!expectations.empty()) expectation_evaluator.begin(
+ if (!expectations.empty()) expectation_evaluator.begin(
         world->eventLoop().now(), world->eventLoop() );
-
-    const auto options = run.worldOptions();
+ const auto options = run.worldOptions();
     auto result = world->run(options);
     if (!result) {
         if (!expectations.empty()) expectation_evaluator.finish(world->eventLoop().now());
@@ -256,10 +241,8 @@ ExitCode runNetworkCommand(
         return result.error().category == ErrorCategory::invalid_argument
             ? ExitCode::usage_error : ExitCode::runtime_error;
     }
-
-    if (!expectations.empty()) expectation_evaluator.finish(result.value().end_time_ns);
-
-    const ReportStyle style = detectReportStyle(out);
+ if (!expectations.empty()) expectation_evaluator.finish(result.value().end_time_ns);
+ const ReportStyle style = detectReportStyle(out);
     bool unexpected_breakpoint = false;
     if (!run.allow_breakpoint) {
         for (const auto& board : result.value().boards) {
@@ -270,12 +253,9 @@ ExitCode runNetworkCommand(
         }
     }
     const bool unmet_expectation = expectation_evaluator.hasFailures();
-    const bool run_succeeded =
-        result.value().succeeded() && !unexpected_breakpoint && !unmet_expectation;
-    std::vector<ExpectationRow> expectation_rows = buildExpectationRows(
-        expectations, expectation_evaluator );
-
-    std::vector<ReportLine> summary;
+    const bool run_succeeded = result.value().succeeded() && !unexpected_breakpoint && !unmet_expectation;
+    std::vector<ExpectationRow> expectation_rows = buildExpectationRows( expectations, expectation_evaluator );
+ std::vector<ReportLine> summary;
     summary.push_back({"stop", std::string(sim::worldStopReasonName(result.value().reason)), {},
         run_succeeded ? style.green() : style.red()});
     if (!result.value().message.empty()) summary.push_back({"message", result.value().message});
@@ -306,8 +286,7 @@ ExitCode runNetworkCommand(
     }
     if (!result.value().boards.empty()) out << '\n';
     for (const auto& board : result.value().boards) {
-        const bool board_breakpoint =
-            board.result.reason == sim::BoardStopReason::breakpoint && !run.allow_breakpoint;
+        const bool board_breakpoint = board.result.reason == sim::BoardStopReason::breakpoint && !run.allow_breakpoint;
         const std::string_view stop_color = !board.result.succeeded()
             ? style.red() : (board_breakpoint ? style.yellow() : style.green());
         out << "  " << style.bold() << "board: " << board.name << style.reset()
@@ -342,8 +321,7 @@ ExitCode runNetworkCommand(
             }
         }
     }
-
-    if (run.trace_path && !writeRunTrace(*run.trace_path, world->trace(), err)) {
+ if (run.trace_path && !writeRunTrace(*run.trace_path, world->trace(), err)) {
         return ExitCode::runtime_error;
     }
     if (!result.value().succeeded() || unexpected_breakpoint || unmet_expectation) {

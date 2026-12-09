@@ -90,8 +90,7 @@ struct Comparison {
 
 /** @brief Captures CPU and requested non-MMIO memory from an emulator board. */
 [[nodiscard]] Result<Snapshot> captureEmulator(
-    const sim::Board& board, const sim::BoardRunResult& result,
-    std::span<const MemoryRange> ranges );
+    const sim::Board& board, const sim::BoardRunResult& result, std::span<const MemoryRange> ranges );
 
 /**
  * @brief Optionally flashes an ELF, runs it through ST-Link, and captures state.
@@ -100,13 +99,11 @@ struct Comparison {
  * when options.flash is true.
  */
 [[nodiscard]] Result<Snapshot> captureStlink(
-    const std::filesystem::path& elf_path, std::span<const MemoryRange> ranges,
-    const StlinkCaptureOptions& options );
+    const std::filesystem::path& elf_path, std::span<const MemoryRange> ranges, const StlinkCaptureOptions& options );
 
 /** @brief Compares selected registers and all requested memory intervals. */
 [[nodiscard]] Comparison compare(
-    const Snapshot& emulator, const Snapshot& hardware,
-    std::span<const std::string> register_names );
+    const Snapshot& emulator, const Snapshot& hardware, std::span<const std::string> register_names );
 
 /** @brief Writes one stable JSON snapshot object. */
 void writeJson(const Snapshot& snapshot, std::ostream& output);

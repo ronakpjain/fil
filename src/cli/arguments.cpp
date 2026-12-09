@@ -28,8 +28,7 @@ std::vector<std::string> splitTokens(const std::string_view text) {
 } // namespace
 
 std::optional<std::string_view> nextOptionValue(
-    const std::span<const std::string_view> args, std::size_t& index
-) {
+    const std::span<const std::string_view> args, std::size_t& index ) {
     if (index + 1U >= args.size()) return std::nullopt;
     return args[++index];
 }
@@ -100,8 +99,7 @@ sim::WorldRunOptions RunArguments::worldOptions() const {
 }
 
 Result<std::uint64_t> parseDurationNs(
-    const std::string_view option, const std::string_view text
-) {
+    const std::string_view option, const std::string_view text ) {
     std::string_view number = text;
     std::uint64_t multiplier = 1'000'000'000ULL; // Bare numbers are seconds.
     if (text.size() >= 2U && text.ends_with("ms")) {

@@ -56,10 +56,8 @@ void writeRegister(fil::stm32g4::FdcanPeripheral& controller, const std::uint32_
 }
 
 bool hasTraceField(
-    const fil::sim::TraceRecord& record,
-    const std::string_view key,
-    const std::string_view value
-) {
+    const fil::sim::TraceRecord& record, const std::string_view key,
+    const std::string_view value ) {
     for (const auto& [field_key, field_value] : record.fields) {
         if (field_key == key && field_value == value) return true;
     }
@@ -97,8 +95,7 @@ TEST(CanEndToEndTest, ScheduledExternalFrameReachesMessageRamAndNvic) {
     constexpr fil::sim::SimTimeNs injection_time = 250U;
     bool injection_succeeded = false;
     static_cast<void>(world.value()->eventLoop().scheduleAt(
-        injection_time,
-        [&] {
+        injection_time, [&] {
             const auto injected = bus->inject(frame, world.value()->eventLoop().now());
             injection_succeeded = injected.hasValue();
         }
@@ -151,8 +148,7 @@ TEST(CanEndToEndTest, ScheduledExternalFrameReachesMessageRamAndNvic) {
     bool traced_controller_receive = false;
     for (const fil::sim::TraceRecord& record : world.value()->trace().records()) {
         if (record.time_ns != injection_time) continue;
-        const bool fd_length = hasTraceField(record, "dlc", "9")
-            && hasTraceField(record, "length", "12");
+        const bool fd_length = hasTraceField(record, "dlc", "9") && hasTraceField(record, "length", "12");
         traced_external_transmit |=
             record.type == "can_tx" && record.source == "vehicle/external" && fd_length;
         traced_receiver_delivery |=

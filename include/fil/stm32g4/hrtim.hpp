@@ -123,8 +123,7 @@ public:
 
     explicit HrtimPeripheral(
         std::string name = "HRTIM1", std::uint64_t input_clock_hz = 144'000'000U,
-        sim::EventLoop* event_loop = nullptr, sim::TraceRecorder* trace = nullptr
-    );
+        sim::EventLoop* event_loop = nullptr, sim::TraceRecorder* trace = nullptr );
 
     ~HrtimPeripheral() override = default;
 
@@ -285,8 +284,7 @@ private:
     [[nodiscard]] static std::uint64_t counterClockHz(
         std::uint64_t input_clock_hz, std::uint32_t control ) noexcept;
     [[nodiscard]] static std::uint32_t counterPosition(
-        const CounterRuntime& counter, std::uint32_t period,
-        std::uint64_t tick_hz, sim::SimTimeNs now
+        const CounterRuntime& counter, std::uint32_t period, std::uint64_t tick_hz, sim::SimTimeNs now
     ) noexcept;
     [[nodiscard]] std::uint64_t masterTickHz() const noexcept;
     [[nodiscard]] std::uint64_t unitTickHz(std::uint32_t unit) const noexcept;
@@ -296,8 +294,7 @@ private:
         std::uint32_t unit, sim::SimTimeNs now ) const noexcept;
     [[nodiscard]] std::uint32_t masterLiveCounter(sim::SimTimeNs now) const noexcept;
     [[nodiscard]] std::optional<sim::SimTimeNs> nextCounterEvent(
-        const CounterRuntime& counter, std::uint64_t tick_hz,
-        std::uint32_t period, std::uint32_t base
+        const CounterRuntime& counter, std::uint64_t tick_hz, std::uint32_t period, std::uint32_t base
     ) const;
     [[nodiscard]] std::optional<sim::SimTimeNs> nextUnitEvent(
         std::uint32_t unit ) const;
@@ -331,29 +328,23 @@ private:
     void loadUnitPreloads(std::uint32_t unit);
     void transferUnitPreloads(std::uint32_t unit);
     void stopCoreAtPeriod(
-        TimerCoreState& core, std::uint32_t base,
-        std::uint32_t period_value ) noexcept;
+        TimerCoreState& core, std::uint32_t base, std::uint32_t period_value ) noexcept;
     void resetCoreCounter(
-        TimerCoreState& core, std::uint32_t base,
-        bool enabled, sim::SimTimeNs now
+        TimerCoreState& core, std::uint32_t base, bool enabled, sim::SimTimeNs now
     ) noexcept;
     [[nodiscard]] bool storeCoreRegister(
-        TimerCoreState& core, std::uint32_t base,
-        std::uint32_t relative, std::uint32_t previous,
-        std::uint32_t value, sim::SimTimeNs now
-    );
+        TimerCoreState& core, std::uint32_t base, std::uint32_t relative, std::uint32_t previous,
+        std::uint32_t value, sim::SimTimeNs now );
     void applyMasterUpdate(sim::SimTimeNs time_ns, std::uint32_t visited);
     void applyUnitUpdate(std::uint32_t unit, sim::SimTimeNs time_ns, std::uint32_t visited);
     void beginDllCalibration(sim::SimTimeNs time_ns);
     void armDllPeriodicCalibration(sim::SimTimeNs time_ns);
 
     void applyCrossbar(
-        std::uint32_t unit, const EventRef& event,
-        sim::SimTimeNs time_ns );
+        std::uint32_t unit, const EventRef& event, sim::SimTimeNs time_ns );
     void emitAdcTriggers(const EventRef& event, sim::SimTimeNs time_ns);
     void applyOutputEvent(
-        std::uint32_t unit, std::uint32_t output,
-        bool set, sim::SimTimeNs time_ns
+        std::uint32_t unit, std::uint32_t output, bool set, sim::SimTimeNs time_ns
     );
     void emitOutputPin(std::uint32_t unit, std::uint32_t output, sim::SimTimeNs time_ns);
     void applyFaultAll(std::uint32_t fault, sim::SimTimeNs time_ns);
@@ -369,8 +360,7 @@ private:
     [[nodiscard]] std::uint32_t adcPostScaler(std::uint32_t adc) const noexcept;
     [[nodiscard]] bool adcPostScalerDue(std::uint32_t adc) noexcept;
     void recordEvent(
-        HrtimEventRecord::Kind kind, std::uint32_t unit,
-        std::uint32_t index, sim::SimTimeNs time_ns
+        HrtimEventRecord::Kind kind, std::uint32_t unit, std::uint32_t index, sim::SimTimeNs time_ns
     );
 
     void setUnitIsrBit(std::uint32_t unit, std::uint32_t bit);

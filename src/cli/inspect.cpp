@@ -16,8 +16,7 @@
 namespace fil::cli::detail {
 
 ExitCode inspectElfCommand(
-    const std::span<const std::string_view> args, std::ostream& out,
-    std::ostream& err ) {
+    const std::span<const std::string_view> args, std::ostream& out, std::ostream& err ) {
     if (args.size() != 2) {
         err << "fil: inspect-elf requires exactly one firmware path\n";
         return ExitCode::usage_error;
@@ -32,8 +31,7 @@ ExitCode inspectElfCommand(
 }
 
 ExitCode inspectConfigCommand(
-    const std::span<const std::string_view> args, std::ostream& out,
-    std::ostream& err ) {
+    const std::span<const std::string_view> args, std::ostream& out, std::ostream& err ) {
     if (args.size() != 2) {
         err << "fil: inspect-config requires exactly one config path\n";
         return ExitCode::usage_error;
@@ -71,8 +69,7 @@ ExitCode inspectConfigCommand(
 }
 
 ExitCode disassembleWindowCommand(
-    const std::span<const std::string_view> args, std::ostream& out,
-    std::ostream& err ) {
+    const std::span<const std::string_view> args, std::ostream& out, std::ostream& err ) {
     if (args.size() < 2U) {
         err << "fil: disasm-window requires a firmware path\n";
         return ExitCode::usage_error;

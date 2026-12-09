@@ -85,8 +85,7 @@ TEST(SpiTimingTest, CpolCphaMatrixControlsClockAndNssSequencing) {
         EXPECT_NE(spi.peekRegister(sr) & bsy, 0U);
 
         ASSERT_EQ(loop.runDueEvents(period / 2U).events_executed, 1U);
-        EXPECT_EQ(spi.clockLevel(), (mode & cpol) == 0U)
-            << "the first SCK edge leaves the CPOL idle level";
+        EXPECT_EQ(spi.clockLevel(), (mode & cpol) == 0U) << "the first SCK edge leaves the CPOL idle level";
 
         ASSERT_EQ(loop.runDueEvents(frame).events_executed, 15U);
         EXPECT_FALSE(spi.busy());
@@ -287,8 +286,7 @@ TEST(SpiTimingTest, DmaRequestsFollowFifoThresholds) {
     ASSERT_EQ(loop.runDueEvents(frame).events_executed, 16U);
     ASSERT_GT(requests.size(), before_frame);
     EXPECT_NE(std::find(requests.begin() + static_cast<std::ptrdiff_t>(before_frame),
-                        requests.end(), false), requests.end())
-        << "completed RX data requests receive DMA";
+                        requests.end(), false), requests.end()) << "completed RX data requests receive DMA";
 }
 
 } // namespace

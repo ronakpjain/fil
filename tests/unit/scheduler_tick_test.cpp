@@ -14,8 +14,7 @@
 namespace {
 
 std::optional<std::uint32_t> schedulerSymbol(
-    const fil::elf::ElfImage& image,
-    const std::string_view name
+    const fil::elf::ElfImage& image, const std::string_view name
 ) {
     for (const auto& symbol : image.symbols()) {
         if (symbol.name == name) return symbol.address;
@@ -24,8 +23,7 @@ std::optional<std::uint32_t> schedulerSymbol(
 }
 
 std::optional<std::uint32_t> readSchedulerWord(
-    fil::sim::Board& board,
-    const std::string_view name
+    fil::sim::Board& board, const std::string_view name
 ) {
     const auto address = schedulerSymbol(board.image(), name);
     if (!address) return std::nullopt;
@@ -65,27 +63,22 @@ TEST(SchedulerTickTest, StartsPspTaskAndDeliversSysTick) {
     // tick fires after fewer instructions than under the old 1-CPI model.
     // The exception path and task state below are unchanged; only the
     // bounded count moves 102 -> 84 (156 cycles, CPI ~1.86).
-    EXPECT_TRUE(result.instructions == 84U)
-        << "scheduler fixture follows the exact bounded instruction path";
+    EXPECT_TRUE(result.instructions == 84U) << "scheduler fixture follows the exact bounded instruction path";
     EXPECT_TRUE(readSchedulerWord(board, "svc_count") == 1U) << "SVC handler runs exactly once";
     EXPECT_TRUE(readSchedulerWord(board, "pendsv_count") == 1U)
         << "PendSV handler performs exactly one initial context restore";
-    EXPECT_TRUE(readSchedulerWord(board, "tick_count") == 1U)
-        << "SysTick handler runs exactly once";
-    EXPECT_TRUE(readSchedulerWord(board, "task_started") == 0x51c00001U)
-        << "PendSV starts the synthetic task";
+    EXPECT_TRUE(readSchedulerWord(board, "tick_count") == 1U) << "SysTick handler runs exactly once";
+    EXPECT_TRUE(readSchedulerWord(board, "task_started") == 0x51c00001U) << "PendSV starts the synthetic task";
     EXPECT_TRUE(readSchedulerWord(board, "task_resumed") == 0x51c00002U)
         << "the synthetic task observes and resumes after its tick";
-    EXPECT_TRUE(readSchedulerWord(board, "task_entry_psp") == *task_stack_top)
-        << "the task begins on the restored PSP";
+    EXPECT_TRUE(readSchedulerWord(board, "task_entry_psp") == *task_stack_top) << "the task begins on the restored PSP";
     EXPECT_TRUE(readSchedulerWord(board, "systick_frame_psp") == *task_stack_top - 32U)
         << "SysTick stacks its basic frame on the task PSP";
     EXPECT_TRUE(readSchedulerWord(board, "task_resumed_psp") == *task_stack_top)
         << "SysTick return restores the task PSP exactly";
 
     const auto& state = board.cpu().state();
-    EXPECT_TRUE(state.ipsr() == 0U && (state.control & 2U) != 0U)
-        << "BKPT is reached in PSP-selected Thread mode";
+    EXPECT_TRUE(state.ipsr() == 0U && (state.control & 2U) != 0U) << "BKPT is reached in PSP-selected Thread mode";
     EXPECT_TRUE(state.psp == *task_stack_top && state.r[13] == *task_stack_top)
         << "final architectural SP view selects the task PSP";
 

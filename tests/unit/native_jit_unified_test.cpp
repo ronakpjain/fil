@@ -81,14 +81,10 @@ struct RunTotals {
 };
 
 RunTotals runInterpreter(
-    Machine& m,
-    const std::uint64_t ins_budget,
-    const std::uint64_t cyc_budget,
-    const std::uint32_t seq_stall,
-    const std::uint32_t nonseq_stall,
-    const bool init_have_fetch = false,
-    const std::uint32_t init_fetch_end = 0U
-) {
+    Machine& m, const std::uint64_t ins_budget,
+    const std::uint64_t cyc_budget, const std::uint32_t seq_stall,
+    const std::uint32_t nonseq_stall, const bool init_have_fetch = false,
+    const std::uint32_t init_fetch_end = 0U ) {
     RunTotals t;
     t.have_fetch = init_have_fetch;
     t.fetch_end = init_fetch_end;
@@ -114,22 +110,17 @@ RunTotals runInterpreter(
 }
 
 RunTotals runWithJit(
-    Machine& m,
-    NativeJit& jit,
-    const std::uint64_t ins_budget,
-    const std::uint64_t cyc_budget,
-    const std::uint32_t seq_stall,
-    const std::uint32_t nonseq_stall,
-    const bool init_have_fetch = false,
-    const std::uint32_t init_fetch_end = 0U
+    Machine& m, NativeJit& jit,
+    const std::uint64_t ins_budget, const std::uint64_t cyc_budget,
+    const std::uint32_t seq_stall, const std::uint32_t nonseq_stall,
+    const bool init_have_fetch = false, const std::uint32_t init_fetch_end = 0U
 ) {
     RunTotals t;
     t.have_fetch = init_have_fetch;
     t.fetch_end = init_fetch_end;
     while (t.instructions < ins_budget && t.cycles < cyc_budget) {
         const auto res = jit.execute(
-            m.cpu->state(), m.bus,
-            ins_budget - t.instructions, cyc_budget - t.cycles,
+            m.cpu->state(), m.bus, ins_budget - t.instructions, cyc_budget - t.cycles,
             1U, seq_stall, nonseq_stall, t.have_fetch, t.fetch_end);
         if (res.retired_any) {
             t.instructions += res.instructions;
@@ -160,8 +151,7 @@ RunTotals runWithJit(
 }
 
 void expectIdentical(
-    const Machine& ref, const RunTotals& ref_t,
-    const Machine& got, const RunTotals& got_t
+    const Machine& ref, const RunTotals& ref_t, const Machine& got, const RunTotals& got_t
 ) {
     EXPECT_EQ(got_t.instructions, ref_t.instructions);
     EXPECT_EQ(got_t.cycles, ref_t.cycles);
@@ -367,8 +357,7 @@ TEST(NativeJitUnifiedTest, ShiftsBitfieldsAndFlagsMatchInterpreterAcrossSeeds) {
     for (std::uint32_t trial = 0U; trial < 32U; ++trial) {
         Machine ref(code), got(code);
         for (std::uint32_t r = 0U; r < 13U; ++r) {
-            const std::uint32_t v = (trial == 0U && r == 3U) ? 32U
-                : (trial == 1U && r == 3U) ? 0U
+            const std::uint32_t v = (trial == 0U && r == 3U) ? 32U : (trial == 1U && r == 3U) ? 0U
                 : (trial == 2U && r == 3U) ? 40U : nextRand();
             ref.cpu->state().r[r] = v;
             got.cpu->state().r[r] = v;
@@ -580,8 +569,7 @@ TEST(NativeJitUnifiedTest, RegisterRorAndSimpleThumbShiftsRetireNatively) {
 
     const auto run_case = [](const std::uint16_t first, const std::uint16_t second,
                              const std::uint32_t value, const std::uint32_t count,
-                             const bool carry, const bool value_in_r1,
-                             const bool expect_native) {
+                             const bool carry, const bool value_in_r1, const bool expect_native) {
         std::vector<std::uint16_t> code{first};
         if (second != 0U) code.push_back(second);
         code.push_back(0xBE00U);
@@ -746,8 +734,7 @@ TEST(NativeJitUnifiedTest, PushPopRoundTripHitsHighRegistersAndSpRelativeSlots) 
         prepare(ref);
         NativeJit jit;
         const auto result = jit.execute(
-            native.cpu->state(), native.bus, 100U, 10000U, 1U, seq_s, nonseq_s,
-            false, 0U);
+            native.cpu->state(), native.bus, 100U, 10000U, 1U, seq_s, nonseq_s, false, 0U);
         EXPECT_EQ(result.reason, NativeExitReason::fallback);
         EXPECT_EQ(result.instructions, kNative);
         EXPECT_EQ(result.last_instr_addr, kFlashBase + 0x14U);
@@ -865,8 +852,7 @@ TEST(NativeJitUnifiedTest, PopPcCallReturnCrossesBlWithExactCycles) {
         prepare(ref);
         NativeJit jit;
         const auto result = jit.execute(
-            native.cpu->state(), native.bus, 100U, 10000U, 1U, seq_s, nonseq_s,
-            false, 0U);
+            native.cpu->state(), native.bus, 100U, 10000U, 1U, seq_s, nonseq_s, false, 0U);
         EXPECT_EQ(result.reason, NativeExitReason::fallback);
         EXPECT_EQ(result.instructions, kNative);
         EXPECT_EQ(result.last_instr_addr, kFlashBase + 0x06U);
@@ -932,8 +918,7 @@ TEST(NativeJitUnifiedTest, NonSramStackAccessFallsBackWithExactPrefix) {
         prefix_native.cpu->state().msp = prefix_native.cpu->state().r[13] = kCcmSp;
         NativeJit prefix_jit;
         const auto first = prefix_jit.execute(
-            prefix_native.cpu->state(), prefix_native.bus, 100U, 10000U, 1U, 0U, 1U,
-            false, 0U);
+            prefix_native.cpu->state(), prefix_native.bus, 100U, 10000U, 1U, 0U, 1U, false, 0U);
         EXPECT_EQ(first.reason, NativeExitReason::fallback);
         EXPECT_EQ(first.instructions, 1U);
         EXPECT_EQ(first.last_instr_addr, kFlashBase);
@@ -971,8 +956,7 @@ TEST(NativeJitUnifiedTest, NonSramStackAccessFallsBackWithExactPrefix) {
         prefix_native.cpu->state().msp = prefix_native.cpu->state().r[13] = kFlashSp;
         NativeJit prefix_jit;
         const auto flash_first = prefix_jit.execute(
-            prefix_native.cpu->state(), prefix_native.bus, 100U, 10000U, 1U, 0U, 1U,
-            false, 0U);
+            prefix_native.cpu->state(), prefix_native.bus, 100U, 10000U, 1U, 0U, 1U, false, 0U);
         EXPECT_EQ(flash_first.reason, NativeExitReason::fallback);
         EXPECT_EQ(flash_first.instructions, 1U);
         EXPECT_EQ(flash_first.last_instr_addr, kFlashBase);

@@ -130,8 +130,7 @@ Result<void> MemoryBus::mapFlash(
 }
 
 Result<void> MemoryBus::mapAlias(
-    const std::uint32_t alias_base, const std::uint32_t target_base, const std::uint32_t size, std::string name
-) {
+    const std::uint32_t alias_base, const std::uint32_t target_base, const std::uint32_t size, std::string name ) {
     if (!validRange(target_base, size)) {
         return mapError("alias '" + name + "' has an empty or wrapping target range");
     }

@@ -321,8 +321,7 @@ TEST_F(RccClockTest, UnmodeledRccReadbackSurvivesClockRecomputation) {
 TEST_F(RccClockTest, CsrResetValueAndReservedBits) {
     EXPECT_EQ(read(0x94U), 0x0c000000U);
     write(0x94U, 0xffffffffU);
-    EXPECT_EQ(read(0x94U) & 0xffffffe0U, 0U)
-        << "only LSION remains writable; RMVF clears the cause flags";
+    EXPECT_EQ(read(0x94U) & 0xffffffe0U, 0U) << "only LSION remains writable; RMVF clears the cause flags";
 }
 
 // DS12288 §5.3.1 / RM0440 §7.4.4: PLL VCO, output and SYSCLK limits.
@@ -348,8 +347,7 @@ TEST_F(RccClockTest, PllAndSysclkLimitsAreDiagnosedAndRejected) {
     EXPECT_FALSE(diagnostics.empty());
     EXPECT_NE(diagnostics.back().reason.find("PLLR"), std::string::npos);
     write(0x08U, 3U);
-    EXPECT_EQ(rcc.systemClockHz(), 16'000'000U)
-        << "out-of-range PLL output cannot become SYSCLK";
+    EXPECT_EQ(rcc.systemClockHz(), 16'000'000U) << "out-of-range PLL output cannot become SYSCLK";
 
     // PLLREN=0 disables PLLR as a SYSCLK source even with valid arithmetic.
     diagnostics.clear();

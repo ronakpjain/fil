@@ -99,8 +99,7 @@ namespace detail {
 
 /** @brief Appends a timestamped watchpoint trigger record to a trace sink. */
 inline void recordWatchpoint(
-    sim::TraceRecorder& trace, std::string source,
-    const WatchpointTrigger& trigger ) {
+    sim::TraceRecorder& trace, std::string source, const WatchpointTrigger& trigger ) {
     static_cast<void>(trace.record(
         trigger.time_ns, std::move(source), "watchpoint", watchpointTraceFields(trigger)));
 }

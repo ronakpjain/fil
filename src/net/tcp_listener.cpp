@@ -51,8 +51,7 @@ void setNoSigPipe(const int descriptor) noexcept {
 }
 
 Result<TcpListener> openTcpListener(
-    const std::string& bind_address, const std::uint16_t port,
-    std::uint16_t& bound_port ) {
+    const std::string& bind_address, const std::uint16_t port, std::uint16_t& bound_port ) {
     addrinfo hints{};
     hints.ai_family = AF_UNSPEC;
     hints.ai_socktype = SOCK_STREAM;
@@ -60,8 +59,7 @@ Result<TcpListener> openTcpListener(
     addrinfo* resolved = nullptr;
     const std::string service = std::to_string(port);
     const int status = ::getaddrinfo(
-        bind_address.empty() ? nullptr : bind_address.c_str(), service.c_str(), &hints, &resolved
-    );
+        bind_address.empty() ? nullptr : bind_address.c_str(), service.c_str(), &hints, &resolved );
     if (status != 0) {
         return Error{
             ErrorCategory::io,
@@ -117,8 +115,7 @@ bool writeSocket(const int descriptor, const std::string_view bytes) {
     std::size_t written = 0U;
     while (written < bytes.size()) {
         const auto sent = ::send(
-            descriptor, bytes.data() + written, bytes.size() - written, socketSendFlags()
-        );
+            descriptor, bytes.data() + written, bytes.size() - written, socketSendFlags() );
         if (sent > 0) {
             written += static_cast<std::size_t>(sent);
             continue;

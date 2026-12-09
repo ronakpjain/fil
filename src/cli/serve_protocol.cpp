@@ -180,16 +180,14 @@ enum class ProtocolReplyStatus : std::uint16_t {
 
 bool writeProtocolFrame(
     std::ostream& out, const network_protocol::MessageKind kind,
-    const std::uint32_t request_id, BinaryPayloadWriter payload
-) {
+    const std::uint32_t request_id, BinaryPayloadWriter payload ) {
     if (!payload.valid()) return false;
     const network_protocol::Frame frame{kind, request_id, std::move(payload).take()};
     return network_protocol::writeFrame(out, frame).hasValue();
 }
 
 bool writeProtocolReply(
-    std::ostream& out, const std::uint32_t request_id,
-    const ProtocolReplyStatus status, const std::uint64_t time_ns,
+    std::ostream& out, const std::uint32_t request_id, const ProtocolReplyStatus status, const std::uint64_t time_ns,
     const std::string_view message ) {
     BinaryPayloadWriter payload;
     payload.u16(static_cast<std::uint16_t>(status));
@@ -227,8 +225,7 @@ bool writeProtocolTrace(std::ostream& out, const sim::TraceRecord& record) {
 }
 
 bool writeProtocolEnd(
-    std::ostream& out, const std::uint64_t time_ns,
-    const ProtocolEndReason reason, const ExitCode exit_code,
+    std::ostream& out, const std::uint64_t time_ns, const ProtocolEndReason reason, const ExitCode exit_code,
     const std::string_view message ) {
     BinaryPayloadWriter payload;
     payload.u64(time_ns);

@@ -116,8 +116,7 @@ TEST(WatchpointTest, FiresOnMmioStore) {
 
     const auto result = board->run(optionsFor(watchpoints));
 
-    EXPECT_EQ(result.reason, BoardStopReason::watchpoint)
-        << "peripheral stores are visible to watchpoints";
+    EXPECT_EQ(result.reason, BoardStopReason::watchpoint) << "peripheral stores are visible to watchpoints";
     EXPECT_TRUE(result.watchpoint->write);
     EXPECT_EQ(result.instructions, 1U);
 }
@@ -179,8 +178,7 @@ TEST(RichWatchpointTest, ValuePredicateEmitsCompleteTriggerAndLatchesStop) {
     EXPECT_EQ(trace.records()[0].time_ns, 5U);
     const auto field = [&](const std::string_view name) -> std::string {
         const auto found = std::find_if(trace.records()[0].fields.begin(),
-            trace.records()[0].fields.end(),
-            [&](const auto& item) { return item.first == name; });
+            trace.records()[0].fields.end(), [&](const auto& item) { return item.first == name; });
         return found == trace.records()[0].fields.end() ? std::string{} : found->second;
     };
     EXPECT_EQ(field("pc"), "0x08000012");
@@ -216,8 +214,7 @@ TEST(RichWatchpointTest, HonoursAccessKindWidthAndTriggerLimit) {
 
     fil::debug::WatchpointAccess access{3U, 12U, 0x30000001U, 1U, false, 0U, 0U};
     EXPECT_TRUE(controller.observe(access).has_value());
-    EXPECT_FALSE(controller.observe(access).has_value())
-        << "maximum_triggers caps diagnostics for one spec";
+    EXPECT_FALSE(controller.observe(access).has_value()) << "maximum_triggers caps diagnostics for one spec";
 }
 
 TEST(RichWatchpointTest, BoardStopsOnMatchingStoreAndReportsOldAndNewValues) {

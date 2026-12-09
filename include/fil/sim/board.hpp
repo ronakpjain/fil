@@ -107,8 +107,7 @@ public:
     /** @brief Loads config references, ELF, MCU map, CPU, and peripherals. */
     [[nodiscard]] static Result<std::unique_ptr<Board>> load(
         const config::BoardConfig& config, bool strict_mmio = false,
-        EventLoop* shared_event_loop = nullptr, TraceRecorder* shared_trace = nullptr
-    );
+        EventLoop* shared_event_loop = nullptr, TraceRecorder* shared_trace = nullptr );
 
     ~Board();
     Board(const Board&) = delete;
@@ -161,8 +160,7 @@ private:
     };
 
     Board(
-        config::BoardConfig config, config::McuConfig mcu,
-        elf::ElfImage image, EventLoop* shared_event_loop,
+        config::BoardConfig config, config::McuConfig mcu, elf::ElfImage image, EventLoop* shared_event_loop,
         TraceRecorder* shared_trace );
     [[nodiscard]] Result<void> initialize(bool strict_mmio);
     [[nodiscard]] Result<void> resetCore(bool use_live_vectors);
@@ -195,8 +193,7 @@ private:
     [[nodiscard]] std::optional<WatchpointStop> watchpointHit(
         std::span<const Watchpoint> watchpoints, std::span<const mem::MemoryBus::AccessWatchEntry> accesses) const;
     [[nodiscard]] std::optional<ProvenLoop> observeLoopBoundary(
-        const cpu::FastStepResult& step, std::uint64_t logical_instructions,
-        std::uint64_t logical_cycles);
+        const cpu::FastStepResult& step, std::uint64_t logical_instructions, std::uint64_t logical_cycles);
     void invalidateLoopObservations() noexcept;
     [[nodiscard]] BoardRunResult cpuFailure(const cpu::RunResult& result) const;
     [[nodiscard]] BoardRunResult cpuFailure(const cpu::FastStepResult& result) const;

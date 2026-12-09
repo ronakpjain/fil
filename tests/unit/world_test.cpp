@@ -31,27 +31,20 @@ namespace {
 class TempWorldConfigs {
 public:
     [[nodiscard]] std::filesystem::path writeBoard(
-        const std::string_view file_name,
-        const std::string_view board_name,
-        const std::string_view bus_name = "vehicle"
-    ) const {
+        const std::string_view file_name, const std::string_view board_name,
+        const std::string_view bus_name = "vehicle" ) const {
         const auto fixture = fil::test::fixtureBoardConfig(board_name);
         std::ostringstream json;
-        json << "{\n"
-             << "  \"schema_version\": 1,\n"
-             << "  \"name\": \"" << board_name << "\",\n"
-             << "  \"mcu\": \"" << fixture.mcu_path.string() << "\",\n"
-             << "  \"elf\": \"" << fixture.elf_path.string() << "\",\n"
-             << "  \"vector_base\": \"0x08000000\",\n"
-             << "  \"can\": {\"FDCAN1\": {\"bus\": \"" << bus_name
-             << "\", \"loopback\": false}}\n"
+        json << "{\n" << "  \"schema_version\": 1,\n"
+             << "  \"name\": \"" << board_name << "\",\n" << "  \"mcu\": \"" << fixture.mcu_path.string() << "\",\n"
+             << "  \"elf\": \"" << fixture.elf_path.string() << "\",\n" << "  \"vector_base\": \"0x08000000\",\n"
+             << "  \"can\": {\"FDCAN1\": {\"bus\": \"" << bus_name << "\", \"loopback\": false}}\n"
              << "}\n";
         return directory_.write(file_name, json.str());
     }
 
     [[nodiscard]] fil::config::NetworkConfig network(
-        std::vector<std::filesystem::path> boards
-    ) const {
+        std::vector<std::filesystem::path> boards ) const {
         fil::config::NetworkConfig config;
         config.name = "fixture-network";
         config.source_path = directory_.root() / "network.json";
@@ -65,35 +58,27 @@ public:
     }
 
     [[nodiscard]] std::filesystem::path writeStimulusAs(
-        const std::filesystem::path& relative, const std::string_view content
-    ) const {
+        const std::filesystem::path& relative, const std::string_view content ) const {
         return directory_.write(relative, content);
     }
 
     [[nodiscard]] std::filesystem::path writeNetwork(
-        const std::vector<std::filesystem::path>& boards,
-        const std::filesystem::path& stimulus = {},
-        const bool include_nested_bus = false,
-        const bool timed = true,
-        const std::uint32_t queue_capacity = 256U
-    ) const {
+        const std::vector<std::filesystem::path>& boards, const std::filesystem::path& stimulus = {},
+        const bool include_nested_bus = false, const bool timed = true,
+        const std::uint32_t queue_capacity = 256U ) const {
         std::vector<std::filesystem::path> stimuli;
         if (!stimulus.empty()) stimuli.push_back(stimulus);
         return writeNetworkWithStimuli(boards, stimuli, include_nested_bus, timed, queue_capacity);
     }
 
     [[nodiscard]] std::filesystem::path writeNetworkWithStimuli(
-        const std::vector<std::filesystem::path>& boards,
-        const std::vector<std::filesystem::path>& stimuli,
-        const bool include_nested_bus = false,
-        const bool timed = true,
-        const std::uint32_t queue_capacity = 256U
-    ) const {
+        const std::vector<std::filesystem::path>& boards, const std::vector<std::filesystem::path>& stimuli,
+        const bool include_nested_bus = false, const bool timed = true,
+        const std::uint32_t queue_capacity = 256U ) const {
         std::ostringstream json;
         json << "{\n  \"schema_version\": 1,\n  \"name\": \"fixture-network\",\n"
              << "  \"buses\": {\"vehicle\": {\"type\": \"can\", \"bitrate\": 500000";
-        if (timed) json << ", \"timing\": \"timed\", \"queue_capacity\": "
-                        << queue_capacity;
+        if (timed) json << ", \"timing\": \"timed\", \"queue_capacity\": " << queue_capacity;
         json << "}";
         if (include_nested_bus) json << ", \"vehicle/sub\": {\"type\": \"can\", \"bitrate\": 500000}";
         json << "},\n  \"boards\": [";
@@ -464,8 +449,7 @@ TEST(WorldTest, LoadsSharedCanFabric) {
     EXPECT_TRUE(world.value()->board("alpha") != nullptr) << "finds a board by name";
     EXPECT_TRUE(world.value()->canBusCount() == 1U) << "owns every configured CAN bus";
     const auto* bus = world.value()->canBus("vehicle");
-    EXPECT_TRUE(bus != nullptr && bus->nodeCount() == 2U)
-        << "attaches both FDCAN nodes to the shared bus";
+    EXPECT_TRUE(bus != nullptr && bus->nodeCount() == 2U) << "attaches both FDCAN nodes to the shared bus";
 }
 
 TEST(WorldTest, TimedBusUsesWorldSharedEventLoop) {
@@ -519,10 +503,8 @@ TEST(WorldTest, DispatchesBoardsInFixedOrder) {
     EXPECT_TRUE(result.value().dispatches == 6U) << "dispatches once per one-instruction slice";
     EXPECT_TRUE(result.value().boards.size() == 2U &&
                 result.value().boards[0].result.instructions == 3U &&
-                result.value().boards[1].result.instructions == 3U)
-        << "keeps independent per-board counters";
-    EXPECT_TRUE(result.value().end_time_ns == world.value()->eventLoop().now())
-        << "reports the shared simulated clock";
+                result.value().boards[1].result.instructions == 3U) << "keeps independent per-board counters";
+    EXPECT_TRUE(result.value().end_time_ns == world.value()->eventLoop().now()) << "reports the shared simulated clock";
 
     std::vector<std::string> instruction_sources;
     for (const fil::sim::TraceRecord& record : world.value()->trace().records()) {
@@ -536,8 +518,7 @@ TEST(WorldTest, DispatchesBoardsInFixedOrder) {
                      "beta",
                      "alpha",
                      "beta",
-                 }))
-        << "traces instruction dispatches in stable network order";
+                 })) << "traces instruction dispatches in stable network order";
 }
 
 TEST(WorldTest, QualifiesSameNamedPeripheralTraceSources) {
@@ -554,8 +535,7 @@ TEST(WorldTest, QualifiesSameNamedPeripheralTraceSources) {
     fil::sim::Board* beta = world.value()->board("beta");
     auto* alpha_gpio = alpha == nullptr ? nullptr : alpha->peripherals().gpio("GPIOA");
     auto* beta_gpio = beta == nullptr ? nullptr : beta->peripherals().gpio("GPIOA");
-    EXPECT_TRUE(alpha_gpio != nullptr && beta_gpio != nullptr)
-        << "finds the same GPIO instance on both boards";
+    EXPECT_TRUE(alpha_gpio != nullptr && beta_gpio != nullptr) << "finds the same GPIO instance on both boards";
     if (alpha_gpio == nullptr || beta_gpio == nullptr) return;
 
     world.value()->trace().clear();
@@ -596,8 +576,7 @@ TEST(WorldTest, EnforcesBudgetsAndValidatesTopology) {
 
     const std::filesystem::path missing = files.writeBoard("missing.json", "missing", "undeclared");
     auto invalid_network = files.network({missing});
-    EXPECT_TRUE(!fil::sim::World::load(invalid_network))
-        << "rejects an attachment to an undeclared bus";
+    EXPECT_TRUE(!fil::sim::World::load(invalid_network)) << "rejects an attachment to an undeclared bus";
 }
 
 TEST(WorldTest, StopsWatchNetworkWhenAllBoardsReachTerminalBoundaries) {
@@ -925,8 +904,7 @@ TEST(WorldTest, NestedBusInjectionDoesNotSatisfyParentBusExpectation) {
     EXPECT_NE(run.out.find("[FAIL]"), std::string::npos);
     EXPECT_NE(run.out.find("CAN vehicle id=0x123 data=01"), std::string::npos);
     EXPECT_NE(run.out.find("[0, 0] ms"), std::string::npos);
-    EXPECT_EQ(run.err.find("unmet"), std::string::npos)
-        << "expectation details stay on stdout, not stderr";
+    EXPECT_EQ(run.err.find("unmet"), std::string::npos) << "expectation details stay on stdout, not stderr";
 }
 
 TEST(WorldTest, RunNetworkEvaluatesGpioExpectationWithParallelLanes) {
@@ -951,8 +929,7 @@ TEST(WorldTest, RunNetworkEvaluatesGpioExpectationWithParallelLanes) {
     EXPECT_NE(run.out.find("GPIO gpio-par-a.GPIOB pin 14 level 1"), std::string::npos);
     EXPECT_NE(run.out.find("[FAIL]"), std::string::npos);
     EXPECT_NE(run.out.find("[0, 0] ms"), std::string::npos);
-    EXPECT_EQ(run.err.find("unmet"), std::string::npos)
-        << "expectation details stay on stdout, not stderr";
+    EXPECT_EQ(run.err.find("unmet"), std::string::npos) << "expectation details stay on stdout, not stderr";
 }
 
 TEST(WorldTest, CanOutputTraceCarriesExactBusAndFirmwareOrigin) {
@@ -1007,8 +984,7 @@ TEST(WorldTest, NetworkDefaultsUseParallelLanesAndHundredMicrosecondWindows) {
         ASSERT_EQ(run.result, fil::cli::ExitCode::success) << run.err;
         EXPECT_EQ(fil::test::reportValue(run.out, "cross_board_window_ns"),
                   i == 3U ? "0" : "100000");
-        const bool parallel = (i == 0U || i == 2U)
-            && std::thread::hardware_concurrency() > 1U;
+        const bool parallel = (i == 0U || i == 2U) && std::thread::hardware_concurrency() > 1U;
         EXPECT_EQ(fil::test::reportValue(run.out, "parallel_lanes"),
                   parallel ? "2" : "0");
         EXPECT_TRUE(run.err.empty());
@@ -1043,13 +1019,10 @@ TEST(WorldTest, ExecutesRunNetworkCli) {
         "--trace-instr", "--allow-breakpoint",
     };
     const auto run = runCli(args);
-    EXPECT_TRUE(run.result == fil::cli::ExitCode::success)
-        << "run CLI executes a fixture world";
-    EXPECT_TRUE(run.out.find("network: fixture-network") != std::string::npos)
-        << "run CLI prints an aggregate summary";
+    EXPECT_TRUE(run.result == fil::cli::ExitCode::success) << "run CLI executes a fixture world";
+    EXPECT_TRUE(run.out.find("network: fixture-network") != std::string::npos) << "run CLI prints an aggregate summary";
     EXPECT_TRUE(run.out.find("board: cli-alpha") != std::string::npos &&
-                run.out.find("board: cli-beta") != std::string::npos)
-        << "run CLI prints per-board results";
+                run.out.find("board: cli-beta") != std::string::npos) << "run CLI prints per-board results";
     EXPECT_TRUE(run.err.empty()) << "successful run CLI has no error output";
     std::ifstream trace_input(trace_path, std::ios::binary);
     const std::string trace_text{

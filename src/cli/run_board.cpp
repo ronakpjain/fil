@@ -21,8 +21,7 @@
 namespace fil::cli::detail {
 
 ExitCode runBoardCommand(
-    const std::span<const std::string_view> args, std::ostream& out,
-    std::ostream& err ) {
+    const std::span<const std::string_view> args, std::ostream& out, std::ostream& err ) {
     if (args.size() < 2) {
         err << "fil: run requires a config path\n";
         return ExitCode::usage_error;

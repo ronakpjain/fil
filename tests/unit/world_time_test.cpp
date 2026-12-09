@@ -24,24 +24,19 @@ namespace {
 class TempWorldTimeConfigs {
 public:
     [[nodiscard]] std::filesystem::path writeBoard(
-        const std::string_view file_name,
-        const std::string_view board_name
+        const std::string_view file_name, const std::string_view board_name
     ) const {
         const auto fixture = fil::test::fixtureBoardConfig(board_name);
         std::ostringstream json;
-        json << "{\n"
-             << "  \"schema_version\": 1,\n"
-             << "  \"name\": \"" << board_name << "\",\n"
-             << "  \"mcu\": \"" << fixture.mcu_path.string() << "\",\n"
-             << "  \"elf\": \"" << fixture.elf_path.string() << "\",\n"
-             << "  \"vector_base\": \"0x08000000\"\n"
+        json << "{\n" << "  \"schema_version\": 1,\n"
+             << "  \"name\": \"" << board_name << "\",\n" << "  \"mcu\": \"" << fixture.mcu_path.string() << "\",\n"
+             << "  \"elf\": \"" << fixture.elf_path.string() << "\",\n" << "  \"vector_base\": \"0x08000000\"\n"
              << "}\n";
         return directory_.write(file_name, json.str());
     }
 
     [[nodiscard]] fil::config::NetworkConfig network(
-        std::vector<std::filesystem::path> boards
-    ) const {
+        std::vector<std::filesystem::path> boards ) const {
         fil::config::NetworkConfig config;
         config.name = "world-time-fixture";
         config.source_path = directory_.root() / "network.json";
@@ -74,10 +69,8 @@ fil::sim::WorldRunOptions runOptions(const fil::sim::SimTimeNs duration_ns) {
 }
 
 bool installIdleLoop(
-    fil::sim::World& world,
-    const std::string_view board_name,
-    const std::size_t nop_count
-) {
+    fil::sim::World& world, const std::string_view board_name,
+    const std::size_t nop_count ) {
     fil::sim::Board* board = world.board(board_name);
     if (board == nullptr || nop_count > 16U) return false;
     const std::uint32_t start = board->cpu().state().r[15] & ~1U;
@@ -89,8 +82,7 @@ bool installIdleLoop(
     }
     const auto backwards_halfwords = -static_cast<std::int32_t>(nop_count) - 2;
     const auto branch = static_cast<std::uint16_t>(
-        0xe000U | (static_cast<std::uint32_t>(backwards_halfwords) & 0x07ffU)
-    );
+        0xe000U | (static_cast<std::uint32_t>(backwards_halfwords) & 0x07ffU) );
     code.push_back(static_cast<std::uint8_t>(branch));
     code.push_back(static_cast<std::uint8_t>(branch >> 8U));
     return board->memory().loadBytes(start, code).hasValue();
@@ -105,10 +97,8 @@ bool selectExtremePllClock(fil::sim::World& world, const std::string_view board_
 }
 
 bool configureSysTickIdleLoop(
-    fil::sim::World& world,
-    const std::string_view board_name,
-    const std::size_t nop_count
-) {
+    fil::sim::World& world, const std::string_view board_name,
+    const std::size_t nop_count ) {
     if (!installIdleLoop(world, board_name, nop_count)) return false;
     fil::sim::Board* board = world.board(board_name);
     if (board == nullptr) return false;
@@ -129,8 +119,7 @@ bool configureSysTickIdleLoop(
         || !board->memory().loadBytes(board->image().vectorBase() + 15U * 4U, vector_bytes)) {
         return false;
     }
-    return board->memory().write32(0xe000e014U, 31U).hasValue()
-        && board->memory().write32(0xe000e018U, 0U).hasValue()
+    return board->memory().write32(0xe000e014U, 31U).hasValue() && board->memory().write32(0xe000e018U, 0U).hasValue()
         && board->memory().write32(0xe000e010U, 7U).hasValue();
 }
 
@@ -147,8 +136,7 @@ std::pair<LoadedWorld, LoadedWorld> loadWorldPair(const fil::config::NetworkConf
 
 /** @brief Checks the aggregate counters shared by exact/candidate run comparisons. */
 void expectSameRunCounters(const fil::sim::WorldRunResult& actual,
-                           const fil::sim::WorldRunResult& expected,
-                           const bool check_reason = false) {
+                           const fil::sim::WorldRunResult& expected, const bool check_reason = false) {
     if (check_reason) EXPECT_EQ(actual.reason, expected.reason);
     EXPECT_EQ(actual.instructions, expected.instructions);
     EXPECT_EQ(actual.cycles, expected.cycles);
@@ -219,16 +207,14 @@ TEST(WorldTimeTest, BoardCountDoesNotScaleGlobalTime) {
 
     auto one = fil::sim::World::load(files.network({alpha}));
     auto three = fil::sim::World::load(files.network({alpha, beta, gamma}));
-    EXPECT_TRUE(one.hasValue() && three.hasValue())
-        << "loads one- and three-board virtual-time worlds";
+    EXPECT_TRUE(one.hasValue() && three.hasValue()) << "loads one- and three-board virtual-time worlds";
     if (!one || !three) return;
     ASSERT_TRUE(configureZeroWaitFixture(*one.value()));
     ASSERT_TRUE(configureZeroWaitFixture(*three.value()));
 
     const auto one_result = one.value()->run(runOptions(0U));
     const auto three_result = three.value()->run(runOptions(0U));
-    EXPECT_TRUE(one_result.hasValue() && three_result.hasValue())
-        << "runs one- and three-board virtual-time worlds";
+    EXPECT_TRUE(one_result.hasValue() && three_result.hasValue()) << "runs one- and three-board virtual-time worlds";
     if (!one_result || !three_result) return;
 
     EXPECT_TRUE(one_result.value().end_time_ns == three_result.value().end_time_ns)
@@ -267,8 +253,7 @@ TEST(WorldTimeTest, BoardCountDoesNotScaleGlobalTime) {
             && board.result.cycles == one_result.value().boards[0].result.cycles
             && board.result.time_ns == one_result.value().end_time_ns;
     }
-    EXPECT_TRUE(every_board_matches)
-        << "each concurrent board receives the same CPU progress and completion time";
+    EXPECT_TRUE(every_board_matches) << "each concurrent board receives the same CPU progress and completion time";
     EXPECT_TRUE(three_result.value().cycles == 3U * one_result.value().cycles)
         << "world cycle totals remain the sum of independent board cycles";
 }
@@ -354,13 +339,10 @@ TEST(WorldTimeTest, TimeBudgetProgressIsIndependentOfBoardCount) {
     // instruction / 2 cycles instead of the old 2 instructions / 2 cycles.
     bool equal_progress = reference.instructions == 1U && reference.cycles == 2U;
     for (const fil::sim::WorldBoardRunResult& board : three_result.value().boards) {
-        equal_progress = equal_progress
-            && board.result.reason == fil::sim::BoardStopReason::time_budget
-            && board.result.instructions == reference.instructions
-            && board.result.cycles == reference.cycles;
+        equal_progress = equal_progress && board.result.reason == fil::sim::BoardStopReason::time_budget
+            && board.result.instructions == reference.instructions && board.result.cycles == reference.cycles;
     }
-    EXPECT_TRUE(equal_progress)
-        << "time limiting does not divide per-board instructions by board count";
+    EXPECT_TRUE(equal_progress) << "time limiting does not divide per-board instructions by board count";
 }
 
 TEST(WorldTimeTest, ConcurrentScheduleIsByteDeterministic) {
@@ -385,10 +367,8 @@ TEST(WorldTimeTest, ConcurrentScheduleIsByteDeterministic) {
     std::ostringstream second_trace;
     first.value()->trace().writeJsonLines(first_trace);
     second.value()->trace().writeJsonLines(second_trace);
-    EXPECT_TRUE(first_result.hasValue() && second_result.hasValue())
-        << "runs repeated concurrent schedules";
-    EXPECT_TRUE(first_trace.str() == second_trace.str())
-        << "concurrent schedules produce byte-identical traces";
+    EXPECT_TRUE(first_result.hasValue() && second_result.hasValue()) << "runs repeated concurrent schedules";
+    EXPECT_TRUE(first_trace.str() == second_trace.str()) << "concurrent schedules produce byte-identical traces";
 
     std::vector<std::string> starts;
     for (const fil::sim::TraceRecord& record : first.value()->trace().records()) {
@@ -401,21 +381,16 @@ TEST(WorldTimeTest, ConcurrentScheduleIsByteDeterministic) {
     // the old 62.5 ns single-cycle grid. Order per frontier is unchanged.
     EXPECT_TRUE((starts ==
                  std::vector<std::string>{
-                     "0:alpha",
-                     "0:beta",
-                     "125:alpha",
-                     "125:beta",
-                     "250:alpha",
-                     "250:beta",
-                 }))
-        << "same-time CPU starts use stable configuration order at each virtual frontier";
+                     "0:alpha", "0:beta",
+                     "125:alpha", "125:beta",
+                     "250:alpha", "250:beta",
+                 })) << "same-time CPU starts use stable configuration order at each virtual frontier";
 }
 
 TEST(WorldTimeTest, LockstepRequiresAProvenPureBlock) {
     TempWorldTimeConfigs files;
     const auto config = files.network({
-        files.writeBoard("single-alpha.json", "single-alpha"),
-        files.writeBoard("single-beta.json", "single-beta")});
+        files.writeBoard("single-alpha.json", "single-alpha"), files.writeBoard("single-beta.json", "single-beta")});
     auto lockstep = fil::sim::World::load(config);
     auto exact = fil::sim::World::load(config);
     ASSERT_TRUE(lockstep && exact);
@@ -478,12 +453,9 @@ TEST(WorldTimeTest, AcceleratedPhaseMismatchedLoopsMatchExactExecution) {
         return;
     }
     EXPECT_TRUE(installIdleLoop(*exact.value(), "alpha", 0U) &&
-                installIdleLoop(*exact.value(), "beta", 1U) &&
-                installIdleLoop(*accelerated.value(), "alpha", 0U) &&
-                installIdleLoop(*accelerated.value(), "beta", 1U) &&
-                selectExtremePllClock(*exact.value(), "alpha") &&
-                selectExtremePllClock(*exact.value(), "beta") &&
-                selectExtremePllClock(*accelerated.value(), "alpha") &&
+                installIdleLoop(*exact.value(), "beta", 1U) && installIdleLoop(*accelerated.value(), "alpha", 0U) &&
+                installIdleLoop(*accelerated.value(), "beta", 1U) && selectExtremePllClock(*exact.value(), "alpha") &&
+                selectExtremePllClock(*exact.value(), "beta") && selectExtremePllClock(*accelerated.value(), "alpha") &&
                 selectExtremePllClock(*accelerated.value(), "beta"))
         << "installs phase-mismatched loops with sub-nanosecond target cycles";
 
@@ -502,8 +474,7 @@ TEST(WorldTimeTest, AcceleratedPhaseMismatchedLoopsMatchExactExecution) {
     auto accelerated_options = exact_options;
     const auto exact_result = exact.value()->run(exact_options);
     const auto accelerated_result = accelerated.value()->run(accelerated_options);
-    EXPECT_TRUE(exact_result.hasValue() && accelerated_result.hasValue())
-        << "runs exact and accelerated loop worlds";
+    EXPECT_TRUE(exact_result.hasValue() && accelerated_result.hasValue()) << "runs exact and accelerated loop worlds";
     if (!exact_result || !accelerated_result) return;
 
     EXPECT_TRUE(exact_result.value().reason == accelerated_result.value().reason &&
@@ -644,8 +615,7 @@ TEST(WorldTimeTest, SynchronizedJitMatchesInterpreterAcrossLaneShapes) {
         const auto result = jit.value()->run(options);
         ASSERT_TRUE(reference && result);
         expectEquivalentRun(result.value(), reference.value(),
-                            *jit.value(), *exact.value(), std::array{"alpha", "beta"},
-                            shape.check_reason);
+                            *jit.value(), *exact.value(), std::array{"alpha", "beta"}, shape.check_reason);
         if (shape.expect_exact_dispatches) {
             EXPECT_EQ(result.value().exact_dispatches, result.value().instructions);
         }
@@ -656,8 +626,7 @@ TEST(WorldTimeTest, SynchronizedJitMatchesMemoryStepToPureBatch) {
     constexpr std::uint32_t data_address = 0x20000000U;
     TempWorldTimeConfigs files;
     const auto config = files.network({
-        files.writeBoard("memory-step.json", "memory-step"),
-        files.writeBoard("pure-batch.json", "pure-batch")});
+        files.writeBoard("memory-step.json", "memory-step"), files.writeBoard("pure-batch.json", "pure-batch")});
     auto exact = fil::sim::World::load(config);
     auto jit = fil::sim::World::load(config);
     ASSERT_TRUE(exact && jit);
@@ -715,8 +684,7 @@ TEST(WorldTimeTest, StandaloneJitBlocksPreserveSysTickBoundaries) {
 TEST(WorldTimeTest, JitPreservesSmallBudgetsEventsAndSysTick) {
     TempWorldTimeConfigs files;
     const auto config = files.network({
-        files.writeBoard("jit-alpha.json", "jit-alpha"),
-        files.writeBoard("jit-beta.json", "jit-beta")});
+        files.writeBoard("jit-alpha.json", "jit-alpha"), files.writeBoard("jit-beta.json", "jit-beta")});
     for (const bool tick : {false, true}) {
         auto exact = fil::sim::World::load(config);
         auto jit = fil::sim::World::load(config);
@@ -828,8 +796,7 @@ TEST(WorldTimeTest, CompactExactSchedulerMatchesGeneralWithEventsAndZeroTimeStep
 TEST(WorldTimeTest, CompactExactSchedulerPreservesFailureDrainingAndBudgets) {
     TempWorldTimeConfigs files;
     const auto config = files.network({
-        files.writeBoard("drain-alpha.json", "drain-alpha"),
-        files.writeBoard("drain-beta.json", "drain-beta")});
+        files.writeBoard("drain-alpha.json", "drain-alpha"), files.writeBoard("drain-beta.json", "drain-beta")});
     for (const bool stop_on_failure : {false, true}) {
         for (const auto budget : {0U, 1U, 7U}) {
             auto exact = fil::sim::World::load(config);
@@ -893,8 +860,7 @@ TEST(WorldTimeTest, AdaptiveLaneSlotPolicyUsesMeasuredWorkAndSafeFallbacks) {
         {{100U, 100U}, 0U, 0U},
     };
     for (const auto& slot_case : cases) {
-        SCOPED_TRACE(::testing::Message() << "work=" << slot_case.work.size()
-                                          << " available=" << slot_case.available);
+        SCOPED_TRACE(::testing::Message() << "work=" << slot_case.work.size() << " available=" << slot_case.available);
         EXPECT_EQ(laneActiveExecutionSlots(slot_case.work, slot_case.available),
                   slot_case.expected);
     }
@@ -989,8 +955,7 @@ TEST(WorldTimeTest, QueuedLaneWorkersDrainAllFailuresAndClearThemBeforeRethrow) 
         bool fail = true;
         fil::sim::detail::LaneWorkers workers(counts.size(), [&](const auto index) {
             ++counts[index];
-            if (fail && (index == 1U || index == 4U))
-                throw std::runtime_error(std::to_string(index));
+            if (fail && (index == 1U || index == 4U)) throw std::runtime_error(std::to_string(index));
         }, background);
         for (unsigned invocation = 0U; invocation < 16U; ++invocation) {
             fail = true;

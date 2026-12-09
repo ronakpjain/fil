@@ -15,8 +15,7 @@
 namespace fil::cli::detail {
 
 std::optional<std::string_view> nextOptionValue(
-    const std::span<const std::string_view> args, std::size_t& index
-);
+    const std::span<const std::string_view> args, std::size_t& index );
 
 /**
  * @brief Parses a simulated-time limit into nanoseconds.
@@ -29,8 +28,7 @@ std::optional<std::string_view> nextOptionValue(
  * @return Nanoseconds, or an invalid-argument error.
  */
 Result<std::uint64_t> parseDurationNs(
-    const std::string_view option, const std::string_view text
-);
+    const std::string_view option, const std::string_view text );
 
 Result<std::string_view> requireOptionValue(std::span<const std::string_view> args,
                                           std::size_t& index);

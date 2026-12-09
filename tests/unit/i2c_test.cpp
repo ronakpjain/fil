@@ -135,8 +135,7 @@ TEST(I2cTest, ReadTransactionHonorsClockStretchAndNacksTheLastByte) {
     const auto second = i2c.read(rxdr, byte, read_context);
     ASSERT_TRUE(second);
     EXPECT_EQ(second.value(), 0x22U);
-    EXPECT_EQ(i2c.peekRegister(isr) & nackf, 0U)
-        << "the controller's own final-byte NACK is not NACKF";
+    EXPECT_EQ(i2c.peekRegister(isr) & nackf, 0U) << "the controller's own final-byte NACK is not NACKF";
 
     ASSERT_EQ(loop.runDueEvents(loop.now() + period + 500U).events_executed, 1U);
     EXPECT_NE(i2c.peekRegister(isr) & stopf, 0U);
@@ -189,8 +188,7 @@ TEST(I2cTest, SevenBitAddressIsDecodedFromSaddBits1To7) {
     ASSERT_TRUE(i2c.write(cr2, word, 0x42U | (1U << 16U) | start_bit, write_context));
     ASSERT_EQ(loop.runDueEvents(period).events_executed, 1U);
     ASSERT_EQ(loop.runDueEvents(period + byte_time).events_executed, 1U);
-    EXPECT_NE(i2c.peekRegister(isr) & nackf, 0U)
-        << "0x42 is decoded as address 0x21, not 0x42";
+    EXPECT_NE(i2c.peekRegister(isr) & nackf, 0U) << "0x42 is decoded as address 0x21, not 0x42";
     ASSERT_EQ(loop.runDueEvents(loop.now() + period).events_executed, 1U);
     EXPECT_FALSE(i2c.busy());
 }

@@ -69,8 +69,7 @@ const MemoryValue* findMemory(const Snapshot& snapshot, const MemoryRange range)
 }
 
 bool rangeIsInspectable(
-    const std::span<const mem::MemoryRegionInfo> regions, const MemoryRange range
-) {
+    const std::span<const mem::MemoryRegionInfo> regions, const MemoryRange range ) {
     if (range.size == 0U || !fil::rangeFits(range.address, range.size, std::uint64_t{1U} << 32U)) {
         return false;
     }
@@ -101,8 +100,7 @@ struct ProcessOutput {
 };
 
 Result<ProcessOutput> runProcess(
-    const std::vector<std::string>& arguments, const std::chrono::milliseconds timeout
-) {
+    const std::vector<std::string>& arguments, const std::chrono::milliseconds timeout ) {
 #if defined(__APPLE__) || defined(__unix__)
     if (arguments.empty()) {
         return error(ErrorCategory::invalid_argument, "process argument list is empty");
@@ -172,8 +170,7 @@ Result<ProcessOutput> runProcess(
                     continue;
                 }
                 if (count == 0 || (errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR)) {
-                    drain = drain == DrainState::child_exited ? DrainState::complete
-                        : DrainState::pipe_closed;
+                    drain = drain == DrainState::child_exited ? DrainState::complete : DrainState::pipe_closed;
                 }
                 break;
             }
@@ -186,8 +183,7 @@ Result<ProcessOutput> runProcess(
         case DrainState::running:
         case DrainState::pipe_closed:
             if (const pid_t waited = ::waitpid(pid, &status, WNOHANG); waited == pid) {
-                drain = drain == DrainState::pipe_closed ? DrainState::complete
-                    : DrainState::child_exited;
+                drain = drain == DrainState::pipe_closed ? DrainState::complete : DrainState::child_exited;
             }
             break;
         case DrainState::child_exited:
@@ -271,8 +267,7 @@ std::string openOcdRegisterName(const std::string_view canonical) {
 }
 
 Result<std::uint32_t> parseMarker(
-    const std::string_view output, const std::string_view marker
-) {
+    const std::string_view output, const std::string_view marker ) {
     const std::size_t marker_at = output.find(marker);
     if (marker_at == std::string_view::npos) {
         return error(ErrorCategory::parse, "OpenOCD output omitted marker " + std::string(marker));
@@ -294,8 +289,7 @@ Result<std::uint32_t> parseMarker(
 }
 
 Result<std::vector<std::uint8_t>> readBinaryFile(
-    const std::filesystem::path& path, const std::uint32_t expected_size
-) {
+    const std::filesystem::path& path, const std::uint32_t expected_size ) {
     std::ifstream input(path, std::ios::binary);
     if (!input) {
         return error(ErrorCategory::io, "OpenOCD did not create memory dump: " + path.string());
@@ -343,8 +337,7 @@ Result<MemoryRange> parseMemoryRange(const std::string_view text) {
 }
 
 Result<Snapshot> captureEmulator(
-    const sim::Board& board, const sim::BoardRunResult& result,
-    const std::span<const MemoryRange> ranges ) {
+    const sim::Board& board, const sim::BoardRunResult& result, const std::span<const MemoryRange> ranges ) {
     Snapshot snapshot;
     snapshot.source = "emulator";
     snapshot.stop_reason = std::string(sim::boardStopReasonName(result.reason));
@@ -416,11 +409,9 @@ Result<Snapshot> captureStlink(
         return error(ErrorCategory::io, "unable to create temporary OpenOCD script");
     }
     script << "source [find " << options.interface_config << "]\n" << "source [find " << options.target_config << "]\n"
-           << "gdb_port disabled\n" << "tcl_port disabled\n"
-           << "telnet_port disabled\n";
+           << "gdb_port disabled\n" << "tcl_port disabled\n" << "telnet_port disabled\n";
     if (options.serial) script << "adapter serial " << *options.serial << "\n";
-    script << "adapter speed 1800\n" << "init\n"
-           << "reset halt\n" << "set fil_chip_id [mrw 0xe0042000]\n"
+    script << "adapter speed 1800\n" << "init\n" << "reset halt\n" << "set fil_chip_id [mrw 0xe0042000]\n"
            << "echo FIL_CHIP_ID=$fil_chip_id\n"
            << "if {[expr {$fil_chip_id & 0x0fff}] != 0x0469} { error \"unexpected target chip\" }\n";
     if (options.flash) {
@@ -484,8 +475,7 @@ Result<Snapshot> captureStlink(
 }
 
 Comparison compare(
-    const Snapshot& emulator, const Snapshot& hardware,
-    const std::span<const std::string> selected_registers ) {
+    const Snapshot& emulator, const Snapshot& hardware, const std::span<const std::string> selected_registers ) {
     Comparison result;
     for (const std::string& name : selected_registers) {
         const RegisterValue* left = findRegister(emulator, name);

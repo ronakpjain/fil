@@ -58,8 +58,7 @@ Result<void> validateResetVectors(const elf::ElfImage& image, const MemoryBus& m
 }
 
 Result<MemoryBus> buildMcuMemoryMap(
-    const config::McuConfig& mcu, const elf::ElfImage& image,
-    const McuMmioWindows windows, const bool executable_sram
+    const config::McuConfig& mcu, const elf::ElfImage& image, const McuMmioWindows windows, const bool executable_sram
 ) {
     MemoryBus memory;
     auto flash = memory.mapFlash(mcu.flash_base, mcu.flash_size, "flash", true);

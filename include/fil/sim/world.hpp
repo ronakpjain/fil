@@ -98,8 +98,7 @@ class World {
 public:
     /** @brief Loads all referenced boards, constructs buses, and attaches FDCAN nodes. */
     [[nodiscard]] static Result<std::unique_ptr<World>> load(
-        const config::NetworkConfig& config, bool strict_mmio = false
-    );
+        const config::NetworkConfig& config, bool strict_mmio = false );
 
     ~World();
     World(const World&) = delete;

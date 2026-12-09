@@ -13,8 +13,7 @@ namespace {
 constexpr std::string_view version = "0.1.0";
 
 ExitCode runCommand(
-    const std::span<const std::string_view> args, std::ostream& out,
-    std::ostream& err ) {
+    const std::span<const std::string_view> args, std::ostream& out, std::ostream& err ) {
     if (args.size() < 2U) {
         err << "fil: run requires a config path\n";
         return ExitCode::usage_error;
@@ -34,8 +33,7 @@ ExitCode runCommand(
 
 void printHelp(std::ostream& out) {
     out << "fil - deterministic STM32G4 firmware emulator\n\n" << "Usage:\n"
-        << "  fil --help\n" << "  fil --version\n\n"
-        << "Commands:\n"
+        << "  fil --help\n" << "  fil --version\n\n" << "Commands:\n"
         << "  inspect-config <config.json>  Validate and normalize an MCU, board, network, or stimulus input\n"
         << "  inspect-elf <firmware.elf>     Inspect an ELF32 ARM firmware image\n"
         << "  disasm-window <firmware.elf>   Decode a bounded Thumb instruction window\n"
@@ -88,8 +86,7 @@ void printHelp(std::ostream& out) {
 }
 
 ExitCode run(
-    const std::span<const std::string_view> args, std::ostream& out,
-    std::ostream& err ) {
+    const std::span<const std::string_view> args, std::ostream& out, std::ostream& err ) {
     if (args.empty() || args.front() == "--help" || args.front() == "-h") {
         printHelp(out);
         return ExitCode::success;

@@ -10,8 +10,7 @@ namespace {
 TEST(AluTest, AddWithCarryCoversFlagEdges) {
     const auto wrapped = fil::cpu::addWithCarry(0xffffffffU, 0U, true);
     EXPECT_TRUE(wrapped.value == 0U) << "addWithCarry wraps at 32 bits";
-    EXPECT_TRUE(wrapped.z && wrapped.c && !wrapped.n && !wrapped.v)
-        << "addWithCarry reports zero and carry";
+    EXPECT_TRUE(wrapped.z && wrapped.c && !wrapped.n && !wrapped.v) << "addWithCarry reports zero and carry";
 
     const auto positive_overflow = fil::cpu::addWithCarry(0x7fffffffU, 1U, false);
     EXPECT_TRUE(positive_overflow.value == 0x80000000U) << "addWithCarry retains overflow result";
@@ -28,8 +27,7 @@ TEST(AluTest, ShiftsCoverArchitecturalBoundaries) {
     const auto unchanged = fil::cpu::shiftC(0x80000001U, ShiftType::lsl, 0, true);
     const auto lsl32 = fil::cpu::shiftC(0x00000001U, ShiftType::lsl, 32, false);
     const auto lsl33 = fil::cpu::shiftC(0xffffffffU, ShiftType::lsl, 33, true);
-    EXPECT_TRUE(unchanged.value == 0x80000001U && unchanged.carry)
-        << "zero LSL preserves value and carry";
+    EXPECT_TRUE(unchanged.value == 0x80000001U && unchanged.carry) << "zero LSL preserves value and carry";
     EXPECT_TRUE(lsl32.value == 0U && lsl32.carry) << "LSL by 32 exports bit zero";
     EXPECT_TRUE(lsl33.value == 0U && !lsl33.carry) << "large LSL clears result and carry";
 
@@ -44,8 +42,7 @@ TEST(AluTest, ShiftsCoverArchitecturalBoundaries) {
     const auto ror32 = fil::cpu::shiftC(0x80000001U, ShiftType::ror, 32, false);
     const auto rrx = fil::cpu::shiftC(0x00000003U, ShiftType::rrx, 1, true);
     EXPECT_TRUE(ror4.value == 0x81234567U && ror4.carry) << "ROR rotates and reports result bit 31";
-    EXPECT_TRUE(ror32.value == 0x80000001U && ror32.carry)
-        << "ROR by a word preserves value and exports bit 31";
+    EXPECT_TRUE(ror32.value == 0x80000001U && ror32.carry) << "ROR by a word preserves value and exports bit 31";
     EXPECT_TRUE(rrx.value == 0x80000001U && rrx.carry) << "RRX shifts old carry through bit 31";
 }
 

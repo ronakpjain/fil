@@ -42,8 +42,7 @@ private:
  * @return Listener or a structured bind/resolve failure.
  */
 [[nodiscard]] Result<TcpListener> openTcpListener(
-    const std::string& bind_address, std::uint16_t port,
-    std::uint16_t& bound_port );
+    const std::string& bind_address, std::uint16_t port, std::uint16_t& bound_port );
 
 /** @brief Enables non-blocking mode on one descriptor. */
 [[nodiscard]] bool setNonBlocking(int descriptor) noexcept;

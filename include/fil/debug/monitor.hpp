@@ -39,8 +39,7 @@ struct MonitorReply {
  * @return Response text and connection effect.
  */
 [[nodiscard]] MonitorReply executeMonitorCommand(
-    sim::Board& board, std::string_view line,
-    bool running );
+    sim::Board& board, std::string_view line, bool running );
 
 /** @brief Telnet monitor endpoint serviced by the debug session. */
 class MonitorEndpoint : public DebugEndpoint {};
@@ -57,8 +56,7 @@ class MonitorEndpoint : public DebugEndpoint {};
  * @return Endpoint or a structured bind/resolve failure.
  */
 [[nodiscard]] Result<std::unique_ptr<MonitorEndpoint>> createTcpMonitorEndpoint(
-    sim::Board& board, const std::string& bind_address,
-    std::uint16_t port, std::uint16_t& bound_port
+    sim::Board& board, const std::string& bind_address, std::uint16_t port, std::uint16_t& bound_port
 );
 
 } // namespace fil::debug

@@ -32,8 +32,7 @@ struct TimedBusRig {
     fil::sim::EventLoop loop;
     fil::devices::VirtualCanBus bus;
     explicit TimedBusRig(const std::string_view name, const std::uint32_t bitrate = 500'000U,
-                         const std::size_t capacity = 8U)
-        : bus(std::string(name), bitrate,
+                         const std::size_t capacity = 8U) : bus(std::string(name), bitrate,
               fil::devices::VirtualCanBus::DeliveryMode::timed, capacity) {
         bus.setEventLoop(&loop);
     }
@@ -54,8 +53,7 @@ TEST(CanBusTest, BroadcastsDeterministically) {
     frame.data[1] = 0x55U;
     EXPECT_TRUE(bus.send(first.value(), frame, 100U).hasValue()) << "sends valid CAN frame";
     EXPECT_TRUE(deliveries == std::vector<std::int32_t>({2})) << "skips sender without loopback";
-    EXPECT_TRUE(trace.size() == 2 && trace[0].sequence < trace[1].sequence)
-        << "traces TX then RX in stable order";
+    EXPECT_TRUE(trace.size() == 2 && trace[0].sequence < trace[1].sequence) << "traces TX then RX in stable order";
 
     deliveries.clear();
     EXPECT_TRUE(bus.inject(frame, 200U).hasValue()) << "injects external CAN frame";
@@ -188,8 +186,7 @@ TEST(CanBusTest, SofCancellationCannotCompleteReplacementAtStaleEof) {
         std::uint32_t canceled_completions = 0U;
         std::vector<std::uint64_t> completions;
         bus.setTraceCallback([&](const auto& record) {
-            if (record.direction == fil::devices::CanTraceRecord::Direction::transmit
-                && record.node == "a") {
+            if (record.direction == fil::devices::CanTraceRecord::Direction::transmit && record.node == "a") {
                 if (detach) bus.detach(a.value());
                 else bus.cancelSender(a.value());
                 // Replacing the active sink must not destroy its callable mid-call.
@@ -222,8 +219,7 @@ TEST(CanBusTest, ReceiveTraceMayDetachItsReceiver) {
         [&](const auto&, auto) { ++received; });
     ASSERT_TRUE(receiver);
     bus.setTraceCallback([&](const auto& record) {
-        if (record.direction == fil::devices::CanTraceRecord::Direction::receive)
-            bus.detach(receiver.value());
+        if (record.direction == fil::devices::CanTraceRecord::Direction::receive) bus.detach(receiver.value());
     });
     ASSERT_TRUE(bus.inject({}, 0U));
     EXPECT_EQ(received, 0U);
@@ -301,8 +297,7 @@ TEST(CanBusTest, TimedEqualIdTieUsesStableAdmissionOrder) {
     auto& bus = rig.bus;
     std::vector<std::string> winners;
     bus.setTraceCallback([&](const auto& record) {
-        if (record.direction == fil::devices::CanTraceRecord::Direction::transmit)
-            winners.push_back(record.node);
+        if (record.direction == fil::devices::CanTraceRecord::Direction::transmit) winners.push_back(record.node);
     });
     const auto later = bus.attach("first-admitted", false, [](const auto&, auto) {});
     const auto earlier_id = bus.attach("second-admitted", false, [](const auto&, auto) {});
@@ -500,15 +495,13 @@ TEST(CanBusTest, AccountsForRemoteAndFdWireTime) {
   const auto classic_bits = fil::devices::canStuffedFrameBits(classic);
   const auto legacy_bits = fil::devices::classicCanStuffedFrameBits(classic);
   ASSERT_TRUE(classic_bits && legacy_bits);
-  EXPECT_EQ(classic_bits.value(), legacy_bits.value())
-      << "the generic helper preserves classic-CAN accounting";
+  EXPECT_EQ(classic_bits.value(), legacy_bits.value()) << "the generic helper preserves classic-CAN accounting";
 
   fil::devices::CanFrame remote = classic;
   remote.remote = true;
   const auto remote_bits = fil::devices::canStuffedFrameBits(remote);
   ASSERT_TRUE(remote_bits);
-  EXPECT_LT(remote_bits.value(), classic_bits.value())
-      << "a remote request carries no data field";
+  EXPECT_LT(remote_bits.value(), classic_bits.value()) << "a remote request carries no data field";
 
   fil::devices::CanFrame fd = classic;
   fd.fd = true;
@@ -578,8 +571,7 @@ TEST(CanBusTest, ErrorPassiveNodesStillAcknowledgeFrames) {
   ASSERT_TRUE(bus.send(sender.value(), frame, 0U,
       [&](auto, bool success) { if (!success) ++failures; }));
   static_cast<void>(loop.runDueEvents(1'000'000U));
-  EXPECT_EQ(failures, 0U)
-      << "ISO 11898-1 error-passive nodes acknowledge correctly received frames";
+  EXPECT_EQ(failures, 0U) << "ISO 11898-1 error-passive nodes acknowledge correctly received frames";
   EXPECT_EQ(bus.queuedTransmissions(), 0U);
 }
 
@@ -589,16 +581,13 @@ TEST(CanBusTest, ClassicDlcNineToFifteenCarryEightDataBytes) {
   fil::devices::CanFrame long_dlc = eight;
   long_dlc.dlc = 15U;
 
-  EXPECT_TRUE(fil::devices::validate(long_dlc))
-      << "ISO 11898-1 permits classic DLC 9..15";
+  EXPECT_TRUE(fil::devices::validate(long_dlc)) << "ISO 11898-1 permits classic DLC 9..15";
   EXPECT_EQ(fil::devices::payloadLength(long_dlc), 8U);
   const auto eight_bits = fil::devices::classicCanStuffedFrameBits(eight);
   const auto long_bits = fil::devices::classicCanStuffedFrameBits(long_dlc);
   ASSERT_TRUE(eight_bits && long_bits);
-  EXPECT_LE(long_bits.value(), eight_bits.value() + 8U)
-      << "classic DLC 15 uses an eight-byte data field, not 64 bytes";
-  EXPECT_GE(long_bits.value() + 8U, eight_bits.value())
-      << "DLC nibble and CRC differences stay small";
+  EXPECT_LE(long_bits.value(), eight_bits.value() + 8U) << "classic DLC 15 uses an eight-byte data field, not 64 bytes";
+  EXPECT_GE(long_bits.value() + 8U, eight_bits.value()) << "DLC nibble and CRC differences stay small";
   const auto eight_ns = fil::devices::classicCanDurationNs(eight, 500'000U);
   const auto long_ns = fil::devices::classicCanDurationNs(long_dlc, 500'000U);
   ASSERT_TRUE(eight_ns && long_ns);
@@ -612,15 +601,11 @@ TEST(CanBusTest, ValidatesFramesAndAttachments) {
   const auto node =
       bus.attach("node", false, [](const auto &, std::uint64_t) {});
   EXPECT_TRUE(node.hasValue()) << "attaches validation node";
-  EXPECT_TRUE(!bus.attach("node", false, [](const auto &, std::uint64_t) {}))
-      << "rejects duplicate CAN node";
+  EXPECT_TRUE(!bus.attach("node", false, [](const auto &, std::uint64_t) {})) << "rejects duplicate CAN node";
   const auto invalid = makeFrame(0x800U);
-  EXPECT_TRUE(node && !bus.send(node.value(), invalid, 0))
-      << "rejects oversized standard CAN ID";
-  EXPECT_TRUE(fil::devices::dlcToLength(15) == 64)
-      << "maps CAN-FD DLC 15 to 64 bytes";
-  EXPECT_TRUE(fil::devices::lengthToDlc(13) == 10)
-      << "rounds payload length up to representable DLC";
+  EXPECT_TRUE(node && !bus.send(node.value(), invalid, 0)) << "rejects oversized standard CAN ID";
+  EXPECT_TRUE(fil::devices::dlcToLength(15) == 64) << "maps CAN-FD DLC 15 to 64 bytes";
+  EXPECT_TRUE(fil::devices::lengthToDlc(13) == 10) << "rounds payload length up to representable DLC";
 }
 
 } // namespace

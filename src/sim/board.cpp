@@ -52,8 +52,7 @@ bool BoardRunResult::succeeded() const noexcept {
 }
 
 Board::Board(
-    config::BoardConfig config, config::McuConfig mcu,
-    elf::ElfImage image, EventLoop* shared_event_loop,
+    config::BoardConfig config, config::McuConfig mcu, elf::ElfImage image, EventLoop* shared_event_loop,
     TraceRecorder* shared_trace ) : config_(std::move(config)), mcu_config_(std::move(mcu)), image_(std::move(image)) {
     if (shared_event_loop == nullptr) {
         owned_event_loop_ = std::make_unique<EventLoop>();
@@ -72,8 +71,7 @@ Board::Board(
 Board::~Board() = default;
 
 Result<std::unique_ptr<Board>> Board::load(
-    const config::BoardConfig& config, const bool strict_mmio,
-    EventLoop* shared_event_loop, TraceRecorder* shared_trace
+    const config::BoardConfig& config, const bool strict_mmio, EventLoop* shared_event_loop, TraceRecorder* shared_trace
 ) {
     auto mcu = config::loadMcuConfig(config.mcu_path);
     if (!mcu) return mcu.error();
@@ -236,8 +234,7 @@ std::optional<SimTimeNs> Board::nextLocalWakeTime(
 }
 
 std::optional<cpu::NativeRunResult> Board::runNativeSpan(
-    const std::uint64_t max_instructions, const SimTimeNs now,
-    const std::optional<SimTimeNs> horizon ) {
+    const std::uint64_t max_instructions, const SimTimeNs now, const std::optional<SimTimeNs> horizon ) {
     if (data_bus_timing_enabled_ || max_instructions == 0U || boundaryWorkPending()
         || (system_->ccr() & (1U << 3U)) != 0U) {
         return std::nullopt;
@@ -248,8 +245,7 @@ std::optional<cpu::NativeRunResult> Board::runNativeSpan(
     const std::uint32_t pc = cpu_->state().r[15];
     const auto res = cpu_->nativeJit().execute(
         cpu_->state(), memory_, max_instructions, cycle_credit, flash.acrGeneration(),
-        flash.fetchStallCycles(pc, true), flash.fetchStallCycles(pc, false),
-        have_last_fetch_, last_fetch_end_);
+        flash.fetchStallCycles(pc, true), flash.fetchStallCycles(pc, false), have_last_fetch_, last_fetch_end_);
     if (!res.retired_any) return std::nullopt;
     have_last_fetch_ = true;
     last_fetch_end_ = res.last_fetch_end;
@@ -377,8 +373,7 @@ std::optional<Board::BoundaryStop> Board::settleInstructionBoundarySlow() {
 }
 
 std::optional<Board::ProvenLoop> Board::observeLoopBoundary(
-    const cpu::FastStepResult& step, const std::uint64_t logical_instructions,
-    const std::uint64_t logical_cycles ) {
+    const cpu::FastStepResult& step, const std::uint64_t logical_instructions, const std::uint64_t logical_cycles ) {
     const std::uint32_t boundary_pc = cpu_->state().r[15];
     if (step.reason != cpu::StopReason::step_complete || step.suppress_loop_observation
         || boundary_pc > step.instruction_address) {

@@ -42,8 +42,7 @@ class Stm32G4 {
 public:
     /** @brief Constructs, routes, and IRQ-wires a complete peripheral set. */
     [[nodiscard]] static Result<std::unique_ptr<Stm32G4>> create(
-        sim::EventLoop& event_loop, sim::TraceRecorder& trace,
-        cortexm::SystemControl& system, bool hse_present = true,
+        sim::EventLoop& event_loop, sim::TraceRecorder& trace, cortexm::SystemControl& system, bool hse_present = true,
         std::uint64_t hse_hz = 8'000'000U );
 
     ~Stm32G4();
@@ -102,8 +101,7 @@ public:
 
 private:
     Stm32G4(
-        sim::EventLoop& event_loop, sim::TraceRecorder& trace,
-        cortexm::SystemControl& system, bool hse_present,
+        sim::EventLoop& event_loop, sim::TraceRecorder& trace, cortexm::SystemControl& system, bool hse_present,
         std::uint64_t hse_hz );
 
     [[nodiscard]] Result<void> mapDevices();
@@ -125,8 +123,7 @@ private:
     void serviceAllSerialDma();
     [[nodiscard]] bool adcOwnerLocalSafe(std::size_t adc_index) const;
     [[nodiscard]] Result<void> map(
-        std::uint32_t absolute_address, RegisterPeripheral& device
-    );
+        std::uint32_t absolute_address, RegisterPeripheral& device );
 
     cortexm::SystemControl& system_;
     sim::EventLoop& event_loop_;

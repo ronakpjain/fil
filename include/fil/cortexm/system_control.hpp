@@ -78,8 +78,7 @@ public:
      * @return Exception number, or no value when nothing can preempt.
      */
     [[nodiscard]] std::optional<std::uint16_t> nextPending(
-        std::uint32_t primask, std::uint32_t basepri,
-        std::uint32_t faultmask ) const;
+        std::uint32_t primask, std::uint32_t basepri, std::uint32_t faultmask ) const;
 
     /** @brief Gets the eight-bit programmed priority for one exception. */
     [[nodiscard]] std::uint8_t priority(std::uint16_t exception_number) const noexcept;
@@ -228,12 +227,10 @@ public:
     }
 
     [[nodiscard]] mem::MemoryResult<std::uint64_t> read(
-        std::uint32_t offset, mem::AccessSize size,
-        const mem::AccessContext& context ) override;
+        std::uint32_t offset, mem::AccessSize size, const mem::AccessContext& context ) override;
 
     [[nodiscard]] mem::MemoryResult<std::uint64_t> write(
-        std::uint32_t offset, mem::AccessSize size,
-        std::uint64_t value, const mem::AccessContext& context
+        std::uint32_t offset, mem::AccessSize size, std::uint64_t value, const mem::AccessContext& context
     ) override;
 
     [[nodiscard]] std::string_view name() const noexcept override { return "cortexm-system"; }
@@ -243,8 +240,7 @@ private:
     [[nodiscard]] std::uint32_t readWord(std::uint32_t aligned_offset);
     void writeWord(std::uint32_t aligned_offset, std::uint32_t value, std::uint32_t lane_mask);
     [[nodiscard]] static mem::BusFault accessFault(
-        std::uint32_t offset, mem::AccessSize size,
-        const mem::AccessContext& context, std::string message
+        std::uint32_t offset, mem::AccessSize size, const mem::AccessContext& context, std::string message
     );
     [[nodiscard]] bool isPending(std::uint16_t exception_number) const noexcept;
     [[nodiscard]] bool isEnabled(std::uint16_t exception_number) const noexcept;

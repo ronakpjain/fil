@@ -97,10 +97,8 @@ std::unique_ptr<fil::sim::Board> loadFixture() {
 
 /** @brief Runs every scripted packet through one live session. */
 std::vector<std::string> runLive(
-    fil::sim::Board& board,
-    ScriptedTransport& transport,
-    const bool running
-) {
+    fil::sim::Board& board, ScriptedTransport& transport,
+    const bool running ) {
     LiveGdbSession session(board, transport);
     session.service(running);
     return repliesOf(transport.output());

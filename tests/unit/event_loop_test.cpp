@@ -21,8 +21,7 @@ namespace {
 
 class TestScheduledPeripheral : public fil::stm32g4::ScheduledPeripheral {
 public:
-    explicit TestScheduledPeripheral(fil::sim::EventLoop& loop)
-        : ScheduledPeripheral("test", 4U, &loop) {}
+    explicit TestScheduledPeripheral(fil::sim::EventLoop& loop) : ScheduledPeripheral("test", 4U, &loop) {}
 
     using ScheduledPeripheral::scheduleAt;
 };
@@ -97,13 +96,11 @@ TEST(EventLoopTest, OrdersEventsDeterministically) {
 
     const auto first = loop.runDueEvents(10);
     EXPECT_TRUE(first.events_executed == 3) << "event loop runs nested same-time events";
-    EXPECT_TRUE(order == std::vector<std::int32_t>({1, 2, 4}))
-        << "event loop orders by time then insertion sequence";
+    EXPECT_TRUE(order == std::vector<std::int32_t>({1, 2, 4})) << "event loop orders by time then insertion sequence";
     EXPECT_TRUE(loop.now() == 10 && loop.pending() == 1) << "event loop retains future events";
 
     const auto second = loop.advanceBy(10);
-    EXPECT_TRUE(second.events_executed == 1 && order.back() == 3)
-        << "event loop advances relative time";
+    EXPECT_TRUE(second.events_executed == 1 && order.back() == 3) << "event loop advances relative time";
 }
 
 TEST(EventLoopTest, ExclusiveExecutionSupportsNestedPublicCallsAndPreservesBehavior) {
@@ -372,28 +369,23 @@ TEST(EventLoopTest, TracksLocalAndSharedEventOwnership) {
             }));
         }));
     }
-    EXPECT_TRUE(loop.activeOwner() == fil::sim::shared_event_owner)
-        << "event owner scope restores the shared domain";
+    EXPECT_TRUE(loop.activeOwner() == fil::sim::shared_event_owner) << "event owner scope restores the shared domain";
     static_cast<void>(loop.scheduleAt(5U, [&]() {
         observed.push_back(loop.activeOwner());
     }));
     EXPECT_TRUE(loop.nextScheduledTime(3U) == 5U &&
-                loop.nextScheduledTime(fil::sim::shared_event_owner) == 5U &&
-                !loop.nextScheduledTime(4U))
+                loop.nextScheduledTime(fil::sim::shared_event_owner) == 5U && !loop.nextScheduledTime(4U))
         << "owner queues expose independent event horizons";
 
     const auto result = loop.runDueEvents(5U);
     EXPECT_TRUE(result.events_executed == 3U &&
-                result.local_owner_mask == (std::uint64_t{1U} << 3U) &&
-                result.shared_event_executed)
+                result.local_owner_mask == (std::uint64_t{1U} << 3U) && result.shared_event_executed)
         << "event runs report local and shared ownership";
     EXPECT_TRUE((observed ==
                  std::vector<fil::sim::EventOwner>{
+                     3U, fil::sim::shared_event_owner,
                      3U,
-                     fil::sim::shared_event_owner,
-                     3U,
-                 }))
-        << "nested events inherit their callback owner deterministically";
+                 })) << "nested events inherit their callback owner deterministically";
 }
 
 TEST(EventLoopTest, ObservationBarrierReportsDefaultGlobalEventsAndNestedOrder) {
@@ -965,8 +957,7 @@ TEST_P(EventLoopTest, DenseAndSparseQueuesPreserveCancellationAndClear) {
 }
 
 INSTANTIATE_TEST_SUITE_P(OwnerSweep, EventLoopTest,
-    testing::Values(0U, 63U, 64U, 1000U),
-    [](const testing::TestParamInfo<fil::sim::EventOwner>& info) {
+    testing::Values(0U, 63U, 64U, 1000U), [](const testing::TestParamInfo<fil::sim::EventOwner>& info) {
         return "owner_" + std::to_string(info.param);
     });
 
@@ -977,10 +968,8 @@ TEST(EventLoopTest, CancelsAndRejectsInvalidTime) {
     EXPECT_TRUE(loop.cancel(event)) << "event cancellation succeeds once";
     EXPECT_TRUE(!loop.cancel(event)) << "event cancellation is idempotent";
     EXPECT_TRUE(loop.pending() == 0) << "cancelled event is not pending";
-    EXPECT_TRUE(!loop.nextScheduledTime().has_value())
-        << "cancelled front event cannot cap a batching horizon";
-    EXPECT_TRUE(loop.runDueEvents(10).events_executed == 0 && calls == 0)
-        << "cancelled callback never runs";
+    EXPECT_TRUE(!loop.nextScheduledTime().has_value()) << "cancelled front event cannot cap a batching horizon";
+    EXPECT_TRUE(loop.runDueEvents(10).events_executed == 0 && calls == 0) << "cancelled callback never runs";
 
     bool rejected = false;
     try {
@@ -1001,16 +990,13 @@ TEST(EventLoopTest, ManagesReplaceableScheduledEvents) {
         EXPECT_TRUE(first != second && event.pending() && loop.pending() == 1U)
             << "scheduled event replacement cancels the prior callback";
         static_cast<void>(loop.runDueEvents(5U));
-        EXPECT_TRUE(calls == 0 && event.pending())
-            << "replacement callback keeps its later deadline";
+        EXPECT_TRUE(calls == 0 && event.pending()) << "replacement callback keeps its later deadline";
         static_cast<void>(loop.runDueEvents(6U));
-        EXPECT_TRUE(calls == 1 && !event.pending())
-            << "scheduled event retires its handle before running";
+        EXPECT_TRUE(calls == 1 && !event.pending()) << "scheduled event retires its handle before running";
         static_cast<void>(event.scheduleAfter(1U, [&]() { ++calls; }));
     }
     static_cast<void>(loop.runDueEvents(7U));
-    EXPECT_TRUE(calls == 1 && loop.pending() == 0U)
-        << "scheduled event destruction cancels pending work";
+    EXPECT_TRUE(calls == 1 && loop.pending() == 0U) << "scheduled event destruction cancels pending work";
 }
 
 TEST(EventLoopTest, DetectsZeroDelayLivelock) {
@@ -1025,8 +1011,7 @@ TEST(EventLoopTest, DetectsZeroDelayLivelock) {
 
     const auto result = loop.runDueEvents(0);
     EXPECT_TRUE(result.same_time_limit_hit) << "event loop reports the same-time event limit";
-    EXPECT_TRUE(result.events_executed == 3 && calls == 3)
-        << "same-time limit is exact and deterministic";
+    EXPECT_TRUE(result.events_executed == 3 && calls == 3) << "same-time limit is exact and deterministic";
     EXPECT_TRUE(loop.pending() == 1) << "livelock protection leaves the next event inspectable";
     loop.clear();
 }
@@ -1044,10 +1029,8 @@ TEST(EventLoopTest, SerializesStableTraceRecords) {
 
     const std::string json = trace.jsonLines();
     EXPECT_TRUE(json.find("board\\\"one") != std::string::npos) << "trace JSON escapes strings";
-    EXPECT_TRUE(json.find("\"sequence\":0") != std::string::npos)
-        << "trace starts stable sequence numbering";
-    EXPECT_TRUE(json.find("\"type\":\"can_tx\"") != std::string::npos)
-        << "trace records CAN direction";
+    EXPECT_TRUE(json.find("\"sequence\":0") != std::string::npos) << "trace starts stable sequence numbering";
+    EXPECT_TRUE(json.find("\"type\":\"can_tx\"") != std::string::npos) << "trace records CAN direction";
     EXPECT_TRUE(json.find("\"dlc\":\"9\",\"length\":\"12\"") != std::string::npos)
         << "CAN-FD trace distinguishes encoded DLC from payload length";
     EXPECT_TRUE(json.find("\"data\":\"000102030405060708090a0b\"") != std::string::npos)

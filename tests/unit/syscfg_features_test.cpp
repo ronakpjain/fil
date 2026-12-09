@@ -40,8 +40,7 @@ TEST(SyscfgFeaturesTest, Config2LocksAreSetOnlyUntilReset) {
     EXPECT_EQ(syscfg.read(0x1cU, word, read_context).value() & (1U << 8U), 0U);
     ASSERT_TRUE(syscfg.write(0x1cU, word, 0xffffffffU, write_context));
     EXPECT_EQ(syscfg.config2Locks(), 0x0fU);
-    EXPECT_EQ(syscfg.read(0x1cU, word, read_context).value() & ~0x0fU, 0U)
-        << "reserved CFGR2 bits stay clear";
+    EXPECT_EQ(syscfg.read(0x1cU, word, read_context).value() & ~0x0fU, 0U) << "reserved CFGR2 bits stay clear";
     syscfg.reset();
     EXPECT_EQ(syscfg.config2Locks(), 0U);
 }

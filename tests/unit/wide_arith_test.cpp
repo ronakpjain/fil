@@ -88,12 +88,9 @@ TEST(WideArithTest, DivideMatchesPythonReferenceQuotients) {
     for (const auto& vector : kVectors) {
         const auto product = fil::sim::wideMultiply(vector.a, vector.b);
         const auto result = fil::sim::wideDivide(product, vector.divisor);
-        EXPECT_EQ(result.high, vector.quot_high)
-            << "a=" << vector.a << " b=" << vector.b << " d=" << vector.divisor;
-        EXPECT_EQ(result.low, vector.quot_low)
-            << "a=" << vector.a << " b=" << vector.b << " d=" << vector.divisor;
-        EXPECT_EQ(result.rem, vector.rem)
-            << "a=" << vector.a << " b=" << vector.b << " d=" << vector.divisor;
+        EXPECT_EQ(result.high, vector.quot_high) << "a=" << vector.a << " b=" << vector.b << " d=" << vector.divisor;
+        EXPECT_EQ(result.low, vector.quot_low) << "a=" << vector.a << " b=" << vector.b << " d=" << vector.divisor;
+        EXPECT_EQ(result.rem, vector.rem) << "a=" << vector.a << " b=" << vector.b << " d=" << vector.divisor;
     }
 }
 

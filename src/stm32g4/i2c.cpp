@@ -237,8 +237,7 @@ void I2cPeripheral::onReset() {
 }
 
 void I2cPeripheral::startTransaction(
-    const bool read, const std::uint16_t address, const bool ten_bit, const bool autoend, const bool reload
-) {
+    const bool read, const std::uint16_t address, const bool ten_bit, const bool autoend, const bool reload ) {
     current_read_ = read;
     current_address_ = address;
     current_ten_bit_ = ten_bit;

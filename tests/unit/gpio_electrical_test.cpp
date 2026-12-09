@@ -35,16 +35,13 @@ TEST(GpioElectricalTest, PullOpenDrainAndHeldLowResolveDeterministically) {
     ASSERT_TRUE(gpio.write(0x04U, word, 1U << 1U, write_context)); // OTYPER open-drain
     ASSERT_TRUE(gpio.write(0x0cU, word, 1U << 2U, write_context)); // pull-up
     ASSERT_TRUE(gpio.write(0x18U, word, 1U << 1U, write_context)); // ODR high -> released
-    EXPECT_EQ(inputLevels(gpio) & (1U << 1U), 1U << 1U)
-        << "released open-drain output is pulled high";
+    EXPECT_EQ(inputLevels(gpio) & (1U << 1U), 1U << 1U) << "released open-drain output is pulled high";
     ASSERT_TRUE(gpio.write(0x28U, byte, 1U << 1U, write_context)); // ODR low -> pull low
-    EXPECT_EQ(inputLevels(gpio) & (1U << 1U), 0U)
-        << "open-drain low wins over the internal pull-up";
+    EXPECT_EQ(inputLevels(gpio) & (1U << 1U), 0U) << "open-drain low wins over the internal pull-up";
 
     ASSERT_TRUE(gpio.write(0x0cU, word, 0U, write_context));
     ASSERT_TRUE(gpio.write(0x18U, word, 1U << 1U, write_context)); // released, no pull
-    EXPECT_EQ(inputLevels(gpio) & (1U << 1U), 0U)
-        << "released open-drain without a pull is deterministically low";
+    EXPECT_EQ(inputLevels(gpio) & (1U << 1U), 0U) << "released open-drain without a pull is deterministically low";
 }
 
 // §9.1 rules 1-3: external push-pull wins over pulls, and a conflicting
@@ -54,10 +51,8 @@ TEST(GpioElectricalTest, ExternalDriveWinsAndContentionIsCountedOnce) {
     ASSERT_TRUE(gpio.write(0x00U, word, 0U, write_context)); // all inputs
     ASSERT_TRUE(gpio.write(0x0cU, word, 1U << 4U, write_context)); // pin2 pull-up
     gpio.setInput(2, false);
-    EXPECT_EQ(inputLevels(gpio) & (1U << 2U), 0U)
-        << "external drive wins over an internal pull-up";
-    EXPECT_EQ(gpio.contentionCount(2U), 0U)
-        << "an input-mode pin has no internal driver to contend";
+    EXPECT_EQ(inputLevels(gpio) & (1U << 2U), 0U) << "external drive wins over an internal pull-up";
+    EXPECT_EQ(gpio.contentionCount(2U), 0U) << "an input-mode pin has no internal driver to contend";
     gpio.releaseInput(2);
     EXPECT_EQ(inputLevels(gpio) & (1U << 2U), 1U << 2U);
 
@@ -93,12 +88,10 @@ TEST(GpioElectricalTest, UnbondedPinsReadZeroAndIgnoreWrites) {
     EXPECT_EQ(inputLevels(gpio) & (1U << 4U), 0U);
     EXPECT_TRUE(edges.empty()) << "an unbonded pin suppresses edge reporting";
     gpio.setInput(4, true);
-    EXPECT_EQ(inputLevels(gpio) & (1U << 4U), 0U)
-        << "an unbonded pin ignores external drive";
+    EXPECT_EQ(inputLevels(gpio) & (1U << 4U), 0U) << "an unbonded pin ignores external drive";
     EXPECT_TRUE(edges.empty()) << "an unbonded pin reports no edge";
     gpio.setBonded(4, true);
-    EXPECT_EQ(inputLevels(gpio) & (1U << 4U), 1U << 4U)
-        << "bonding restores the already-driven external level";
+    EXPECT_EQ(inputLevels(gpio) & (1U << 4U), 1U << 4U) << "bonding restores the already-driven external level";
     EXPECT_EQ(edges, (std::vector<bool>{true}));
 }
 
@@ -117,8 +110,7 @@ TEST(GpioElectricalTest, AlternateFunctionRoutingSelectsOneSignalPerAfr) {
     });
     ASSERT_TRUE(gpio.activeAlternateFunction(6U).has_value());
     EXPECT_EQ(*gpio.activeAlternateFunction(6U), 7U);
-    EXPECT_EQ(inputLevels(gpio) & (1U << 6U), 1U << 6U)
-        << "the selected AF signal drives the pin";
+    EXPECT_EQ(inputLevels(gpio) & (1U << 6U), 1U << 6U) << "the selected AF signal drives the pin";
     ASSERT_FALSE(usart_samples.empty());
     EXPECT_TRUE(usart_samples.back());
 
@@ -132,8 +124,7 @@ TEST(GpioElectricalTest, AlternateFunctionRoutingSelectsOneSignalPerAfr) {
     EXPECT_FALSE(gpio.activeAlternateFunction(6U).has_value());
     usart_level = false;
     gpio.refreshPin(6U);
-    EXPECT_TRUE(usart_samples.size() == 1U)
-        << "a disconnected signal no longer samples the pin";
+    EXPECT_TRUE(usart_samples.size() == 1U) << "a disconnected signal no longer samples the pin";
 
     bool timer_level = false;
     std::vector<bool> timer_samples;
@@ -176,16 +167,13 @@ TEST(GpioElectricalTest, AlternateFunctionOpenDrainOnlyPullsLow) {
     ASSERT_TRUE(gpio.write(0x0cU, word, 1U << 10U, write_context)); // pull-up
     bool level = true;
     gpio.attachAlternateFunction(5U, 2U, fil::stm32g4::GpioAfSignal{
-        [&](const fil::sim::SimTimeNs) { return std::optional<bool>{level}; },
-        {},
+        [&](const fil::sim::SimTimeNs) { return std::optional<bool>{level}; }, {},
     });
     ASSERT_EQ(gpio.activeAlternateFunction(5U).value_or(0xffU), 2U);
-    EXPECT_EQ(inputLevels(gpio) & (1U << 5U), 1U << 5U)
-        << "open-drain AF high is released and pulled up";
+    EXPECT_EQ(inputLevels(gpio) & (1U << 5U), 1U << 5U) << "open-drain AF high is released and pulled up";
     level = false;
     gpio.refreshPin(5U);
-    EXPECT_EQ(inputLevels(gpio) & (1U << 5U), 0U)
-        << "open-drain AF low overrides the pull-up";
+    EXPECT_EQ(inputLevels(gpio) & (1U << 5U), 0U) << "open-drain AF low overrides the pull-up";
 }
 
 // §9.4.1/§9.4.3/§9.4.4: port-specific reset values and OTYPER reserved bits.
@@ -209,8 +197,7 @@ TEST(GpioElectricalTest, AnalogModeIgnoresExternalDigitalDrive) {
     fil::stm32g4::GpioPeripheral gpio("GPIOC");
     ASSERT_TRUE(gpio.write(0x00U, word, 3U << 2U, write_context)); // pin1 analog
     gpio.setInput(1, true);
-    EXPECT_EQ(inputLevels(gpio) & (1U << 1U), 0U)
-        << "IDR reads zero in analog mode even with an external drive";
+    EXPECT_EQ(inputLevels(gpio) & (1U << 1U), 0U) << "IDR reads zero in analog mode even with an external drive";
     EXPECT_EQ(gpio.contentionCount(1U), 0U);
 }
 

@@ -157,8 +157,7 @@ TEST(UsartTimingTest, InjectsParityFramingNoiseAndOverrunErrors) {
     uart.injectRx(bytes);
     ASSERT_EQ(loop.runDueEvents(loop.now() + frame).events_executed, 1U);
     ASSERT_EQ(loop.runDueEvents(loop.now() + frame).events_executed, 1U);
-    EXPECT_NE(uart.peekRegister(isr) & ore_flag, 0U)
-        << "a second completed frame while RDR is full raises ORE";
+    EXPECT_NE(uart.peekRegister(isr) & ore_flag, 0U) << "a second completed frame while RDR is full raises ORE";
     const auto first = uart.read(rdr, byte, read_context);
     ASSERT_TRUE(first);
     EXPECT_EQ(first.value(), 0xaaU);
@@ -211,8 +210,7 @@ TEST(UsartTimingTest, CtsGatesTransmissionAndRtsMirrorsReceiverState) {
 
     uart.setCts(false);
     ASSERT_TRUE(uart.write(tdr, byte, 'C', write_context));
-    EXPECT_EQ(loop.runDueEvents(loop.now() + frame).events_executed, 0U)
-        << "CTS deasserted holds the transmitter";
+    EXPECT_EQ(loop.runDueEvents(loop.now() + frame).events_executed, 0U) << "CTS deasserted holds the transmitter";
     EXPECT_TRUE(uart.txLog().empty());
 
     uart.setCts(true);
@@ -251,8 +249,7 @@ TEST(UsartTimingTest, ClockGatePausesAndResumesTxRxAndIdle) {
     EXPECT_EQ(loop.runDueEvents(resume + remaining - 1U).events_executed, 0U);
     ASSERT_EQ(loop.runDueEvents(resume + remaining).events_executed, 1U);
     ASSERT_EQ(uart.txLog().size(), 1U);
-    EXPECT_EQ(uart.txLog().front().time_ns, resume + remaining)
-        << "completion preserves the remaining frame delay";
+    EXPECT_EQ(uart.txLog().front().time_ns, resume + remaining) << "completion preserves the remaining frame delay";
 
     uart.injectRx(0x42U);
     ASSERT_EQ(loop.runDueEvents(loop.now() + half).events_executed, 0U);
@@ -421,8 +418,7 @@ TEST(UsartTimingTest, FifoTransmitThresholdDrivesTxftAndInterrupt) {
     }
     EXPECT_EQ(uart.peekRegister(isr) & txft_flag, 0U) << "TXFIFO is full";
     static_cast<void>(loop.runDueEvents(frame));
-    EXPECT_NE(uart.peekRegister(isr) & txft_flag, 0U)
-        << "one empty TXFIFO location matches the 1/8 threshold";
+    EXPECT_NE(uart.peekRegister(isr) & txft_flag, 0U) << "one empty TXFIFO location matches the 1/8 threshold";
     EXPECT_TRUE(uart.irqLevel(0U));
 }
 

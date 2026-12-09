@@ -16,32 +16,24 @@
 namespace {
 
 std::filesystem::path writeFakeOpenOcd(
-    const fil::test::TemporaryDirectory& directory,
-    const std::uint32_t r0 = 0x20000000U
+    const fil::test::TemporaryDirectory& directory, const std::uint32_t r0 = 0x20000000U
 ) {
     std::ostringstream script;
-    script << "#!/bin/sh\n"
-           << "capture=$2\n"
-           << "while IFS= read -r line; do\n"
-           << "  case \"$line\" in\n"
+    script << "#!/bin/sh\n" << "capture=$2\n"
+           << "while IFS= read -r line; do\n" << "  case \"$line\" in\n"
            << "    dump_image*)\n"
            << "      path=$(printf '%s\\n' \"$line\" | sed -E 's/^dump_image \\{([^}]*)\\}.*/\\1/')\n"
-           << "      printf '\\000\\000\\000\\000' > \"$path\"\n"
-           << "      ;;\n"
-           << "  esac\n"
-           << "done < \"$capture\"\n"
+           << "      printf '\\000\\000\\000\\000' > \"$path\"\n" << "      ;;\n"
+           << "  esac\n" << "done < \"$capture\"\n"
            << "echo FIL_CHIP_ID=0x10000469\n";
     for (const std::string_view name : fil::hardware::comparableRegisterNames()) {
         const std::uint32_t value = name == "r0" ? r0 : 0U;
-        script << "echo FIL_REG_" << name << "='" << name << " (/32): 0x"
-               << std::hex << value << std::dec << "'\n";
+        script << "echo FIL_REG_" << name << "='" << name << " (/32): 0x" << std::hex << value << std::dec << "'\n";
     }
     const auto path = directory.write("fake-openocd", script.str());
     std::filesystem::permissions(
-        path,
-        std::filesystem::perms::owner_read
-            | std::filesystem::perms::owner_write
-            | std::filesystem::perms::owner_exec
+        path, std::filesystem::perms::owner_read
+            | std::filesystem::perms::owner_write | std::filesystem::perms::owner_exec
     );
     return path;
 }
@@ -106,14 +98,10 @@ TEST(HardwareComparisonTest, ProbeFixtureInitializesTheCompleteComparisonState) 
     EXPECT_EQ(snapshot.value().registers[16].value, 0x61000000U);
     ASSERT_EQ(snapshot.value().memory.size(), 1U);
     EXPECT_EQ(
-        snapshot.value().memory.front().bytes,
-        (std::vector<std::uint8_t>{
-            0x44U, 0x33U, 0x22U, 0x11U,
-            0x5aU, 0x5aU, 0xa5U, 0xa5U,
-            0xdeU, 0xc0U, 0xadU, 0x0bU,
-            0xefU, 0xbeU, 0xedU, 0xfeU,
-        })
-    );
+        snapshot.value().memory.front().bytes, (std::vector<std::uint8_t>{
+            0x44U, 0x33U, 0x22U, 0x11U, 0x5aU, 0x5aU, 0xa5U, 0xa5U,
+            0xdeU, 0xc0U, 0xadU, 0x0bU, 0xefU, 0xbeU, 0xedU, 0xfeU,
+        }) );
 }
 
 TEST(HardwareComparisonTest, ReportsOnlySelectedDifferences) {
@@ -162,17 +150,13 @@ TEST(HardwareComparisonTest, RunsHermeticCliComparison) {
     fil::test::TemporaryDirectory directory{"fil-compare-cli-test"};
     const auto fake = writeFakeOpenOcd(directory);
     const auto config = directory.write(
-        "board.json",
-        std::string("{\n")
-            + "  \"schema_version\": 1,\n"
-            + "  \"name\": \"comparison-fixture\",\n"
+        "board.json", std::string("{\n")
+            + "  \"schema_version\": 1,\n" + "  \"name\": \"comparison-fixture\",\n"
             + "  \"mcu\": \"" + (std::filesystem::path(FIL_SOURCE_DIR)
                 / "configs/mcus/stm32g474retx.json").string() + "\",\n"
             + "  \"elf\": \"" + (std::filesystem::path(FIL_SOURCE_DIR)
-                / "tests/fixtures/elf/split_image.elf").string() + "\",\n"
-            + "  \"vector_base\": \"0x08000000\"\n"
-            + "}\n"
-    );
+                / "tests/fixtures/elf/split_image.elf").string() + "\",\n" + "  \"vector_base\": \"0x08000000\"\n"
+            + "}\n" );
     const std::vector<std::string> owned{
         "compare-stlink", config.string(), "--openocd", fake.string(),
         "--max-instructions", "20", "--register", "r0",

@@ -502,8 +502,7 @@ void RccPeripheral::diagnoseClock(
     ClockDiagnostic diag{offset, value, std::move(reason)};
     last_clock_diagnostic_ = diag;
     traceEvent("clock_diagnostic", {
-        {"offset", std::to_string(diag.offset)}, {"value", std::to_string(diag.value)},
-        {"reason", diag.reason},
+        {"offset", std::to_string(diag.offset)}, {"value", std::to_string(diag.value)}, {"reason", diag.reason},
     });
     if (clock_diagnostic_callback_) clock_diagnostic_callback_(diag);
 }

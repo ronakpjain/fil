@@ -172,8 +172,7 @@ struct GdbSession::Implementation {
         return sendPacket(payload);
     }
     [[nodiscard]] bool sendStopReply(
-        const std::uint8_t signal, const std::string_view key,
-        const std::uint32_t value ) {
+        const std::uint8_t signal, const std::string_view key, const std::uint32_t value ) {
         std::string payload = "T";
         payload += detail::hexValue(signal, 1U);
         payload.append(key);
@@ -215,8 +214,7 @@ void GdbSession::Implementation::refreshCombinedBreakpoints() {
         combined_breakpoints.end(), hardware_breakpoints.begin(), hardware_breakpoints.end() );
     std::sort(combined_breakpoints.begin(), combined_breakpoints.end());
     combined_breakpoints.erase(
-        std::unique(combined_breakpoints.begin(), combined_breakpoints.end()), combined_breakpoints.end()
-    );
+        std::unique(combined_breakpoints.begin(), combined_breakpoints.end()), combined_breakpoints.end() );
 }
 
 bool GdbSession::Implementation::handleRegisterRead(const std::string_view text) {
@@ -246,8 +244,7 @@ bool GdbSession::Implementation::handleMemoryRead(const std::string_view packet)
 }
 
 bool GdbSession::Implementation::handleMemoryWrite(
-    const std::string_view packet, const bool binary
-) {
+    const std::string_view packet, const bool binary ) {
     const auto comma = packet.find(',');
     if (comma == std::string_view::npos) return replyError();
     const auto colon = packet.find(':', comma + 1U);
@@ -273,8 +270,7 @@ bool GdbSession::Implementation::handleMemoryWrite(
 }
 
 bool GdbSession::Implementation::handleBreakpoint(
-    const std::string_view packet, const bool insert
-) {
+    const std::string_view packet, const bool insert ) {
     if (packet.size() < 2U) return replyError();
     const char type = packet[1U];
     if (type < '0' || type > '4') return replyError();
@@ -347,8 +343,7 @@ bool GdbSession::Implementation::resume(const std::string_view packet) {
 namespace {
 
 Result<sim::WorldRunResult> advanceNetwork(
-    sim::World& world, sim::Board& board, const sim::BoardRunOptions* run, const std::uint64_t window_ns
-) {
+    sim::World& world, sim::Board& board, const sim::BoardRunOptions* run, const std::uint64_t window_ns ) {
     sim::WorldRunOptions options;
     options.debug_board = &board;
     options.debug_run = run;
@@ -707,8 +702,7 @@ bool GdbSession::Implementation::dispatch(const std::string_view packet) {
 }
 
 GdbSession::GdbSession(
-    sim::Board& board, RspTransport& transport,
-    GdbServerOptions options, DebugEndpoint* monitor,
+    sim::Board& board, RspTransport& transport, GdbServerOptions options, DebugEndpoint* monitor,
     DebugEndpoint* live ) : implementation_(std::make_unique<Implementation>(
         board, transport, std::move(options), monitor, live )) {}
 
@@ -752,8 +746,7 @@ bool waitForConnection(const int listener, const bool monitor_active, const bool
 } // namespace
 
 Result<GdbSessionEnd> serveGdb(
-    sim::Board& board, const GdbServerOptions& options,
-    std::ostream& out ) {
+    sim::Board& board, const GdbServerOptions& options, std::ostream& out ) {
     std::uint16_t gdb_port = options.port;
     auto listener = net::openTcpListener(options.bind_address, options.port, gdb_port);
     if (!listener) return listener.error();

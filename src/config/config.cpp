@@ -100,8 +100,7 @@ private:
             if (!value) {
                 return value.error();
             }
-            object.emplace_back( std::move(key).value(),
-                std::make_unique<JsonValue>(std::move(value).value()) );
+            object.emplace_back( std::move(key).value(), std::make_unique<JsonValue>(std::move(value).value()) );
  skipWhitespace();
             if (consume('}')) {
                 return JsonValue{std::move(object)};
@@ -159,8 +158,7 @@ private:
             }
             const char escaped = input_[position_++];
             switch (escaped) {
-            case '"': case '\\':
-            case '/': result.push_back(escaped);
+            case '"': case '\\': case '/': result.push_back(escaped);
                 break;
             case 'b': result.push_back('\b');
                 break;
@@ -286,8 +284,7 @@ private:
             }
         }
         return Error{
-            ErrorCategory::parse, std::move(message),
-            SourceContext{path_, line, column},
+            ErrorCategory::parse, std::move(message), SourceContext{path_, line, column},
         };
     }
  std::string_view input_;
@@ -327,8 +324,7 @@ const JsonValue* find(const JsonValue::Object& object, const std::string_view ke
 
 /// @brief Validates that a JSON value is an object.
 Result<const JsonValue::Object*> requireObject( const JsonValue& value,
-    const std::filesystem::path& path, const std::string_view description
-) {
+    const std::filesystem::path& path, const std::string_view description ) {
     const auto* object = std::get_if<JsonValue::Object>(&value.storage);
     if (object == nullptr) {
         return configError(path, std::string(description) + " must be an object");
@@ -338,8 +334,7 @@ Result<const JsonValue::Object*> requireObject( const JsonValue& value,
 
 /// @brief Gets a required object field.
 Result<const JsonValue*> requireField( const JsonValue::Object& object,
-    const std::filesystem::path& path, const std::string_view key
-) {
+    const std::filesystem::path& path, const std::string_view key ) {
     const JsonValue* value = find(object, key);
     if (value == nullptr) {
         return configError(path, "missing required key '" + std::string(key) + "'");
@@ -349,8 +344,7 @@ Result<const JsonValue*> requireField( const JsonValue::Object& object,
 
 /// @brief Rejects object keys outside an explicit schema allowlist.
 Result<void> rejectUnknown( const JsonValue::Object& object,
-    const std::filesystem::path& path, const std::initializer_list<std::string_view> allowed
-) {
+    const std::filesystem::path& path, const std::initializer_list<std::string_view> allowed ) {
     for (const auto& [key, value] : object) {
         if (std::ranges::find(allowed, key) == allowed.end()) return configError(path, "unknown key '" + key + "'");
     }
@@ -359,16 +353,14 @@ Result<void> rejectUnknown( const JsonValue::Object& object,
 
 /// @brief Gets a required string field.
 Result<std::string> requireString( const JsonValue::Object& object,
-    const std::filesystem::path& path, const std::string_view key
-) {
+    const std::filesystem::path& path, const std::string_view key ) {
     auto field = requireField(object, path, key);
     if (!field) return field.error();
     return stringValue(*field.value(), path, key);
 }
 
 /// @brief Converts a JSON value to a string with a field-oriented diagnostic.
-Result<std::string> stringValue( const JsonValue& value,
-    const std::filesystem::path& path, const std::string_view key
+Result<std::string> stringValue( const JsonValue& value, const std::filesystem::path& path, const std::string_view key
 ) {
     const auto* string = std::get_if<std::string>(&value.storage);
     if (string == nullptr) {
@@ -378,8 +370,7 @@ Result<std::string> stringValue( const JsonValue& value,
 }
 
 /// @brief Converts a JSON value to a Boolean with a field-oriented diagnostic.
-Result<bool> booleanValue( const JsonValue& value,
-    const std::filesystem::path& path, const std::string_view key
+Result<bool> booleanValue( const JsonValue& value, const std::filesystem::path& path, const std::string_view key
 ) {
     const auto* boolean = std::get_if<bool>(&value.storage);
     if (boolean == nullptr) {
@@ -390,8 +381,7 @@ Result<bool> booleanValue( const JsonValue& value,
 
 /// @brief Validates that a JSON value is an array.
 Result<const JsonValue::Array*> requireArray( const JsonValue& value,
-    const std::filesystem::path& path, const std::string_view description
-) {
+    const std::filesystem::path& path, const std::string_view description ) {
     const auto* array = std::get_if<JsonValue::Array>(&value.storage);
     if (array == nullptr) {
         return configError(path, std::string(description) + " must be an array");
@@ -401,8 +391,7 @@ Result<const JsonValue::Array*> requireArray( const JsonValue& value,
 
 /// @brief Converts a JSON integer or numeric string to an unsigned value.
 Result<std::uint64_t> numericValue( const JsonValue& value,
-    const std::filesystem::path& path, const std::string_view key
-) {
+    const std::filesystem::path& path, const std::string_view key ) {
     if (const auto* number = std::get_if<std::uint64_t>(&value.storage)) {
         return *number;
     }
@@ -418,8 +407,7 @@ Result<std::uint64_t> numericValue( const JsonValue& value,
 
 /// @brief Gets a required unsigned numeric field.
 Result<std::uint64_t> requireUnsigned( const JsonValue::Object& object,
-    const std::filesystem::path& path, const std::string_view key
-) {
+    const std::filesystem::path& path, const std::string_view key ) {
     auto field = requireField(object, path, key);
     if (!field) {
         return field.error();
@@ -429,8 +417,7 @@ Result<std::uint64_t> requireUnsigned( const JsonValue::Object& object,
 
 /// @brief Gets a required unsigned field constrained to 32 bits.
 Result<std::uint32_t> requireUint32( const JsonValue::Object& object,
-    const std::filesystem::path& path, const std::string_view key
-) {
+    const std::filesystem::path& path, const std::string_view key ) {
     auto value = requireUnsigned(object, path, key);
     if (!value) {
         return value.error();
@@ -448,8 +435,7 @@ static Result<void> validateSchema(const JsonValue::Object& object, const std::f
         return version.error();
     }
     if (version.value() != current_schema_version) {
-        return configError( path,
-            "unsupported schema_version " + std::to_string(version.value())
+        return configError( path, "unsupported schema_version " + std::to_string(version.value())
                 + "; expected " + std::to_string(current_schema_version) );
     }
     return {};
@@ -496,8 +482,7 @@ using namespace detail;
 /// @brief Parses a named object after validating its keyed-object shape.
 template <typename Value, typename ParseEntry> Result<std::vector<Value>> parseNamedObject(
     const JsonValue& value, const std::filesystem::path& path,
-    const std::string_view description, ParseEntry&& parse_entry
-) {
+    const std::string_view description, ParseEntry&& parse_entry ) {
     auto entries = requireObject(value, path, description);
     if (!entries) return entries.error();
     std::vector<Value> result;
@@ -737,8 +722,7 @@ Result<std::vector<SpiConfig>> parseSpi(const JsonValue& value, const std::files
             return config;
         });
 }
- template <typename Value>
-Result<void> parseOptionalSection(const ConfigDocument& document, const std::string_view key,
+ template <typename Value> Result<void> parseOptionalSection(const ConfigDocument& document, const std::string_view key,
     Result<Value> (*parse)(const JsonValue&, const std::filesystem::path&), Value& destination) {
     if (const auto* value = find(document.root, key)) {
         auto parsed = parse(*value, document.path);
@@ -902,8 +886,7 @@ Result<void> parseOptionalSection(const ConfigDocument& document, const std::str
 }
  std::string normalize(const McuConfig& config) {
     std::ostringstream output;
-    output << "schema_version: " << config.schema_version << '\n' << "type: mcu\n"
-           << "name: " << config.name << '\n'
+    output << "schema_version: " << config.schema_version << '\n' << "type: mcu\n" << "name: " << config.name << '\n'
            << "flash: " << hex32(config.flash_base) << "+" << config.flash_size << '\n'
            << "sram: " << hex32(config.sram_base) << "+" << config.sram_size << '\n'
            << "ccm_sram: " << hex32(config.ccm_sram_base) << "+" << config.ccm_sram_size << '\n'

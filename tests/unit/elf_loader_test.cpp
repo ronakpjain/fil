@@ -27,10 +27,8 @@ std::vector<std::uint8_t> fixtureBytes() {
 
 /// @brief Writes a mutated ELF image for a negative parser test.
 std::filesystem::path writeTemporaryElf(
-    const fil::test::TemporaryDirectory& directory,
-    const std::string& name,
-    const std::vector<std::uint8_t>& bytes
-) {
+    const fil::test::TemporaryDirectory& directory, const std::string& name,
+    const std::vector<std::uint8_t>& bytes ) {
     const auto* data = reinterpret_cast<const char*>(bytes.data());
     return directory.write(name, std::string_view(data, bytes.size()));
 }
@@ -77,8 +75,7 @@ TEST(ElfLoaderTest, LoadsSymbolsAndAttributes) {
     }
 
     const fil::elf::ElfSymbol* reset = image.value().symbolAtOrBefore(0x0800000aU);
-    EXPECT_TRUE(reset != nullptr && reset->name == "Reset_Handler")
-        << "finds nearest function symbol";
+    EXPECT_TRUE(reset != nullptr && reset->name == "Reset_Handler") << "finds nearest function symbol";
     EXPECT_TRUE(reset != nullptr && reset->function) << "preserves function symbol type";
     EXPECT_TRUE(reset != nullptr && reset->address == 0x08000008U)
         << "normalizes the Thumb bit in function symbol addresses";
@@ -95,8 +92,7 @@ TEST(ElfLoaderTest, RejectsMalformedImages) {
     auto bad_magic_bytes = fixtureBytes();
     bad_magic_bytes[0] = 0;
     const auto bad_magic = fil::elf::load(
-        writeTemporaryElf(directory, "bad-magic.elf", bad_magic_bytes)
-    );
+        writeTemporaryElf(directory, "bad-magic.elf", bad_magic_bytes) );
 
     auto bad_sizes_bytes = fixtureBytes();
     // ELF32 e_phoff is at 28; p_filesz/p_memsz are at +16/+20 in the first entry.
@@ -107,14 +103,12 @@ TEST(ElfLoaderTest, RejectsMalformedImages) {
     writeU32(bad_sizes_bytes, program_headers + 16U, 64U);
     writeU32(bad_sizes_bytes, program_headers + 20U, 32U);
     const auto bad_sizes = fil::elf::load(
-        writeTemporaryElf(directory, "bad-sizes.elf", bad_sizes_bytes)
-    );
+        writeTemporaryElf(directory, "bad-sizes.elf", bad_sizes_bytes) );
 
     auto overlap_bytes = fixtureBytes();
     writeU32(overlap_bytes, program_headers + 32U + 12U, 0x08000000U);
     const auto overlap = fil::elf::load(
-        writeTemporaryElf(directory, "overlap.elf", overlap_bytes)
-    );
+        writeTemporaryElf(directory, "overlap.elf", overlap_bytes) );
 
     auto wrap_bytes = fixtureBytes();
     writeU32(wrap_bytes, program_headers + 32U + 12U, 0xfffffffeU);
@@ -122,12 +116,10 @@ TEST(ElfLoaderTest, RejectsMalformedImages) {
 
     std::vector<std::uint8_t> truncated(20, 0);
     const auto short_file = fil::elf::load(
-        writeTemporaryElf(directory, "truncated.elf", truncated)
-    );
+        writeTemporaryElf(directory, "truncated.elf", truncated) );
     const auto bad_vector = fil::elf::load(fixture_path, 0x08010000U);
 
-    EXPECT_TRUE(!bad_magic && bad_magic.error().message.find("magic") != std::string::npos)
-        << "rejects bad ELF magic";
+    EXPECT_TRUE(!bad_magic && bad_magic.error().message.find("magic") != std::string::npos) << "rejects bad ELF magic";
     EXPECT_TRUE(!bad_sizes && bad_sizes.error().message.find("p_filesz") != std::string::npos)
         << "rejects p_filesz greater than p_memsz";
     EXPECT_TRUE(!overlap && overlap.error().message.find("overlap") != std::string::npos)

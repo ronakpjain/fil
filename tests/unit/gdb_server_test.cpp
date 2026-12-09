@@ -114,8 +114,7 @@ std::string decodeMonitorOutput(const std::string& payload) {
     std::string text;
     for (std::size_t index = 1U; index + 1U < payload.size(); index += 2U) {
         text.push_back(static_cast<char>(
-            std::stoi(payload.substr(index, 2U), nullptr, 16)
-        ));
+            std::stoi(payload.substr(index, 2U), nullptr, 16) ));
     }
     return text;
 }
@@ -137,12 +136,9 @@ std::unique_ptr<fil::sim::Board> loadFixture() {
 }
 
 GdbSessionEnd serve(
-    fil::sim::Board& board,
-    ScriptedTransport& transport,
-    const GdbServerOptions& options = {},
-    fil::debug::DebugEndpoint* monitor = nullptr,
-    fil::debug::DebugEndpoint* live = nullptr
-) {
+    fil::sim::Board& board, ScriptedTransport& transport,
+    const GdbServerOptions& options = {}, fil::debug::DebugEndpoint* monitor = nullptr,
+    fil::debug::DebugEndpoint* live = nullptr ) {
     GdbSession session(board, transport, options, monitor, live);
     const auto result = session.run();
     EXPECT_TRUE(result.hasValue());
@@ -151,12 +147,9 @@ GdbSessionEnd serve(
 
 /** @brief Runs a session expecting detach and returns the reply payloads. */
 std::vector<std::string> serveAndReplies(
-    fil::sim::Board& board,
-    ScriptedTransport& transport,
-    const GdbServerOptions& options = {},
-    fil::debug::DebugEndpoint* monitor = nullptr,
-    fil::debug::DebugEndpoint* live = nullptr
-) {
+    fil::sim::Board& board, ScriptedTransport& transport,
+    const GdbServerOptions& options = {}, fil::debug::DebugEndpoint* monitor = nullptr,
+    fil::debug::DebugEndpoint* live = nullptr ) {
     EXPECT_EQ(serve(board, transport, options, monitor, live), GdbSessionEnd::detached);
     return repliesOf(transport.output());
 }
@@ -177,8 +170,7 @@ std::uint32_t probePcAfter(const std::uint32_t max_instructions) {
 /** @brief Installs a semihosting BKPT (SYS_WRITE0 of the message at 0x20000000). */
 bool installSemihostingBreakpoint(fil::sim::Board& board) {
     const std::uint32_t pc = board.cpu().state().r[15];
-    const bool loaded = board.memory().loadBytes(pc, std::array<std::uint8_t, 2>{0xabU, 0xbeU})
-        .hasValue();
+    const bool loaded = board.memory().loadBytes(pc, std::array<std::uint8_t, 2>{0xabU, 0xbeU}) .hasValue();
     board.cpu().state().r[0] = 0x04U; // SYS_WRITE0
     board.cpu().state().r[1] = 0x20000000U;
     return loaded;
@@ -195,8 +187,7 @@ std::uint32_t dirtyResetState(fil::sim::Board& board) {
 /** @brief Monitor endpoint that executes one command on the first running service. */
 class FakeMonitorEndpoint final : public fil::debug::MonitorEndpoint {
 public:
-    FakeMonitorEndpoint(fil::sim::Board& board, std::string command)
-        : board_(board), command_(std::move(command)) {}
+    FakeMonitorEndpoint(fil::sim::Board& board, std::string command) : board_(board), command_(std::move(command)) {}
 
     void service(const bool running) override {
         if (executed_ || !running) return;
@@ -415,8 +406,7 @@ TEST(GdbServerTest, SemihostingWritesThroughTheConsole) {
     ASSERT_NE(board, nullptr);
     const std::string message = "hello";
     ASSERT_TRUE(board->memory().loadBytes(0x20000000U,
-        std::span<const std::uint8_t>(
-            reinterpret_cast<const std::uint8_t*>(message.data()), message.size()
+        std::span<const std::uint8_t>( reinterpret_cast<const std::uint8_t*>(message.data()), message.size()
         )).hasValue());
     ASSERT_TRUE(installSemihostingBreakpoint(*board));
 
@@ -513,8 +503,7 @@ TEST(GdbServerTest, MonitorReadsDoNotHaltRunningTarget) {
     EXPECT_EQ(serve(*board, transport, {}, &monitor), GdbSessionEnd::detached);
     EXPECT_TRUE(monitor.executed()) << "monitor is serviced while the target runs";
     EXPECT_NE(monitor.reply().find("11223344"), std::string::npos);
-    EXPECT_EQ(board->cpu().state().r[15], target)
-        << "a monitor read cannot halt or advance the target";
+    EXPECT_EQ(board->cpu().state().r[15], target) << "a monitor read cannot halt or advance the target";
 }
 
 TEST(GdbServerTest, ServicesLiveEndpointWhileRunning) {

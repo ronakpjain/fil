@@ -67,8 +67,7 @@ struct LiveGdbSession::Implementation {
 };
 
 bool LiveGdbSession::Implementation::handle(
-    const std::string_view packet, const bool running
-) {
+    const std::string_view packet, const bool running ) {
     if (packet.empty()) return reply("");
     switch (packet.front()) {
     case '?': return reply("S05");
@@ -117,8 +116,7 @@ bool LiveGdbSession::Implementation::handleV(const std::string_view packet) {
 }
 
 bool LiveGdbSession::Implementation::handleMemoryRead(
-    const std::string_view packet, const bool running
-) {
+    const std::string_view packet, const bool running ) {
     // While running, refuse unbacked (side-effecting MMIO) bytes untouched.
     const auto text = detail::readMemoryHexPacket(board, packet, running);
     return text ? reply(*text) : reply("E01");
@@ -144,8 +142,7 @@ public:
         clients_.erase(
             std::remove_if( clients_.begin(), clients_.end(),
                 [](const Client& client) { return client.session->closed(); }
-            ), clients_.end()
-        );
+            ), clients_.end() );
     }
 
 private:
@@ -190,8 +187,7 @@ bool LiveGdbSession::closed() const noexcept {
 }
 
 std::unique_ptr<DebugEndpoint> createLiveGdbServer(
-    sim::Board& board, const int listener_descriptor
-) {
+    sim::Board& board, const int listener_descriptor ) {
     return std::make_unique<LiveGdbServer>(board, listener_descriptor);
 }
 

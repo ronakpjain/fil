@@ -88,13 +88,10 @@ TEST(TraceRecorderTest, ObserverRecordSurvivesRecursiveAppend) {
     trace.setObserver([&](const fil::sim::TraceRecord& record) {
         if (expanding) return;
         expanding = true;
-
-        for (std::int32_t index = 0; index < 1024; ++index) {
-            static_cast<void>(trace.record(
-                static_cast<fil::sim::SimTimeNs>(index + 1), "nested", "event"));
+ for (std::int32_t index = 0; index < 1024; ++index) {
+            static_cast<void>(trace.record( static_cast<fil::sim::SimTimeNs>(index + 1), "nested", "event"));
         }
-
-        EXPECT_EQ(record.time_ns, 7U);
+ EXPECT_EQ(record.time_ns, 7U);
         EXPECT_EQ(record.sequence, 0U);
         EXPECT_EQ(record.source, "outer");
         EXPECT_EQ(record.type, "start");
@@ -189,8 +186,7 @@ TEST(ItmTest, SwoDecoderBuffersPacketsAcrossTransportChunks) {
     EXPECT_TRUE(itm.empty());
 
     const auto second = decoder.push(
-        std::span<const std::uint8_t>(framed.value().data() + 1U, framed.value().size() - 1U),
-        11U);
+        std::span<const std::uint8_t>(framed.value().data() + 1U, framed.value().size() - 1U), 11U);
     ASSERT_TRUE(second.hasValue());
     EXPECT_EQ(decoder.pendingBytes(), 0U);
     ASSERT_EQ(itm.runs().size(), 1U);

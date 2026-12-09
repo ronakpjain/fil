@@ -16,8 +16,7 @@
 namespace {
 
 std::optional<std::uint32_t> hardFloatSymbol(
-    const fil::elf::ElfImage& image,
-    const std::string_view name
+    const fil::elf::ElfImage& image, const std::string_view name
 ) {
     for (const auto& symbol : image.symbols()) {
         if (symbol.name == name) return symbol.address;
@@ -26,8 +25,7 @@ std::optional<std::uint32_t> hardFloatSymbol(
 }
 
 std::optional<std::uint32_t> readHardFloatWord(
-    fil::sim::Board& board,
-    const std::string_view name
+    fil::sim::Board& board, const std::string_view name
 ) {
     const auto address = hardFloatSymbol(board.image(), name);
     if (!address) return std::nullopt;
@@ -85,8 +83,7 @@ TEST(HardFloatFirmwareTest, ExecutesCompiledHardFloatFirmware) {
     };
     for (std::size_t index = 0; index < expected_float_bits.size(); ++index) {
         const auto value = board.memory().read32(
-            *results + static_cast<std::uint32_t>(index * sizeof(std::uint32_t))
-        );
+            *results + static_cast<std::uint32_t>(index * sizeof(std::uint32_t)) );
         EXPECT_TRUE(value && value.value() == expected_float_bits[index])
             << "compiled scalar VFP result has exact binary32 bits";
     }

@@ -28,8 +28,7 @@ namespace {
 class TempStimulusFiles {
 public:
     [[nodiscard]] std::filesystem::path write(
-        const std::filesystem::path& relative,
-        const std::string_view contents
+        const std::filesystem::path& relative, const std::string_view contents
     ) const {
         return directory_.write(relative, contents);
     }
@@ -37,20 +36,15 @@ public:
     [[nodiscard]] std::filesystem::path writeBoard(const std::string_view name) const {
         const auto fixture = fil::test::fixtureBoardConfig(name);
         std::ostringstream json;
-        json << "{\n"
-             << "  \"schema_version\": 1,\n"
-             << "  \"name\": \"" << name << "\",\n"
-             << "  \"mcu\": \"" << fixture.mcu_path.string() << "\",\n"
-             << "  \"elf\": \"" << fixture.elf_path.string() << "\",\n"
-             << "  \"vector_base\": \"0x08000000\",\n"
-             << "  \"can\": {\"FDCAN1\": {\"bus\": \"vehicle\", \"loopback\": false}}\n"
-             << "}\n";
+        json << "{\n" << "  \"schema_version\": 1,\n"
+             << "  \"name\": \"" << name << "\",\n" << "  \"mcu\": \"" << fixture.mcu_path.string() << "\",\n"
+             << "  \"elf\": \"" << fixture.elf_path.string() << "\",\n" << "  \"vector_base\": \"0x08000000\",\n"
+             << "  \"can\": {\"FDCAN1\": {\"bus\": \"vehicle\", \"loopback\": false}}\n" << "}\n";
         return write(std::string(name) + ".json", json.str());
     }
 
     [[nodiscard]] fil::config::NetworkConfig network(
-        const std::filesystem::path& board
-    ) const {
+        const std::filesystem::path& board ) const {
         fil::config::NetworkConfig config;
         config.name = "stimulus-network";
         config.source_path = directory_.root() / "network.json";
@@ -66,8 +60,7 @@ private:
 TEST(StimulusTest, LoadsMixedInputsAndRepeatSchedule) {
     TempStimulusFiles files;
     const auto path = files.write(
-        "mixed.json",
-        R"({
+        "mixed.json", R"({
   "schema_version": 1,
   "name": "mixed-inputs",
   "events": [
@@ -160,8 +153,7 @@ TEST_P(StimulusCanMatchTest, ExpectationMatchesExactBusAndFirmwareOrigin) {
 }
 
 INSTANTIATE_TEST_SUITE_P(StimulusTest, StimulusCanMatchTest,
-    testing::ValuesIn(can_expectation_match_cases),
-    [](const testing::TestParamInfo<ExpectationMatchCase>& info) {
+    testing::ValuesIn(can_expectation_match_cases), [](const testing::TestParamInfo<ExpectationMatchCase>& info) {
         return std::string(info.param.name);
     });
 
@@ -214,15 +206,13 @@ TEST_P(StimulusGpioMatchTest, GpioExpectationMatchesFirmwareOutputRecord) {
 }
 
 INSTANTIATE_TEST_SUITE_P(StimulusTest, StimulusGpioMatchTest,
-    testing::ValuesIn(gpio_expectation_match_cases),
-    [](const testing::TestParamInfo<ExpectationMatchCase>& info) {
+    testing::ValuesIn(gpio_expectation_match_cases), [](const testing::TestParamInfo<ExpectationMatchCase>& info) {
         return std::string(info.param.name);
     });
 
 /** @brief Wires an evaluator into the trace, collecting expectation record types. */
 void observeExpectations(fil::sim::TraceRecorder& trace,
-                         fil::sim::ExpectationEvaluator& evaluator,
-                         std::vector<std::string>& observed) {
+                         fil::sim::ExpectationEvaluator& evaluator, std::vector<std::string>& observed) {
     trace.setObserver([&](const fil::sim::TraceRecord& record) {
         evaluator.observe(record);
         if (record.type.starts_with("expectation_")) observed.push_back(record.type);
@@ -363,8 +353,7 @@ TEST(StimulusTest, EvaluatorValidatesTimeAndDirectWindowOverflow) {
 TEST(StimulusTest, RejectsInvalidEvents) {
     TempStimulusFiles files;
     const auto path = files.write(
-        "invalid.json",
-        R"({
+        "invalid.json", R"({
   "schema_version": 1,
   "name": "invalid",
   "events": [
@@ -385,8 +374,7 @@ TEST(StimulusTest, SchedulesCanGpioAdcAndUsartInputs) {
     ASSERT_TRUE(world.hasValue());
 
     const auto path = files.write(
-        "script.json",
-        R"({
+        "script.json", R"({
   "schema_version": 1,
   "name": "scheduled-inputs",
   "events": [
@@ -485,8 +473,7 @@ TEST_P(StimulusTargetTest, ValidatesTargetsBeforeScheduling) {
 }
 
 INSTANTIATE_TEST_SUITE_P(StimulusTest, StimulusTargetTest,
-    testing::ValuesIn(stimulus_target_cases),
-    [](const testing::TestParamInfo<TargetCase>& info) {
+    testing::ValuesIn(stimulus_target_cases), [](const testing::TestParamInfo<TargetCase>& info) {
         return std::string(info.param.name);
     });
 

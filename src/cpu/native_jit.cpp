@@ -67,8 +67,7 @@ constexpr std::uint32_t kMaxDispatchCodeSize = 1024U * 1024U; // 1 MB max Flash 
 // Discover reachable basic blocks via BFS from entry_pc and split at interior branch targets.
 std::vector<JitBasicBlock> buildBlocks(
     const std::span<const std::uint8_t> code, const std::uint32_t code_base,
-    const std::uint32_t entry_pc, const std::uint32_t seq_stall
-) {
+    const std::uint32_t entry_pc, const std::uint32_t seq_stall ) {
     const auto inCode = [&](const std::uint32_t pc, const std::uint32_t width) noexcept {
         return pc >= code_base && static_cast<std::uint64_t>(pc - code_base) + width <= code.size();
     };
@@ -334,8 +333,7 @@ struct NativeJit::Impl {
         const std::span<const std::uint8_t> code, const std::uint32_t base,
         const std::uint32_t entry_pc, const std::uint64_t cur_exec_gen,
         const std::uint64_t cur_flash_gen, const std::uint32_t cur_seq_stall,
-        const std::uint32_t cur_nonseq_stall, NativeJitStats& stats
-    ) {
+        const std::uint32_t cur_nonseq_stall, NativeJitStats& stats ) {
         const std::uint32_t cur_code_size = static_cast<std::uint32_t>(
             std::min<std::size_t>(code.size(), kMaxDispatchCodeSize));
         if (entry_pc < base || entry_pc - base >= cur_code_size || (entry_pc & 1U) != 0U) {
@@ -598,11 +596,9 @@ bool NativeJit::isPureIdleLoop(
 }
 
 NativeRunResult NativeJit::execute(
-    CpuState& cpu, mem::MemoryBus& memory,
-    const std::uint64_t instruction_budget, const std::uint64_t cycle_budget,
+    CpuState& cpu, mem::MemoryBus& memory, const std::uint64_t instruction_budget, const std::uint64_t cycle_budget,
     const std::uint64_t flash_generation, const std::uint32_t seq_stall,
-    const std::uint32_t nonseq_stall, const bool have_last_fetch,
-    const std::uint32_t last_fetch_end ) {
+    const std::uint32_t nonseq_stall, const bool have_last_fetch, const std::uint32_t last_fetch_end ) {
     NativeRunResult result;
     if (!hostSupported() || instruction_budget == 0U || cycle_budget == 0U
         || cpu.halted || !cpu.thumb || (cpu.xpsr & xpsr_t) == 0U

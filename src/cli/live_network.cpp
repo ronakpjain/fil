@@ -131,10 +131,8 @@ void printLiveTraceRecord(std::ostream& out, const sim::TraceRecord& record,
     }
     out << '\n' << std::flush;
 }
- ExitCode networkMonitorCommand(
-    const std::span<const std::string_view> args, std::ostream& default_out,
-    std::ostream& err, const bool binary_protocol,
-    const ServeEndpoint* endpoint = nullptr ) {
+ ExitCode networkMonitorCommand( const std::span<const std::string_view> args, std::ostream& default_out,
+    std::ostream& err, const bool binary_protocol, const ServeEndpoint* endpoint = nullptr ) {
     const std::string_view command_name = binary_protocol ? "serve" : "watch";
     if (args.size() < 2U) {
         err << "fil: " << command_name << " requires a network config path\n";
@@ -266,11 +264,9 @@ void printLiveTraceRecord(std::ostream& out, const sim::TraceRecord& record,
             err << "fil: serve failed to write protocol hello\n";
             return ExitCode::runtime_error;
         }
-        if (!expectations.empty()) expectation_evaluator.begin( world->eventLoop().now(), world->eventLoop()
-        );
+        if (!expectations.empty()) expectation_evaluator.begin( world->eventLoop().now(), world->eventLoop() );
     } else {
-        if (!expectations.empty()) expectation_evaluator.begin( world->eventLoop().now(), world->eventLoop()
-        );
+        if (!expectations.empty()) expectation_evaluator.begin( world->eventLoop().now(), world->eventLoop() );
         out << "watching network " << network_config.value().name << '\n' << std::flush;
     }
  const sim::SimTimeNs started_at = world->eventLoop().now();
@@ -429,8 +425,7 @@ void printLiveTraceRecord(std::ostream& out, const sim::TraceRecord& record,
             const sim::SimTimeNs sim_elapsed = world->eventLoop().now() - started_at;
             const std::uint64_t wall_elapsed = wall_elapsed_ns();
             if (sim_elapsed > wall_elapsed) {
-                std::this_thread::sleep_for( std::chrono::nanoseconds(sim_elapsed - wall_elapsed)
-                );
+                std::this_thread::sleep_for( std::chrono::nanoseconds(sim_elapsed - wall_elapsed) );
             }
         }
  if (stdin_eof) continue;
@@ -438,8 +433,7 @@ void printLiveTraceRecord(std::ostream& out, const sim::TraceRecord& record,
         const bool buffered = !binary_protocol && std::cin.rdbuf()->in_avail() > 0;
         // Pacing is handled above. Input polling must never add a wait to
         // either paced or back-to-back slices.
-        const std::int32_t ready = buffered ? 1
-            : ::poll(&input, 1, 0);
+        const std::int32_t ready = buffered ? 1 : ::poll(&input, 1, 0);
         if (ready < 0) {
             if (binary_protocol && errno == EINTR) continue;
             if (!expectations.empty()) expectation_evaluator.finish(world->eventLoop().now());
@@ -524,8 +518,7 @@ void printLiveTraceRecord(std::ostream& out, const sim::TraceRecord& record,
                 err << "fil: ignored stdin CAN command for undeclared bus: " << injection.value().bus << '\n';
                 continue;
             }
-            static_cast<void>( bus->inject(injection.value().frame, world->eventLoop().now())
-            );
+            static_cast<void>( bus->inject(injection.value().frame, world->eventLoop().now()) );
         }
     }
     if (!expectations.empty()) expectation_evaluator.finish(world->eventLoop().now());
@@ -552,19 +545,16 @@ public: ScopedSigpipeIgnore() : previous_(std::signal(SIGPIPE, SIG_IGN)) {}
     }
     ScopedSigpipeIgnore(const ScopedSigpipeIgnore&) = delete;
     ScopedSigpipeIgnore& operator=(const ScopedSigpipeIgnore&) = delete;
- private:
-    using SignalHandler = void (*)(std::int32_t);
+ private: using SignalHandler = void (*)(std::int32_t);
     SignalHandler previous_{SIG_ERR};
 };
 
 } // namespace
- ExitCode watchNetworkCommand(
-    const std::span<const std::string_view> args, std::ostream& out,
+ ExitCode watchNetworkCommand( const std::span<const std::string_view> args, std::ostream& out,
     std::ostream& err ) {
     return networkMonitorCommand(args, out, err, false);
 }
- ExitCode serveNetworkCommand(
-    const std::span<const std::string_view> args, std::ostream& out,
+ ExitCode serveNetworkCommand( const std::span<const std::string_view> args, std::ostream& out,
     std::ostream& err ) {
     if (args.size() < 2U) {
         err << "fil: serve requires a network config path\n";

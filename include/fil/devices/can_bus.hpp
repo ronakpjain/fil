@@ -161,8 +161,7 @@ public:
 
     /** @brief Attaches one uniquely named receive callback. */
     [[nodiscard]] Result<NodeId> attach(
-        std::string node, bool loopback,
-        ReceiveCallback callback );
+        std::string node, bool loopback, ReceiveCallback callback );
 
     /** @brief Removes an attachment; unknown IDs are harmless. */
     void detach(NodeId id) noexcept;

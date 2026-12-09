@@ -49,12 +49,9 @@ std::vector<std::uint8_t> erasedPage(const std::uint32_t size) {
 
 /** @brief Wires a FLASH peripheral to a memory backing exactly like Stm32G4 does. */
 void attachEraseToMemory(
-    fil::stm32g4::FlashPeripheral& flash,
-    fil::mem::MemoryBus& memory,
-    const std::uint32_t flash_base = 0x08000000U,
-    const std::uint32_t page_size = 4096U,
-    const std::uint32_t bank_size = 512U * 1024U
-) {
+    fil::stm32g4::FlashPeripheral& flash, fil::mem::MemoryBus& memory,
+    const std::uint32_t flash_base = 0x08000000U, const std::uint32_t page_size = 4096U,
+    const std::uint32_t bank_size = 512U * 1024U ) {
     flash.setEraseGeometry(flash_base, page_size, bank_size);
     flash.setPageEraseCallback(
         [&memory](const std::uint32_t page_base, const std::uint32_t page_size) {
@@ -64,21 +61,16 @@ void attachEraseToMemory(
 }
 
 void unlockFlash(fil::stm32g4::FlashPeripheral& flash) {
-    ASSERT_TRUE(flash.write(flash_keyr, fil::mem::AccessSize::word, 0x45670123U, write_context)
-            .hasValue());
-    ASSERT_TRUE(flash.write(flash_keyr, fil::mem::AccessSize::word, 0xcdef89abU, write_context)
-            .hasValue());
+    ASSERT_TRUE(flash.write(flash_keyr, fil::mem::AccessSize::word, 0x45670123U, write_context) .hasValue());
+    ASSERT_TRUE(flash.write(flash_keyr, fil::mem::AccessSize::word, 0xcdef89abU, write_context) .hasValue());
 }
 
 /** @brief A flash peripheral wired to an erased-initialized mapped backing store. */
 struct FlashMemory {
     explicit FlashMemory(
-        const std::uint32_t size = 8U * 1024U,
-        fil::sim::EventLoop* loop = nullptr,
-        fil::sim::TraceRecorder* trace = nullptr
-    ) : flash(loop, trace) {
-        EXPECT_TRUE(memory.mapFlash(0x08000000U, size, "flash", true).hasValue())
-            << "maps writable flash";
+        const std::uint32_t size = 8U * 1024U, fil::sim::EventLoop* loop = nullptr,
+        fil::sim::TraceRecorder* trace = nullptr ) : flash(loop, trace) {
+        EXPECT_TRUE(memory.mapFlash(0x08000000U, size, "flash", true).hasValue()) << "maps writable flash";
         attachEraseToMemory(flash, memory, 0x08000000U, 4096U, size);
     }
 
@@ -92,31 +84,24 @@ struct FlashMemory {
 // region metadata are simulator policy.
 TEST(FlashRegionTest, MappedFlashIsWritableAndExecutable) {
     fil::mem::MemoryBus memory;
-    ASSERT_TRUE(memory.mapFlash(0x08000000U, 16U * 1024U, "flash", true).hasValue())
-        << "maps writable flash";
+    ASSERT_TRUE(memory.mapFlash(0x08000000U, 16U * 1024U, "flash", true).hasValue()) << "maps writable flash";
 
     const auto erased = memory.read32(0x08000000U);
-    EXPECT_TRUE(erased && erased.value() == 0xffffffffU)
-        << "flash backing initializes to erased bytes";
+    EXPECT_TRUE(erased && erased.value() == 0xffffffffU) << "flash backing initializes to erased bytes";
     const auto region = memory.regions();
     const auto flash = std::find_if(region.begin(), region.end(), [](const auto& info) {
         return info.name == "flash";
     });
     ASSERT_TRUE(flash != region.end());
-    EXPECT_TRUE(flash->writable && flash->executable)
-        << "flash region is writable and executable";
+    EXPECT_TRUE(flash->writable && flash->executable) << "flash region is writable and executable";
 
-    EXPECT_TRUE(memory.write32(0x08000000U, 0xdeadbeefU).hasValue())
-        << "firmware programming writes flash words";
+    EXPECT_TRUE(memory.write32(0x08000000U, 0xdeadbeefU).hasValue()) << "firmware programming writes flash words";
     const auto programmed = memory.read32(0x08000000U);
-    EXPECT_TRUE(programmed && programmed.value() == 0xdeadbeefU)
-        << "reads back programmed words";
+    EXPECT_TRUE(programmed && programmed.value() == 0xdeadbeefU) << "reads back programmed words";
     const auto fetched = memory.read16(
-        0x08000000U,
-        fil::mem::AccessContext{fil::mem::AccessType::instruction_fetch, 0x08000000U}
+        0x08000000U, fil::mem::AccessContext{fil::mem::AccessType::instruction_fetch, 0x08000000U}
     );
-    EXPECT_TRUE(fetched && fetched.value() == 0xbeefU)
-        << "instruction fetches read programmed flash";
+    EXPECT_TRUE(fetched && fetched.value() == 0xbeefU) << "instruction fetches read programmed flash";
 }
 
 /** @brief Verifies the FLASH CR PER/PNB/BKER/STRT sequence erases one mapped page. */
@@ -136,17 +121,13 @@ TEST(FlashPeripheralTest, ErasesSelectedPageThroughMappedBacking) {
 
     // Erase page 2 (PNB = 2): CR = PER | (2 << 3) | STRT | EOPIE.
     EXPECT_TRUE(
-        flash.write(flash_cr, fil::mem::AccessSize::word,
-                    cr_per | (2U << 3U) | cr_strt | cr_eopie, write_context)
-            .hasValue())
-        << "starts a page erase through FLASH_CR";
+        flash.write(flash_cr, fil::mem::AccessSize::word, cr_per | (2U << 3U) | cr_strt | cr_eopie, write_context)
+            .hasValue()) << "starts a page erase through FLASH_CR";
 
     const auto status = flash.read(flash_sr, fil::mem::AccessSize::word, read_context);
     ASSERT_TRUE(status.hasValue());
-    EXPECT_TRUE((status.value() & sr_eop) != 0U)
-        << "FLASH_SR reports EOP after the erase";
-    EXPECT_TRUE((status.value() & sr_bsy) == 0U)
-        << "FLASH_SR reports BSY clear so PHAL_FLASH_erase returns success";
+    EXPECT_TRUE((status.value() & sr_eop) != 0U) << "FLASH_SR reports EOP after the erase";
+    EXPECT_TRUE((status.value() & sr_bsy) == 0U) << "FLASH_SR reports BSY clear so PHAL_FLASH_erase returns success";
 
     const auto erased = memory.read32(0x08002000U);
     EXPECT_TRUE(erased && erased.value() == 0xffffffffU) << "selected page is erased";
@@ -167,17 +148,14 @@ TEST(FlashPeripheralTest, ReprogramsErasedPages) {
 
     ASSERT_TRUE(memory.write32(0x08000000U, 0xcafebabeU).hasValue());
     EXPECT_TRUE(
-        flash.write(flash_cr, fil::mem::AccessSize::word, cr_per | cr_strt, write_context)
-            .hasValue())
+        flash.write(flash_cr, fil::mem::AccessSize::word, cr_per | cr_strt, write_context) .hasValue())
         << "erases page 0";
     const auto after_erase = memory.read32(0x08000000U);
     ASSERT_TRUE(after_erase && after_erase.value() == 0xffffffffU);
 
-    EXPECT_TRUE(memory.write32(0x08000000U, 0xfeedfaceU).hasValue())
-        << "reprograms the erased page";
+    EXPECT_TRUE(memory.write32(0x08000000U, 0xfeedfaceU).hasValue()) << "reprograms the erased page";
     const auto reprogrammed = memory.read32(0x08000000U);
-    EXPECT_TRUE(reprogrammed && reprogrammed.value() == 0xfeedfaceU)
-        << "read back reprogrammed flash";
+    EXPECT_TRUE(reprogrammed && reprogrammed.value() == 0xfeedfaceU) << "read back reprogrammed flash";
 }
 
 /** @brief Verifies the erase sequence is ignored while FLASH_CR stays locked. */
@@ -190,15 +168,12 @@ TEST(FlashPeripheralTest, IgnoresEraseWhileLocked) {
     ASSERT_TRUE(memory.write32(0x08000000U, 0x12345678U).hasValue());
 
     EXPECT_TRUE(
-        flash.write(flash_cr, fil::mem::AccessSize::word, cr_per | cr_strt, write_context)
-            .hasValue());
+        flash.write(flash_cr, fil::mem::AccessSize::word, cr_per | cr_strt, write_context) .hasValue());
     const auto control = flash.read(flash_cr, fil::mem::AccessSize::word, read_context);
     ASSERT_TRUE(control.hasValue());
-    EXPECT_TRUE((control.value() & cr_lock) != 0U)
-        << "locked CR rejects erase control writes";
+    EXPECT_TRUE((control.value() & cr_lock) != 0U) << "locked CR rejects erase control writes";
     const auto preserved = memory.read32(0x08000000U);
-    EXPECT_TRUE(preserved && preserved.value() == 0x12345678U)
-        << "locked flash is not erased";
+    EXPECT_TRUE(preserved && preserved.value() == 0x12345678U) << "locked flash is not erased";
 }
 
 /** @brief Verifies the integrated STM32G4 wires flash erase to memory. */
@@ -218,20 +193,16 @@ TEST(FlashIntegrationTest, RoutesEraseThroughStm32G4) {
     mcu.value()->attachMemory(memory);
 
     EXPECT_TRUE(
-        mcu.value()->router()
-            .write(0x00022008U, fil::mem::AccessSize::word, 0x45670123U, write_context)
+        mcu.value()->router() .write(0x00022008U, fil::mem::AccessSize::word, 0x45670123U, write_context)
             .hasValue());
     EXPECT_TRUE(
-        mcu.value()->router()
-            .write(0x00022008U, fil::mem::AccessSize::word, 0xcdef89abU, write_context)
+        mcu.value()->router() .write(0x00022008U, fil::mem::AccessSize::word, 0xcdef89abU, write_context)
             .hasValue());
 
     ASSERT_TRUE(memory.write32(0x08000000U, 0x5a5a5a5aU).hasValue());
     EXPECT_TRUE(
-        mcu.value()->router()
-            .write(0x00022014U, fil::mem::AccessSize::word,
-                   cr_per | cr_strt | cr_eopie, write_context)
-            .hasValue())
+        mcu.value()->router() .write(0x00022014U, fil::mem::AccessSize::word,
+                   cr_per | cr_strt | cr_eopie, write_context) .hasValue())
         << "routes a page-erase start";
     const auto busy =
         mcu.value()->router().read(0x00022010U, fil::mem::AccessSize::word, read_context);
@@ -241,11 +212,9 @@ TEST(FlashIntegrationTest, RoutesEraseThroughStm32G4) {
         << "the erase completion deadline runs on the shared event loop";
     const auto status =
         mcu.value()->router().read(0x00022010U, fil::mem::AccessSize::word, read_context);
-    EXPECT_TRUE(status && (status.value() & sr_eop) != 0U)
-        << "integrated FLASH_SR reports EOP";
+    EXPECT_TRUE(status && (status.value() & sr_eop) != 0U) << "integrated FLASH_SR reports EOP";
     const auto page = memory.read32(0x08000000U);
-    EXPECT_TRUE(page && page.value() == 0xffffffffU)
-        << "integrated erase clears the mapped flash page";
+    EXPECT_TRUE(page && page.value() == 0xffffffffU) << "integrated erase clears the mapped flash page";
 }
 
 // RM0440 §3.7.1: LATENCY[2:0], PRFTEN/ICEN/DCEN, ICRST/DCRST.
@@ -373,8 +342,7 @@ TEST(FlashPeripheralTest, TimedEraseReportsBusyEopAndInterrupt) {
     const auto duration = flash.operationDuration();
     ASSERT_GT(duration, 0U);
     ASSERT_TRUE(flash.write(
-        flash_cr, fil::mem::AccessSize::word, cr_per | cr_strt | cr_eopie, write_context
-    ).hasValue());
+        flash_cr, fil::mem::AccessSize::word, cr_per | cr_strt | cr_eopie, write_context ).hasValue());
 
     auto status = flash.read(flash_sr, fil::mem::AccessSize::word, read_context);
     ASSERT_TRUE(status);
@@ -395,8 +363,7 @@ TEST(FlashPeripheralTest, TimedEraseReportsBusyEopAndInterrupt) {
     const auto erased = memory.read32(0x08000000U);
     EXPECT_TRUE(erased && erased.value() == 0xffffffffU);
     const auto neighbor = memory.read32(0x08001000U);
-    EXPECT_TRUE(neighbor && neighbor.value() == 0x5a5a5a5aU)
-        << "neighbor page is preserved";
+    EXPECT_TRUE(neighbor && neighbor.value() == 0x5a5a5a5aU) << "neighbor page is preserved";
 
     ASSERT_TRUE(flash.write(flash_sr, fil::mem::AccessSize::word, 1U, write_context));
     EXPECT_FALSE(asserted) << "clearing EOP deasserts the level-derived interrupt";
@@ -419,8 +386,7 @@ TEST(FlashPeripheralTest, TimedEraseFailureSetsOperrAndErrorInterrupt) {
     unlockFlash(flash);
 
     ASSERT_TRUE(flash.write(
-        flash_cr, fil::mem::AccessSize::word, cr_per | cr_strt | cr_errie, write_context
-    ).hasValue());
+        flash_cr, fil::mem::AccessSize::word, cr_per | cr_strt | cr_errie, write_context ).hasValue());
     ASSERT_TRUE(flash.busy());
     ASSERT_EQ(loop.runDueEvents(flash.operationDuration()).events_executed, 1U);
     EXPECT_FALSE(flash.busy());
@@ -443,8 +409,7 @@ TEST(FlashPeripheralTest, OptionByteReloadAppliesBootAndBankBits) {
     fil::stm32g4::FlashPeripheral flash;
     flash.setEraseGeometry(0x08000000U, 4096U, 128U * 1024U);
     ASSERT_EQ(flash.bankSize(), 128U * 1024U);
-    ASSERT_NE(flash.optionBytes() & opt_dbank, 0U)
-        << "ST production image has DBANK=1";
+    ASSERT_NE(flash.optionBytes() & opt_dbank, 0U) << "ST production image has DBANK=1";
 
     std::uint32_t observed = 0U;
     flash.setOptionReloadCallback([&](const std::uint32_t bits) { observed = bits; });
@@ -526,8 +491,7 @@ TEST(FlashPeripheralTest, ProgramsWordPairAtScheduledCompletion) {
     ASSERT_EQ(loop.runDueEvents(flash.operationDuration()).events_executed, 1U);
     ASSERT_EQ(programs.size(), 1U);
     EXPECT_EQ(programs.front().address, 0x08000010U);
-    EXPECT_EQ(programs.front().data, 0xa0000002c0000001ULL)
-        << "staged words assemble little-endian";
+    EXPECT_EQ(programs.front().data, 0xa0000002c0000001ULL) << "staged words assemble little-endian";
 
     const auto status = flash.read(flash_sr, fil::mem::AccessSize::word, read_context);
     ASSERT_TRUE(status);
@@ -585,8 +549,7 @@ TEST(FlashPeripheralTest, ProgramValidationSetsSequenceAlignmentAndSizeFlags) {
     flash.setProgramCallback(callback);
     unlockFlash(flash);
     flash.programData(0x08000000U, word, 0U);
-    EXPECT_NE(flash.peekRegister(flash_sr) & sr_pgserr, 0U)
-        << "PG must be set before data writes";
+    EXPECT_NE(flash.peekRegister(flash_sr) & sr_pgserr, 0U) << "PG must be set before data writes";
     ASSERT_TRUE(flash.write(flash_cr, word, cr_pg, write_context));
 
     struct Case {
@@ -611,8 +574,7 @@ TEST(FlashPeripheralTest, ProgramValidationSetsSequenceAlignmentAndSizeFlags) {
 
     flash.programData(0x08000000U, word, 0x11111111U);
     flash.programData(0x08000008U, word, 0x22222222U);
-    EXPECT_NE(flash.peekRegister(flash_sr) & sr_pgserr, 0U)
-        << "high word must directly follow the staged low word";
+    EXPECT_NE(flash.peekRegister(flash_sr) & sr_pgserr, 0U) << "high word must directly follow the staged low word";
     EXPECT_FALSE(flash.busy());
     EXPECT_EQ(callback_count, 0U);
 }
@@ -643,8 +605,7 @@ TEST(FlashPeripheralTest, ProgramCallbackFailureReportsProgerr) {
     const auto status = flash.read(flash_sr, fil::mem::AccessSize::word, read_context);
     ASSERT_TRUE(status);
     EXPECT_EQ(status.value() & sr_eop, 0U) << "failure does not report EOP";
-    EXPECT_NE(status.value() & sr_operr, 0U)
-        << "a generic backing-program failure sets OPERR";
+    EXPECT_NE(status.value() & sr_operr, 0U) << "a generic backing-program failure sets OPERR";
     EXPECT_TRUE(asserted) << "ERRIE raises the FLASH error interrupt";
     ASSERT_TRUE(flash.write(flash_sr, word, sr_operr, write_context));
     EXPECT_FALSE(asserted);
@@ -656,8 +617,7 @@ TEST(FlashPeripheralTest, CompletionAndErrorFlagsAreInterruptGated) {
     unlockFlash(flash);
     // No EOPIE: the operation succeeds but EOP stays clear.
     ASSERT_TRUE(flash.write(flash_cr, word, cr_per | cr_strt, write_context));
-    EXPECT_EQ(flash.read(flash_sr, word, read_context).value() & sr_eop, 0U)
-        << "EOP is set only when EOPIE=1";
+    EXPECT_EQ(flash.read(flash_sr, word, read_context).value() & sr_eop, 0U) << "EOP is set only when EOPIE=1";
     ASSERT_TRUE(flash.write(flash_cr, word, cr_per | cr_strt | cr_eopie, write_context));
     EXPECT_NE(flash.read(flash_sr, word, read_context).value() & sr_eop, 0U);
 
@@ -668,8 +628,7 @@ TEST(FlashPeripheralTest, CompletionAndErrorFlagsAreInterruptGated) {
     unlockFlash(failing);
     // No ERRIE: the specific error is not reported as OPERR.
     ASSERT_TRUE(failing.write(flash_cr, word, cr_per | cr_strt, write_context));
-    EXPECT_EQ(failing.read(flash_sr, word, read_context).value() & sr_operr, 0U)
-        << "OPERR is set only when ERRIE=1";
+    EXPECT_EQ(failing.read(flash_sr, word, read_context).value() & sr_operr, 0U) << "OPERR is set only when ERRIE=1";
     ASSERT_TRUE(failing.write(flash_cr, word, cr_per | cr_strt | cr_errie, write_context));
     EXPECT_NE(failing.read(flash_sr, word, read_context).value() & sr_operr, 0U);
 }
@@ -772,8 +731,7 @@ TEST(FlashPeripheralTest, LatencyBelowClockRequirementIsDiagnosed) {
     for (const auto& record : trace.records()) {
         if (record.source != "FLASH" || record.type != "clock_diagnostic") continue;
         for (const auto& field : record.fields) {
-            if (field.first == "reason"
-                && field.second.find("LATENCY") != std::string::npos) {
+            if (field.first == "reason" && field.second.find("LATENCY") != std::string::npos) {
                 diagnosed = true;
             }
         }

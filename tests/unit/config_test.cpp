@@ -16,8 +16,7 @@ namespace {
 class TempConfigs {
 public:
     [[nodiscard]] std::filesystem::path write(
-        const std::filesystem::path& relative,
-        const std::string_view contents
+        const std::filesystem::path& relative, const std::string_view contents
     ) const {
         return directory_.write(relative, contents);
     }
@@ -61,8 +60,7 @@ TEST(ConfigTest, ParsesUnsignedValues) {
 TEST(ConfigTest, LoadsMcuAndBoardConfig) {
     TempConfigs files;
     const auto mcu_path = files.write(
-        "mcus/g4.json",
-        R"({
+        "mcus/g4.json", R"({
   "schema_version": 1,
   "name": "g4",
   "flash_base": "0x08000000",
@@ -75,8 +73,7 @@ TEST(ConfigTest, LoadsMcuAndBoardConfig) {
 })"
     );
     const auto board_path = files.write(
-        "boards/test.json",
-        R"({
+        "boards/test.json", R"({
   "schema_version": 1,
   "name": "test-board",
   "mcu": "../mcus/g4.json",
@@ -104,15 +101,13 @@ TEST(ConfigTest, LoadsMcuAndBoardConfig) {
         board && board.value().elf_path == (files.root() / "firmware/test.elf").lexically_normal())
         << "resolves ELF path against config directory";
     EXPECT_TRUE(board && board.value().run.max_instructions == 9000) << "loads run limits";
-    EXPECT_TRUE(board && board.value().gpio.size() == 2 && board.value().gpio[1].trace)
-        << "loads GPIO pin definitions";
+    EXPECT_TRUE(board && board.value().gpio.size() == 2 && board.value().gpio[1].trace) << "loads GPIO pin definitions";
     EXPECT_TRUE(board && board.value().can.size() == 1 && board.value().can[0].bus == "vehicle")
         << "loads CAN attachment";
     EXPECT_TRUE(
         board && board.value().usart.size() == 1 && board.value().usart[0].scripted_rx.size() == 3)
         << "loads USART script";
-    EXPECT_TRUE(board && board.value().adc[0].channels.at(3).period_ms == 50)
-        << "loads ADC waveform";
+    EXPECT_TRUE(board && board.value().adc[0].channels.at(3).period_ms == 50) << "loads ADC waveform";
     EXPECT_TRUE(board && board.value().spi[0].device == "echo") << "loads SPI attachment";
 }
 
@@ -120,8 +115,7 @@ TEST(ConfigTest, LoadsMcuAndBoardConfig) {
 TEST(ConfigTest, LoadsNetworkConfig) {
     TempConfigs files;
     const auto network_path = files.write(
-        "network.json",
-        R"({
+        "network.json", R"({
   "schema_version":1,
   "name":"vehicle",
   "buses":{"vehicle":{"type":"can","bitrate":500000,"timing":"timed_fifo","queue_capacity":8}},
@@ -132,16 +126,14 @@ TEST(ConfigTest, LoadsNetworkConfig) {
     const auto network = fil::config::loadNetworkConfig(network_path);
     EXPECT_TRUE(network && network.value().buses.size() == 1) << "loads network CAN bus";
     EXPECT_TRUE(network && network.value().buses[0].bitrate == 500000U) << "loads network bitrate";
-    EXPECT_TRUE(network && network.value().buses[0].timed_delivery
-                && network.value().buses[0].queue_capacity == 8U)
+    EXPECT_TRUE(network && network.value().buses[0].timed_delivery && network.value().buses[0].queue_capacity == 8U)
         << "loads timed FIFO mode and bounded capacity";
     EXPECT_NE(fil::config::normalize(network.value()).find("timing=timed"), std::string::npos);
     EXPECT_TRUE(network && network.value().board_paths[1] ==
                                (files.root() / "boards/b.json").lexically_normal())
         << "resolves network board paths against network config";
     EXPECT_TRUE(network && network.value().stimulus_paths.size() == 1U &&
-                network.value().stimulus_paths[0] ==
-                    (files.root() / "stimuli/startup.json").lexically_normal())
+                network.value().stimulus_paths[0] == (files.root() / "stimuli/startup.json").lexically_normal())
         << "resolves network stimulus-script paths against network config";
     const auto default_path = files.write("default-network.json", R"({
   "schema_version":1,"name":"default","buses":{"bus":{"type":"can"}},
@@ -167,20 +159,16 @@ TEST(ConfigTest, LoadsNetworkConfig) {
 TEST(ConfigTest, RejectsMalformedConfigs) {
     TempConfigs files;
     const auto unknown_path = files.write(
-        "unknown.json",
-        R"({"schema_version":1,"name":"x","mcu":"m","elf":"e","surprise":true})"
+        "unknown.json", R"({"schema_version":1,"name":"x","mcu":"m","elf":"e","surprise":true})"
     );
     const auto duplicate_path = files.write(
-        "duplicate.json",
-        R"({"schema_version":1,"name":"x","name":"y","mcu":"m","elf":"e"})"
+        "duplicate.json", R"({"schema_version":1,"name":"x","name":"y","mcu":"m","elf":"e"})"
     );
     const auto missing_path = files.write(
-        "missing.json",
-        R"({"schema_version":1,"name":"x","mcu":"m"})"
+        "missing.json", R"({"schema_version":1,"name":"x","mcu":"m"})"
     );
     const auto bad_address_path = files.write(
-        "bad-address.json",
-        R"({"schema_version":1,"name":"x","mcu":"m","elf":"e","vector_base":"0xnope"})"
+        "bad-address.json", R"({"schema_version":1,"name":"x","mcu":"m","elf":"e","vector_base":"0xnope"})"
     );
 
     const auto unknown = fil::config::loadBoardConfig(unknown_path);
@@ -189,8 +177,7 @@ TEST(ConfigTest, RejectsMalformedConfigs) {
     const auto bad_address = fil::config::loadBoardConfig(bad_address_path);
     const auto absent = fil::config::loadBoardConfig(files.root() / "absent.json");
 
-    EXPECT_TRUE(!unknown && unknown.error().message.find("unknown key") != std::string::npos)
-        << "rejects unknown keys";
+    EXPECT_TRUE(!unknown && unknown.error().message.find("unknown key") != std::string::npos) << "rejects unknown keys";
     EXPECT_TRUE(!duplicate && duplicate.error().category == fil::ErrorCategory::parse)
         << "rejects duplicate keys while parsing";
     EXPECT_TRUE(

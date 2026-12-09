@@ -30,8 +30,7 @@ enum class ProtocolEndReason : std::uint8_t {
     std::ostream& out, std::string_view network_name, const sim::World& world );
 [[nodiscard]] bool writeProtocolTrace(std::ostream& out, const sim::TraceRecord& record);
 [[nodiscard]] bool writeProtocolEnd(
-    std::ostream& out, std::uint64_t time_ns, ProtocolEndReason reason, ExitCode exit_code, std::string_view message
-);
+    std::ostream& out, std::uint64_t time_ns, ProtocolEndReason reason, ExitCode exit_code, std::string_view message );
 
 enum class ProtocolRequestOutcome {
     continue_session,

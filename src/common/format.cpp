@@ -16,8 +16,7 @@ constexpr char kHexDigits[] = "0123456789abcdef";
 } // namespace
 
 std::string hexValue(
-    const std::uint64_t value, const std::uint32_t minimum_digits
-) {
+    const std::uint64_t value, const std::uint32_t minimum_digits ) {
     std::array<char, 16> digits{};
     const auto [end, error] = std::to_chars(
         digits.data(), digits.data() + digits.size(), value, 16 );

@@ -46,13 +46,11 @@ TEST(RealTimingTest, BasePipelineCyclesMatchDocumentedClasses) {
 
     auto push_two = decodedAs(fil::cpu::InstrKind::push);
     push_two.register_list = 0x0003U;
-    EXPECT_EQ(fil::cpu::basePipelineCycles(push_two), 3U)
-        << "PUSH costs 1 + population count";
+    EXPECT_EQ(fil::cpu::basePipelineCycles(push_two), 3U) << "PUSH costs 1 + population count";
 
     auto ldm_full = decodedAs(fil::cpu::InstrKind::ldm);
     ldm_full.register_list = 0xffffU;
-    EXPECT_EQ(fil::cpu::basePipelineCycles(ldm_full), 17U)
-        << "16-register LDM costs 1 + 16";
+    EXPECT_EQ(fil::cpu::basePipelineCycles(ldm_full), 17U) << "16-register LDM costs 1 + 16";
 }
 
 TEST(RealTimingTest, DivideCyclesTerminateEarlyOnSmallDivisors) {
@@ -93,12 +91,10 @@ TEST(RealTimingTest, FlashWaitStateTableMatchesDatasheet) {
 TEST(RealTimingTest, FlashAcrProgramsLatencyAndPrefetch) {
     fil::stm32g4::FlashPeripheral flash;
     const std::uint64_t generation = flash.acrGeneration();
-    ASSERT_TRUE(flash.write(0x00U, fil::mem::AccessSize::word, 0x4U | (1U << 8U), write_context)
-                    .hasValue());
+    ASSERT_TRUE(flash.write(0x00U, fil::mem::AccessSize::word, 0x4U | (1U << 8U), write_context) .hasValue());
     EXPECT_EQ(flash.waitStates(), 4U);
     EXPECT_TRUE(flash.prefetchEnabled());
-    EXPECT_TRUE(flash.acrGeneration() != generation)
-        << "ACR changes bump the loop-proof generation";
+    EXPECT_TRUE(flash.acrGeneration() != generation) << "ACR changes bump the loop-proof generation";
 
     // Taken-branch (non-sequential) flash fetch pays full LATENCY.
     EXPECT_EQ(flash.fetchStallCycles(0x08001000U, false), 4U);
@@ -163,8 +159,7 @@ TEST(RealTimingTest, DataBusTimingAddsBlockingStallsSeparatelyFromFetch) {
     };
     for (const auto& [address, store, data_stalls] : {
              Case{0x20000000U, false, 0U}, Case{0x20000001U, false, 1U},
-             Case{0x08000000U, false, 4U}, Case{0x40000024U, false, 1U},
-             Case{0x40000024U, true, 0U},
+             Case{0x08000000U, false, 4U}, Case{0x40000024U, false, 1U}, Case{0x40000024U, true, 0U},
          }) {
         SCOPED_TRACE(address);
         ASSERT_TRUE(board.reset());
@@ -237,12 +232,10 @@ TEST(RealTimingTest, Pll170MHzProgramRequiresFourWaitStates) {
     const std::uint32_t pll_config = 3U | (3U << 4U) | (85U << 8U) | (1U << 24U) | (0U << 25U);
     const fil::mem::AccessContext context{fil::mem::AccessType::data_write, 0U};
     ASSERT_TRUE(board.memory().write32(0x40007080U, 0U));
-    ASSERT_TRUE(board.peripherals().rcc().write(0x0cU, fil::mem::AccessSize::word, pll_config, context)
-                    .hasValue());
+    ASSERT_TRUE(board.peripherals().rcc().write(0x0cU, fil::mem::AccessSize::word, pll_config, context) .hasValue());
     ASSERT_TRUE(board.peripherals().rcc().write(0x00U, fil::mem::AccessSize::word,
         (1U << 16U) | (1U << 24U), context).hasValue());
-    ASSERT_TRUE(board.peripherals().rcc().write(0x08U, fil::mem::AccessSize::word, 3U, context)
-                    .hasValue());
+    ASSERT_TRUE(board.peripherals().rcc().write(0x08U, fil::mem::AccessSize::word, 3U, context) .hasValue());
     EXPECT_EQ(board.peripherals().rcc().systemClockHz(), 170'000'000U);
     EXPECT_EQ(fil::stm32g4::FlashPeripheral::requiredWaitStates(170'000'000U), 4U);
 }

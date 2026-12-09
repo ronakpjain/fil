@@ -24,14 +24,12 @@ public:
         for (std::uint64_t attempt = 0U; attempt < 1024U; ++attempt) {
             static_cast<void>(attempt);
             root_ = base / (std::string(prefix) + "-"
-                + std::to_string(tick) + "-"
-                + std::to_string(sequence.fetch_add(1U, std::memory_order_relaxed)));
+                + std::to_string(tick) + "-" + std::to_string(sequence.fetch_add(1U, std::memory_order_relaxed)));
             std::error_code error;
             if (std::filesystem::create_directories(root_, error)) return;
             if (error) {
                 throw std::runtime_error(
-                    "unable to create temporary test directory: " + error.message()
-                );
+                    "unable to create temporary test directory: " + error.message() );
             }
         }
         throw std::runtime_error("unable to allocate a unique temporary test directory");
@@ -52,16 +50,14 @@ public:
     }
 
     [[nodiscard]] std::filesystem::path write(
-        const std::filesystem::path& relative,
-        const std::string_view contents
+        const std::filesystem::path& relative, const std::string_view contents
     ) const {
         const auto path = root_ / relative;
         std::error_code error;
         std::filesystem::create_directories(path.parent_path(), error);
         if (error) {
             throw std::runtime_error(
-                "unable to create temporary test path: " + error.message()
-            );
+                "unable to create temporary test path: " + error.message() );
         }
         std::ofstream output(path, std::ios::binary | std::ios::trunc);
         if (!output) {
@@ -95,8 +91,7 @@ inline config::BoardConfig fixtureBoardConfig(const std::string_view name = "fix
  * @return Trimmed value, or nothing when the key is absent.
  */
 inline std::optional<std::string> reportValue(
-    const std::string_view text,
-    const std::string_view key
+    const std::string_view text, const std::string_view key
 ) {
     std::size_t line_start = 0U;
     while (line_start <= text.size()) {

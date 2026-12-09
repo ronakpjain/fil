@@ -17,10 +17,8 @@ class RecordingMmio final : public fil::mem::MmioDevice {
 public:
     /** @brief Records one MMIO read and returns a fixed pattern. */
     fil::mem::MemoryResult<std::uint64_t> read(
-        const std::uint32_t offset,
-        const fil::mem::AccessSize size,
-        const fil::mem::AccessContext& context
-    ) override {
+        const std::uint32_t offset, const fil::mem::AccessSize size,
+        const fil::mem::AccessContext& context ) override {
         ++read_count;
         last_offset = offset;
         last_size = size;
@@ -30,10 +28,8 @@ public:
 
     /** @brief Records one MMIO write. */
     fil::mem::MemoryResult<std::uint64_t> write(
-        const std::uint32_t offset,
-        const fil::mem::AccessSize size,
-        const std::uint64_t value,
-        const fil::mem::AccessContext& context
+        const std::uint32_t offset, const fil::mem::AccessSize size,
+        const std::uint64_t value, const fil::mem::AccessContext& context
     ) override {
         ++write_count;
         last_offset = offset;
@@ -47,8 +43,7 @@ public:
     std::string_view name() const noexcept override { return "recording-mmio"; }
 
     fil::mem::MmioDomain domain(
-        std::uint32_t, fil::mem::AccessSize
-    ) const noexcept override {
+        std::uint32_t, fil::mem::AccessSize ) const noexcept override {
         return shared ? fil::mem::MmioDomain::shared : fil::mem::MmioDomain::board_local;
     }
 
@@ -65,15 +60,11 @@ public:
 class ZeroMmio final : public fil::mem::MmioDevice {
 public:
     fil::mem::MemoryResult<std::uint64_t> read(
-        std::uint32_t,
-        fil::mem::AccessSize,
-        const fil::mem::AccessContext&
-    ) override { return std::uint64_t{0}; }
+        std::uint32_t, fil::mem::AccessSize,
+        const fil::mem::AccessContext& ) override { return std::uint64_t{0}; }
     fil::mem::MemoryResult<std::uint64_t> write(
-        std::uint32_t,
-        fil::mem::AccessSize,
-        std::uint64_t,
-        const fil::mem::AccessContext&
+        std::uint32_t, fil::mem::AccessSize,
+        std::uint64_t, const fil::mem::AccessContext&
     ) override { return std::uint64_t{0}; }
     std::string_view name() const noexcept override { return "zero-mmio"; }
 };
@@ -83,8 +74,7 @@ fil::mem::MemoryBus basicBus() {
     fil::mem::MemoryBus bus;
     EXPECT_TRUE(bus.mapRom(0x08000000U, 32, "flash").hasValue()) << "maps flash";
     EXPECT_TRUE(bus.mapRam(0x20000000U, 32, "sram").hasValue()) << "maps SRAM";
-    EXPECT_TRUE(bus.mapAlias(0x00000000U, 0x08000000U, 32, "boot-alias").hasValue())
-        << "maps boot alias";
+    EXPECT_TRUE(bus.mapAlias(0x00000000U, 0x08000000U, 32, "boot-alias").hasValue()) << "maps boot alias";
     return bus;
 }
 
@@ -123,16 +113,11 @@ TEST(MemoryBusTest, DataCostsResolveAliasesAndDistinguishBusWidthsAndMasters) {
     memory.setFlashDataLatency(4U);
 
     for (const auto master : {Master::cpu, Master::dma}) {
-        EXPECT_EQ(memory.accessCost(0x08000000U, AccessSize::word, AccessType::data_read, master)
-                      .busCycles(), 5U);
-        EXPECT_EQ(memory.accessCost(0U, AccessSize::doubleword, AccessType::data_read, master)
-                      .busCycles(), 10U);
-        EXPECT_EQ(memory.accessCost(0U, AccessSize::word, AccessType::instruction_fetch, master)
-                      .wait_states, 0U);
-        EXPECT_EQ(memory.accessCost(0x20000003U, AccessSize::halfword, AccessType::data_read, master)
-                      .busCycles(), 2U);
-        EXPECT_EQ(memory.accessCost(0x40020000U, AccessSize::word, AccessType::data_read, master)
-                      .bridge_cycles, 0U);
+        EXPECT_EQ(memory.accessCost(0x08000000U, AccessSize::word, AccessType::data_read, master) .busCycles(), 5U);
+        EXPECT_EQ(memory.accessCost(0U, AccessSize::doubleword, AccessType::data_read, master) .busCycles(), 10U);
+        EXPECT_EQ(memory.accessCost(0U, AccessSize::word, AccessType::instruction_fetch, master) .wait_states, 0U);
+        EXPECT_EQ(memory.accessCost(0x20000003U, AccessSize::halfword, AccessType::data_read, master) .busCycles(), 2U);
+        EXPECT_EQ(memory.accessCost(0x40020000U, AccessSize::word, AccessType::data_read, master) .bridge_cycles, 0U);
         const auto write = memory.accessCost(0x40000000U, AccessSize::word, AccessType::data_write, master);
         EXPECT_EQ(write.bridge_cycles, 1U);
         EXPECT_EQ(write.posted, master == Master::cpu);
@@ -203,8 +188,7 @@ TEST(MemoryBusTest, LocalityRangeProofsVerifyActualMappingsWithoutEffects) {
 TEST(MemoryBusTest, ReadsAndWritesBackedMemory) {
     auto bus = basicBus();
     const std::vector<std::uint8_t> flash = {0x10, 0x21, 0x32, 0x43, 0x54, 0x65};
-    EXPECT_TRUE(bus.loadBytes(0x08000000U, flash).hasValue())
-        << "loads bytes into ROM during setup";
+    EXPECT_TRUE(bus.loadBytes(0x08000000U, flash).hasValue()) << "loads bytes into ROM during setup";
 
     const auto word = bus.read32(0x08000000U);
     const auto unaligned = bus.read32(0x08000001U);
@@ -229,16 +213,13 @@ TEST(MemoryBusTest, ReportsStructuredFaults) {
     const auto crossing = bus.read16(0x2000001fU);
     const auto overflow = bus.read32(0xfffffffeU);
     const auto execute_ram = bus.read16(
-        0x20000000U,
-        fil::mem::AccessContext{fil::mem::AccessType::instruction_fetch, 0x08000100U}
+        0x20000000U, fil::mem::AccessContext{fil::mem::AccessType::instruction_fetch, 0x08000100U}
     );
     const auto execute_flash = bus.read16(
-        0x08000000U,
-        fil::mem::AccessContext{fil::mem::AccessType::instruction_fetch, 0x08000100U}
+        0x08000000U, fil::mem::AccessContext{fil::mem::AccessType::instruction_fetch, 0x08000100U}
     );
 
-    EXPECT_TRUE(!unmapped && unmapped.fault().reason == fil::mem::BusFaultReason::unmapped)
-        << "reports unmapped reads";
+    EXPECT_TRUE(!unmapped && unmapped.fault().reason == fil::mem::BusFaultReason::unmapped) << "reports unmapped reads";
     EXPECT_TRUE(!crossing && crossing.fault().reason == fil::mem::BusFaultReason::cross_region)
         << "reports cross-region accesses";
     EXPECT_TRUE(!overflow && overflow.fault().reason == fil::mem::BusFaultReason::address_overflow)
@@ -248,8 +229,7 @@ TEST(MemoryBusTest, ReportsStructuredFaults) {
         << "enforces execute permission";
     EXPECT_TRUE(execute_flash.hasValue()) << "allows instruction fetch from executable flash";
     EXPECT_TRUE(
-        !execute_ram &&
-        fil::mem::formatBusFault(execute_ram.fault()).find("pc=0x08000100") != std::string::npos)
+        !execute_ram && fil::mem::formatBusFault(execute_ram.fault()).find("pc=0x08000100") != std::string::npos)
         << "fault formatting includes originating PC";
 }
 
@@ -257,8 +237,7 @@ TEST(MemoryBusTest, ReportsStructuredFaults) {
 TEST(MemoryBusTest, DispatchesMmioIndivisibly) {
     fil::mem::MemoryBus bus;
     RecordingMmio device;
-    EXPECT_TRUE(bus.mapMmio(0x40001000U, 16, device, "test-device").hasValue())
-        << "maps MMIO device";
+    EXPECT_TRUE(bus.mapMmio(0x40001000U, 16, device, "test-device").hasValue()) << "maps MMIO device";
 
     const auto read = bus.read32(0x40001004U);
     EXPECT_TRUE(read && read.value() == 0x44332211U) << "masks MMIO read to requested width";
@@ -268,12 +247,10 @@ TEST(MemoryBusTest, DispatchesMmioIndivisibly) {
 
     const auto write = bus.write16(0x40001002U, 0xabcdU);
     EXPECT_TRUE(write.hasValue() && device.write_count == 1) << "dispatches one MMIO write";
-    EXPECT_TRUE(device.last_offset == 2 && device.last_value == 0xabcdU)
-        << "preserves MMIO write value";
+    EXPECT_TRUE(device.last_offset == 2 && device.last_value == 0xabcdU) << "preserves MMIO write value";
 
     const auto crossing = bus.read32(0x4000100eU);
-    EXPECT_TRUE(!crossing && device.read_count == 1)
-        << "rejects cross-boundary MMIO before dispatch";
+    EXPECT_TRUE(!crossing && device.read_count == 1) << "rejects cross-boundary MMIO before dispatch";
 }
 
 /** @brief Verifies explicit little-endian byte decoding for every access width. */
@@ -290,11 +267,9 @@ TEST(MemoryBusTest, DecodesLittleEndianBytesAtEveryWidth) {
 TEST(MemoryBusTest, ValidatesAccessWidthUtilities) {
     using fil::mem::AccessSize;
     EXPECT_TRUE(fil::mem::validAccessSize(AccessSize::byte) &&
-                fil::mem::validAccessSize(AccessSize::halfword) &&
-                fil::mem::validAccessSize(AccessSize::word) &&
+                fil::mem::validAccessSize(AccessSize::halfword) && fil::mem::validAccessSize(AccessSize::word) &&
                 fil::mem::validAccessSize(AccessSize::doubleword) &&
-                !fil::mem::validAccessSize(static_cast<AccessSize>(3U)))
-        << "recognizes only supported access widths";
+                !fil::mem::validAccessSize(static_cast<AccessSize>(3U))) << "recognizes only supported access widths";
     EXPECT_TRUE(fil::mem::accessWidthMask(AccessSize::byte) == 0xffU &&
                 fil::mem::accessWidthMask(AccessSize::halfword) == 0xffffU &&
                 fil::mem::accessWidthMask(AccessSize::word) == 0xffffffffU &&
@@ -306,8 +281,7 @@ TEST(MemoryBusTest, ValidatesAccessWidthUtilities) {
 TEST(MemoryBusTest, CopiesMemoryResultsSafely) {
     fil::mem::MemoryResult<std::uint32_t> success{0x12345678U};
     const auto copied_success = success;
-    EXPECT_TRUE(copied_success && copied_success.value() == success.value())
-        << "copies successful memory results";
+    EXPECT_TRUE(copied_success && copied_success.value() == success.value()) << "copies successful memory results";
 
     fil::mem::BusFault fault;
     fault.reason = fil::mem::BusFaultReason::device_error;
@@ -318,8 +292,7 @@ TEST(MemoryBusTest, CopiesMemoryResultsSafely) {
     auto copied_failure = failure;
     copied_failure.fault().region = "copy";
     EXPECT_TRUE(!failure && !copied_failure && failure.fault().region == "device" &&
-                copied_failure.fault().region == "copy")
-        << "deep-copies memory faults";
+                copied_failure.fault().region == "copy") << "deep-copies memory faults";
 
     success = failure;
     EXPECT_TRUE(!success && success.fault().reason == fil::mem::BusFaultReason::device_error)
@@ -330,8 +303,7 @@ TEST(MemoryBusTest, CopiesMemoryResultsSafely) {
 TEST(MemoryBusTest, HandlesRegionCacheCollisions) {
     fil::mem::MemoryBus bus;
     EXPECT_TRUE(bus.mapRam(0x20000000U, 16U, "low").hasValue() &&
-                bus.mapRam(0x20ff0000U, 16U, "high").hasValue())
-        << "maps two regions in one dispatch-cache slot";
+                bus.mapRam(0x20ff0000U, 16U, "high").hasValue()) << "maps two regions in one dispatch-cache slot";
     static_cast<void>(bus.write32(0x20000000U, 0x11223344U));
     static_cast<void>(bus.write32(0x20ff0000U, 0xaabbccddU));
 
@@ -339,8 +311,7 @@ TEST(MemoryBusTest, HandlesRegionCacheCollisions) {
     for (std::uint32_t iteration = 0; iteration < 4U; ++iteration) {
         const auto low = bus.read32(0x20000000U);
         const auto high = bus.read32(0x20ff0000U);
-        values_match = values_match
-            && low && low.value() == 0x11223344U
+        values_match = values_match && low && low.value() == 0x11223344U
             && high && high.value() == 0xaabbccddU;
     }
     EXPECT_TRUE(values_match) << "cache collisions fall back to the authoritative region map";
@@ -352,8 +323,7 @@ TEST(MemoryBusTest, ValidatesRegionMaps) {
     EXPECT_TRUE(bus.mapRam(0x20000000U, 32, "ram").hasValue()) << "maps initial region";
     EXPECT_TRUE(!bus.mapRom(0x20000010U, 32, "overlap")) << "rejects overlapping regions";
     EXPECT_TRUE(!bus.mapRam(0xfffffff0U, 32, "wrapping")) << "rejects wrapping regions";
-    EXPECT_TRUE(!bus.mapAlias(0, 0x30000000U, 16, "bad-alias"))
-        << "rejects aliases to unmapped targets";
+    EXPECT_TRUE(!bus.mapAlias(0, 0x30000000U, 16, "bad-alias")) << "rejects aliases to unmapped targets";
 }
 
 TEST(MemoryBusTest, WordReadFastPathPreservesBoundsPermissionsAndUpdatedBacking) {
@@ -394,21 +364,17 @@ TEST(MemoryBusTest, RoutesMmioWindows) {
     fil::mem::MmioRouter router(0x40000000U, 0x1000U, "peripherals");
     RecordingMmio device;
     EXPECT_TRUE(router.map(0x100U, 0x20U, device, "child").hasValue()) << "maps MMIO child route";
-    EXPECT_TRUE(!router.map(0x110U, 0x20U, device, "overlap"))
-        << "rejects overlapping MMIO child route";
-    EXPECT_TRUE(bus.mapMmio(0x40000000U, 0x1000U, router, "peripherals").hasValue())
-        << "maps routed MMIO window";
+    EXPECT_TRUE(!router.map(0x110U, 0x20U, device, "overlap")) << "rejects overlapping MMIO child route";
+    EXPECT_TRUE(bus.mapMmio(0x40000000U, 0x1000U, router, "peripherals").hasValue()) << "maps routed MMIO window";
 
     const auto routed = bus.read32(0x40000104U);
     const auto unknown_read = bus.read32(0x40000200U);
     const auto unknown_write = bus.write16(0x40000200U, 0x1234U);
     EXPECT_TRUE(routed && device.last_offset == 4U) << "routes access with child-relative offset";
-    EXPECT_TRUE(unknown_read && unknown_read.value() == 0U && unknown_write)
-        << "handles unknown MMIO leniently";
+    EXPECT_TRUE(unknown_read && unknown_read.value() == 0U && unknown_write) << "handles unknown MMIO leniently";
     const auto unknown = router.unknownAccesses();
     EXPECT_TRUE(unknown.size() == 1 && unknown[0].address == 0x40000200U && unknown[0].reads == 1 &&
-                unknown[0].writes == 1)
-        << "aggregates unknown MMIO counts by absolute address";
+                unknown[0].writes == 1) << "aggregates unknown MMIO counts by absolute address";
 
     router.setLenient(false);
     const auto strict = bus.read32(0x40000300U);
@@ -464,8 +430,7 @@ TEST(MemoryBusTest, MaterializesElfLoadImage) {
     EXPECT_TRUE(vector && vector.value() == 0x20020000U) << "loads vector bytes into flash";
     EXPECT_TRUE(initializer && initializer.value() == 0x12345678U)
         << "loads .data initializer at physical flash address";
-    EXPECT_TRUE(runtime_data && runtime_data.value() == 0)
-        << "leaves .data runtime SRAM at reset value";
+    EXPECT_TRUE(runtime_data && runtime_data.value() == 0) << "leaves .data runtime SRAM at reset value";
     EXPECT_TRUE(erased && erased.value() == 0xffU) << "leaves unloaded ROM bytes erased";
 }
 

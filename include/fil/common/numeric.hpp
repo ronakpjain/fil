@@ -22,8 +22,7 @@ template <std::unsigned_integral T, std::unsigned_integral U>
 /** @brief Tests whether `[offset, offset + size)` fits inside `total`. */
 template <std::integral Offset, std::integral Size, std::integral Total>
 [[nodiscard]] constexpr bool rangeFits(
-    const Offset offset, const Size size,
-    const Total total ) noexcept {
+    const Offset offset, const Size size, const Total total ) noexcept {
     const auto is_nonnegative = []<std::integral T>(const T value) {
         if constexpr (std::signed_integral<T>) return value >= 0;
         return true;

@@ -25,8 +25,7 @@
 namespace fil::cli::detail {
 
 ExitCode compareStlinkCommand(
-    const std::span<const std::string_view> args, std::ostream& out,
-    std::ostream& err ) {
+    const std::span<const std::string_view> args, std::ostream& out, std::ostream& err ) {
     if (args.size() < 2U) {
         err << "fil: compare-stlink requires a board config path\n";
         return ExitCode::usage_error;
@@ -227,8 +226,7 @@ ExitCode compareStlinkCommand(
             return ExitCode::runtime_error;
         }
         const auto writeArtifact = [&](
-            const std::string_view name, const auto& value
-        ) -> bool {
+            const std::string_view name, const auto& value ) -> bool {
             std::ofstream file(*artifacts / std::string(name), std::ios::binary | std::ios::trunc);
             if (!file) return false;
             hardware::writeJson(value, file);

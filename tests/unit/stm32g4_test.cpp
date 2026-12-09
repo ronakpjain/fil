@@ -283,8 +283,7 @@ TEST(Stm32G4Test, AdcCommonCkmodeClocksSeparateGroupsAndHonorsPartialCcrWrites) 
     for (auto* adc : {&adc1, &adc2, &adc3, &adc4, &adc5}) {
         ASSERT_TRUE(adc->write(0x08U, word, 1U | (1U << 2U), {}));
     }
-    EXPECT_EQ(events.nextScheduledTime(), 89U)
-        << "ADC3/4 use 170 MHz HCLK (15 conversion cycles, rounded up)";
+    EXPECT_EQ(events.nextScheduledTime(), 89U) << "ADC3/4 use 170 MHz HCLK (15 conversion cycles, rounded up)";
     ASSERT_EQ(events.runDueEvents(1000U).events_executed, 5U);
     const std::array<fil::stm32g4::AdcPeripheral*, 5> adcs{&adc1, &adc2, &adc3, &adc4, &adc5};
     const std::array<std::uint32_t, 5> sample_times{353U, 353U, 89U, 89U, 89U};
@@ -471,8 +470,7 @@ TEST(Stm32G4Test, ObservationBarrierRechecksAfterProviderReplacement) {
     AdcDmaRig rig;
     ASSERT_NO_FATAL_FAILURE(rig.configure());
     static_cast<void>(rig.events.exchangeObservationBarrier(
-        [&](fil::sim::SimTimeNs, fil::sim::EventOwner,
-            fil::sim::EventObservation observation) {
+        [&](fil::sim::SimTimeNs, fil::sim::EventOwner, fil::sim::EventObservation observation) {
             rig.observations.push_back(observation);
             if (observation == fil::sim::EventObservation::owner_local) {
                 rig.adc->setChannelProvider([](std::uint32_t, fil::sim::SimTimeNs) {
@@ -679,8 +677,7 @@ TEST(Stm32G4Test, RoutesIntegratedPeripherals) {
     EXPECT_TRUE(mcu.hasValue()) << "constructs integrated STM32G4 peripheral map";
     if (!mcu) return;
 
-    EXPECT_TRUE(mcu.value()->adc("ADC1")->sampleHistoryEnabled())
-        << "integrated ADC diagnostics default to enabled";
+    EXPECT_TRUE(mcu.value()->adc("ADC1")->sampleHistoryEnabled()) << "integrated ADC diagnostics default to enabled";
     mcu.value()->setAdcDiagnosticsEnabled(false);
     EXPECT_TRUE(!mcu.value()->adc("ADC1")->sampleHistoryEnabled() &&
                 !mcu.value()->adc("ADC4")->sampleHistoryEnabled())
@@ -688,8 +685,7 @@ TEST(Stm32G4Test, RoutesIntegratedPeripherals) {
 
     auto rcc_write = mcu.value()->router().write(0x00021000U, fil::mem::AccessSize::word, 1U << 8U, {});
     auto rcc_read = mcu.value()->router().read(0x00021000U, fil::mem::AccessSize::word, {});
-    EXPECT_TRUE(rcc_write && rcc_read && (rcc_read.value() & (1U << 10U)) != 0)
-        << "routes RCC and asserts HSI ready";
+    EXPECT_TRUE(rcc_write && rcc_read && (rcc_read.value() & (1U << 10U)) != 0) << "routes RCC and asserts HSI ready";
     auto hse_enable = mcu.value()->router().write(
         0x00021000U, fil::mem::AccessSize::word, 1U << 16U, {}
     );
@@ -707,36 +703,27 @@ TEST(Stm32G4Test, RoutesIntegratedPeripherals) {
     board.spi.push_back({"SPI1", "echo"});
     EXPECT_TRUE(mcu.value()->configure(board).hasValue()) << "applies board device configuration";
     auto gpio_write = mcu.value()->router().write(0x08000418U, fil::mem::AccessSize::word, 1U << 7U, {});
-    EXPECT_TRUE(gpio_write && mcu.value()->gpio("GPIOB")->output(7))
-        << "routes GPIO BSRR side effect";
+    EXPECT_TRUE(gpio_write && mcu.value()->gpio("GPIOB")->output(7)) << "routes GPIO BSRR side effect";
     auto uart_read = mcu.value()->router().read(0x00013824U, fil::mem::AccessSize::word, {});
-    EXPECT_TRUE(uart_read && (uart_read.value() & 0xffU) == 0x42U)
-        << "routes scripted USART RX byte";
+    EXPECT_TRUE(uart_read && (uart_read.value() & 0xffU) == 0x42U) << "routes scripted USART RX byte";
     auto uart_write = mcu.value()->router().write(0x00013828U, fil::mem::AccessSize::word, 0x5aU, {});
     std::ifstream uart_input(uart_log, std::ios::binary);
     const std::int32_t logged_byte = uart_input.get();
     EXPECT_TRUE(uart_write && logged_byte == 0x5a) << "writes configured USART TX byte log";
     auto fdcan_read = mcu.value()->router().read(
-        fil::stm32g4::FdcanPeripheral::baseAddresses[0] - 0x40000000U +
-            fil::stm32g4::FdcanPeripheral::cccrOffset,
-        fil::mem::AccessSize::word,
-        {}
+        fil::stm32g4::FdcanPeripheral::baseAddresses[0] - 0x40000000U + fil::stm32g4::FdcanPeripheral::cccrOffset,
+        fil::mem::AccessSize::word, {}
     );
-    EXPECT_TRUE(fdcan_read && mcu.value()->fdcan("FDCAN1") != nullptr)
-        << "routes and exposes FDCAN controllers";
+    EXPECT_TRUE(fdcan_read && mcu.value()->fdcan("FDCAN1") != nullptr) << "routes and exposes FDCAN controllers";
     auto ram_write = mcu.value()->router().write(
-        fil::stm32g4::FdcanMessageRam::baseAddress - 0x40000000U,
-        fil::mem::AccessSize::word,
-        0x12345678U,
-        {}
+        fil::stm32g4::FdcanMessageRam::baseAddress - 0x40000000U, fil::mem::AccessSize::word,
+        0x12345678U, {}
     );
     auto ram_read = mcu.value()->router().read(
-        fil::stm32g4::FdcanMessageRam::baseAddress - 0x40000000U,
-        fil::mem::AccessSize::word,
+        fil::stm32g4::FdcanMessageRam::baseAddress - 0x40000000U, fil::mem::AccessSize::word,
         {}
     );
-    EXPECT_TRUE(ram_write && ram_read && ram_read.value() == 0x12345678U)
-        << "routes shared FDCAN message RAM";
+    EXPECT_TRUE(ram_write && ram_read && ram_read.value() == 0x12345678U) << "routes shared FDCAN message RAM";
 }
 
 TEST(Stm32G4Test, ExtiRoutesGpioEdgeToNvic) {
@@ -849,8 +836,7 @@ INSTANTIATE_TEST_SUITE_P(Stm32G4Test, Stm32G4SyscfgLineTest, testing::Range(0U, 
         return "line_" + std::to_string(info.param);
     });
 
-class Stm32G4SyscfgReservedTest
-    : public testing::TestWithParam<std::tuple<std::uint32_t, std::uint32_t>> {};
+class Stm32G4SyscfgReservedTest : public testing::TestWithParam<std::tuple<std::uint32_t, std::uint32_t>> {};
 
 TEST_P(Stm32G4SyscfgReservedTest, SyscfgRejectsReservedSelectorsForEveryLine) {
     const auto [line, reserved] = GetParam();
@@ -882,8 +868,7 @@ constexpr std::array<std::pair<std::uint32_t, std::uint32_t>, 9> exti_output_rou
     {5U, 5U}, {9U, 5U}, {10U, 6U}, {15U, 6U},
 }};
 
-class Stm32G4ExtiRouteTest
-    : public testing::TestWithParam<std::pair<std::uint32_t, std::uint32_t>> {};
+class Stm32G4ExtiRouteTest : public testing::TestWithParam<std::pair<std::uint32_t, std::uint32_t>> {};
 
 TEST_P(Stm32G4ExtiRouteTest, ExtiDedicatedAndSharedInterruptOutputsAssertAndClear) {
     const auto [pin, output] = GetParam();
@@ -902,8 +887,7 @@ TEST_P(Stm32G4ExtiRouteTest, ExtiDedicatedAndSharedInterruptOutputsAssertAndClea
 
 INSTANTIATE_TEST_SUITE_P(Stm32G4Test, Stm32G4ExtiRouteTest, testing::ValuesIn(exti_output_routes),
     [](const testing::TestParamInfo<std::pair<std::uint32_t, std::uint32_t>>& info) {
-        return "pin_" + std::to_string(info.param.first) + "_output_"
-            + std::to_string(info.param.second);
+        return "pin_" + std::to_string(info.param.first) + "_output_" + std::to_string(info.param.second);
     });
 
 TEST(Stm32G4Test, IntegratedUsartAndSpiTransfersReachDmaThroughDmamux) {

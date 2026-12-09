@@ -26,8 +26,7 @@ TEST(BoardTest, RunsBoardToBreakpoint) {
     options.duration_ns = 0;
     options.detect_spin = false;
     const auto result = board.value()->run(options);
-    EXPECT_TRUE(result.reason == fil::sim::BoardStopReason::breakpoint)
-        << "runs fixture firmware to BKPT";
+    EXPECT_TRUE(result.reason == fil::sim::BoardStopReason::breakpoint) << "runs fixture firmware to BKPT";
     EXPECT_TRUE(result.instructions == 3) << "counts fixture instructions deterministically";
     EXPECT_TRUE(result.time_ns > 0) << "advances simulated board time from CPU cycles";
 }
@@ -102,8 +101,7 @@ TEST(BoardTest, StopsAtRequestedBreakpointInsidePreparedBlock) {
     options.breakpoints = breakpoints;
     const auto result = board.value()->run(options);
 
-    EXPECT_EQ(result.reason, fil::sim::BoardStopReason::target_reached)
-        << "stops before the requested address";
+    EXPECT_EQ(result.reason, fil::sim::BoardStopReason::target_reached) << "stops before the requested address";
     EXPECT_EQ(result.instructions, 2U) << "prepared block cannot skip a breakpoint";
     EXPECT_EQ(board.value()->cpu().state().r[15], stop);
     EXPECT_EQ(board.value()->cpu().state().r[0], base + 2U);
@@ -289,8 +287,7 @@ TEST(BoardTest, JitStopsBeforeInteriorTargetAndHonorsSmallBudget) {
         options.enable_jit = true;
         if (stop_at_target) options.stop_address = start + 2U;
         const auto result = board.value()->run(options);
-        EXPECT_EQ(result.reason, stop_at_target
-            ? fil::sim::BoardStopReason::target_reached
+        EXPECT_EQ(result.reason, stop_at_target ? fil::sim::BoardStopReason::target_reached
             : fil::sim::BoardStopReason::instruction_budget);
         EXPECT_EQ(result.instructions, stop_at_target ? 1U : 2U);
         EXPECT_EQ(board.value()->cpu().state().r[15], start + (stop_at_target ? 2U : 4U));
@@ -322,8 +319,7 @@ TEST(BoardTest, JitTimesMmioAfterCommittedAluPrefix) {
 TEST(BoardTest, LoopBatchingMatchesExactBoardExecution) {
     auto exact = fil::sim::Board::load(fixtureBoard());
     auto batched = fil::sim::Board::load(fixtureBoard());
-    EXPECT_TRUE(exact.hasValue() && batched.hasValue())
-        << "loads boards for standalone batching equivalence";
+    EXPECT_TRUE(exact.hasValue() && batched.hasValue()) << "loads boards for standalone batching equivalence";
     if (!exact || !batched) return;
     EXPECT_TRUE(installIdleLoop(*exact.value()) && installIdleLoop(*batched.value()))
         << "installs standalone idle loops";
@@ -343,8 +339,7 @@ TEST(BoardTest, LoopBatchingMatchesExactBoardExecution) {
     EXPECT_TRUE(exact_result.reason == fil::sim::BoardStopReason::instruction_budget &&
                 batched_result.reason == exact_result.reason &&
                 batched_result.instructions == exact_result.instructions &&
-                batched_result.cycles == exact_result.cycles &&
-                batched_result.time_ns == exact_result.time_ns)
+                batched_result.cycles == exact_result.cycles && batched_result.time_ns == exact_result.time_ns)
         << "standalone batching preserves limits and logical time";
     EXPECT_TRUE(batched_state.r == exact_state.r && batched_state.xpsr == exact_state.xpsr &&
                 batched_state.s == exact_state.s &&
@@ -368,8 +363,7 @@ TEST(BoardTest, SpinDetectionTakesPriorityOverBatching) {
     options.spin_threshold = 20U;
     const auto result = board.value()->run(options);
     EXPECT_TRUE(result.reason == fil::sim::BoardStopReason::spin_detected &&
-                result.instructions >= options.spin_threshold &&
-                result.instructions < options.max_instructions)
+                result.instructions >= options.spin_threshold && result.instructions < options.max_instructions)
         << "spin diagnosis stops instead of batching through the loop";
 }
 
@@ -384,8 +378,7 @@ TEST(BoardTest, StopsAtRequestedAddress) {
     options.duration_ns = 0;
     options.stop_address = 0x0800000cU;
     const auto result = board.value()->run(options);
-    EXPECT_TRUE(result.reason == fil::sim::BoardStopReason::target_reached)
-        << "stops before requested PC";
+    EXPECT_TRUE(result.reason == fil::sim::BoardStopReason::target_reached) << "stops before requested PC";
 }
 
 TEST(BoardTest, ProducesByteIdenticalTraceForRepeatedRuns) {

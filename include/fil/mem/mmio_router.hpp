@@ -34,14 +34,12 @@ class MmioRouter final : public MmioDevice {
 public:
     /** @brief Creates a router for an absolute target window. */
     explicit MmioRouter(
-        std::uint32_t absolute_base, std::uint32_t window_size,
-        std::string name, bool lenient = true,
+        std::uint32_t absolute_base, std::uint32_t window_size, std::string name, bool lenient = true,
         std::uint64_t unknown_read_value = 0 );
 
     /** @brief Adds a caller-owned child device at a byte offset in the window. */
     [[nodiscard]] Result<void> map(
-        std::uint32_t offset, std::uint32_t size,
-        MmioDevice& device, std::string name
+        std::uint32_t offset, std::uint32_t size, MmioDevice& device, std::string name
     );
 
     /** @brief Switches between fallback reads/writes and strict device faults. */
@@ -57,12 +55,10 @@ public:
     void clearUnknownAccesses() noexcept { unknown_.clear(); }
 
     [[nodiscard]] MemoryResult<std::uint64_t> read(
-        std::uint32_t offset, AccessSize size,
-        const AccessContext& context ) override;
+        std::uint32_t offset, AccessSize size, const AccessContext& context ) override;
 
     [[nodiscard]] MemoryResult<std::uint64_t> write(
-        std::uint32_t offset, AccessSize size,
-        std::uint64_t value, const AccessContext& context
+        std::uint32_t offset, AccessSize size, std::uint64_t value, const AccessContext& context
     ) override;
 
     [[nodiscard]] std::string_view name() const noexcept override { return name_; }
@@ -81,8 +77,7 @@ private:
     [[nodiscard]] const Route* find(std::uint32_t offset, std::uint32_t width) const;
     [[nodiscard]] UnknownMmioAccess& record(std::uint32_t absolute_address);
     [[nodiscard]] BusFault fault(
-        std::uint32_t offset, AccessSize size,
-        const AccessContext& context, std::string message
+        std::uint32_t offset, AccessSize size, const AccessContext& context, std::string message
     ) const;
 
     std::uint32_t absolute_base_{0};

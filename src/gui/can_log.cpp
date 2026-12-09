@@ -65,8 +65,7 @@ void appendCsvField(std::string& output, std::string_view field) {
     }
     return rows;
 }
- std::string canLogCsv(std::string_view bus, std::span<const CanTraffic* const> rows,
-                      const devices::Dbc* decoder) {
+ std::string canLogCsv(std::string_view bus, std::span<const CanTraffic* const> rows, const devices::Dbc* decoder) {
     std::string csv = "time_ns,bus,direction,source,id,extended,fd,data,message,signals\r\n";
     for (const auto* frame : rows) {
         const auto time = std::to_string(frame->time_ns);

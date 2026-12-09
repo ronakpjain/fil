@@ -90,8 +90,7 @@ TEST(SmokeTest, UnknownCommandIsAUsageError) {
 
     EXPECT_TRUE(result == fil::cli::ExitCode::usage_error) << "unknown command returns usage error";
     EXPECT_TRUE(out.str().empty()) << "unknown command does not print normal output";
-    EXPECT_TRUE(err.str().find("unknown command") != std::string::npos)
-        << "unknown command prints a diagnostic";
+    EXPECT_TRUE(err.str().find("unknown command") != std::string::npos) << "unknown command prints a diagnostic";
 }
 
 TEST(SmokeTest, ExecutionSlowdownSwitchesAreRejected) {
@@ -131,16 +130,14 @@ TEST(SmokeTest, RejectsInvalidWatchRefreshInterval) {
 
 TEST(SmokeTest, DisassemblesSyntheticWindow) {
     const std::string path = (
-        std::filesystem::path(FIL_SOURCE_DIR) / "tests/fixtures/elf/startup_runtime.elf"
-    ).string();
+        std::filesystem::path(FIL_SOURCE_DIR) / "tests/fixtures/elf/startup_runtime.elf" ).string();
     const std::string_view args[]{
         "disasm-window", path, "--addr", "0x08000008", "--count", "2",
     };
     std::ostringstream out;
     std::ostringstream err;
     const auto result = fil::cli::run(args, out, err);
-    EXPECT_TRUE(result == fil::cli::ExitCode::success)
-        << "disasm-window decodes a synthetic firmware range";
+    EXPECT_TRUE(result == fil::cli::ExitCode::success) << "disasm-window decodes a synthetic firmware range";
     EXPECT_TRUE(out.str().find("0x08000008: 480c") != std::string::npos &&
                 out.str().find("ldr") != std::string::npos)
         << "disasm-window prints addresses, raw encodings, and semantic names";
@@ -204,8 +201,7 @@ TEST(SmokeTest, HonorsRunStopControls) {
     std::ostringstream missing_out;
     std::ostringstream missing_err;
     EXPECT_EQ(
-        fil::cli::run(missing_symbol_args, missing_out, missing_err),
-        fil::cli::ExitCode::usage_error
+        fil::cli::run(missing_symbol_args, missing_out, missing_err), fil::cli::ExitCode::usage_error
     );
     EXPECT_NE(missing_err.str().find("symbol not found: NoSuchSymbol"), std::string::npos);
 }

@@ -24,10 +24,8 @@ std::uint32_t readWord(HrtimPeripheral& hrtim, const std::uint32_t offset) {
 }
 
 void writeWord(
-    HrtimPeripheral& hrtim,
-    const std::uint32_t offset,
-    const std::uint32_t value
-) {
+    HrtimPeripheral& hrtim, const std::uint32_t offset,
+    const std::uint32_t value ) {
     EXPECT_TRUE(hrtim.write(
         offset, fil::mem::AccessSize::word, value, write_context
     ).hasValue()) << "writes HRTIM word 0x" << std::hex << offset;
@@ -94,8 +92,7 @@ constexpr std::uint32_t outIdlem1 = 1U << 2U;
 constexpr std::uint32_t outIdles1 = 1U << 3U;
 
 std::vector<HrtimEventRecord> eventsOfKind(
-    const HrtimPeripheral& hrtim,
-    const HrtimEventRecord::Kind kind
+    const HrtimPeripheral& hrtim, const HrtimEventRecord::Kind kind
 ) {
     std::vector<HrtimEventRecord> result;
     for (const auto& event : hrtim.eventHistory()) {
@@ -105,8 +102,7 @@ std::vector<HrtimEventRecord> eventsOfKind(
 }
 
 HrtimPeripheral makeHrtim(
-    fil::sim::EventLoop& loop,
-    const std::uint64_t clock_hz = 1'000'000U
+    fil::sim::EventLoop& loop, const std::uint64_t clock_hz = 1'000'000U
 ) {
     return HrtimPeripheral("HRTIM1", clock_hz, &loop);
 }
@@ -116,28 +112,22 @@ std::uint32_t unitControl(const std::uint32_t extra = 0U) {
 }
 
 void configureUnit(
-    HrtimPeripheral& hrtim,
-    const std::uint32_t unit,
-    const std::uint32_t period,
-    const std::uint32_t compare1
+    HrtimPeripheral& hrtim, const std::uint32_t unit,
+    const std::uint32_t period, const std::uint32_t compare1
 ) {
     writeWord(hrtim, unitOffset(unit, per), period);
     writeWord(hrtim, unitOffset(unit, cmp1), compare1);
 }
 
 void startUnit(
-    HrtimPeripheral& hrtim,
-    const std::uint32_t unit,
-    const std::uint32_t control_extra = crCont
-) {
+    HrtimPeripheral& hrtim, const std::uint32_t unit,
+    const std::uint32_t control_extra = crCont ) {
     writeWord(hrtim, unitOffset(unit, timCr), unitControl(control_extra));
 }
 
 void enableUnits(
-    HrtimPeripheral& hrtim,
-    const std::uint32_t unit_mask = 0x3fU,
-    const std::uint32_t mcr_extra = 0U
-) {
+    HrtimPeripheral& hrtim, const std::uint32_t unit_mask = 0x3fU,
+    const std::uint32_t mcr_extra = 0U ) {
     writeWord(hrtim, mcr, crCkPsc1Mhz | (mcrUnitEnable * unit_mask) | mcr_extra);
 }
 
@@ -157,15 +147,13 @@ TEST_F(HrtimTest, CountsAndFiresCompareAndPeriodForEveryUnit) {
     ASSERT_EQ(loop.runDueEvents(4'000U).events_executed, 1U);
     for (std::uint32_t unit = 0U; unit < HrtimPeripheral::unitCount; ++unit) {
         EXPECT_EQ(hrtim.counterValue(unit), 4U) << "unit " << unit;
-        EXPECT_NE(readWord(hrtim, unitOffset(unit, timIsr)) & compareFlag, 0U)
-            << "unit " << unit;
+        EXPECT_NE(readWord(hrtim, unitOffset(unit, timIsr)) & compareFlag, 0U) << "unit " << unit;
     }
 
     ASSERT_EQ(loop.runDueEvents(10'000U).events_executed, 1U);
     for (std::uint32_t unit = 0U; unit < HrtimPeripheral::unitCount; ++unit) {
         EXPECT_EQ(hrtim.counterValue(unit), 10U) << "unit " << unit;
-        EXPECT_NE(readWord(hrtim, unitOffset(unit, timIsr)) & updateFlag, 0U)
-            << "unit " << unit;
+        EXPECT_NE(readWord(hrtim, unitOffset(unit, timIsr)) & updateFlag, 0U) << "unit " << unit;
     }
     EXPECT_EQ(eventsOfKind(hrtim, HrtimEventRecord::Kind::compare).size(),
               HrtimPeripheral::unitCount);
@@ -204,8 +192,7 @@ TEST_F(HrtimTest, ProcessesMasterEventsBeforeUnitEventsAtTheSameTimestamp) {
     enableUnits(hrtim, 1U, mcrMcen);
 
     ASSERT_EQ(loop.runDueEvents(5'000U).events_executed, 1U);
-    EXPECT_FALSE(hrtim.outputActive(0U, 0U))
-        << "the later unit reset wins in master-then-unit order";
+    EXPECT_FALSE(hrtim.outputActive(0U, 0U)) << "the later unit reset wins in master-then-unit order";
 
     const auto& history = hrtim.eventHistory();
     const auto master = std::find_if(history.begin(), history.end(), [](const auto& event) {
@@ -276,8 +263,7 @@ TEST_F(HrtimTest, ExtendedAdcTriggersAndPostScalers) {
     ASSERT_EQ(loop.runDueEvents(3'000U).events_executed, 1U);
     EXPECT_EQ(triggers.size(), 1U) << "ADC5 post-scaler suppresses the first event";
 
-    ASSERT_EQ(loop.runDueEvents(10'000U).events_executed, 1U)
-        << "period event has no extended ADC source selected";
+    ASSERT_EQ(loop.runDueEvents(10'000U).events_executed, 1U) << "period event has no extended ADC source selected";
     ASSERT_EQ(loop.runDueEvents(13'000U).events_executed, 1U);
     ASSERT_EQ(triggers.size(), 2U);
     EXPECT_EQ(triggers[1].first, 6U);
@@ -311,8 +297,7 @@ TEST_F(HrtimTest, SetResetCrossbarAndAsymmetricDeadTimeShapeOutputs) {
     ASSERT_EQ(loop.runDueEvents(8'000U).events_executed, 1U);
     EXPECT_TRUE(hrtim.outputActive(0U, 0U));
     EXPECT_TRUE(hrtim.pinLevel(0U, 0U));
-    EXPECT_FALSE(hrtim.outputActive(0U, 1U))
-        << "SETx2R/RSTx2R are ignored when DTEN=1";
+    EXPECT_FALSE(hrtim.outputActive(0U, 1U)) << "SETx2R/RSTx2R are ignored when DTEN=1";
 
     ASSERT_EQ(loop.runDueEvents(15'000U).events_executed, 1U);
     EXPECT_FALSE(hrtim.outputActive(0U, 0U)) << "main reset is immediate";
@@ -377,8 +362,7 @@ TEST_F(HrtimTest, ClockChangeRephasesActiveCountersWithoutLosingPosition) {
     EXPECT_EQ(hrtim.counterValue(0U), 3U);
 
     hrtim.setInputClockHz(2'000'000U);
-    EXPECT_EQ(hrtim.counterValue(0U), 3U)
-        << "the change rephases at the current counter position";
+    EXPECT_EQ(hrtim.counterValue(0U), 3U) << "the change rephases at the current counter position";
     ASSERT_EQ(loop.runDueEvents(4'000U).events_executed, 0U);
     EXPECT_EQ(hrtim.counterValue(0U), 5U);
 
@@ -468,8 +452,7 @@ TEST_F(HrtimTest, UpdateFlagsRequireConfiguredUpdateSources) {
     enableUnits(hrtim, 1U);
 
     ASSERT_EQ(loop.runDueEvents(10'000U).events_executed, 1U);
-    EXPECT_EQ(readWord(hrtim, unitOffset(0U, timIsr)) & updateFlag, 0U)
-        << "no update source means no UPD flag";
+    EXPECT_EQ(readWord(hrtim, unitOffset(0U, timIsr)) & updateFlag, 0U) << "no update source means no UPD flag";
     EXPECT_NE(readWord(hrtim, unitOffset(0U, timIsr)) & repetitionFlag, 0U);
 
     writeWord(hrtim, unitOffset(0U, timCr), unitControl(crCont | crRepu));
@@ -479,8 +462,7 @@ TEST_F(HrtimTest, UpdateFlagsRequireConfiguredUpdateSources) {
     EXPECT_EQ(readWord(hrtim, unitOffset(0U, timIsr)) & updateFlag, 0U)
         << "REP=1 defers the repetition update to the next roll-over";
     ASSERT_EQ(loop.runDueEvents(32'000U).events_executed, 1U);
-    EXPECT_NE(readWord(hrtim, unitOffset(0U, timIsr)) & updateFlag, 0U)
-        << "the repetition event updates the timer";
+    EXPECT_NE(readWord(hrtim, unitOffset(0U, timIsr)) & updateFlag, 0U) << "the repetition event updates the timer";
 }
 
 TEST_F(HrtimTest, MasterUpdatePropagatesThroughMstuAndSoftwareUpdateDoesNotResetRep) {
@@ -500,8 +482,7 @@ TEST_F(HrtimTest, MasterUpdatePropagatesThroughMstuAndSoftwareUpdateDoesNotReset
     EXPECT_EQ(readWord(hrtim, misr) & updateFlag, 0U);
     ASSERT_EQ(loop.runDueEvents(21'000U).events_executed, 1U);
     EXPECT_NE(readWord(hrtim, misr) & updateFlag, 0U);
-    EXPECT_NE(readWord(hrtim, unitOffset(0U, timIsr)) & updateFlag, 0U)
-        << "MSTU propagates the master update";
+    EXPECT_NE(readWord(hrtim, unitOffset(0U, timIsr)) & updateFlag, 0U) << "MSTU propagates the master update";
 
     writeWord(hrtim, HrtimPeripheral::commonBase + 0x04U, 1U); // MSWU
     EXPECT_NE(readWord(hrtim, misr) & updateFlag, 0U);
@@ -527,8 +508,7 @@ TEST_F(HrtimTest, FaultPolarityFilterFault6AndLatching) {
     EXPECT_NE(readWord(hrtim, commonIsr) & 1U, 0U);
 
     hrtim.injectFault(1U, false);
-    EXPECT_FALSE(hrtim.outputActive(0U, 0U))
-        << "fault force-idle is not undone by deasserting the input";
+    EXPECT_FALSE(hrtim.outputActive(0U, 0U)) << "fault force-idle is not undone by deasserting the input";
     writeWord(hrtim, commonOenr, 1U);
     EXPECT_TRUE(hrtim.outputActive(0U, 0U)) << "writing OENR re-enters RUN";
 
@@ -556,8 +536,7 @@ TEST_F(HrtimTest, FaultPolarityFilterFault6AndLatching) {
     filtered.injectFault(1U, true);
     filtered.injectFault(1U, false);
     ASSERT_EQ(filter_loop.runDueEvents(100U).events_executed, 0U);
-    EXPECT_EQ(readWord(filtered, commonIsr) & 1U, 0U)
-        << "a pulse shorter than the filter is discarded";
+    EXPECT_EQ(readWord(filtered, commonIsr) & 1U, 0U) << "a pulse shorter than the filter is discarded";
     filtered.injectFault(1U, true);
     ASSERT_EQ(filter_loop.runDueEvents(2'099U).events_executed, 0U);
     ASSERT_EQ(filter_loop.runDueEvents(2'100U).events_executed, 1U);
@@ -594,8 +573,7 @@ TEST_F(HrtimTest, BurstModeUsesIdlemIdlesAndDoesNotLatchCompareShadows) {
     writeWord(hrtim, commonBmcr, 0U);
     EXPECT_FALSE(hrtim.burstActive());
     EXPECT_TRUE(hrtim.outputActive(0U, 0U)) << "RUN state resumes";
-    EXPECT_EQ(hrtim.activeCompare(0U, 0U), 10U)
-        << "leaving burst mode does not reload the preload shadow";
+    EXPECT_EQ(hrtim.activeCompare(0U, 0U), 10U) << "leaving burst mode does not reload the preload shadow";
 }
 
 TEST_F(HrtimTest, UpdateEnableInputAndCmp1cCompoundRegister) {
@@ -605,8 +583,7 @@ TEST_F(HrtimTest, UpdateEnableInputAndCmp1cCompoundRegister) {
     writeWord(hrtim, unitOffset(0U, cmp1c), 7U | (2U << 16U));
     hrtim.injectUpdateEnableInput(1U);
     EXPECT_EQ(readWord(hrtim, unitOffset(0U, cmp1c)), 7U | (2U << 16U));
-    EXPECT_EQ(hrtim.activeCompare(0U, 0U), 7U)
-        << "UPDGAT=0011 updates on hrtim_upd_en1";
+    EXPECT_EQ(hrtim.activeCompare(0U, 0U), 7U) << "UPDGAT=0011 updates on hrtim_upd_en1";
     EXPECT_EQ(readWord(hrtim, unitOffset(0U, rep)), 2U);
 }
 

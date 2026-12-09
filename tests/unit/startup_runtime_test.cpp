@@ -10,8 +10,7 @@
 namespace {
 
 std::optional<std::uint32_t> symbolAddress(
-    const fil::elf::ElfImage& image,
-    const std::string_view name
+    const fil::elf::ElfImage& image, const std::string_view name
 ) {
     for (const auto& symbol : image.symbols()) {
         if (symbol.name == name) return symbol.address;
@@ -44,8 +43,7 @@ TEST(StartupRuntimeTest, CopiesDataZerosBssAndCallsMain) {
         EXPECT_TRUE(board.value()->memory().write32(*bss + offset, 0xa5a5a5a5U).hasValue())
             << "pre-dirties startup .bss";
     }
-    EXPECT_TRUE(board.value()->memory().write32(*sentinel, 0x11111111U).hasValue())
-        << "pre-dirties startup sentinel";
+    EXPECT_TRUE(board.value()->memory().write32(*sentinel, 0x11111111U).hasValue()) << "pre-dirties startup sentinel";
 
     fil::sim::BoardRunOptions options;
     options.max_instructions = 200U;
@@ -54,8 +52,7 @@ TEST(StartupRuntimeTest, CopiesDataZerosBssAndCallsMain) {
     const auto result = board.value()->run(options);
     EXPECT_TRUE(result.reason == fil::sim::BoardStopReason::breakpoint)
         << "synthetic startup reaches main and stops at BKPT";
-    EXPECT_TRUE(result.instructions == 61U)
-        << "synthetic startup executes the exact expected loop path";
+    EXPECT_TRUE(result.instructions == 61U) << "synthetic startup executes the exact expected loop path";
     const std::uint32_t expected_data[]{0x12345678U, 0xa5a55a5aU, 0x0badc0deU};
     for (std::uint32_t index = 0; index < 3U; ++index) {
         const auto value = board.value()->memory().read32(*data + index * 4U);
@@ -67,8 +64,7 @@ TEST(StartupRuntimeTest, CopiesDataZerosBssAndCallsMain) {
         EXPECT_TRUE(value && value.value() == 0U) << "startup zeros one pre-dirtied .bss word";
     }
     const auto final_sentinel = board.value()->memory().read32(*sentinel);
-    EXPECT_TRUE(final_sentinel && final_sentinel.value() == 0xfeedbeefU)
-        << "main writes the expected startup sentinel";
+    EXPECT_TRUE(final_sentinel && final_sentinel.value() == 0xfeedbeefU) << "main writes the expected startup sentinel";
 }
 
 } // namespace

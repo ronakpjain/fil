@@ -308,8 +308,7 @@ void VirtualCanBus::cancelSender(const NodeId sender) noexcept {
 }
 
 Result<VirtualCanBus::NodeId> VirtualCanBus::attach(
-    std::string node, const bool loopback,
-    ReceiveCallback callback ) {
+    std::string node, const bool loopback, ReceiveCallback callback ) {
     if (DeferredCanScope::active()) {
         return Error{ErrorCategory::runtime, "CAN attachment mutation is unsupported during deferred staging", std::nullopt};
     }
@@ -395,15 +394,13 @@ void VirtualCanBus::failSender(const NodeId sender, const std::uint64_t time_ns)
             if (!transmission.sender || *transmission.sender != sender) return false;
             if (transmission.completion) failures.push_back(std::move(transmission.completion));
             return true;
-        }), pending_.end()
-    );
+        }), pending_.end() );
     for (CompletionCallback& completion : failures) completion(time_ns, false);
 }
 
 void VirtualCanBus::trace(
     const CanTraceRecord::Direction direction, const std::uint64_t time_ns,
-    const std::string& node, const CanFrame& frame
-) {
+    const std::string& node, const CanFrame& frame ) {
     if (trace_callback_) {
         // Keep the active sink alive if it replaces itself reentrantly.
         const auto callback = trace_callback_;
@@ -414,8 +411,7 @@ void VirtualCanBus::trace(
 }
 
 void VirtualCanBus::deliver(
-    const CanFrame& frame, const std::uint64_t time_ns,
-    const std::optional<NodeId> sender ) {
+    const CanFrame& frame, const std::uint64_t time_ns, const std::optional<NodeId> sender ) {
     struct Delivery {
         NodeId id;
         std::string name;
@@ -624,8 +620,7 @@ void VirtualCanBus::completeInFlight() {
     const std::uint64_t at = event_loop_ != nullptr ? event_loop_->now() : next_start_ns_;
     if (!acknowledged(completed)) {
         Node* sender = completed.sender ? find(*completed.sender) : nullptr;
-        bool retry = sender != nullptr && sender->error ? sender->error(BusError::no_acknowledgement)
-            : false;
+        bool retry = sender != nullptr && sender->error ? sender->error(BusError::no_acknowledgement) : false;
         const bool sender_bus_off = sender != nullptr && sender->state && sender->state() == NodeState::bus_off;
         if (sender_bus_off) {
             retry = false;
@@ -656,8 +651,7 @@ void VirtualCanBus::completeInFlight() {
 }
 
 Result<void> VirtualCanBus::send(
-    const NodeId sender, const CanFrame& frame,
-    const std::uint64_t time_ns, CompletionCallback completion,
+    const NodeId sender, const CanFrame& frame, const std::uint64_t time_ns, CompletionCallback completion,
     StartCallback start ) {
     auto valid = validate(frame);
     if (!valid) return valid.error();

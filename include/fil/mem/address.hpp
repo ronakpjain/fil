@@ -98,8 +98,7 @@ struct BusFault {
     if (size == AccessSize::doubleword) {
         return std::numeric_limits<std::uint64_t>::max();
     }
-    return validAccessSize(size) ? (std::uint64_t{1} << (byteCount(size) * 8U)) - 1U
-        : 0U;
+    return validAccessSize(size) ? (std::uint64_t{1} << (byteCount(size) * 8U)) - 1U : 0U;
 }
 
 /**

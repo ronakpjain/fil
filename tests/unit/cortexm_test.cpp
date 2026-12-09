@@ -52,13 +52,11 @@ TEST(CortexMTest, AllDeviceInterruptPrioritiesImplementExactlyFourBits) {
 // MODEL CONTRACT: exact cycle accounting.
 TEST(CortexMTest, ModelsSysTick) {
     fil::cortexm::SystemControl system;
-    EXPECT_TRUE(system.write(0xe014U, fil::mem::AccessSize::word, 3U, {}).hasValue())
-        << "writes SysTick LOAD";
+    EXPECT_TRUE(system.write(0xe014U, fil::mem::AccessSize::word, 3U, {}).hasValue()) << "writes SysTick LOAD";
     EXPECT_TRUE(system.write(0xe010U, fil::mem::AccessSize::word, 7U, {}).hasValue())
         << "enables SysTick interrupt with CLKSOURCE=1 (processor clock)";
     system.advanceCycles(3);
-    EXPECT_TRUE(!system.nextPending(0, 0, 0).has_value())
-        << "SysTick does not pend before LOAD+1 cycles";
+    EXPECT_TRUE(!system.nextPending(0, 0, 0).has_value()) << "SysTick does not pend before LOAD+1 cycles";
     system.advanceCycles(1);
     const auto next = system.nextPending(0, 0, 0);
     EXPECT_TRUE(next == static_cast<std::uint16_t>(fil::cortexm::ExceptionNumber::sys_tick))
@@ -66,8 +64,7 @@ TEST(CortexMTest, ModelsSysTick) {
     const auto ctrl = system.read(0xe010U, fil::mem::AccessSize::word, {});
     const auto ctrl_again = system.read(0xe010U, fil::mem::AccessSize::word, {});
     EXPECT_TRUE(ctrl && (ctrl.value() & (1U << 16U)) != 0) << "reports SysTick COUNTFLAG";
-    EXPECT_TRUE(ctrl_again && (ctrl_again.value() & (1U << 16U)) == 0)
-        << "clears COUNTFLAG on read";
+    EXPECT_TRUE(ctrl_again && (ctrl_again.value() & (1U << 16U)) == 0) << "clears COUNTFLAG on read";
 }
 
 // Spec: ARMv7-M B3.4.1: an external interrupt line is level-sensitive
@@ -189,8 +186,7 @@ TEST(CortexMTest, BasepriArbitrationUsesOnlyImplementedPriorityBits) {
 // 0x05FA and SYSRESETREQ is bit2; CPACR CP10/CP11 bits 23:20.
 TEST(CortexMTest, ModelsNvicAndScb) {
     fil::cortexm::SystemControl system(0x08000000U);
-    EXPECT_TRUE(system.write(0xe100U, fil::mem::AccessSize::word, 1U << 5U, {}).hasValue())
-        << "enables external IRQ";
+    EXPECT_TRUE(system.write(0xe100U, fil::mem::AccessSize::word, 1U << 5U, {}).hasValue()) << "enables external IRQ";
     EXPECT_TRUE(system.write(0xe405U, fil::mem::AccessSize::byte, 0x80U, {}).hasValue())
         << "programs IRQ priority byte";
     system.pend(21U);
@@ -201,27 +197,22 @@ TEST(CortexMTest, ModelsNvicAndScb) {
     system.pend(22U);
     EXPECT_TRUE(!system.nextPending(0, 0, 0)) << "ignores a pending but disabled external IRQ";
     system.pend(21U);
-    EXPECT_TRUE(system.write(0xe406U, fil::mem::AccessSize::byte, 0xffU, {}).hasValue())
-        << "writes all priority bits";
+    EXPECT_TRUE(system.write(0xe406U, fil::mem::AccessSize::byte, 0xffU, {}).hasValue()) << "writes all priority bits";
     const auto priority_word = system.read(0xe404U, fil::mem::AccessSize::word, {});
     EXPECT_TRUE(priority_word && ((priority_word.value() >> 16U) & 0xffU) == 0xf0U)
         << "implements four NVIC priority bits";
 
     EXPECT_TRUE(system.write(0xed04U, fil::mem::AccessSize::word, 1U << 28U, {}).hasValue())
         << "pends PendSV through ICSR";
-    EXPECT_TRUE(system.nextPending(0, 0, 0) == 14U)
-        << "lower exception number wins equal-priority tie";
+    EXPECT_TRUE(system.nextPending(0, 0, 0) == 14U) << "lower exception number wins equal-priority tie";
     system.enter(11U);
-    EXPECT_TRUE(!system.nextPending(0, 0, 0))
-        << "equal-priority PendSV cannot preempt an active SVC";
+    EXPECT_TRUE(!system.nextPending(0, 0, 0)) << "equal-priority PendSV cannot preempt an active SVC";
     system.leave(11U);
-    EXPECT_TRUE(system.write(0xed88U, fil::mem::AccessSize::word, 0x00f00000U, {}).hasValue())
-        << "writes CPACR";
+    EXPECT_TRUE(system.write(0xed88U, fil::mem::AccessSize::word, 0x00f00000U, {}).hasValue()) << "writes CPACR";
     EXPECT_TRUE(system.fpuEnabled()) << "recognizes full CP10/CP11 access";
     EXPECT_TRUE(system.write(0xed0cU, fil::mem::AccessSize::word, 0x05fa0004U, {}).hasValue())
         << "writes keyed AIRCR reset request";
-    EXPECT_TRUE(system.consumeResetRequest() && !system.consumeResetRequest())
-        << "consumes reset request once";
+    EXPECT_TRUE(system.consumeResetRequest() && !system.consumeResetRequest()) << "consumes reset request once";
 }
 
 // RM0440 14.1 delegates these architectural registers to PM0214. These
@@ -349,13 +340,11 @@ TEST(CortexMTest, ReportsFpuDebugAndInterruptControllerRegisters) {
     system.setLspact(true);
     EXPECT_TRUE((system.fpccr() & 1U) != 0U);
     ASSERT_TRUE(system.write(0xef34U, word, 0U, {}));
-    EXPECT_TRUE((system.fpccr() & 1U) != 0U)
-        << "LSPACT is read-only from the MMIO write path";
+    EXPECT_TRUE((system.fpccr() & 1U) != 0U) << "LSPACT is read-only from the MMIO write path";
     system.setLspact(false);
     EXPECT_EQ(system.read(0x0e04U, word, {}).value(), 3U) << "ICTR INTLINESNUM";
     EXPECT_EQ(system.read(0xed30U, word, {}).value(), 0U) << "DFSR present";
-    EXPECT_EQ(system.read(0x1000U, word, {}).value(), 0x40000000U)
-        << "DWT_CTRL resets with NUMCOMP=4";
+    EXPECT_EQ(system.read(0x1000U, word, {}).value(), 0x40000000U) << "DWT_CTRL resets with NUMCOMP=4";
     EXPECT_EQ(system.read(0x2000U, word, {}).value(), 0x150U)
         << "FPB_CTRL reports six code and two literal comparators";
 }
@@ -377,22 +366,18 @@ TEST(CortexMTest, PendsAndTakesNmiAtFixedHighestPriority) {
     fil::cortexm::SystemControl system;
     constexpr auto word = fil::mem::AccessSize::word;
     system.pend(2U);
-    EXPECT_EQ(system.nextPending(1U, 0xf0U, 0U), 2U)
-        << "NMI is not masked by PRIMASK/BASEPRI";
+    EXPECT_EQ(system.nextPending(1U, 0xf0U, 0U), 2U) << "NMI is not masked by PRIMASK/BASEPRI";
     EXPECT_TRUE((system.read(0xed04U, word, {}).value() & (1U << 31U)) != 0U)
         << "ICSR.NMIPENDSET reflects the pending NMI";
     system.enter(2U);
-    EXPECT_FALSE(system.nextPending(0U, 0U, 0U).has_value())
-        << "NMI cannot preempt itself";
+    EXPECT_FALSE(system.nextPending(0U, 0U, 0U).has_value()) << "NMI cannot preempt itself";
     system.pend(16U);
     ASSERT_TRUE(system.write(0xe100U, word, 1U, {}));
-    EXPECT_FALSE(system.nextPending(0U, 0U, 0U).has_value())
-        << "a configurable IRQ cannot preempt active NMI";
+    EXPECT_FALSE(system.nextPending(0U, 0U, 0U).has_value()) << "a configurable IRQ cannot preempt active NMI";
     system.leave(2U);
     EXPECT_EQ(system.nextPending(0U, 0U, 0U), 16U);
     ASSERT_TRUE(system.write(0xed04U, word, 1U << 31U, {}));
-    EXPECT_EQ(system.nextPending(0U, 0U, 0U), 2U)
-        << "NMIPENDSET through ICSR pends NMI";
+    EXPECT_EQ(system.nextPending(0U, 0U, 0U), 2U) << "NMIPENDSET through ICSR pends NMI";
 }
 
 // Spec: DUI0553B SysTick: LOAD is 24 bits (writes are masked to 24 bits);
@@ -407,12 +392,10 @@ TEST(CortexMTest, MasksSysTickReloadAndClearsCountFlagOnCurrentWrite) {
     ASSERT_TRUE(system.write(0xe010U, word, 5U, {})); // ENABLE | CLKSOURCE=1.
     system.advanceCycles(4U);
     EXPECT_FALSE(system.nextPending(0U, 0U, 0U));
-    EXPECT_NE(system.read(0xe010U, word, {}).value() & (1U << 16U), 0U)
-        << "COUNTFLAG set by the wrap";
+    EXPECT_NE(system.read(0xe010U, word, {}).value() & (1U << 16U), 0U) << "COUNTFLAG set by the wrap";
     ASSERT_TRUE(system.write(0xe018U, word, 0xffffffffU, {}));
     EXPECT_EQ(system.read(0xe018U, word, {}).value(), 0U);
-    EXPECT_EQ(system.read(0xe010U, word, {}).value() & (1U << 16U), 0U)
-        << "any write to VAL clears COUNTFLAG (B3.3.3)";
+    EXPECT_EQ(system.read(0xe010U, word, {}).value() & (1U << 16U), 0U) << "any write to VAL clears COUNTFLAG (B3.3.3)";
     ASSERT_TRUE(system.write(0xe010U, word, 0U, {}));
     system.advanceCycles(10U);
     EXPECT_EQ(system.read(0xe018U, word, {}).value(), 0U);

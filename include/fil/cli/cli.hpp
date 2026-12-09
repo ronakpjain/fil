@@ -28,8 +28,7 @@ enum class ExitCode : std::int32_t {
  * @return Stable process exit code for the command result.
  */
 [[nodiscard]] ExitCode run(
-    std::span<const std::string_view> args, std::ostream& out,
-    std::ostream& err );
+    std::span<const std::string_view> args, std::ostream& out, std::ostream& err );
 
 /**
  * @brief Writes command usage and command summaries.

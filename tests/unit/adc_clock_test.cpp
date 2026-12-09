@@ -475,10 +475,8 @@ TEST(AdcInjectedTest, SoftwareSequenceWritesJdrAndSetsJeocJeos) {
     auto status = adcRead(rig.adc, 0x00U);
     EXPECT_NE(status & (1U << 5U), 0U) << "JEOC after each injected rank";
     EXPECT_EQ(status & (1U << 6U), 0U);
-    EXPECT_NE(adcRead(rig.adc, 0x08U) & (1U << 3U), 0U)
-        << "software-triggered JADSTART stays set until JEOS";
-    EXPECT_EQ(adcRead(rig.adc, 0x80U), 1505U)
-        << "JDR read returns rank data and clears JEOC";
+    EXPECT_NE(adcRead(rig.adc, 0x08U) & (1U << 3U), 0U) << "software-triggered JADSTART stays set until JEOS";
+    EXPECT_EQ(adcRead(rig.adc, 0x80U), 1505U) << "JDR read returns rank data and clears JEOC";
     EXPECT_EQ(adcRead(rig.adc, 0x84U), 0U);
     EXPECT_EQ(adcRead(rig.adc, 0x00U) & (1U << 5U), 0U);
 
@@ -489,14 +487,12 @@ TEST(AdcInjectedTest, SoftwareSequenceWritesJdrAndSetsJeocJeos) {
     EXPECT_NE(status & (1U << 5U), 0U);
     EXPECT_NE(status & (1U << 6U), 0U);
     EXPECT_EQ(adcRead(rig.adc, 0x88U), 1707U);
-    EXPECT_EQ(adcRead(rig.adc, 0x08U) & (1U << 3U), 0U)
-        << "software-triggered JADSTART clears at JEOS";
+    EXPECT_EQ(adcRead(rig.adc, 0x08U) & (1U << 3U), 0U) << "software-triggered JADSTART clears at JEOS";
     ASSERT_EQ(injected.size(), 3U);
     for (const auto& sample : injected) EXPECT_TRUE(sample.injected);
 
     ASSERT_TRUE(rig.adc.write(0x00U, adc_word, 1U << 6U, {}));
-    EXPECT_EQ(adcRead(rig.adc, 0x00U) & (1U << 6U), 0U)
-        << "JEOS requires an explicit ISR write-one-to-clear";
+    EXPECT_EQ(adcRead(rig.adc, 0x00U) & (1U << 6U), 0U) << "JEOS requires an explicit ISR write-one-to-clear";
 }
 
 TEST(AdcInjectedTest, PreemptsRegularAndResumesTheInterruptedRank) {
@@ -547,14 +543,12 @@ TEST(AdcTriggerTest, HardwareRegularEdgesHonorSelectionPolarityAndHeldLevel) {
     EXPECT_TRUE(rig.loop.pending() == 0U) << "hardware trigger only arms ADSTART";
 
     rig.adc.notifyTrigger(false, 8U, true, 0U);
-    ASSERT_TRUE(rig.loop.runDueEvents(50U).events_executed == 0U)
-        << "a different trigger selection is ignored";
+    ASSERT_TRUE(rig.loop.runDueEvents(50U).events_executed == 0U) << "a different trigger selection is ignored";
     rig.adc.notifyTrigger(false, 9U, true, 50U);
     ASSERT_TRUE(rig.loop.runDueEvents(149U).events_executed == 0U);
     ASSERT_TRUE(rig.loop.runDueEvents(150U).events_executed == 1U);
     EXPECT_EQ(adcRead(rig.adc, 0x40U), 321U);
-    EXPECT_NE(adcRead(rig.adc, 0x08U) & (1U << 2U), 0U)
-        << "ADSTART remains armed for the next hardware trigger";
+    EXPECT_NE(adcRead(rig.adc, 0x08U) & (1U << 2U), 0U) << "ADSTART remains armed for the next hardware trigger";
 
     rig.adc.notifyTrigger(false, 9U, true, 160U); // Held level is not a new edge.
     ASSERT_TRUE(rig.loop.runDueEvents(500U).events_executed == 0U);
@@ -572,8 +566,7 @@ TEST(AdcTriggerTest, HardwareRegularEdgesHonorSelectionPolarityAndHeldLevel) {
     rig.adc.notifyTrigger(false, 9U, true, 1'000U);
     ASSERT_TRUE(rig.loop.runDueEvents(1'100U).events_executed == 1U);
     rig.adc.notifyTrigger(false, 9U, false, 1'200U);
-    ASSERT_TRUE(rig.loop.runDueEvents(1'300U).events_executed == 1U)
-        << "EXTEN=11 triggers on the falling edge too";
+    ASSERT_TRUE(rig.loop.runDueEvents(1'300U).events_executed == 1U) << "EXTEN=11 triggers on the falling edge too";
 }
 
 TEST(AdcTriggerTest, InjectedHardwareTriggerRearmsWhileJadstartIsHeld) {
@@ -589,16 +582,14 @@ TEST(AdcTriggerTest, InjectedHardwareTriggerRearmsWhileJadstartIsHeld) {
     ASSERT_TRUE(rig.loop.runDueEvents(149U).events_executed == 0U);
     ASSERT_TRUE(rig.loop.runDueEvents(150U).events_executed == 1U);
     EXPECT_EQ(adcRead(rig.adc, 0x80U), 555U);
-    EXPECT_NE(adcRead(rig.adc, 0x08U) & (1U << 3U), 0U)
-        << "JEXTEN != 0 keeps JADSTART armed after JEOS";
+    EXPECT_NE(adcRead(rig.adc, 0x08U) & (1U << 3U), 0U) << "JEXTEN != 0 keeps JADSTART armed after JEOS";
 
     rig.adc.notifyTrigger(true, 2U, true, 160U); // Held level, no edge.
     ASSERT_TRUE(rig.loop.runDueEvents(500U).events_executed == 0U);
     rig.adc.notifyTrigger(true, 2U, false, 600U);
     rig.adc.notifyTrigger(true, 2U, true, 700U);
     ASSERT_TRUE(rig.loop.runDueEvents(800U).events_executed == 1U);
-    EXPECT_EQ(adcRead(rig.adc, 0x00U) & (1U << 6U), 1U << 6U)
-        << "each injected sequence raises JEOS again";
+    EXPECT_EQ(adcRead(rig.adc, 0x00U) & (1U << 6U), 1U << 6U) << "each injected sequence raises JEOS again";
 }
 
 TEST(AdcWatchdogTest, Aw1WindowLatchesFirstViolationAndClearsOnIsrWriteOne) {
@@ -649,14 +640,12 @@ TEST(AdcWatchdogTest, FlexibleWatchdogsUseChannelMasksAndInjectedScope) {
     ASSERT_TRUE(rig.adc.write(0x30U, adc_word, 4U << 6U, {}));
     ASSERT_TRUE(rig.adc.write(0x08U, adc_word, 1U | (1U << 2U), {}));
     ASSERT_TRUE(rig.loop.runDueEvents(100U).events_executed == 1U);
-    EXPECT_EQ(adcRead(rig.adc, 0x00U) & (1U << 8U), 0U)
-        << "AWD2 ignores channels outside AWD2CR";
+    EXPECT_EQ(adcRead(rig.adc, 0x00U) & (1U << 8U), 0U) << "AWD2 ignores channels outside AWD2CR";
     ASSERT_TRUE(rig.adc.write(0x30U, adc_word, 5U << 6U, {}));
     ASSERT_TRUE(rig.adc.write(0x08U, adc_word, 1U | (1U << 2U), {}));
     ASSERT_TRUE(rig.loop.runDueEvents(200U).events_executed == 1U);
     EXPECT_NE(adcRead(rig.adc, 0x00U) & (1U << 8U), 0U);
-    EXPECT_EQ(adcRead(rig.adc, 0x00U) & (1U << 9U), 0U)
-        << "AWD3 selected channel 6 was not converted";
+    EXPECT_EQ(adcRead(rig.adc, 0x00U) & (1U << 9U), 0U) << "AWD3 selected channel 6 was not converted";
 
     // AWD1 injected-only scope: regular conversion must not latch it.
     ASSERT_TRUE(rig.adc.write(0x00U, adc_word, 1U << 7U, {}));
@@ -671,8 +660,7 @@ TEST(AdcWatchdogTest, FlexibleWatchdogsUseChannelMasksAndInjectedScope) {
     ASSERT_TRUE(rig.adc.write(0x4cU, adc_word, 4U << 9U, {}));
     ASSERT_TRUE(rig.adc.write(0x08U, adc_word, 1U | (1U << 3U), {}));
     ASSERT_TRUE(rig.loop.runDueEvents(400U).events_executed == 1U);
-    EXPECT_NE(adcRead(rig.adc, 0x00U) & (1U << 7U), 0U)
-        << "JAWD1EN guards injected conversions only";
+    EXPECT_NE(adcRead(rig.adc, 0x00U) & (1U << 7U), 0U) << "JAWD1EN guards injected conversions only";
 }
 
 TEST(AdcOversamplingTest, RatioShiftAndTimingApplyToRegularResults) {
@@ -710,19 +698,15 @@ TEST(AdcOversamplingTest, RatioShiftAndTimingApplyToRegularResults) {
         ++raw_triggers;
         const std::uint32_t status = adcRead(rig.adc, 0x00U);
         if (index + 1U < 4U) {
-            EXPECT_EQ(status & (1U << 2U), 0U)
-                << "EOC only after the fourth triggered raw conversion";
-            EXPECT_EQ(adcRead(rig.adc, 0x40U), 1000U)
-                << "DR retains the previous completed result";
+            EXPECT_EQ(status & (1U << 2U), 0U) << "EOC only after the fourth triggered raw conversion";
+            EXPECT_EQ(adcRead(rig.adc, 0x40U), 1000U) << "DR retains the previous completed result";
         }
     }
     EXPECT_EQ(raw_triggers, 4U);
     EXPECT_EQ(provider_calls, 8U) << "four untriggered + four TROVS samples";
     EXPECT_NE(adcRead(rig.adc, 0x00U) & (1U << 2U), 0U);
-    EXPECT_NE(adcRead(rig.adc, 0x00U) & (1U << 3U), 0U)
-        << "EOS follows the completed oversampled sequence";
-    EXPECT_EQ(adcRead(rig.adc, 0x08U) & (1U << 2U), 0U)
-        << "a software-triggered TROVS sequence clears ADSTART at EOS";
+    EXPECT_NE(adcRead(rig.adc, 0x00U) & (1U << 3U), 0U) << "EOS follows the completed oversampled sequence";
+    EXPECT_EQ(adcRead(rig.adc, 0x08U) & (1U << 2U), 0U) << "a software-triggered TROVS sequence clears ADSTART at EOS";
     EXPECT_EQ(adcRead(rig.adc, 0x40U), 1000U) << "(4 * 1000) >> 2";
     ASSERT_TRUE(rig.loop.runDueEvents(rig.loop.now() + 1'000U).events_executed == 0U)
         << "TROVS does not auto-relaunch the oversampled sequence";
@@ -766,8 +750,7 @@ TEST(AdcReadyTest, CalibrationAndEnableDelaysGateReadinessAndSoftwareStart) {
     ASSERT_TRUE(rig.loop.runDueEvents(30U).events_executed == 1U);
     EXPECT_FALSE(rig.adc.calibrating());
     EXPECT_EQ(adcRead(rig.adc, 0x08U) & (1U << 31U), 0U);
-    EXPECT_EQ(adcRead(rig.adc, 0x00U) & (1U << 0U), 0U)
-        << "calibration alone does not enable the ADC";
+    EXPECT_EQ(adcRead(rig.adc, 0x00U) & (1U << 0U), 0U) << "calibration alone does not enable the ADC";
 
     // ADSTART is captured before ADRDY and starts from the ready event.
     ASSERT_TRUE(rig.adc.write(0x08U, adc_word, 1U | (1U << 2U), {}));
@@ -844,8 +827,7 @@ TEST(AdcQueueTest, JqdisResetQueueOverflowAndJqmEmpty) {
     ASSERT_TRUE(rig.adc.write(0x00U, adc_word, (1U << 6U) | (1U << 10U), {}));
     rig.adc.notifyTrigger(true, 2U, false, 240U);
     rig.adc.notifyTrigger(true, 2U, true, 250U);
-    ASSERT_TRUE(rig.loop.runDueEvents(500U).events_executed == 0U)
-        << "an empty JQM=1 queue ignores hardware triggers";
+    ASSERT_TRUE(rig.loop.runDueEvents(500U).events_executed == 0U) << "an empty JQM=1 queue ignores hardware triggers";
     EXPECT_EQ(adcRead(rig.adc, 0x00U) & (1U << 6U), 0U);
 }
 
@@ -892,12 +874,10 @@ TEST(AdcWatchdogTest, AwdfiltRequiresConsecutiveViolations) {
         ASSERT_TRUE(rig.adc.write(0x08U, adc_word, 1U | (1U << 2U), {}));
         ASSERT_TRUE(rig.loop.runDueEvents(sample * 10U).events_executed == 1U);
         if (sample < 4U) {
-            EXPECT_EQ(adcRead(rig.adc, 0x00U) & (1U << 7U), 0U)
-                << "sample " << sample << " alone does not raise AWD1";
+            EXPECT_EQ(adcRead(rig.adc, 0x00U) & (1U << 7U), 0U) << "sample " << sample << " alone does not raise AWD1";
         }
     }
-    EXPECT_NE(adcRead(rig.adc, 0x00U) & (1U << 7U), 0U)
-        << "four consecutive violations raise AWD1";
+    EXPECT_NE(adcRead(rig.adc, 0x00U) & (1U << 7U), 0U) << "four consecutive violations raise AWD1";
 
     // An in-window sample breaks the consecutive sequence.
     ASSERT_TRUE(rig.adc.write(0x00U, adc_word, 1U << 7U, {}));
@@ -923,8 +903,7 @@ TEST(AdcFormatTest, SignedOffsetSixBitAlignmentAndOversamplingRounding) {
             (1U << 31U) | (3U << 26U) | 1250U, {}));
         ASSERT_TRUE(rig.adc.write(0x08U, adc_word, 1U | (1U << 2U), {}));
         ASSERT_TRUE(rig.loop.runDueEvents(10U).events_executed == 1U);
-        EXPECT_EQ(adcRead(rig.adc, 0x40U), 0xff06U)
-            << "1000 - 1250 is sign-extended to 16 bits";
+        EXPECT_EQ(adcRead(rig.adc, 0x40U), 0xff06U) << "1000 - 1250 is sign-extended to 16 bits";
     }
     {
         StandaloneAdc rig{10U};

@@ -193,8 +193,7 @@ TEST(ExtiEventTest, ImrResetAndBank2MasksFollowTheLineMap) {
         << "IMR2 direct lines 34-37, 42 and 43 are unmasked after reset";
 
     ASSERT_TRUE(exti.write(0x20U, word, 0xffffffffU, write_context));
-    EXPECT_EQ(exti.read(0x20U, word, read_context).value(), 0x00000f3fU)
-        << "lines 38/39 are reserved";
+    EXPECT_EQ(exti.read(0x20U, word, read_context).value(), 0x00000f3fU) << "lines 38/39 are reserved";
     ASSERT_TRUE(exti.write(0x28U, word, 0xffffffffU, write_context));
     EXPECT_EQ(exti.read(0x28U, word, read_context).value(), 0x00000303U);
     ASSERT_TRUE(exti.write(0x2cU, word, 0xffffffffU, write_context));
