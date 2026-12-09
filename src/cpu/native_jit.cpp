@@ -119,7 +119,25 @@ std::vector<JitBasicBlock> buildBlocks(
         for (std::size_t step = 0U; step < kMaxOpsPerBlock; ++step) {
             if (!visited.insert(pc).second) break;
             JitBlockOp op;
-            if (!decodeAt(pc, op)) break;
+            if (!decodeAt(pc, op)) {
+                if ((pc & 1U) == 0U && inCode(pc, 2U)) {
+                    const auto first = readHalfword(code, pc - code_base);
+                    const bool wide = is32BitThumbPrefix(first);
+                    const std::uint8_t size = wide ? 4U : 2U;
+                    if (inCode(pc, size)) {
+                        const auto raw_dec = wide
+                            ? decode32(first, readHalfword(code, pc - code_base + 2U))
+                            : decode16(first);
+                        if (raw_dec && !isTerminator(*raw_dec)
+                            && raw_dec->kind != InstrKind::tbb && raw_dec->kind != InstrKind::tbh
+                            && raw_dec->kind != InstrKind::bkpt
+                            && raw_dec->kind != InstrKind::svc) {
+                            enqueue(pc + size);
+                        }
+                    }
+                }
+                break;
+            }
             const std::uint32_t next = pc + op.size;
             const auto& d = op.decoded;
             if (isTerminator(d)) {
@@ -134,6 +152,7 @@ std::vector<JitBasicBlock> buildBlocks(
                 break;
             }
             pc = next;
+            if (step + 1U == kMaxOpsPerBlock) enqueue(pc);
         }
     }
 
@@ -564,14 +583,35 @@ bool NativeJit::isPureIdleLoop(
     const std::uint32_t seq_stall,
     const std::uint32_t nonseq_stall
 ) const noexcept {
-    if (!impl_ || !impl_->valid) return false;
-    if (impl_->exec_gen != memory.executionGeneration()
-        || impl_->flash_gen != flash_generation
-        || impl_->seq_stall != seq_stall
-        || impl_->nonseq_stall != nonseq_stall) {
-        return false;
+    if (impl_ && impl_->valid
+        && impl_->exec_gen == memory.executionGeneration()
+        && impl_->flash_gen == flash_generation
+        && impl_->seq_stall == seq_stall
+        && impl_->nonseq_stall == nonseq_stall) {
+        if (impl_->pure_idle_pcs.contains(pc)) return true;
+        if (impl_->compiled_pcs.contains(pc)) return false;
     }
-    return impl_->pure_idle_pcs.contains(pc);
+    if ((pc & 1U) != 0U) return false;
+    mem::MemoryBus::DirectReadWindow win;
+    if (!memory.directReadWindow(pc, win) || win.bytes == nullptr) return false;
+    const std::span<const std::uint8_t> code(win.bytes, win.size);
+    std::uint32_t cur = pc;
+    for (std::size_t step = 0U; step < 16U; ++step) {
+        if (cur < win.begin || static_cast<std::uint64_t>(cur - win.begin) + 2U > win.size) return false;
+        const std::uint32_t off = cur - win.begin;
+        const std::uint16_t first = readHalfword(code, off);
+        const bool wide = is32BitThumbPrefix(first);
+        const std::uint8_t sz = wide ? 4U : 2U;
+        if (static_cast<std::uint64_t>(off) + sz > win.size) return false;
+        const auto d = wide ? decode32(first, readHalfword(code, off + 2U)) : decode16(first);
+        if (!d) return false;
+        if (d->kind == InstrKind::b && d->condition == Condition::al) {
+            return computeBranchTarget(*d, cur) == pc;
+        }
+        if (!isPureNoopKind(d->kind)) return false;
+        cur += sz;
+    }
+    return false;
 }
 
 NativeRunResult NativeJit::execute(
