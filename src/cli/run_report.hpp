@@ -66,10 +66,8 @@ struct ReportLine {
  * @param style ANSI policy for keys, values, and resets.
  */
 void printReportLines(
-    std::ostream& out,
-    const std::size_t indent,
-    const std::vector<ReportLine>& lines,
-    const ReportStyle& style
+    std::ostream& out, const std::size_t indent,
+    const std::vector<ReportLine>& lines, const ReportStyle& style
 );
 
 /** @brief Formats simulated-time with a readable unit and exact nanoseconds. */

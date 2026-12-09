@@ -110,8 +110,7 @@ std::vector<sim::TraceField> frameTraceFields(const devices::CanFrame& f) {
 }
 
 bool isValidTiming(const FdcanPeripheral::BitTiming& t) noexcept {
-    return t.prescaler != 0U && t.tseg1 >= 2U && t.tseg2 >= 2U
-        && t.sjw != 0U && t.sjw <= std::min(t.tseg1, t.tseg2)
+    return t.prescaler != 0U && t.tseg1 >= 2U && t.tseg2 >= 2U && t.sjw != 0U && t.sjw <= std::min(t.tseg1, t.tseg2)
         && t.sample_point_permille >= 500U && t.sample_point_permille <= 900U;
 }
 
@@ -156,8 +155,7 @@ mem::MemoryResult<std::uint64_t> FdcanMessageRam::read(const std::uint32_t offse
 }
 
 mem::MemoryResult<std::uint64_t> FdcanMessageRam::write(const std::uint32_t offset, const mem::AccessSize size,
-                                                        const std::uint64_t value,
-                                                        const mem::AccessContext& context) {
+                                                        const std::uint64_t value, const mem::AccessContext& context) {
     const std::uint32_t w = mem::byteCount(size);
     if (!mem::validAccessSize(size) || !rangeFits(offset, w, sizeBytes)) {
         return fault(offset, size, context, "FDCAN message RAM write is outside the shared RAM");
@@ -697,8 +695,7 @@ void FdcanPeripheral::finishBusOffRecovery(const std::uint64_t generation) {
     bus_off_ = false;
     tec_ = rec_ = 0U;
     last_error_code_ = last_error_none;
-    controller_mode_ = (registerValue(cccr) & cccrInit) != 0U
-        ? ControllerMode::initialization : ControllerMode::normal;
+    controller_mode_ = (registerValue(cccr) & cccrInit) != 0U ? ControllerMode::initialization : ControllerMode::normal;
     setInterruptFlags(interruptBusOff);
     updateErrorStatus();
 }

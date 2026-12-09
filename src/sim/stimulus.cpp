@@ -93,8 +93,7 @@ Result<std::pair<std::string, std::uint8_t>> parsePin(
 }
 
 Result<std::vector<std::uint8_t>> parseBytes(
-    const JsonValue& value, const std::filesystem::path& path,
-    const std::string_view key, const std::size_t max_len) {
+    const JsonValue& value, const std::filesystem::path& path, const std::string_view key, const std::size_t max_len) {
     auto arr = requireArray(value, path, "key '" + std::string(key) + "'");
     if (!arr) return arr.error();
     if (arr.value()->size() > max_len) {
@@ -374,8 +373,7 @@ bool matchesCanExpectation(const CanExpectation& ex, const TraceRecord& rec) {
     const auto* ext = findField(rec, "extended");
     const auto* data = findField(rec, "data");
     return bus && origin && id && ext && data && *bus == ex.bus && *origin != "external"
-        && *id == hexId(ex.id) && *ext == (ex.extended ? "true" : "false")
-        && *data == fil::bytesToHex(ex.data);
+        && *id == hexId(ex.id) && *ext == (ex.extended ? "true" : "false") && *data == fil::bytesToHex(ex.data);
 }
 
 bool matchesGpioExpectation(const GpioExpectation& ex, const TraceRecord& rec) {
@@ -537,8 +535,7 @@ void ExpectationEvaluator::emit(
 
 std::string normalizeStimulusScript(const StimulusScript& script) {
     std::ostringstream out;
-    out << "type: stimulus\nname: " << script.name
-        << "\nsource: " << script.source_path.string()
+    out << "type: stimulus\nname: " << script.name << "\nsource: " << script.source_path.string()
         << "\nevents: " << script.events.size() << '\n';
     for (const auto& ev : script.events) {
         out << "event: at_ms=" << ev.at_ms;

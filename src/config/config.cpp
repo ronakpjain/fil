@@ -24,8 +24,7 @@ namespace detail {
 class JsonParser {
 public:
     /// @brief Creates a parser over one config file's text.
-    JsonParser(std::string_view input, std::filesystem::path path)
-        : input_(input), path_(std::move(path)) {}
+    JsonParser(std::string_view input, std::filesystem::path path) : input_(input), path_(std::move(path)) {}
 
     /// @brief Parses one complete JSON document.
     Result<JsonValue> parse() {
@@ -60,14 +59,10 @@ private:
             }
             return JsonValue{std::move(string).value()};
         }
-        case 't':
-            return parseLiteral("true", JsonValue{true});
-        case 'f':
-            return parseLiteral("false", JsonValue{false});
-        case 'n':
-            return parseLiteral("null", JsonValue{nullptr});
-        default:
-            if (std::isdigit(static_cast<std::uint8_t>(input_[position_])) != 0) {
+        case 't': return parseLiteral("true", JsonValue{true});
+        case 'f': return parseLiteral("false", JsonValue{false});
+        case 'n': return parseLiteral("null", JsonValue{nullptr});
+        default: if (std::isdigit(static_cast<std::uint8_t>(input_[position_])) != 0) {
                 return parseNumber();
             }
             return makeError("expected an object, array, string, unsigned integer, boolean, or null");
@@ -82,8 +77,7 @@ private:
         if (consume('}')) {
             return JsonValue{std::move(object)};
         }
-
-        while (true) {
+ while (true) {
             if (position_ == input_.size() || input_[position_] != '"') {
                 return makeError("expected a quoted object key");
             }
@@ -97,8 +91,7 @@ private:
                     return makeError("duplicate object key '" + key.value() + "'");
                 }
             }
-
-            skipWhitespace();
+ skipWhitespace();
             if (!consume(':')) {
                 return makeError("expected ':' after object key");
             }
@@ -107,12 +100,9 @@ private:
             if (!value) {
                 return value.error();
             }
-            object.emplace_back(
-                std::move(key).value(),
-                std::make_unique<JsonValue>(std::move(value).value())
-            );
-
-            skipWhitespace();
+            object.emplace_back( std::move(key).value(),
+                std::make_unique<JsonValue>(std::move(value).value()) );
+ skipWhitespace();
             if (consume('}')) {
                 return JsonValue{std::move(object)};
             }
@@ -131,8 +121,7 @@ private:
         if (consume(']')) {
             return JsonValue{std::move(array)};
         }
-
-        while (true) {
+ while (true) {
             auto value = parseValue();
             if (!value) {
                 return value.error();
@@ -170,25 +159,18 @@ private:
             }
             const char escaped = input_[position_++];
             switch (escaped) {
-            case '"':
-            case '\\':
-            case '/':
-                result.push_back(escaped);
+            case '"': case '\\':
+            case '/': result.push_back(escaped);
                 break;
-            case 'b':
-                result.push_back('\b');
+            case 'b': result.push_back('\b');
                 break;
-            case 'f':
-                result.push_back('\f');
+            case 'f': result.push_back('\f');
                 break;
-            case 'n':
-                result.push_back('\n');
+            case 'n': result.push_back('\n');
                 break;
-            case 'r':
-                result.push_back('\r');
+            case 'r': result.push_back('\r');
                 break;
-            case 't':
-                result.push_back('\t');
+            case 't': result.push_back('\t');
                 break;
             case 'u': {
                 auto codepoint = parseUnicodeEscape();
@@ -198,8 +180,7 @@ private:
                 appendUtf8(result, codepoint.value());
                 break;
             }
-            default:
-                return makeError("invalid string escape");
+            default: return makeError("invalid string escape");
             }
         }
         return makeError("unterminated string");
@@ -247,16 +228,14 @@ private:
     /// @brief Parses a config-supported unsigned JSON integer.
     Result<JsonValue> parseNumber() {
         const std::size_t begin = position_;
-        while (position_ < input_.size()
-               && std::isdigit(static_cast<std::uint8_t>(input_[position_])) != 0) {
+        while (position_ < input_.size() && std::isdigit(static_cast<std::uint8_t>(input_[position_])) != 0) {
             ++position_;
         }
         if (position_ < input_.size()
             && (input_[position_] == '.' || input_[position_] == 'e' || input_[position_] == 'E')) {
             return makeError("configuration numbers must be unsigned integers");
         }
-
-        std::uint64_t value = 0;
+ std::uint64_t value = 0;
         const std::string_view digits = input_.substr(begin, position_ - begin);
         const auto conversion = std::from_chars(digits.data(), digits.data() + digits.size(), value);
         if (conversion.ec != std::errc{} || conversion.ptr != digits.data() + digits.size()) {
@@ -307,13 +286,11 @@ private:
             }
         }
         return Error{
-            ErrorCategory::parse,
-            std::move(message),
+            ErrorCategory::parse, std::move(message),
             SourceContext{path_, line, column},
         };
     }
-
-    std::string_view input_;
+ std::string_view input_;
     std::filesystem::path path_;
     std::size_t position_{0};
 };
@@ -349,10 +326,8 @@ const JsonValue* find(const JsonValue::Object& object, const std::string_view ke
 }
 
 /// @brief Validates that a JSON value is an object.
-Result<const JsonValue::Object*> requireObject(
-    const JsonValue& value,
-    const std::filesystem::path& path,
-    const std::string_view description
+Result<const JsonValue::Object*> requireObject( const JsonValue& value,
+    const std::filesystem::path& path, const std::string_view description
 ) {
     const auto* object = std::get_if<JsonValue::Object>(&value.storage);
     if (object == nullptr) {
@@ -362,10 +337,8 @@ Result<const JsonValue::Object*> requireObject(
 }
 
 /// @brief Gets a required object field.
-Result<const JsonValue*> requireField(
-    const JsonValue::Object& object,
-    const std::filesystem::path& path,
-    const std::string_view key
+Result<const JsonValue*> requireField( const JsonValue::Object& object,
+    const std::filesystem::path& path, const std::string_view key
 ) {
     const JsonValue* value = find(object, key);
     if (value == nullptr) {
@@ -375,23 +348,18 @@ Result<const JsonValue*> requireField(
 }
 
 /// @brief Rejects object keys outside an explicit schema allowlist.
-Result<void> rejectUnknown(
-    const JsonValue::Object& object,
-    const std::filesystem::path& path,
-    const std::initializer_list<std::string_view> allowed
+Result<void> rejectUnknown( const JsonValue::Object& object,
+    const std::filesystem::path& path, const std::initializer_list<std::string_view> allowed
 ) {
     for (const auto& [key, value] : object) {
-        if (std::ranges::find(allowed, key) == allowed.end())
-            return configError(path, "unknown key '" + key + "'");
+        if (std::ranges::find(allowed, key) == allowed.end()) return configError(path, "unknown key '" + key + "'");
     }
     return {};
 }
 
 /// @brief Gets a required string field.
-Result<std::string> requireString(
-    const JsonValue::Object& object,
-    const std::filesystem::path& path,
-    const std::string_view key
+Result<std::string> requireString( const JsonValue::Object& object,
+    const std::filesystem::path& path, const std::string_view key
 ) {
     auto field = requireField(object, path, key);
     if (!field) return field.error();
@@ -399,10 +367,8 @@ Result<std::string> requireString(
 }
 
 /// @brief Converts a JSON value to a string with a field-oriented diagnostic.
-Result<std::string> stringValue(
-    const JsonValue& value,
-    const std::filesystem::path& path,
-    const std::string_view key
+Result<std::string> stringValue( const JsonValue& value,
+    const std::filesystem::path& path, const std::string_view key
 ) {
     const auto* string = std::get_if<std::string>(&value.storage);
     if (string == nullptr) {
@@ -412,10 +378,8 @@ Result<std::string> stringValue(
 }
 
 /// @brief Converts a JSON value to a Boolean with a field-oriented diagnostic.
-Result<bool> booleanValue(
-    const JsonValue& value,
-    const std::filesystem::path& path,
-    const std::string_view key
+Result<bool> booleanValue( const JsonValue& value,
+    const std::filesystem::path& path, const std::string_view key
 ) {
     const auto* boolean = std::get_if<bool>(&value.storage);
     if (boolean == nullptr) {
@@ -425,10 +389,8 @@ Result<bool> booleanValue(
 }
 
 /// @brief Validates that a JSON value is an array.
-Result<const JsonValue::Array*> requireArray(
-    const JsonValue& value,
-    const std::filesystem::path& path,
-    const std::string_view description
+Result<const JsonValue::Array*> requireArray( const JsonValue& value,
+    const std::filesystem::path& path, const std::string_view description
 ) {
     const auto* array = std::get_if<JsonValue::Array>(&value.storage);
     if (array == nullptr) {
@@ -438,10 +400,8 @@ Result<const JsonValue::Array*> requireArray(
 }
 
 /// @brief Converts a JSON integer or numeric string to an unsigned value.
-Result<std::uint64_t> numericValue(
-    const JsonValue& value,
-    const std::filesystem::path& path,
-    const std::string_view key
+Result<std::uint64_t> numericValue( const JsonValue& value,
+    const std::filesystem::path& path, const std::string_view key
 ) {
     if (const auto* number = std::get_if<std::uint64_t>(&value.storage)) {
         return *number;
@@ -457,10 +417,8 @@ Result<std::uint64_t> numericValue(
 }
 
 /// @brief Gets a required unsigned numeric field.
-Result<std::uint64_t> requireUnsigned(
-    const JsonValue::Object& object,
-    const std::filesystem::path& path,
-    const std::string_view key
+Result<std::uint64_t> requireUnsigned( const JsonValue::Object& object,
+    const std::filesystem::path& path, const std::string_view key
 ) {
     auto field = requireField(object, path, key);
     if (!field) {
@@ -470,10 +428,8 @@ Result<std::uint64_t> requireUnsigned(
 }
 
 /// @brief Gets a required unsigned field constrained to 32 bits.
-Result<std::uint32_t> requireUint32(
-    const JsonValue::Object& object,
-    const std::filesystem::path& path,
-    const std::string_view key
+Result<std::uint32_t> requireUint32( const JsonValue::Object& object,
+    const std::filesystem::path& path, const std::string_view key
 ) {
     auto value = requireUnsigned(object, path, key);
     if (!value) {
@@ -492,11 +448,9 @@ static Result<void> validateSchema(const JsonValue::Object& object, const std::f
         return version.error();
     }
     if (version.value() != current_schema_version) {
-        return configError(
-            path,
+        return configError( path,
             "unsupported schema_version " + std::to_string(version.value())
-                + "; expected " + std::to_string(current_schema_version)
-        );
+                + "; expected " + std::to_string(current_schema_version) );
     }
     return {};
 }
@@ -513,17 +467,14 @@ static Result<std::filesystem::path> absoluteNormalized(const std::filesystem::p
 }
 
 /// @brief Resolves a referenced path relative to its containing config file.
-std::filesystem::path resolveRelative(
-    const std::filesystem::path& config_path,
-    const std::filesystem::path& referenced_path
-) {
+std::filesystem::path resolveRelative( const std::filesystem::path& config_path,
+    const std::filesystem::path& referenced_path ) {
     if (referenced_path.is_absolute()) {
         return referenced_path.lexically_normal();
     }
     return (config_path.parent_path() / referenced_path).lexically_normal();
 }
-
-Result<ConfigDocument> loadConfigDocument(const std::filesystem::path& path,
+ Result<ConfigDocument> loadConfigDocument(const std::filesystem::path& path,
     const std::string_view description, const std::initializer_list<std::string_view> allowed) {
     auto source = absoluteNormalized(path);
     if (!source) return source.error();
@@ -535,22 +486,17 @@ Result<ConfigDocument> loadConfigDocument(const std::filesystem::path& path,
     if (!known) return known.error();
     const auto schema = validateSchema(*object.value(), source.value());
     if (!schema) return schema.error();
-    return ConfigDocument{std::move(source).value(),
-        std::get<JsonValue::Object>(std::move(json).value().storage)};
+    return ConfigDocument{std::move(source).value(), std::get<JsonValue::Object>(std::move(json).value().storage)};
 }
 
 } // namespace detail
-
-namespace {
+ namespace {
 using namespace detail;
 
 /// @brief Parses a named object after validating its keyed-object shape.
-template <typename Value, typename ParseEntry>
-Result<std::vector<Value>> parseNamedObject(
-    const JsonValue& value,
-    const std::filesystem::path& path,
-    const std::string_view description,
-    ParseEntry&& parse_entry
+template <typename Value, typename ParseEntry> Result<std::vector<Value>> parseNamedObject(
+    const JsonValue& value, const std::filesystem::path& path,
+    const std::string_view description, ParseEntry&& parse_entry
 ) {
     auto entries = requireObject(value, path, description);
     if (!entries) return entries.error();
@@ -660,8 +606,7 @@ Result<std::vector<GpioPinConfig>> parseGpio(const JsonValue& value, const std::
                     return mode == "input" || mode == "output" || mode == "alternate" || mode == "analog"
                         ? Result<void>{}
                         : configError(path, "GPIO pin '" + pin + "' has unsupported mode '" + mode + "'");
-                }},
-                {.key = "value", .dest = &config.value, .qualified = true},
+                }}, {.key = "value", .dest = &config.value, .qualified = true},
                 {.key = "trace", .dest = &config.trace, .qualified = true},
             });
             if (!fields) return fields.error();
@@ -713,8 +658,7 @@ Result<std::vector<UsartConfig>> parseUsart(const JsonValue& value, const std::f
 /// @brief Parses one ADC channel scalar or waveform object.
 Result<AdcChannelConfig> parseAdcChannel(const JsonValue& value, const std::filesystem::path& path,
                                          const std::string_view description) {
-    if (std::holds_alternative<std::uint64_t>(value.storage)
-        || std::holds_alternative<std::string>(value.storage)) {
+    if (std::holds_alternative<std::uint64_t>(value.storage) || std::holds_alternative<std::string>(value.storage)) {
         auto parsed = numericValue(value, path, description);
         if (!parsed) return parsed.error();
         if (parsed.value() > 4095U) return configError(path, "ADC value exceeds 12-bit range");
@@ -739,8 +683,7 @@ Result<AdcChannelConfig> parseAdcChannel(const JsonValue& value, const std::file
         config.kind = AdcChannelConfig::Kind::sine;
         std::uint64_t minimum = 0, maximum = 0, period = 0;
         auto fields = parseFields(*object.value(), path, std::nullopt, {
-            {.key = "min", .dest = &minimum, .required = true},
-            {.key = "max", .dest = &maximum, .required = true},
+            {.key = "min", .dest = &minimum, .required = true}, {.key = "max", .dest = &maximum, .required = true},
             {.key = "period_ms", .dest = &period, .required = true},
         });
         if (!fields) return fields.error();
@@ -794,8 +737,7 @@ Result<std::vector<SpiConfig>> parseSpi(const JsonValue& value, const std::files
             return config;
         });
 }
-
-template <typename Value>
+ template <typename Value>
 Result<void> parseOptionalSection(const ConfigDocument& document, const std::string_view key,
     Result<Value> (*parse)(const JsonValue&, const std::filesystem::path&), Value& destination) {
     if (const auto* value = find(document.root, key)) {
@@ -807,15 +749,12 @@ Result<void> parseOptionalSection(const ConfigDocument& document, const std::str
 }
 
 } // namespace
-
-using namespace detail;
-
-Result<std::uint64_t> parseUnsigned(const std::string_view text) {
+ using namespace detail;
+ Result<std::uint64_t> parseUnsigned(const std::string_view text) {
     if (text.empty()) {
         return Error{ErrorCategory::invalid_argument, "numeric value is empty", std::nullopt};
     }
-
-    std::uint64_t multiplier = 1;
+ std::uint64_t multiplier = 1;
     std::string_view digits = text;
     const char suffix = text.back();
     if (suffix == 'K' || suffix == 'k') {
@@ -828,8 +767,7 @@ Result<std::uint64_t> parseUnsigned(const std::string_view text) {
     if (digits.empty()) {
         return Error{ErrorCategory::invalid_argument, "numeric value has no digits", std::nullopt};
     }
-
-    std::int32_t base = 10;
+ std::int32_t base = 10;
     if (digits.size() >= 2 && digits[0] == '0' && (digits[1] == 'x' || digits[1] == 'X')) {
         base = 16;
         digits.remove_prefix(2);
@@ -837,8 +775,7 @@ Result<std::uint64_t> parseUnsigned(const std::string_view text) {
     if (digits.empty()) {
         return Error{ErrorCategory::invalid_argument, "numeric value has no digits", std::nullopt};
     }
-
-    std::uint64_t value = 0;
+ std::uint64_t value = 0;
     const auto conversion = std::from_chars(digits.data(), digits.data() + digits.size(), value, base);
     if (conversion.ec != std::errc{} || conversion.ptr != digits.data() + digits.size()) {
         return Error{ErrorCategory::invalid_argument, "invalid or out-of-range unsigned integer", std::nullopt};
@@ -848,19 +785,16 @@ Result<std::uint64_t> parseUnsigned(const std::string_view text) {
     }
     return value * multiplier;
 }
-
-Result<McuConfig> loadMcuConfig(const std::filesystem::path& path) {
+ Result<McuConfig> loadMcuConfig(const std::filesystem::path& path) {
     const auto document = loadConfigDocument(path, "MCU config root",
         {"schema_version", "name", "flash_base", "flash_size", "sram_base", "sram_size",
          "ccm_sram_base", "ccm_sram_size", "hse_hz"});
     if (!document) return document.error();
     const auto& [source, object] = document.value();
-
-    McuConfig config;
+ McuConfig config;
     auto fields = parseFields(object, source, std::nullopt, {
         {.key = "hse_hz", .dest = &config.hse_hz, .rejection = "hse_hz must be a nonzero 32-bit frequency",
-         .allow_zero = false, .optional_u32 = true},
-        {.key = "name", .dest = &config.name, .required = true},
+         .allow_zero = false, .optional_u32 = true}, {.key = "name", .dest = &config.name, .required = true},
         {.key = "flash_base", .dest = &config.flash_base, .required = true},
         {.key = "flash_size", .dest = &config.flash_size, .required = true},
         {.key = "sram_base", .dest = &config.sram_base, .required = true},
@@ -871,14 +805,12 @@ Result<McuConfig> loadMcuConfig(const std::filesystem::path& path) {
     if (!fields) return fields.error();
     return config;
 }
-
-Result<BoardConfig> loadBoardConfig(const std::filesystem::path& path) {
+ Result<BoardConfig> loadBoardConfig(const std::filesystem::path& path) {
     const auto document = loadConfigDocument(path, "board config root",
         {"schema_version", "name", "mcu", "elf", "vector_base", "run", "gpio", "can", "usart", "adc", "spi"});
     if (!document) return document.error();
     const auto& [source, object] = document.value();
-
-    BoardConfig config;
+ BoardConfig config;
     config.source_path = source;
     auto fields = parseFields(object, source, std::nullopt, {
         {.key = "name", .dest = &config.name, .required = true},
@@ -888,8 +820,7 @@ Result<BoardConfig> loadBoardConfig(const std::filesystem::path& path) {
          .optional_u32 = true},
     });
     if (!fields) return fields.error();
-
-    if (const JsonValue* run = find(object, "run")) {
+ if (const JsonValue* run = find(object, "run")) {
         auto run_fields = parseObjectFields(*run, source, "key 'run'", std::nullopt,
                                             {"default_duration_ms", "max_instructions"}, {
             {.key = "default_duration_ms", .dest = &config.run.default_duration_ms},
@@ -897,8 +828,7 @@ Result<BoardConfig> loadBoardConfig(const std::filesystem::path& path) {
         });
         if (!run_fields) return run_fields.error();
     }
-
-    if (auto section = parseOptionalSection(document.value(), "gpio", parseGpio, config.gpio); !section)
+ if (auto section = parseOptionalSection(document.value(), "gpio", parseGpio, config.gpio); !section)
         return section.error();
     if (auto section = parseOptionalSection(document.value(), "can", parseCan, config.can); !section)
         return section.error();
@@ -910,8 +840,7 @@ Result<BoardConfig> loadBoardConfig(const std::filesystem::path& path) {
         return section.error();
     return config;
 }
-
-Result<NetworkConfig> loadNetworkConfig(const std::filesystem::path& path) {
+ Result<NetworkConfig> loadNetworkConfig(const std::filesystem::path& path) {
     const auto document = loadConfigDocument(path, "network config root",
         {"schema_version", "name", "buses", "boards", "stimuli"});
     if (!document) return document.error();
@@ -926,8 +855,7 @@ Result<NetworkConfig> loadNetworkConfig(const std::filesystem::path& path) {
     if (!buses) return buses.error();
     auto boards = requireArray(*boards_field.value(), source, "key 'boards'");
     if (!boards) return boards.error();
-
-    NetworkConfig config;
+ NetworkConfig config;
     config.name = std::move(name).value();
     config.source_path = source;
     for (const auto& [bus_name, definition] : *buses.value()) {
@@ -938,17 +866,14 @@ Result<NetworkConfig> loadNetworkConfig(const std::filesystem::path& path) {
                                         {"type", "bitrate", "timing", "queue_capacity"}, {
             {.key = "type", .dest = &type, .required = true, .check = [&](const std::string& value) -> Result<void> {
                 return value == "can" ? Result<void>{} : configError(source, "only CAN network buses are supported");
-            }},
-            {.key = "bitrate", .dest = &bus_config.bitrate, .qualified = true,
-             .rejection = "CAN bus bitrate must be a nonzero 32-bit value",
-             .allow_zero = false, .optional_u32 = true},
+            }}, {.key = "bitrate", .dest = &bus_config.bitrate, .qualified = true,
+             .rejection = "CAN bus bitrate must be a nonzero 32-bit value", .allow_zero = false, .optional_u32 = true},
             {.key = "timing", .dest = &timing, .qualified = true,
              .check = [&](const std::string& value) -> Result<void> {
                 if (value == "immediate") bus_config.timed_delivery = false;
                 return value == "immediate" || value == "timed" || value == "timed_fifo" ? Result<void>{}
                     : configError(source, "CAN bus timing must be 'immediate' or 'timed'");
-            }},
-            {.key = "queue_capacity", .dest = &bus_config.queue_capacity, .qualified = true,
+            }}, {.key = "queue_capacity", .dest = &bus_config.queue_capacity, .qualified = true,
              .rejection = "CAN queue_capacity must be a nonzero 32-bit value",
              .allow_zero = false, .optional_u32 = true},
         });
@@ -975,11 +900,9 @@ Result<NetworkConfig> loadNetworkConfig(const std::filesystem::path& path) {
     }
     return config;
 }
-
-std::string normalize(const McuConfig& config) {
+ std::string normalize(const McuConfig& config) {
     std::ostringstream output;
-    output << "schema_version: " << config.schema_version << '\n'
-           << "type: mcu\n"
+    output << "schema_version: " << config.schema_version << '\n' << "type: mcu\n"
            << "name: " << config.name << '\n'
            << "flash: " << hex32(config.flash_base) << "+" << config.flash_size << '\n'
            << "sram: " << hex32(config.sram_base) << "+" << config.sram_size << '\n'
@@ -987,34 +910,24 @@ std::string normalize(const McuConfig& config) {
            << "hse_hz: " << config.hse_hz << '\n';
     return output.str();
 }
-
-std::string normalize(const BoardConfig& config) {
+ std::string normalize(const BoardConfig& config) {
     std::ostringstream output;
-    output << "schema_version: " << config.schema_version << '\n'
-           << "type: board\n"
-           << "name: " << config.name << '\n'
-           << "source: " << config.source_path.string() << '\n'
-           << "mcu: " << config.mcu_path.string() << '\n'
-           << "elf: " << config.elf_path.string() << '\n';
+    output << "schema_version: " << config.schema_version << '\n' << "type: board\n"
+           << "name: " << config.name << '\n' << "source: " << config.source_path.string() << '\n'
+           << "mcu: " << config.mcu_path.string() << '\n' << "elf: " << config.elf_path.string() << '\n';
     if (config.vector_base.has_value()) {
         output << "vector_base: " << hex32(*config.vector_base) << '\n';
     }
     output << "duration_ms: " << config.run.default_duration_ms << '\n'
-           << "max_instructions: " << config.run.max_instructions << '\n'
-           << "gpio_pins: " << config.gpio.size() << '\n'
-           << "can_controllers: " << config.can.size() << '\n'
-           << "usarts: " << config.usart.size() << '\n'
-           << "adcs: " << config.adc.size() << '\n'
-           << "spis: " << config.spi.size() << '\n';
+           << "max_instructions: " << config.run.max_instructions << '\n' << "gpio_pins: " << config.gpio.size() << '\n'
+           << "can_controllers: " << config.can.size() << '\n' << "usarts: " << config.usart.size() << '\n'
+           << "adcs: " << config.adc.size() << '\n' << "spis: " << config.spi.size() << '\n';
     return output.str();
 }
-
-std::string normalize(const NetworkConfig& config) {
+ std::string normalize(const NetworkConfig& config) {
     std::ostringstream output;
-    output << "schema_version: " << config.schema_version << '\n'
-           << "type: network\n"
-           << "name: " << config.name << '\n'
-           << "source: " << config.source_path.string() << '\n'
+    output << "schema_version: " << config.schema_version << '\n' << "type: network\n"
+           << "name: " << config.name << '\n' << "source: " << config.source_path.string() << '\n'
            << "buses: " << config.buses.size() << '\n';
     for (const CanBusConfig& bus : config.buses) {
         output << "bus: " << bus.name << " bitrate=" << bus.bitrate

@@ -769,8 +769,7 @@ std::optional<DecodedInstruction> decode32(const std::uint16_t f, const std::uin
 }
 
 bool decoderTablesHaveNoOverlaps() noexcept {
-    return tableHasNoOverlaps<DecodePattern16>(kPatterns16)
-        && tableHasNoOverlaps<DecodePattern32>(kAllPatterns32);
+    return tableHasNoOverlaps<DecodePattern16>(kPatterns16) && tableHasNoOverlaps<DecodePattern32>(kAllPatterns32);
 }
 
 } // namespace fil::cpu

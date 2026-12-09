@@ -44,8 +44,7 @@ constexpr std::uint32_t fifo_capacity = 8U;
 constexpr std::uint32_t rx_capacity = fifo_capacity + 1U; // RXFIFO plus RDR.
 
 constexpr std::uint32_t setBitIf(
-    const std::uint32_t value, const std::uint32_t mask, const bool cond
-) noexcept {
+    const std::uint32_t value, const std::uint32_t mask, const bool cond ) noexcept {
     return cond ? (value | mask) : (value & ~mask);
 }
 
@@ -68,8 +67,7 @@ std::uint32_t dataMask(const std::uint32_t count) noexcept {
 }
 
 bool parityBit(
-    const std::uint32_t data, const std::uint32_t count, const bool extra, const bool even
-) noexcept {
+    const std::uint32_t data, const std::uint32_t count, const bool extra, const bool even ) noexcept {
     std::uint32_t ones = extra ? 1U : 0U;
     for (std::uint32_t i = 0U; i < count; ++i) ones += (data >> i) & 1U;
     return even ? ((ones & 1U) != 0U) : ((ones & 1U) == 0U);
@@ -79,8 +77,7 @@ template <class Fn>
 void scheduleGated(
     sim::ScheduledEvent& ev, const sim::SimTimeNs at_ns, const sim::SimTimeNs now,
     const bool clock_enabled, sim::EventLoop* const loop,
-    sim::SimTimeNs& deadline, sim::SimTimeNs& remaining, bool& paused, Fn&& fn
-) {
+    sim::SimTimeNs& deadline, sim::SimTimeNs& remaining, bool& paused, Fn&& fn ) {
     deadline = at_ns;
     if (!clock_enabled || loop == nullptr) {
         remaining = at_ns > now ? at_ns - now : 0U;
@@ -276,8 +273,7 @@ bool UsartPeripheral::canTransmit() const noexcept {
 }
 
 std::uint32_t UsartPeripheral::loadRegister(
-    const std::uint32_t word_offset, const mem::AccessContext&
-) {
+    const std::uint32_t word_offset, const mem::AccessContext& ) {
     if (word_offset == isr || word_offset == rdr) {
         if (rx_queue_.empty() && rx_scheduled_.empty() && rx_provider_) {
             if (const auto byte = rx_provider_(currentTime()); byte.has_value()) {
@@ -308,8 +304,7 @@ std::uint32_t UsartPeripheral::loadRegister(
 
 void UsartPeripheral::storeRegister(
     const std::uint32_t word_offset, const std::uint32_t previous,
-    const std::uint32_t value, const std::uint32_t, const mem::AccessContext&
-) {
+    const std::uint32_t value, const std::uint32_t, const mem::AccessContext& ) {
     const auto flush_tx = [this]() {
         tx_queue_.clear();
         cancelTimedTx();
@@ -323,8 +318,7 @@ void UsartPeripheral::storeRegister(
         if (baudTimingEnabled()) {
             const std::uint32_t tx_level = static_cast<std::uint32_t>(tx_queue_.size())
                 + (tx_shift_active_ ? 1U : 0U);
-            const bool can_accept = fifo
-                ? tx_level < fifo_capacity
+            const bool can_accept = fifo ? tx_level < fifo_capacity
                 : (tx_queue_.empty() || dma_suppress_ || !clock_enabled_);
             if (can_accept) {
                 setRegister(isr, registerValue(isr) & ~(tc_flag | txfe_flag));
@@ -434,10 +428,8 @@ void UsartPeripheral::onReset() {
 }
 
 void UsartPeripheral::enqueueTimedRx(
-    const std::uint8_t byte, const std::uint32_t error_flags, const bool is_break
-) {
-    const sim::SimTimeNs base = rx_scheduled_.empty()
-        ? currentTime() : rx_scheduled_.back().arrival_ns;
+    const std::uint8_t byte, const std::uint32_t error_flags, const bool is_break ) {
+    const sim::SimTimeNs base = rx_scheduled_.empty() ? currentTime() : rx_scheduled_.back().arrival_ns;
     rx_scheduled_.push_back(TimedRxByte{base + frameDurationNs(), byte, error_flags, is_break});
     scheduleTimedRx();
 }
@@ -525,13 +517,10 @@ void UsartPeripheral::signalInterruptIfEnabled() {
                            const std::uint32_t fl, const std::uint32_t mask) {
         return (reg & ie) != 0U && (fl & mask) != 0U;
     };
-    const bool pending = ((c1 & s & (idleie | tcie | txeie)) != 0U)
-        || active(c1, rxneie, s, rxne_flag | overrun_error)
-        || active(c1, peie, s, parity_error)
-        || active(c3, eie, s, framing_error | overrun_error | noise_error)
+    const bool pending = ((c1 & s & (idleie | tcie | txeie)) != 0U) || active(c1, rxneie, s, rxne_flag | overrun_error)
+        || active(c1, peie, s, parity_error) || active(c3, eie, s, framing_error | overrun_error | noise_error)
         || active(c3, ctsie, s, ctsif_flag) || active(c1, txfeie, s, txfe_flag)
-        || active(c1, rxffie, s, rxff_flag) || active(c3, txftie, s, txft_flag)
-        || active(c3, rxftie, s, rxft_flag);
+        || active(c1, rxffie, s, rxff_flag) || active(c3, txftie, s, txft_flag) || active(c3, rxftie, s, rxft_flag);
     setInterruptLevel(0, pending);
     if (pending && interrupt_callback_) interrupt_callback_();
 }
@@ -602,8 +591,7 @@ void UsartPeripheral::beginTimedBreak(const sim::SimTimeNs now) {
 
 void UsartPeripheral::scheduleTx(const std::uint64_t at_ns) {
     scheduleGated(tx_event_, at_ns, currentTime(), clock_enabled_, eventLoop(),
-        tx_deadline_ns_, tx_remaining_ns_, tx_paused_,
-        [this]() { completeTimedTx(currentTime()); });
+        tx_deadline_ns_, tx_remaining_ns_, tx_paused_, [this]() { completeTimedTx(currentTime()); });
 }
 
 void UsartPeripheral::completeTimedTx(const sim::SimTimeNs now) {
@@ -732,8 +720,7 @@ void UsartPeripheral::publishTxLine(const sim::SimTimeNs now) {
 
 void UsartPeripheral::scheduleTxLine(const std::uint64_t at_ns) {
     scheduleGated(tx_line_event_, at_ns, currentTime(), clock_enabled_, eventLoop(),
-        tx_line_deadline_ns_, tx_line_remaining_ns_, tx_line_paused_,
-        [this]() { txLineEvent(currentTime()); });
+        tx_line_deadline_ns_, tx_line_remaining_ns_, tx_line_paused_, [this]() { txLineEvent(currentTime()); });
 }
 
 void UsartPeripheral::txLineEvent(const sim::SimTimeNs now) {
@@ -777,8 +764,7 @@ void UsartPeripheral::rxLineEvent(const sim::SimTimeNs) {
     } else {
         std::uint32_t errors = rx_line_high_ ? 0U : framing_error;
         if (parity_en && parityBit(
-                rx_line_data_, count, rx_line_parity_bit_,
-                (registerValue(cr1) & (1U << 9U)) == 0U)) {
+                rx_line_data_, count, rx_line_parity_bit_, (registerValue(cr1) & (1U << 9U)) == 0U)) {
             errors |= parity_error;
         }
         rx_line_active_ = false;

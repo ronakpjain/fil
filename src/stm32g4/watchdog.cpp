@@ -35,8 +35,7 @@ void armTimer(sim::EventLoop* const loop, sim::ScheduledEvent& event,
 } // namespace
 
 IwdgPeripheral::IwdgPeripheral(const bool reset_enabled, sim::EventLoop* const event_loop,
-                               sim::TraceRecorder* const trace)
-    : RegisterPeripheral("IWDG", 0x14, event_loop, trace),
+                               sim::TraceRecorder* const trace) : RegisterPeripheral("IWDG", 0x14, event_loop, trace),
       reset_enabled_(reset_enabled), timeout_event_(event_loop) {
     setResetValue(0x04, 0U);
     setResetValue(0x08, 0x0fffU);
@@ -230,8 +229,7 @@ void WwdgPeripheral::armEvents() {
     if (state_ != State::running) return;
     const std::uint32_t reset_steps = live > 0x3fU ? (live - 0x3fU) : 1U;
     armTimer(eventLoop(), timeout_event_,
-             boundedDuration(static_cast<long double>(reset_steps) * tick_ns),
-             [this] { requestReset("timeout"); });
+             boundedDuration(static_cast<long double>(reset_steps) * tick_ns), [this] { requestReset("timeout"); });
 }
 
 void WwdgPeripheral::requestReset(const char* const reason) {

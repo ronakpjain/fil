@@ -230,8 +230,7 @@ public:
  * zero/32/above-32 behaviour rather than relying on x86's five-bit masking.
  */
 [[nodiscard]] inline bool supportsShift(const DecodedInstruction& d) noexcept {
-    if (d.kind != InstrKind::lsl && d.kind != InstrKind::lsr
-        && d.kind != InstrKind::asr && d.kind != InstrKind::ror
+    if (d.kind != InstrKind::lsl && d.kind != InstrKind::lsr && d.kind != InstrKind::asr && d.kind != InstrKind::ror
         && d.kind != InstrKind::rrx) {
         return false;
     }
@@ -293,13 +292,11 @@ public:
         if (d.form == OperandForm::register_value) return supportsShiftedOperand(d);
         return !d.set_flags || !d.immediate_carry_valid;
     case InstrKind::push:
-        return d.register_list != 0U
-            && (d.register_list & ((1U << 13U) | (1U << 15U))) == 0U;
+        return d.register_list != 0U && (d.register_list & ((1U << 13U) | (1U << 15U))) == 0U;
     case InstrKind::pop:
         return d.register_list != 0U && (d.register_list & (1U << 13U)) == 0U;
     case InstrKind::ldm: case InstrKind::stm:
-        return d.register_list != 0U && d.rn < 15U
-            && (d.register_list & (1U << 15U)) == 0U
+        return d.register_list != 0U && d.rn < 15U && (d.register_list & (1U << 15U)) == 0U
             && !(d.writeback && (d.register_list & (1U << d.rn)) != 0U);
     default:
         return false;
@@ -308,14 +305,10 @@ public:
 
 // Emit a complete x86-64 region with checked scalar memory access.
 inline bool emitRegion(
-    const std::vector<JitBasicBlock>& blocks,
-    const std::uint32_t code_base,
-    const std::uint32_t code_size,
-    const std::uint32_t seq_stall,
-    const std::uint32_t nonseq_delta,
-    std::vector<std::uint8_t>& out_bytes,
-    std::vector<std::size_t>& out_block_byte_offsets
-) {
+    const std::vector<JitBasicBlock>& blocks, const std::uint32_t code_base,
+    const std::uint32_t code_size, const std::uint32_t seq_stall,
+    const std::uint32_t nonseq_delta, std::vector<std::uint8_t>& out_bytes,
+    std::vector<std::size_t>& out_block_byte_offsets ) {
     Assembler a;
     constexpr auto r_off = static_cast<std::int32_t>(offsetof(CpuState, r));
     const auto L_dispatch = a.makeLabel();
@@ -466,8 +459,7 @@ inline bool emitRegion(
         if (d.shift_type == ShiftType::rrx) {
             emitRrx(need_carry);
         } else {
-            const std::uint8_t ext = d.shift_type == ShiftType::lsl ? 4U
-                : d.shift_type == ShiftType::lsr ? 5U
+            const std::uint8_t ext = d.shift_type == ShiftType::lsl ? 4U : d.shift_type == ShiftType::lsr ? 5U
                 : d.shift_type == ShiftType::asr ? 7U : 1U;
             const InstrKind kind = d.shift_type == ShiftType::lsl ? InstrKind::lsl
                 : d.shift_type == ShiftType::lsr ? InstrKind::lsr
@@ -558,8 +550,7 @@ inline bool emitRegion(
                 updateNZC(kRax, kRsi);
             }
         } else {
-            const std::uint8_t ext = d.kind == InstrKind::lsl ? 4U
-                : d.kind == InstrKind::lsr ? 5U : 7U;
+            const std::uint8_t ext = d.kind == InstrKind::lsl ? 4U : d.kind == InstrKind::lsr ? 5U : 7U;
             emitRegShift(ext, d.kind, need_carry);
         }
         storeGuest(d.rd, kRax);
@@ -737,8 +728,7 @@ inline bool emitRegion(
             const auto& d = op.decoded;
             const bool is_last = (oi + 1U == blk.ops.size());
             if (is_last && (d.kind == InstrKind::b || d.kind == InstrKind::bl
-                            || d.kind == InstrKind::cbz || d.kind == InstrKind::cbnz
-                            || d.kind == InstrKind::bx)) break;
+                            || d.kind == InstrKind::cbz || d.kind == InstrKind::cbnz || d.kind == InstrKind::bx)) break;
             const auto completed_cycles = prefix_cycles;
             const auto completed_fetch = prefix_last_fetch;
             prefix_cycles += op.base_cycles + seq_stall;
@@ -785,8 +775,7 @@ inline bool emitRegion(
                     std::popcount(d.register_list));
                 const std::uint32_t bytes = reg_count * 4U;
                 const bool is_push = d.kind == InstrKind::push;
-                const bool loads_pc = !is_push
-                    && (d.register_list & (1U << 15U)) != 0U;
+                const bool loads_pc = !is_push && (d.register_list & (1U << 15U)) != 0U;
                 stack_fallbacks.push_back({fb, op.pc, static_cast<std::uint32_t>(oi),
                     completed_cycles, completed_fetch});
 
@@ -936,8 +925,7 @@ inline bool emitRegion(
                 else if (imm) a.movImm32(kRdx, d.imm);
                 else loadGuest(kRdx, d.rm);
                 loadGuest(kRax, d.rn);
-                const std::uint8_t opc = d.kind == InstrKind::and_ ? 0x21U
-                    : d.kind == InstrKind::orr ? 0x09U : 0x31U;
+                const std::uint8_t opc = d.kind == InstrKind::and_ ? 0x21U : d.kind == InstrKind::orr ? 0x09U : 0x31U;
                 a.aluRR(false, opc, kRax, kRdx);
                 storeGuest(d.rd, kRax);
                 if (d.set_flags) {

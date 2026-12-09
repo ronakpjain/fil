@@ -81,8 +81,7 @@ Result<std::optional<Frame>> FrameDecoder::next() {
         frame.request_id = readU32(bytes_, 12U);
         frame.payload.assign(
             bytes_.begin() + static_cast<std::ptrdiff_t>(header_size),
-            bytes_.begin() + static_cast<std::ptrdiff_t>(frame_size)
-        );
+            bytes_.begin() + static_cast<std::ptrdiff_t>(frame_size) );
         bytes_.erase(bytes_.begin(), bytes_.begin() + static_cast<std::ptrdiff_t>(frame_size));
         payload_size_ = 0U;
         phase_ = Phase::header;

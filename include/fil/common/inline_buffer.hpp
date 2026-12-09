@@ -93,8 +93,7 @@ private:
 template <std::size_t Capacity>
 class InlineBitset {
 public:
-    explicit InlineBitset(std::size_t size, bool value = false)
-        : words_(size / 64U + (size % 64U != 0U)) {
+    explicit InlineBitset(std::size_t size, bool value = false) : words_(size / 64U + (size % 64U != 0U)) {
         if (value) {
             std::fill(words_.begin(), words_.end(), UINT64_MAX);
             if (size % 64U != 0U) words_[words_.size() - 1U] &= (std::uint64_t{1U} << (size % 64U)) - 1U;

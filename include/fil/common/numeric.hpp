@@ -15,24 +15,20 @@ template <std::unsigned_integral T, std::unsigned_integral U>
     requires (std::numeric_limits<U>::digits <= std::numeric_limits<T>::digits)
 [[nodiscard]] constexpr T saturatingAdd(const T left, const U right) noexcept {
     const T converted_right = static_cast<T>(right);
-    return converted_right > std::numeric_limits<T>::max() - left
-        ? std::numeric_limits<T>::max()
+    return converted_right > std::numeric_limits<T>::max() - left ? std::numeric_limits<T>::max()
         : left + converted_right;
 }
 
 /** @brief Tests whether `[offset, offset + size)` fits inside `total`. */
 template <std::integral Offset, std::integral Size, std::integral Total>
 [[nodiscard]] constexpr bool rangeFits(
-    const Offset offset,
-    const Size size,
-    const Total total
-) noexcept {
+    const Offset offset, const Size size,
+    const Total total ) noexcept {
     const auto is_nonnegative = []<std::integral T>(const T value) {
         if constexpr (std::signed_integral<T>) return value >= 0;
         return true;
     };
-    if (!is_nonnegative(offset) || !is_nonnegative(size)
-        || !is_nonnegative(total)) {
+    if (!is_nonnegative(offset) || !is_nonnegative(size) || !is_nonnegative(total)) {
         return false;
     }
 
@@ -44,8 +40,7 @@ template <std::integral Offset, std::integral Size, std::integral Total>
     const Common common_offset = static_cast<Common>(offset);
     const Common common_size = static_cast<Common>(size);
     const Common common_total = static_cast<Common>(total);
-    return common_offset <= common_total
-        && common_size <= common_total - common_offset;
+    return common_offset <= common_total && common_size <= common_total - common_offset;
 }
 
 } // namespace fil

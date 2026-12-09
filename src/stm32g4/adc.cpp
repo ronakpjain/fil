@@ -54,8 +54,7 @@ sim::SimTimeNs ceilDivMin1(const std::uint64_t num, const std::uint64_t den) noe
 
 void suspendDeadline(const sim::SimTimeNs deadline, const sim::SimTimeNs now,
                      const sim::SimTimeNs override_ns, const std::uint64_t clock_hz,
-                     sim::SimTimeNs& suspended_override, std::uint64_t& suspended_cycles,
-                     const char* overflow_msg) {
+                     sim::SimTimeNs& suspended_override, std::uint64_t& suspended_cycles, const char* overflow_msg) {
     const sim::SimTimeNs rem = deadline > now ? deadline - now : 0U;
     if (override_ns != 0U) {
         suspended_override = rem;
@@ -219,8 +218,7 @@ void AdcPeripheral::setCertifiedSampleCallback(SampleCallback callback, std::fun
 }
 
 bool AdcPeripheral::ownerLocalTrusted() const {
-    return certified_sample_callback_ && certified_provider_ && !interrupt_callback_
-        && !traceObserverActive()
+    return certified_sample_callback_ && certified_provider_ && !interrupt_callback_ && !traceObserverActive()
         && certified_interrupt_generation_ == interruptLevelCallbackGeneration()
         && owner_local_guard_ && owner_local_guard_();
 }
@@ -291,8 +289,7 @@ void AdcPeripheral::setInputClockHz(const std::uint64_t next_hz) {
         const bool gap = conversionIsGap();
         if (armed) {
             suspendDeadline(*next_conversion_ns_, now, conversion_delay_override_ns_, input_clock_hz_,
-                            suspended_override_ns_, suspended_conversion_cycles_,
-                            "ADC suspended-cycle count overflow");
+                            suspended_override_ns_, suspended_conversion_cycles_, "ADC suspended-cycle count overflow");
         }
         conversion_event_.cancel();
         next_conversion_ns_.reset();
@@ -502,8 +499,7 @@ void AdcPeripheral::storeRegister(const std::uint32_t word_offset, const std::ui
     }
 
     const bool ready = (registerValue(isr) & adrdy) != 0U;
-    if (now_enabled && (control & adstart) != 0U && !was_reg_start
-        && (registerValue(cfgr) & exten_mask) == 0U) {
+    if (now_enabled && (control & adstart) != 0U && !was_reg_start && (registerValue(cfgr) & exten_mask) == 0U) {
         if (ready) beginRegularSequence(currentTime()); else pending_regular_start_ = true;
     }
     if (now_enabled && (control & jadstart) != 0U && !was_inj_start
@@ -687,8 +683,7 @@ void AdcPeripheral::preemptRegular(const sim::SimTimeNs now) {
     if (!regularBusy()) return;
     regular_preempted_ = true;
     regular_preempt_gap_ = conversionIsGap();
-    regular_preempt_remaining_ns_ = next_conversion_ns_ && *next_conversion_ns_ > now
-        ? *next_conversion_ns_ - now : 0U;
+    regular_preempt_remaining_ns_ = next_conversion_ns_ && *next_conversion_ns_ > now ? *next_conversion_ns_ - now : 0U;
     regular_preempt_skipped_scans_ = skipped_scan_count_;
     conversion_event_.cancel();
     next_conversion_ns_.reset();
@@ -864,8 +859,7 @@ std::uint32_t AdcPeripheral::formatSample(const std::uint32_t prepared, const st
 void AdcPeripheral::evaluateWatchdogs(const std::uint32_t ch, const std::uint32_t value, const bool injected) {
     const std::uint32_t cfg = registerValue(cfgr);
     const std::uint32_t cmp12 = oversamplingEnabled(injected) ? ((value >> 4U) & 0xfffU) : (value & 0xfffU);
-    if ((cfg & (injected ? jawd1en : awd1en)) != 0U
-        && ((cfg & awd1sgl) == 0U || ((cfg >> 26U) & 0x1fU) == ch)) {
+    if ((cfg & (injected ? jawd1en : awd1en)) != 0U && ((cfg & awd1sgl) == 0U || ((cfg >> 26U) & 0x1fU) == ch)) {
         const std::uint32_t tr = registerValue(tr1);
         const bool violation = cmp12 < (tr & 0xfffU) || cmp12 > ((tr >> 16U) & 0xfffU);
         const std::uint32_t required = ((tr >> 12U) & 0x7U) + 1U;
@@ -1045,8 +1039,7 @@ void AdcPeripheral::synchronizeLazyConversions() {
 }
 
 void AdcPeripheral::refreshConversionScheduling() {
-    if (regular_preempted_ || injected_active_ || !next_conversion_ns_
-        || conversion_state_ == ConversionState::idle
+    if (regular_preempted_ || injected_active_ || !next_conversion_ns_ || conversion_state_ == ConversionState::idle
         || conversion_state_ == ConversionState::suspended
         || conversion_state_ == ConversionState::suspended_gap) return;
     const bool gap = conversionIsGap();
@@ -1084,8 +1077,7 @@ void AdcPeripheral::skippedScanEventThunk(void* const context) {
 
 void AdcPeripheral::scheduleConversionEvent() {
     if (eventLoop() == nullptr || !next_conversion_ns_) return;
-    if (conversion_state_ != ConversionState::skipped_gap
-        && conversion_state_ != ConversionState::scheduled) return;
+    if (conversion_state_ != ConversionState::skipped_gap && conversion_state_ != ConversionState::scheduled) return;
     const auto thunk = conversion_state_ == ConversionState::skipped_gap
         ? &AdcPeripheral::skippedScanEventThunk : &AdcPeripheral::conversionEventThunk;
     static_cast<void>(conversion_event_.scheduleOwnerLocalBuiltinAt(

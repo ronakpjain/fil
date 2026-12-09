@@ -85,8 +85,7 @@ namespace detail {
 
 /** @brief Stable trace fields for one watchpoint trigger record. */
 [[nodiscard]] inline std::vector<sim::TraceField> watchpointTraceFields(
-    const WatchpointTrigger& trigger
-) {
+    const WatchpointTrigger& trigger ) {
     return {
         {"pc", "0x" + detail::watchpointHex(trigger.pc, 8U)},
         {"address", "0x" + detail::watchpointHex(trigger.address, 8U)},
@@ -100,10 +99,8 @@ namespace detail {
 
 /** @brief Appends a timestamped watchpoint trigger record to a trace sink. */
 inline void recordWatchpoint(
-    sim::TraceRecorder& trace,
-    std::string source,
-    const WatchpointTrigger& trigger
-) {
+    sim::TraceRecorder& trace, std::string source,
+    const WatchpointTrigger& trigger ) {
     static_cast<void>(trace.record(
         trigger.time_ns, std::move(source), "watchpoint", watchpointTraceFields(trigger)));
 }
@@ -159,8 +156,7 @@ public:
             SpecState& state = specs_[index];
             const WatchpointSpec& spec = state.spec;
             if (spec.width == 0U) continue;
-            if (spec.maximum_triggers != 0U
-                && state.triggers >= spec.maximum_triggers) continue;
+            if (spec.maximum_triggers != 0U && state.triggers >= spec.maximum_triggers) continue;
             if (spec.access == sim::Watchpoint::Access::write && !access.write) continue;
             if (spec.access == sim::Watchpoint::Access::read && access.write) continue;
             if (spec.access_width && access.width != *spec.access_width) continue;

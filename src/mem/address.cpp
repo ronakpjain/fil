@@ -21,8 +21,7 @@ std::string_view accessTypeName(const AccessType type) noexcept {
 
 std::string formatBusFault(const BusFault& fault) {
     std::ostringstream output;
-    output << fault.message
-           << " (" << accessTypeName(fault.context.type)
+    output << fault.message << " (" << accessTypeName(fault.context.type)
            << ", address=0x" << std::hex << std::setfill('0') << std::setw(8) << fault.address
            << ", size=" << std::dec << byteCount(fault.size);
     if (fault.context.pc != 0) {

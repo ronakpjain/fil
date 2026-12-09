@@ -43,8 +43,7 @@ struct TransferAddress {
 
 [[nodiscard]] inline TransferAddress singleTransferAddress(const CpuState& state,
                                                            const DecodedInstruction& op) noexcept {
-    const auto base = op.rn == 15U ? state.architecturalPcForRead() & ~3U
-                                  : state.readRegister(op.rn);
+    const auto base = op.rn == 15U ? state.architecturalPcForRead() & ~3U : state.readRegister(op.rn);
     return indexedAddress(op, base, transferOffset(state, op));
 }
 

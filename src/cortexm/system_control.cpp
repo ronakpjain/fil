@@ -220,8 +220,7 @@ bool SystemControl::fpuEnabled() const noexcept { return (cpacr_ & 0x00f00000U) 
 bool SystemControl::fpuAccessAllowed() const noexcept { return !cpacr_configured_ || fpuEnabled(); }
 
 mem::BusFault SystemControl::accessFault(
-    const std::uint32_t offset, const mem::AccessSize size,
-    const mem::AccessContext& context, std::string message) {
+    const std::uint32_t offset, const mem::AccessSize size, const mem::AccessContext& context, std::string message) {
     return {mem::BusFaultReason::device_error, system_base + offset, size, context, "cortexm-system", std::move(message)};
 }
 

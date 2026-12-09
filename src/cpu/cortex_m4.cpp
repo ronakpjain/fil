@@ -101,8 +101,7 @@ bool bitwiseEqual(const CpuState& a, const CpuState& b) noexcept {
         && a.exclusive_valid == b.exclusive_valid && a.exclusive_address == b.exclusive_address
         && a.exclusive_size == b.exclusive_size && a.event_register == b.event_register
         && a.pending_exception == b.pending_exception && a.pending_exc_return == b.pending_exc_return
-        && a.instruction_address == b.instruction_address
-        && std::memcmp(a.s.data(), b.s.data(), sizeof(a.s)) == 0;
+        && a.instruction_address == b.instruction_address && std::memcmp(a.s.data(), b.s.data(), sizeof(a.s)) == 0;
 }
 
 bool RunResult::succeeded() const noexcept {
@@ -299,8 +298,7 @@ FastStepResult CortexM4::stepFast() {
         last_diagnostic_.instruction_size = sz;
         if (stop == StopReason::synchronization_required && restart) {
             state_ = *restart; res.instructions = 0U; res.cycles = 0U;
-        } else if (stop != StopReason::synchronization_required
-                   && escalateStopReason(stop, pc, sz, last_diagnostic_)) {
+        } else if (stop != StopReason::synchronization_required && escalateStopReason(stop, pc, sz, last_diagnostic_)) {
             stop = res.reason = StopReason::step_complete;
             res.instructions = 1U; res.cycles = base_cyc;
         }

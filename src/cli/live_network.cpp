@@ -54,8 +54,7 @@ Result<int> acceptServeClient(const ServeEndpoint& endpoint, std::ostream& err) 
     std::uint16_t bound_port = 0U;
     auto listener = net::openTcpListener(endpoint.address, endpoint.port, bound_port);
     if (!listener) return listener.error();
-    err << "fil: serve listening on [" << endpoint.address << "]:" << bound_port << '\n'
-        << std::flush;
+    err << "fil: serve listening on [" << endpoint.address << "]:" << bound_port << '\n' << std::flush;
 
     pollfd pending{listener.value().descriptor(), POLLIN, 0};
     for (;;) {
@@ -110,8 +109,7 @@ using BusDecoders = std::map<std::string, devices::Dbc, std::less<>>;
 
 void printLiveTraceRecord(std::ostream& out, const sim::TraceRecord& record,
                           const BusDecoders& decoders) {
-    out << '[' << std::fixed << std::setprecision(3)
-        << static_cast<double>(record.time_ns) / 1'000'000.0
+    out << '[' << std::fixed << std::setprecision(3) << static_cast<double>(record.time_ns) / 1'000'000.0
         << " ms] " << record.source << ' ' << record.type;
     for (const auto& [key, value] : record.fields) {
         out << ' ' << key << '=' << value;
@@ -133,28 +131,22 @@ void printLiveTraceRecord(std::ostream& out, const sim::TraceRecord& record,
     }
     out << '\n' << std::flush;
 }
-
-ExitCode networkMonitorCommand(
-    const std::span<const std::string_view> args,
-    std::ostream& default_out,
-    std::ostream& err,
-    const bool binary_protocol,
-    const ServeEndpoint* endpoint = nullptr
-) {
+ ExitCode networkMonitorCommand(
+    const std::span<const std::string_view> args, std::ostream& default_out,
+    std::ostream& err, const bool binary_protocol,
+    const ServeEndpoint* endpoint = nullptr ) {
     const std::string_view command_name = binary_protocol ? "serve" : "watch";
     if (args.size() < 2U) {
         err << "fil: " << command_name << " requires a network config path\n";
         return ExitCode::usage_error;
     }
-
-    RunArguments run;
+ RunArguments run;
     sim::SimTimeNs refresh_ns = 100'000U;
     bool wall_pacing = true;
     bool custom_live_filters = false;
     std::vector<std::string> live_filters{"can_tx"};
     std::map<std::string, std::string, std::less<>> dbc_paths;
-
-    for (std::size_t index = 2U; index < args.size(); ++index) {
+ for (std::size_t index = 2U; index < args.size(); ++index) {
         const std::string_view option = args[index];
         const auto consumed = run.consume(args, index, RunMode::live);
         if (!consumed) {
@@ -210,8 +202,7 @@ ExitCode networkMonitorCommand(
     }
     const auto run_options = run.worldOptions();
     const auto duration_ns = run_options.duration_ns == 0U ? std::nullopt : run.duration_ns;
-
-    auto network_config = loadNetworkView(args[1]);
+ auto network_config = loadNetworkView(args[1]);
     if (!network_config) {
         err << "fil: " << formatError(network_config.error()) << '\n';
         return ExitCode::config_error;
@@ -247,8 +238,7 @@ ExitCode networkMonitorCommand(
     }
     std::ostream socket_stream(socket_output ? &*socket_output : nullptr);
     std::ostream& out = endpoint != nullptr ? socket_stream : default_out;
-
-    world->enableStreamingDiagnostics();
+ world->enableStreamingDiagnostics();
     sim::ExpectationEvaluator expectation_evaluator(world->trace(), expectations);
     ScopedTraceObserverReset observer_reset(world->trace());
     std::vector<std::string> recorded_types = live_filters;
@@ -264,8 +254,7 @@ ExitCode networkMonitorCommand(
     world->trace().setTypeAllowlist(std::move(recorded_types));
     bool protocol_output_failed = false;
     world->trace().setObserver([&out, &live_filters, &expectation_evaluator, &decoders,
-                                         binary_protocol, &protocol_output_failed](
-                                            const sim::TraceRecord& record) {
+                                         binary_protocol, &protocol_output_failed]( const sim::TraceRecord& record) {
         if (std::find(live_filters.begin(), live_filters.end(), record.type) != live_filters.end()) {
             if (binary_protocol) protocol_output_failed |= !writeProtocolTrace(out, record);
             else printLiveTraceRecord(out, record, decoders);
@@ -277,25 +266,21 @@ ExitCode networkMonitorCommand(
             err << "fil: serve failed to write protocol hello\n";
             return ExitCode::runtime_error;
         }
-        if (!expectations.empty()) expectation_evaluator.begin(
-            world->eventLoop().now(), world->eventLoop()
+        if (!expectations.empty()) expectation_evaluator.begin( world->eventLoop().now(), world->eventLoop()
         );
     } else {
-        if (!expectations.empty()) expectation_evaluator.begin(
-            world->eventLoop().now(), world->eventLoop()
+        if (!expectations.empty()) expectation_evaluator.begin( world->eventLoop().now(), world->eventLoop()
         );
         out << "watching network " << network_config.value().name << '\n' << std::flush;
     }
-
-    const sim::SimTimeNs started_at = world->eventLoop().now();
+ const sim::SimTimeNs started_at = world->eventLoop().now();
     const auto wall_start = std::chrono::steady_clock::now();
     const std::uint64_t slice_ns = refresh_ns;
     bool stdin_eof = false;
     bool stop_requested = false;
     auto wall_elapsed_ns = [&]() -> std::uint64_t {
         return static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
-            std::chrono::steady_clock::now() - wall_start
-        ).count());
+            std::chrono::steady_clock::now() - wall_start ).count());
     };
     bool duration_reached = false;
     ProtocolEndReason end_reason = ProtocolEndReason::stop_request;
@@ -348,16 +333,12 @@ ExitCode networkMonitorCommand(
                 return false;
             }
             if (!frame.value()) break;
-            switch (handleProtocolRequest(*frame.value(), *world, out, err,
-                                          protocol_output_failed)) {
-            case ProtocolRequestOutcome::continue_session:
-                break;
-            case ProtocolRequestOutcome::stop_session:
-                stop_requested = true;
+            switch (handleProtocolRequest(*frame.value(), *world, out, err, protocol_output_failed)) {
+            case ProtocolRequestOutcome::continue_session: break;
+            case ProtocolRequestOutcome::stop_session: stop_requested = true;
                 end_reason = ProtocolEndReason::stop_request;
                 break;
-            case ProtocolRequestOutcome::output_failed:
-                err << "fil: serve failed to write protocol reply\n";
+            case ProtocolRequestOutcome::output_failed: err << "fil: serve failed to write protocol reply\n";
                 return false;
             }
         }
@@ -393,8 +374,7 @@ ExitCode networkMonitorCommand(
             err << "fil: failed to poll serve protocol input\n";
             window_controls_ok = false;
         } else if (ready > 0) {
-            if ((input.revents & (POLLERR | POLLNVAL)) != 0
-                && (input.revents & (POLLIN | POLLHUP)) == 0) {
+            if ((input.revents & (POLLERR | POLLNVAL)) != 0 && (input.revents & (POLLIN | POLLHUP)) == 0) {
                 window_controls_ok = closeProtocolInput();
             } else if ((input.revents & (POLLIN | POLLHUP)) != 0) {
                 window_controls_ok = readProtocolInput();
@@ -408,8 +388,7 @@ ExitCode networkMonitorCommand(
             duration_reached = true;
             break;
         }
-
-        auto options = run_options;
+ auto options = run_options;
         // Control checks stay at refresh boundaries inside the independent
         // scheduler, amortizing domain setup over a longer host invocation.
         const auto invocation_ns = window_controls ? std::max<sim::SimTimeNs>(slice_ns, 10'000'000U) : slice_ns;
@@ -430,8 +409,7 @@ ExitCode networkMonitorCommand(
         }
         if (!result || !result.value().succeeded()) {
             if (!expectations.empty()) expectation_evaluator.finish(world->eventLoop().now());
-            const std::string failure = !result
-                ? formatError(result.error())
+            const std::string failure = !result ? formatError(result.error())
                 : "network stopped with " + std::string(sim::worldStopReasonName(result.value().reason));
             err << "fil: " << command_name << " stopped: " << failure << '\n';
             if (protocol_output_failed) return ExitCode::runtime_error;
@@ -451,19 +429,16 @@ ExitCode networkMonitorCommand(
             const sim::SimTimeNs sim_elapsed = world->eventLoop().now() - started_at;
             const std::uint64_t wall_elapsed = wall_elapsed_ns();
             if (sim_elapsed > wall_elapsed) {
-                std::this_thread::sleep_for(
-                    std::chrono::nanoseconds(sim_elapsed - wall_elapsed)
+                std::this_thread::sleep_for( std::chrono::nanoseconds(sim_elapsed - wall_elapsed)
                 );
             }
         }
-
-        if (stdin_eof) continue;
+ if (stdin_eof) continue;
         pollfd input{input_fd, POLLIN, 0};
         const bool buffered = !binary_protocol && std::cin.rdbuf()->in_avail() > 0;
         // Pacing is handled above. Input polling must never add a wait to
         // either paced or back-to-back slices.
-        const std::int32_t ready = buffered
-            ? 1
+        const std::int32_t ready = buffered ? 1
             : ::poll(&input, 1, 0);
         if (ready < 0) {
             if (binary_protocol && errno == EINTR) continue;
@@ -473,11 +448,9 @@ ExitCode networkMonitorCommand(
         }
         if (ready == 0) continue;
         if (binary_protocol) {
-            if ((input.revents & (POLLERR | POLLNVAL)) != 0
-                && (input.revents & (POLLIN | POLLHUP)) == 0) {
+            if ((input.revents & (POLLERR | POLLNVAL)) != 0 && (input.revents & (POLLIN | POLLHUP)) == 0) {
                 if (!closeProtocolInput()) return ExitCode::runtime_error;
-            } else if ((input.revents & (POLLIN | POLLHUP)) != 0
-                       && !readProtocolInput()) {
+            } else if ((input.revents & (POLLIN | POLLHUP)) != 0 && !readProtocolInput()) {
                 if (!expectations.empty()) expectation_evaluator.finish(world->eventLoop().now());
                 return ExitCode::runtime_error;
             }
@@ -489,8 +462,7 @@ ExitCode networkMonitorCommand(
             if (!duration_ns) break;
             continue;
         }
-
-        std::string line;
+ std::string line;
         if (!std::getline(std::cin, line)) {
             stdin_eof = true;
             if (!duration_ns) break;
@@ -500,8 +472,7 @@ ExitCode networkMonitorCommand(
             stop_requested = true;
             continue;
         }
-
-        const std::size_t command_end = line.find_first_of(" \t");
+ const std::size_t command_end = line.find_first_of(" \t");
         const std::string_view command = std::string_view{line}.substr(0U, command_end);
         if (command == "adc") {
             auto injection = parseAdcInjection(line);
@@ -511,8 +482,7 @@ ExitCode networkMonitorCommand(
             }
             sim::Board* board = world->board(injection.value().board);
             if (board == nullptr) {
-                err << "fil: ignored stdin ADC command for unknown board: "
-                    << injection.value().board << '\n';
+                err << "fil: ignored stdin ADC command for unknown board: " << injection.value().board << '\n';
                 continue;
             }
             stm32g4::AdcPeripheral* adc = board->peripherals().adc(injection.value().instance);
@@ -530,14 +500,12 @@ ExitCode networkMonitorCommand(
             }
             sim::Board* board = world->board(injection.value().board);
             if (board == nullptr) {
-                err << "fil: ignored stdin GPIO command for unknown board: "
-                    << injection.value().board << '\n';
+                err << "fil: ignored stdin GPIO command for unknown board: " << injection.value().board << '\n';
                 continue;
             }
             stm32g4::GpioPeripheral* port = board->peripherals().gpio(injection.value().port);
             if (port == nullptr) {
-                err << "fil: ignored stdin GPIO command for unknown port: "
-                    << injection.value().port << '\n';
+                err << "fil: ignored stdin GPIO command for unknown port: " << injection.value().port << '\n';
                 continue;
             }
             if (injection.value().level.has_value()) {
@@ -553,12 +521,10 @@ ExitCode networkMonitorCommand(
             }
             devices::VirtualCanBus* bus = world->canBus(injection.value().bus);
             if (bus == nullptr) {
-                err << "fil: ignored stdin CAN command for undeclared bus: "
-                    << injection.value().bus << '\n';
+                err << "fil: ignored stdin CAN command for undeclared bus: " << injection.value().bus << '\n';
                 continue;
             }
-            static_cast<void>(
-                bus->inject(injection.value().frame, world->eventLoop().now())
+            static_cast<void>( bus->inject(injection.value().frame, world->eventLoop().now())
             );
         }
     }
@@ -579,42 +545,32 @@ ExitCode networkMonitorCommand(
     }
     return finishProtocol(end_reason, ExitCode::success);
 }
-
-class ScopedSigpipeIgnore {
-public:
-    ScopedSigpipeIgnore() : previous_(std::signal(SIGPIPE, SIG_IGN)) {}
+ class ScopedSigpipeIgnore {
+public: ScopedSigpipeIgnore() : previous_(std::signal(SIGPIPE, SIG_IGN)) {}
     ~ScopedSigpipeIgnore() {
         if (previous_ != SIG_ERR) static_cast<void>(std::signal(SIGPIPE, previous_));
     }
     ScopedSigpipeIgnore(const ScopedSigpipeIgnore&) = delete;
     ScopedSigpipeIgnore& operator=(const ScopedSigpipeIgnore&) = delete;
-
-private:
+ private:
     using SignalHandler = void (*)(std::int32_t);
     SignalHandler previous_{SIG_ERR};
 };
 
 } // namespace
-
-ExitCode watchNetworkCommand(
-    const std::span<const std::string_view> args,
-    std::ostream& out,
-    std::ostream& err
-) {
+ ExitCode watchNetworkCommand(
+    const std::span<const std::string_view> args, std::ostream& out,
+    std::ostream& err ) {
     return networkMonitorCommand(args, out, err, false);
 }
-
-ExitCode serveNetworkCommand(
-    const std::span<const std::string_view> args,
-    std::ostream& out,
-    std::ostream& err
-) {
+ ExitCode serveNetworkCommand(
+    const std::span<const std::string_view> args, std::ostream& out,
+    std::ostream& err ) {
     if (args.size() < 2U) {
         err << "fil: serve requires a network config path\n";
         return ExitCode::usage_error;
     }
-
-    std::vector<std::string_view> monitor_args{"serve", args[1]};
+ std::vector<std::string_view> monitor_args{"serve", args[1]};
     ServeEndpoint endpoint;
     bool use_tcp = false;
     bool endpoint_options = false;
@@ -652,19 +608,16 @@ ExitCode serveNetworkCommand(
         }
         monitor_args.push_back(option);
     }
-
-    if (endpoint_options && !use_tcp) {
+ if (endpoint_options && !use_tcp) {
         err << "fil: --bind and --port require --transport tcp\n";
         return ExitCode::usage_error;
     }
     if (!use_tcp && &out == &std::cout && ::isatty(STDOUT_FILENO)) {
         err << "fil: serve cannot write binary protocol frames to a terminal; "
-               "pipe stdout to a protocol client or redirect it to a file. "
-               "Use watch for terminal output.\n";
+               "pipe stdout to a protocol client or redirect it to a file. " "Use watch for terminal output.\n";
         return ExitCode::usage_error;
     }
-
-    ScopedSigpipeIgnore ignore_sigpipe;
+ ScopedSigpipeIgnore ignore_sigpipe;
     return networkMonitorCommand(monitor_args, out, err, true, use_tcp ? &endpoint : nullptr);
 }
 

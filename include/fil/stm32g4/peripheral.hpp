@@ -84,23 +84,16 @@ class RegisterPeripheral : public mem::MmioDevice {
 public:
     using InterruptLevelCallback = std::function<void(std::uint32_t line, bool asserted)>;
     using RegisterWriteHook = std::function<void(
-        std::uint32_t word_offset,
-        std::uint32_t previous,
-        std::uint32_t value,
-        std::uint32_t write_mask,
-        const mem::AccessContext& context
-    )>;
+        std::uint32_t word_offset, std::uint32_t previous,
+        std::uint32_t value, std::uint32_t write_mask,
+        const mem::AccessContext& context )>;
     using RegisterReadHook = std::function<std::uint32_t(
-        std::uint32_t word_offset,
-        std::uint32_t value,
-        const mem::AccessContext& context
-    )>;
+        std::uint32_t word_offset, std::uint32_t value,
+        const mem::AccessContext& context )>;
 
     RegisterPeripheral(
-        std::string name,
-        std::uint32_t register_block_size,
-        sim::EventLoop* event_loop = nullptr,
-        sim::TraceRecorder* trace = nullptr
+        std::string name, std::uint32_t register_block_size,
+        sim::EventLoop* event_loop = nullptr, sim::TraceRecorder* trace = nullptr
     );
     ~RegisterPeripheral() override;
 
@@ -110,16 +103,12 @@ public:
     RegisterPeripheral& operator=(RegisterPeripheral&&) = delete;
 
     [[nodiscard]] mem::MemoryResult<std::uint64_t> read(
-        std::uint32_t offset,
-        mem::AccessSize size,
-        const mem::AccessContext& context
-    ) override;
+        std::uint32_t offset, mem::AccessSize size,
+        const mem::AccessContext& context ) override;
 
     [[nodiscard]] mem::MemoryResult<std::uint64_t> write(
-        std::uint32_t offset,
-        mem::AccessSize size,
-        std::uint64_t value,
-        const mem::AccessContext& context
+        std::uint32_t offset, mem::AccessSize size,
+        std::uint64_t value, const mem::AccessContext& context
     ) override;
 
     [[nodiscard]] std::string_view name() const noexcept override { return name_; }
@@ -205,17 +194,13 @@ protected:
         return !interrupt_level_callback_ || interrupt_level_callback_device_local_;
     }
     [[nodiscard]] virtual std::uint32_t loadRegister(
-        std::uint32_t word_offset,
-        const mem::AccessContext& context
+        std::uint32_t word_offset, const mem::AccessContext& context
     );
 
     virtual void storeRegister(
-        std::uint32_t word_offset,
-        std::uint32_t previous,
-        std::uint32_t value,
-        std::uint32_t write_mask,
-        const mem::AccessContext& context
-    );
+        std::uint32_t word_offset, std::uint32_t previous,
+        std::uint32_t value, std::uint32_t write_mask,
+        const mem::AccessContext& context );
 
     virtual void onReset();
 
@@ -244,25 +229,18 @@ protected:
 
 private:
     [[nodiscard]] mem::BusFault accessFault(
-        std::uint32_t offset,
-        mem::AccessSize size,
-        const mem::AccessContext& context,
-        std::string message
+        std::uint32_t offset, mem::AccessSize size,
+        const mem::AccessContext& context, std::string message
     ) const;
 
     [[nodiscard]] bool validRegisterOffset(std::uint32_t word_offset) const noexcept;
     [[nodiscard]] std::uint32_t applyReadPolicy(
-        std::uint32_t word_offset,
-        std::uint32_t value,
-        const mem::AccessContext& context
-    );
+        std::uint32_t word_offset, std::uint32_t value,
+        const mem::AccessContext& context );
     void diagnoseReservedWrite(
-        std::uint32_t word_offset,
-        std::uint32_t previous,
-        std::uint32_t written,
-        std::uint32_t write_mask,
-        std::uint32_t reserved_mask,
-        const mem::AccessContext& context
+        std::uint32_t word_offset, std::uint32_t previous,
+        std::uint32_t written, std::uint32_t write_mask,
+        std::uint32_t reserved_mask, const mem::AccessContext& context
     );
 
     std::string name_;
@@ -296,24 +274,17 @@ struct PeripheralAccess {
 class UnknownMmioDevice final : public mem::MmioDevice {
 public:
     explicit UnknownMmioDevice(
-        std::string name = "unknown-mmio",
-        std::uint32_t absolute_base = 0,
-        bool strict = false,
-        std::uint64_t default_read_value = 0,
-        sim::EventLoop* event_loop = nullptr,
-        sim::TraceRecorder* trace = nullptr
+        std::string name = "unknown-mmio", std::uint32_t absolute_base = 0,
+        bool strict = false, std::uint64_t default_read_value = 0,
+        sim::EventLoop* event_loop = nullptr, sim::TraceRecorder* trace = nullptr
     );
 
     [[nodiscard]] mem::MemoryResult<std::uint64_t> read(
-        std::uint32_t offset,
-        mem::AccessSize size,
-        const mem::AccessContext& context
-    ) override;
+        std::uint32_t offset, mem::AccessSize size,
+        const mem::AccessContext& context ) override;
     [[nodiscard]] mem::MemoryResult<std::uint64_t> write(
-        std::uint32_t offset,
-        mem::AccessSize size,
-        std::uint64_t value,
-        const mem::AccessContext& context
+        std::uint32_t offset, mem::AccessSize size,
+        std::uint64_t value, const mem::AccessContext& context
     ) override;
     [[nodiscard]] std::string_view name() const noexcept override { return name_; }
 
@@ -325,10 +296,8 @@ public:
 
 private:
     [[nodiscard]] mem::BusFault fault(
-        std::uint32_t offset,
-        mem::AccessSize size,
-        const mem::AccessContext& context,
-        std::string message
+        std::uint32_t offset, mem::AccessSize size,
+        const mem::AccessContext& context, std::string message
     ) const;
     [[nodiscard]] sim::SimTimeNs currentTime() const noexcept;
     void traceAccess(const PeripheralAccess& access);
@@ -395,10 +364,8 @@ public:
     };
 
     explicit RccPeripheral(
-        bool hse_present = true,
-        std::uint64_t hse_hz = 8000000,
-        sim::EventLoop* event_loop = nullptr,
-        sim::TraceRecorder* trace = nullptr
+        bool hse_present = true, std::uint64_t hse_hz = 8000000,
+        sim::EventLoop* event_loop = nullptr, sim::TraceRecorder* trace = nullptr
     );
 
     [[nodiscard]] std::uint64_t systemClockHz() const noexcept { return system_clock_hz_; }
@@ -410,8 +377,7 @@ public:
     void forceSystemClockHz(std::uint64_t hz);
     /** Reports HCLK and independently gated ADC12/ADC345 kernel clocks. */
     void setAdcClockChangedCallback(
-        std::function<void(std::uint64_t, std::uint64_t, std::uint64_t, bool, bool, bool)> callback
-    );
+        std::function<void(std::uint64_t, std::uint64_t, std::uint64_t, bool, bool, bool)> callback );
     void setAdcResetChangedCallback(std::function<void(bool, bool)> callback);
 
     /** @brief Observes every named-domain rate/enable transition. */
@@ -436,32 +402,25 @@ public:
      * The register offsets are RCC-relative (AHB1/2/3ENR, APB1ENR1/2, APB2ENR).
      */
     void subscribeClockGate(
-        std::string_view name,
-        std::uint32_t enable_register,
-        std::uint32_t enable_bit,
-        ClockGateCallback callback
+        std::string_view name, std::uint32_t enable_register,
+        std::uint32_t enable_bit, ClockGateCallback callback
     );
 
     /**
      * @brief Calls back on the rising edge of one RCC reset bit.
      *
      * The register offsets are RCC-relative (AHB1/2/3RSTR, APB1RSTR1/2,
-     * APB2RSTR). Only the selected peripheral/group is reset by the subscriber.
-     */
+     * APB2RSTR). Only the selected peripheral/group is reset by the subscriber. */
     void subscribePeripheralReset(
-        std::string_view name,
-        std::uint32_t reset_register,
-        std::uint32_t reset_bit,
-        PeripheralResetCallback callback
+        std::string_view name, std::uint32_t reset_register,
+        std::uint32_t reset_bit, PeripheralResetCallback callback
     );
 
     [[nodiscard]] bool clockGateEnabled(
-        std::uint32_t enable_register,
-        std::uint32_t enable_bit
+        std::uint32_t enable_register, std::uint32_t enable_bit
     ) const noexcept;
     [[nodiscard]] bool resetAsserted(
-        std::uint32_t reset_register,
-        std::uint32_t reset_bit
+        std::uint32_t reset_register, std::uint32_t reset_bit
     ) const noexcept;
 
     /** @brief Sets IWDGRSTF (false) or WWDGRSTF (true) after a board restart. */
@@ -686,8 +645,7 @@ public:
      * other flash fetches pay LATENCY. SRAM/ROM and data-cache effects are out of scope.
      */
     [[nodiscard]] std::uint32_t fetchStallCycles(
-        std::uint32_t pc, bool sequential
-    ) const noexcept {
+        std::uint32_t pc, bool sequential ) const noexcept {
         if (!isFlashAddress(pc)) return 0U;
         const std::uint32_t wait = waitStates();
         if (wait == 0U) return 0U;
@@ -705,10 +663,8 @@ public:
      * @param bank_size Size in bytes of one flash bank.
      */
     void setEraseGeometry(
-        std::uint32_t flash_base,
-        std::uint32_t page_size,
-        std::uint32_t bank_size
-    ) noexcept {
+        std::uint32_t flash_base, std::uint32_t page_size,
+        std::uint32_t bank_size ) noexcept {
         flash_base_ = flash_base;
         page_size_ = page_size;
         single_bank_size_ = bank_size;
@@ -743,10 +699,8 @@ private:
     void updateInterruptLevel();
     /** @brief Advances one key write; true when the second key completes the sequence. */
     static bool advanceKeySequence(
-        KeySequence& sequence,
-        std::uint32_t value,
-        std::uint32_t first_key,
-        std::uint32_t second_key
+        KeySequence& sequence, std::uint32_t value,
+        std::uint32_t first_key, std::uint32_t second_key
     ) noexcept;
 
     KeySequence key_sequence_{KeySequence::idle};
@@ -922,10 +876,8 @@ public:
     using EdgeCallback = std::function<void(std::uint32_t pin, bool high, sim::SimTimeNs time_ns)>;
 
     explicit GpioPeripheral(
-        std::string name = "GPIO",
-        sim::EventLoop* event_loop = nullptr,
-        sim::TraceRecorder* trace = nullptr
-    );
+        std::string name = "GPIO", sim::EventLoop* event_loop = nullptr,
+        sim::TraceRecorder* trace = nullptr );
 
     /** @brief Drives a pin externally (push-pull). Overrides pulls and internal output. */
     void setInput(std::uint32_t pin, bool high);
@@ -1031,10 +983,8 @@ public:
     using LineCallback = std::function<void(bool high, sim::SimTimeNs time_ns)>;
 
     explicit UsartPeripheral(
-        std::string name = "USART",
-        sim::EventLoop* event_loop = nullptr,
-        sim::TraceRecorder* trace = nullptr
-    );
+        std::string name = "USART", sim::EventLoop* event_loop = nullptr,
+        sim::TraceRecorder* trace = nullptr );
     ~UsartPeripheral() override;
 
     void injectRx(std::span<const std::uint8_t> bytes);
@@ -1326,10 +1276,8 @@ public:
     using DmaRequestCallback = std::function<void(TimerDmaRequest request, sim::SimTimeNs time_ns)>;
 
     explicit TimerPeripheral(
-        std::string name = "TIM",
-        std::uint64_t input_clock_hz = 16000000,
-        sim::EventLoop* event_loop = nullptr,
-        sim::TraceRecorder* trace = nullptr
+        std::string name = "TIM", std::uint64_t input_clock_hz = 16000000,
+        sim::EventLoop* event_loop = nullptr, sim::TraceRecorder* trace = nullptr
     );
     ~TimerPeripheral() override;
 
@@ -1485,8 +1433,7 @@ class AdcPeripheral;
 class AdcCommonPeripheral final : public RegisterPeripheral {
 public:
     explicit AdcCommonPeripheral(std::string name, std::vector<AdcPeripheral*> members,
-                                 sim::EventLoop* event_loop = nullptr,
-                                 sim::TraceRecorder* trace = nullptr);
+                                 sim::EventLoop* event_loop = nullptr, sim::TraceRecorder* trace = nullptr);
     /** Legacy standalone helper: uses the supplied rate for both HCLK and async kernel. */
     void setSystemClockHz(std::uint64_t frequency_hz);
     void setClockInputs(std::uint64_t hclk_hz, std::uint64_t async_kernel_hz,
@@ -1522,22 +1469,16 @@ public:
     using InterruptCallback = std::function<void()>;
 
     explicit AdcPeripheral(
-        std::string name = "ADC",
-        sim::EventLoop* event_loop = nullptr,
-        sim::TraceRecorder* trace = nullptr
-    );
+        std::string name = "ADC", sim::EventLoop* event_loop = nullptr,
+        sim::TraceRecorder* trace = nullptr );
     ~AdcPeripheral() override;
 
     [[nodiscard]] mem::MemoryResult<std::uint64_t> read(
-        std::uint32_t offset,
-        mem::AccessSize size,
-        const mem::AccessContext& context
-    ) override;
+        std::uint32_t offset, mem::AccessSize size,
+        const mem::AccessContext& context ) override;
     [[nodiscard]] mem::MemoryResult<std::uint64_t> write(
-        std::uint32_t offset,
-        mem::AccessSize size,
-        std::uint64_t value,
-        const mem::AccessContext& context
+        std::uint32_t offset, mem::AccessSize size,
+        std::uint64_t value, const mem::AccessContext& context
     ) override;
 
     /** Sets a persistent external channel value that takes precedence over the configured provider. */
@@ -1597,8 +1538,7 @@ private:
     [[nodiscard]] sim::SimTimeNs conversionDelayForRank(std::uint32_t rank) const noexcept;
     [[nodiscard]] sim::SimTimeNs injectedDelayForRank(std::uint32_t rank) const noexcept;
     [[nodiscard]] sim::SimTimeNs conversionDelayForChannel(
-        std::uint32_t channel, std::uint32_t samples
-    ) const noexcept;
+        std::uint32_t channel, std::uint32_t samples ) const noexcept;
     [[nodiscard]] bool continuousMode() const noexcept;
     [[nodiscard]] bool conversionObservable() const noexcept;
     [[nodiscard]] bool lazyConversionEligible() const noexcept;
@@ -1634,14 +1574,11 @@ private:
     void cancelInjected() noexcept;
     void notifyGroupTrigger(bool injected, std::uint8_t selection, bool level, sim::SimTimeNs time_ns);
     [[nodiscard]] std::uint32_t sampleOversampled(
-        std::uint32_t channel, sim::SimTimeNs completion_time, std::uint32_t samples
-    );
+        std::uint32_t channel, sim::SimTimeNs completion_time, std::uint32_t samples );
     [[nodiscard]] std::uint32_t prepareSample(
-        std::uint32_t channel, std::uint32_t raw, std::uint32_t samples, bool injected
-    ) const noexcept;
+        std::uint32_t channel, std::uint32_t raw, std::uint32_t samples, bool injected ) const noexcept;
     [[nodiscard]] std::uint32_t formatSample(
-        std::uint32_t prepared, std::uint32_t samples, bool injected
-    ) const noexcept;
+        std::uint32_t prepared, std::uint32_t samples, bool injected ) const noexcept;
     void evaluateWatchdogs(std::uint32_t channel, std::uint32_t value, bool injected);
     void setStatusFlag(std::uint32_t bit);
     void updateInterruptLevel();
@@ -1664,13 +1601,11 @@ private:
     };
     /** @brief Whether the current state owns an armed completion event. */
     [[nodiscard]] bool conversionEventArmed() const noexcept {
-        return conversion_state_ == ConversionState::scheduled
-            || conversion_state_ == ConversionState::skipped_gap;
+        return conversion_state_ == ConversionState::scheduled || conversion_state_ == ConversionState::skipped_gap;
     }
     /** @brief Whether the armed progress is a decimation-gap collapse. */
     [[nodiscard]] bool conversionIsGap() const noexcept {
-        return conversion_state_ == ConversionState::skipped_gap
-            || conversion_state_ == ConversionState::lazy_gap
+        return conversion_state_ == ConversionState::skipped_gap || conversion_state_ == ConversionState::lazy_gap
             || conversion_state_ == ConversionState::suspended_gap;
     }
     /** @brief Explicit injected-group engine state. */
@@ -1745,24 +1680,19 @@ struct SpiTransfer {
 class SpiPeripheral final : public RegisterPeripheral {
 public:
     using TransferCallback = std::function<std::vector<std::uint8_t>(
-        std::span<const std::uint8_t> transmitted,
-        sim::SimTimeNs time_ns
+        std::span<const std::uint8_t> transmitted, sim::SimTimeNs time_ns
     )>;
     using InterruptCallback = std::function<void()>;
     using DmaRequestCallback = std::function<void(bool transmit)>;
     using NssCallback = std::function<void(bool asserted)>;
 
     explicit SpiPeripheral(
-        std::string name = "SPI",
-        sim::EventLoop* event_loop = nullptr,
-        sim::TraceRecorder* trace = nullptr
-    );
+        std::string name = "SPI", sim::EventLoop* event_loop = nullptr,
+        sim::TraceRecorder* trace = nullptr );
 
     [[nodiscard]] mem::MemoryResult<std::uint64_t> read(
-        std::uint32_t offset,
-        mem::AccessSize size,
-        const mem::AccessContext& context
-    ) override;
+        std::uint32_t offset, mem::AccessSize size,
+        const mem::AccessContext& context ) override;
 
     void setTransferCallback(TransferCallback callback);
     void setInterruptCallback(InterruptCallback callback);
@@ -1883,18 +1813,14 @@ public:
     using InterruptCallback = std::function<void()>;
     using DmaRequestCallback = std::function<void(bool transmit)>;
     using TargetCallback = std::function<I2cTargetResponse(
-        std::uint16_t address,
-        bool read,
-        std::span<const std::uint8_t> write_data,
-        sim::SimTimeNs time_ns
+        std::uint16_t address, bool read,
+        std::span<const std::uint8_t> write_data, sim::SimTimeNs time_ns
     )>;
     using WriteCallback = std::function<void(std::span<const std::uint8_t> data, sim::SimTimeNs time_ns)>;
 
     explicit I2cPeripheral(
-        std::string name = "I2C",
-        sim::EventLoop* event_loop = nullptr,
-        sim::TraceRecorder* trace = nullptr
-    );
+        std::string name = "I2C", sim::EventLoop* event_loop = nullptr,
+        sim::TraceRecorder* trace = nullptr );
     ~I2cPeripheral() override;
 
     void setInputClockHz(std::uint64_t frequency_hz) noexcept;
@@ -2036,12 +1962,9 @@ public:
     using BeatCallback = std::function<void(std::uint32_t channel)>;
 
     explicit DmaPeripheral(
-        std::string name = "DMA",
-        std::uint32_t channel_count = 7,
-        mem::MemoryBus* memory = nullptr,
-        sim::EventLoop* event_loop = nullptr,
-        sim::TraceRecorder* trace = nullptr
-    );
+        std::string name = "DMA", std::uint32_t channel_count = 7,
+        mem::MemoryBus* memory = nullptr, sim::EventLoop* event_loop = nullptr,
+        sim::TraceRecorder* trace = nullptr );
 
     void setMemory(mem::MemoryBus* memory) noexcept { memory_ = memory; }
     void setInterruptCallback(InterruptCallback callback);
@@ -2050,8 +1973,7 @@ public:
     /** @brief Certifies this channel's next ADC peripheral-to-RAM halfword transfer. */
     [[nodiscard]] bool ownerLocalAdcTransferSafe(
         std::uint32_t channel, const mem::MemoryBus* expected_bus, std::uint32_t expected_source,
-        std::uint64_t trusted_interrupt_generation
-    ) const;
+        std::uint64_t trusted_interrupt_generation ) const;
     void setEnableCallback(EnableCallback callback) { enable_callback_ = std::move(callback); }
     void setTransferHistoryEnabled(bool enabled) noexcept { transfer_history_enabled_ = enabled; }
     /**
@@ -2109,14 +2031,11 @@ private:
     void initializeChannel(std::uint32_t channel);
     void runChannelRequest(std::uint32_t channel);
     [[nodiscard]] mem::MemoryResult<std::uint64_t> readMemory(
-        std::uint32_t address,
-        std::uint32_t width
+        std::uint32_t address, std::uint32_t width
     );
     [[nodiscard]] mem::MemoryResult<std::uint64_t> writeMemory(
-        std::uint32_t address,
-        std::uint32_t width,
-        std::uint64_t value
-    );
+        std::uint32_t address, std::uint32_t width,
+        std::uint64_t value );
     void setChannelFlag(std::uint32_t channel, std::uint32_t flag_bit);
     void updateInterruptLevels();
     /** @brief Clears completed/failed states once their respective flag is gone. */
@@ -2158,10 +2077,8 @@ private:
 class DmamuxPeripheral final : public RegisterPeripheral {
 public:
     explicit DmamuxPeripheral(
-        std::string name = "DMAMUX",
-        std::uint32_t channel_count = 16,
-        sim::EventLoop* event_loop = nullptr,
-        sim::TraceRecorder* trace = nullptr
+        std::string name = "DMAMUX", std::uint32_t channel_count = 16,
+        sim::EventLoop* event_loop = nullptr, sim::TraceRecorder* trace = nullptr
     );
 
     [[nodiscard]] std::uint8_t requestForChannel(std::uint32_t channel) const noexcept;
@@ -2198,10 +2115,8 @@ public:
     using ResetCallback = std::function<void()>;
 
     explicit IwdgPeripheral(
-        bool reset_enabled = false,
-        sim::EventLoop* event_loop = nullptr,
-        sim::TraceRecorder* trace = nullptr
-    );
+        bool reset_enabled = false, sim::EventLoop* event_loop = nullptr,
+        sim::TraceRecorder* trace = nullptr );
     ~IwdgPeripheral() override = default;
 
     void setResetCallback(ResetCallback callback) { reset_callback_ = std::move(callback); }
@@ -2257,10 +2172,8 @@ public:
     using EarlyWakeupCallback = std::function<void(sim::SimTimeNs time_ns)>;
 
     explicit WwdgPeripheral(
-        bool reset_enabled = false,
-        std::uint64_t peripheral_clock_hz = 16000000,
-        sim::EventLoop* event_loop = nullptr,
-        sim::TraceRecorder* trace = nullptr
+        bool reset_enabled = false, std::uint64_t peripheral_clock_hz = 16000000,
+        sim::EventLoop* event_loop = nullptr, sim::TraceRecorder* trace = nullptr
     );
     ~WwdgPeripheral() override = default;
 
@@ -2317,10 +2230,8 @@ private:
 class SyscfgPeripheral final : public RegisterPeripheral {
 public:
     explicit SyscfgPeripheral(
-        std::string name = "SYSCFG",
-        sim::EventLoop* event_loop = nullptr,
-        sim::TraceRecorder* trace = nullptr
-    );
+        std::string name = "SYSCFG", sim::EventLoop* event_loop = nullptr,
+        sim::TraceRecorder* trace = nullptr );
 
     /** @brief Returns 0-6 (PA-PG) for an EXTI line, or -1 when unroutable. */
     [[nodiscard]] std::int32_t portForLine(std::uint32_t line) const noexcept;
@@ -2349,10 +2260,8 @@ public:
     using EventCallback = std::function<void(std::uint32_t line, sim::SimTimeNs time_ns)>;
 
     explicit ExtiPeripheral(
-        std::string name = "EXTI",
-        sim::EventLoop* event_loop = nullptr,
-        sim::TraceRecorder* trace = nullptr
-    );
+        std::string name = "EXTI", sim::EventLoop* event_loop = nullptr,
+        sim::TraceRecorder* trace = nullptr );
 
     /** @brief Selects the SYSCFG used to resolve EXTI line to GPIO port. */
     void setSyscfg(const SyscfgPeripheral* syscfg) noexcept { syscfg_ = syscfg; }
@@ -2375,10 +2284,8 @@ private:
     void updateInterruptLevels();
     [[nodiscard]] bool linePendingEnabled(std::uint32_t line) const noexcept;
     [[nodiscard]] static std::uint32_t bankRegisterOffset(
-        std::uint32_t line,
-        std::uint32_t first_bank_offset,
-        std::uint32_t second_bank_offset
-    ) noexcept;
+        std::uint32_t line, std::uint32_t first_bank_offset,
+        std::uint32_t second_bank_offset ) noexcept;
     [[nodiscard]] static std::uint32_t lineBit(std::uint32_t line) noexcept;
     [[nodiscard]] std::uint32_t pendingRegisterValue(std::uint32_t line) const noexcept;
     [[nodiscard]] std::uint32_t maskRegisterValue(std::uint32_t line) const noexcept;

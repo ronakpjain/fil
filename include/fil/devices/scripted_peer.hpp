@@ -31,11 +31,9 @@ namespace fil::devices {
 namespace detail {
 
 [[nodiscard]] inline bool byteRangesEqual(
-    const std::span<const std::uint8_t> left,
-    const std::span<const std::uint8_t> right
+    const std::span<const std::uint8_t> left, const std::span<const std::uint8_t> right
 ) noexcept {
-    return left.size() == right.size()
-        && std::equal(left.begin(), left.end(), right.begin());
+    return left.size() == right.size() && std::equal(left.begin(), left.end(), right.begin());
 }
 
 [[nodiscard]] inline bool framesEqual(const CanFrame& left, const CanFrame& right) noexcept {
@@ -46,8 +44,7 @@ namespace detail {
 }
 
 [[nodiscard]] inline std::vector<std::uint8_t> copyBytes(
-    const std::span<const std::uint8_t> bytes
-) {
+    const std::span<const std::uint8_t> bytes ) {
     return {bytes.begin(), bytes.end()};
 }
 
@@ -81,10 +78,8 @@ public:
 
     /** @brief Installs an exact device-output request and its response script. */
     [[nodiscard]] Result<void> addResponse(
-        const std::span<const std::uint8_t> request,
-        const std::span<const std::uint8_t> response,
-        const sim::SimTimeNs delay_ns = 0U,
-        const std::uint32_t repeat = 1U
+        const std::span<const std::uint8_t> request, const std::span<const std::uint8_t> response,
+        const sim::SimTimeNs delay_ns = 0U, const std::uint32_t repeat = 1U
     ) {
         if (request.empty()) {
             return Error{ErrorCategory::invalid_argument,
@@ -97,8 +92,7 @@ public:
 
     /** @brief Consumes device output and schedules the first matching response. */
     [[nodiscard]] Result<void> receive(
-        const std::span<const std::uint8_t> device_output,
-        const sim::SimTimeNs now_ns
+        const std::span<const std::uint8_t> device_output, const sim::SimTimeNs now_ns
     ) {
         transmitted_.insert(transmitted_.end(), device_output.begin(), device_output.end());
         for (Response& response : responses_) {
@@ -178,10 +172,8 @@ public:
 
     /** @brief Installs an exact full-duplex script for one MOSI frame. */
     [[nodiscard]] Result<void> addResponse(
-        const std::span<const std::uint8_t> mosi,
-        const std::span<const std::uint8_t> miso,
-        const std::uint32_t repeat = 1U
-    ) {
+        const std::span<const std::uint8_t> mosi, const std::span<const std::uint8_t> miso,
+        const std::uint32_t repeat = 1U ) {
         if (mosi.size() != miso.size()) {
             return Error{ErrorCategory::invalid_argument,
                 "scripted SPI response length must equal request length", std::nullopt};
@@ -197,8 +189,7 @@ public:
 
     /** @brief Transfers one MOSI frame and returns the deterministic MISO frame. */
     [[nodiscard]] Result<std::vector<std::uint8_t>> transfer(
-        const std::span<const std::uint8_t> mosi
-    ) {
+        const std::span<const std::uint8_t> mosi ) {
         if (mosi.size() > maximum_transfer_) {
             return Error{ErrorCategory::invalid_argument,
                 "scripted SPI transfer exceeds maximum length", std::nullopt};
@@ -249,8 +240,7 @@ private:
 class ScriptedI2cPeer {
 public:
     explicit ScriptedI2cPeer(
-        const std::uint8_t address,
-        std::string name = {},
+        const std::uint8_t address, std::string name = {},
         const std::size_t maximum_transfer = 4'096U
     ) : address_(address), name_(std::move(name)), maximum_transfer_(maximum_transfer) {}
 
@@ -269,10 +259,8 @@ public:
 
     /** @brief Installs an exact master-write then master-read response script. */
     [[nodiscard]] Result<void> addResponse(
-        const std::span<const std::uint8_t> write,
-        const std::span<const std::uint8_t> read,
-        const std::uint32_t repeat = 1U
-    ) {
+        const std::span<const std::uint8_t> write, const std::span<const std::uint8_t> read,
+        const std::uint32_t repeat = 1U ) {
         if (write.empty()) {
             return Error{ErrorCategory::invalid_argument,
                 "scripted I2C write script must not be empty", std::nullopt};
@@ -387,10 +375,8 @@ class ScriptedCanPeer {
 public:
     /** @brief Attaches a new peer node to a declared virtual CAN bus. */
     [[nodiscard]] static Result<std::unique_ptr<ScriptedCanPeer>> attach(
-        VirtualCanBus& bus,
-        std::string node,
-        const bool loopback = false
-    ) {
+        VirtualCanBus& bus, std::string node,
+        const bool loopback = false ) {
         auto peer = std::unique_ptr<ScriptedCanPeer>(new ScriptedCanPeer(bus, std::move(node)));
         auto attached = bus.attach(peer->node_, loopback,
             [raw = peer.get()](const CanFrame& frame, const std::uint64_t time_ns) {
@@ -431,10 +417,8 @@ public:
 
     /** @brief Installs exact request-frame response scripts. */
     [[nodiscard]] Result<void> addResponse(
-        const CanFrame& request,
-        const std::span<const CanFrame> responses,
-        const std::uint32_t repeat = 1U
-    ) {
+        const CanFrame& request, const std::span<const CanFrame> responses,
+        const std::uint32_t repeat = 1U ) {
         auto valid_request = validate(request);
         if (!valid_request) return valid_request.error();
         for (const CanFrame& response : responses) {
@@ -464,8 +448,7 @@ public:
     }
 
 private:
-    ScriptedCanPeer(VirtualCanBus& bus, std::string node)
-        : bus_(&bus), node_(std::move(node)) {}
+    ScriptedCanPeer(VirtualCanBus& bus, std::string node) : bus_(&bus), node_(std::move(node)) {}
 
     void received(const CanFrame& frame, const std::uint64_t time_ns) {
         static_cast<void>(time_ns);

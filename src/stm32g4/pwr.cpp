@@ -195,8 +195,7 @@ bool PwrPeripheral::wake(const WakeupSource source) {
 bool PwrPeripheral::setWakeupPinLevel(const std::uint32_t pin, const bool high) {
     if (pin == 0U || pin > 5U || wakeup_pin_levels_[pin - 1U] == high) return false;
     wakeup_pin_levels_[pin - 1U] = high;
-    return wakeupPinEnabled(pin) && wakeupPinActive(pin, high)
-        && wake(static_cast<WakeupSource>(pin - 1U));
+    return wakeupPinEnabled(pin) && wakeupPinActive(pin, high) && wake(static_cast<WakeupSource>(pin - 1U));
 }
 
 bool PwrPeripheral::setInternalWakeup(const bool asserted) {

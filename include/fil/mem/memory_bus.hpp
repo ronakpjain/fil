@@ -27,8 +27,7 @@ namespace fil::mem {
 
 namespace detail {
 [[nodiscard]] constexpr std::uint64_t decodeLittleEndianBytes(
-    const std::uint8_t* bytes, const std::size_t width
-) noexcept {
+    const std::uint8_t* bytes, const std::size_t width ) noexcept {
     std::uint64_t value = 0U;
     for (std::size_t index = 0U; index < width; ++index) {
         value |= static_cast<std::uint64_t>(bytes[index]) << (index * 8U);
@@ -44,8 +43,7 @@ public:
     MemoryResult(T value) : value_(std::move(value)) {}
     MemoryResult(BusFault fault) : fault_(std::make_unique<BusFault>(std::move(fault))) {}
 
-    MemoryResult(const MemoryResult& other)
-        : value_(other.value_),
+    MemoryResult(const MemoryResult& other) : value_(other.value_),
           fault_(other.fault_ ? std::make_unique<BusFault>(*other.fault_) : nullptr) {}
     MemoryResult& operator=(const MemoryResult& other) {
         if (this == &other) return *this;
@@ -85,8 +83,7 @@ public:
         std::uint32_t offset, AccessSize size, std::uint64_t value, const AccessContext& context) = 0;
     [[nodiscard]] virtual std::string_view name() const noexcept = 0;
     [[nodiscard]] virtual MmioDomain domain(
-        std::uint32_t /*offset*/, AccessSize /*size*/
-    ) const noexcept { return MmioDomain::board_local; }
+        std::uint32_t /*offset*/, AccessSize /*size*/ ) const noexcept { return MmioDomain::board_local; }
 };
 
 /** @brief Non-overlapping 32-bit target address map with RAM, ROM, flash, alias, and MMIO regions. */

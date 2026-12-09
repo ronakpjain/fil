@@ -16,10 +16,8 @@
 namespace fil::cli::detail {
 
 ExitCode inspectElfCommand(
-    const std::span<const std::string_view> args,
-    std::ostream& out,
-    std::ostream& err
-) {
+    const std::span<const std::string_view> args, std::ostream& out,
+    std::ostream& err ) {
     if (args.size() != 2) {
         err << "fil: inspect-elf requires exactly one firmware path\n";
         return ExitCode::usage_error;
@@ -34,10 +32,8 @@ ExitCode inspectElfCommand(
 }
 
 ExitCode inspectConfigCommand(
-    const std::span<const std::string_view> args,
-    std::ostream& out,
-    std::ostream& err
-) {
+    const std::span<const std::string_view> args, std::ostream& out,
+    std::ostream& err ) {
     if (args.size() != 2) {
         err << "fil: inspect-config requires exactly one config path\n";
         return ExitCode::usage_error;
@@ -68,18 +64,15 @@ ExitCode inspectConfigCommand(
     }
 
     err << "fil: input is not a valid board, MCU, network, or stimulus script\n"
-        << "  board: " << formatError(board.error()) << '\n'
-        << "  mcu: " << formatError(mcu.error()) << '\n'
+        << "  board: " << formatError(board.error()) << '\n' << "  mcu: " << formatError(mcu.error()) << '\n'
         << "  network: " << formatError(network.error()) << '\n'
         << "  stimulus: " << formatError(stimulus.error()) << '\n';
     return ExitCode::config_error;
 }
 
 ExitCode disassembleWindowCommand(
-    const std::span<const std::string_view> args,
-    std::ostream& out,
-    std::ostream& err
-) {
+    const std::span<const std::string_view> args, std::ostream& out,
+    std::ostream& err ) {
     if (args.size() < 2U) {
         err << "fil: disasm-window requires a firmware path\n";
         return ExitCode::usage_error;
@@ -145,8 +138,7 @@ ExitCode disassembleWindowCommand(
                 | static_cast<std::uint16_t>(static_cast<std::uint16_t>(second_bytes.value()[1]) << 8U);
         }
         const auto decoded = wide ? cpu::decode32(first, second) : cpu::decode16(first);
-        out << "0x" << std::hex << std::setfill('0') << std::setw(8) << pc << ": "
-            << std::setw(4) << first;
+        out << "0x" << std::hex << std::setfill('0') << std::setw(8) << pc << ": " << std::setw(4) << first;
         if (wide) out << ' ' << std::setw(4) << second;
         else out << "     ";
         out << "  " << (decoded ? cpu::detail::instructionName(decoded->kind) : "unsupported");

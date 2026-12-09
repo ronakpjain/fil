@@ -93,12 +93,9 @@ public:
      * @param live Optional read-only live-session endpoint on the same port.
      */
     GdbSession(
-        sim::Board& board,
-        RspTransport& transport,
-        GdbServerOptions options = {},
-        DebugEndpoint* monitor = nullptr,
-        DebugEndpoint* live = nullptr
-    );
+        sim::Board& board, RspTransport& transport,
+        GdbServerOptions options = {}, DebugEndpoint* monitor = nullptr,
+        DebugEndpoint* live = nullptr );
     ~GdbSession();
     GdbSession(const GdbSession&) = delete;
     GdbSession& operator=(const GdbSession&) = delete;
@@ -126,9 +123,7 @@ private:
  * @return Session end reason or a structured bind/accept failure.
  */
 [[nodiscard]] Result<GdbSessionEnd> serveGdb(
-    sim::Board& board,
-    const GdbServerOptions& options,
-    std::ostream& out
-);
+    sim::Board& board, const GdbServerOptions& options,
+    std::ostream& out );
 
 } // namespace fil::debug

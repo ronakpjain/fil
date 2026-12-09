@@ -13,10 +13,8 @@ namespace {
 constexpr std::string_view version = "0.1.0";
 
 ExitCode runCommand(
-    const std::span<const std::string_view> args,
-    std::ostream& out,
-    std::ostream& err
-) {
+    const std::span<const std::string_view> args, std::ostream& out,
+    std::ostream& err ) {
     if (args.size() < 2U) {
         err << "fil: run requires a config path\n";
         return ExitCode::usage_error;
@@ -35,10 +33,8 @@ ExitCode runCommand(
 } // namespace
 
 void printHelp(std::ostream& out) {
-    out << "fil - deterministic STM32G4 firmware emulator\n\n"
-        << "Usage:\n"
-        << "  fil --help\n"
-        << "  fil --version\n\n"
+    out << "fil - deterministic STM32G4 firmware emulator\n\n" << "Usage:\n"
+        << "  fil --help\n" << "  fil --version\n\n"
         << "Commands:\n"
         << "  inspect-config <config.json>  Validate and normalize an MCU, board, network, or stimulus input\n"
         << "  inspect-elf <firmware.elf>     Inspect an ELF32 ARM firmware image\n"
@@ -52,32 +48,26 @@ void printHelp(std::ostream& out) {
         << "JIT on, ADC decimation 1.\n"
         << "A bare --duration number is seconds; us, ms, s, and m suffixes select other units.\n"
         << "ADC decimation above 1 trades fidelity for speed; diagnostics retain safe fallbacks.\n\n"
-        << "Run options:\n"
-        << "  --duration D --instruction-budget N --trace FILE --trace-instr\n"
+        << "Run options:\n" << "  --duration D --instruction-budget N --trace FILE --trace-instr\n"
         << "  --strict-mmio --stop-address ADDR --stop-at-symbol NAME --allow-breakpoint\n"
-        << "  --detect-spin --adc-decimation N --jit-stats\n\n"
-        << "ST-Link comparison options:\n"
+        << "  --detect-spin --adc-decimation N --jit-stats\n\n" << "ST-Link comparison options:\n"
         << "  --flash --memory ADDR:LENGTH --register NAME --ignore-register NAME\n"
         << "  --stop-address ADDR --stop-at-symbol NAME --max-instructions N\n"
-        << "  --serial ID --openocd PATH --timeout-ms N --artifacts DIRECTORY\n\n"
-        << "Network options:\n"
+        << "  --serial ID --openocd PATH --timeout-ms N --artifacts DIRECTORY\n\n" << "Network options:\n"
         << "  --duration D --instruction-budget N --quantum N --trace FILE\n"
         << "  --cross-board-window-ns N (network commands: default 100000; 0 = exact)\n"
         << "  --parallel-lanes (default) | --no-parallel-lanes (validation reference)\n"
         << "  --strict-mmio --trace-instr --detect-spin --allow-breakpoint\n"
         << "  --adc-decimation N (keep 1 of N continuous ADC scans) --jit-stats\n"
-        << "  --inject-can BUS[@TIME_MS]:ID:HEXDATA\n\n"
-        << "Watch options:\n"
+        << "  --inject-can BUS[@TIME_MS]:ID:HEXDATA\n\n" << "Watch options:\n"
         << "  --duration D --refresh-ms N --refresh-us N --instruction-budget N --quantum N\n"
         << "  --adc-decimation N (keep 1 of N continuous ADC scans)\n"
         << "  --trace-type TYPE (alias: --live-filter; repeatable) --strict-mmio --trace-instr --detect-spin\n"
-        << "  --dbc BUS=FILE (repeatable; add decoded CAN signals to the live trace)\n"
-        << "  --control-stdin\n"
+        << "  --dbc BUS=FILE (repeatable; add decoded CAN signals to the live trace)\n" << "  --control-stdin\n"
         << "  --no-wall-pacing (watch runs slices back-to-back instead of real time)\n"
         << "  watch also stops early when all boards reach terminal CPU boundaries\n"
         << "  stdin: BUS:ID:HEXDATA, adc BOARD INSTANCE CHANNEL VALUE,\n"
-        << "  gpio BOARD PORT PIN 0|1|release, quit, or exit\n"
-        << "\nDebug options:\n"
+        << "  gpio BOARD PORT PIN 0|1|release, quit, or exit\n" << "\nDebug options:\n"
         << "  Networks require --board NAME; peers and peripherals continue while it stops.\n"
         << "  --cross-board-window-ns N keeps peers on parallel lanes (default 100000;\n"
         << "  0 selects exact serial single-instruction debugging).\n"
@@ -88,10 +78,8 @@ void printHelp(std::ostream& out) {
         << "  --telnet-port N (default 4444; 0 = ephemeral) | --no-telnet enables a\n"
         << "  telnet monitor: mdw/mdh/mdb, regs, info; reads never halt the target,\n"
         << "  and only RAM/ROM/flash is readable while it runs.\n"
-        << "  The server keeps accepting GDB connections after detach; --once exits\n"
-        << "  after the first session.\n"
-        << "\nServe options:\n"
-        << "  --transport stdio|tcp (default stdio)\n"
+        << "  The server keeps accepting GDB connections after detach; --once exits\n" << "  after the first session.\n"
+        << "\nServe options:\n" << "  --transport stdio|tcp (default stdio)\n"
         << "  TCP: --bind ADDR (default 127.0.0.1), --port N (default 5555; 0 = ephemeral)\n"
         << "  --duration D --refresh-ms N --refresh-us N --instruction-budget N --quantum N\n"
         << "  --live-filter TYPE (repeatable), --trace-instr, --no-wall-pacing\n"
@@ -100,10 +88,8 @@ void printHelp(std::ostream& out) {
 }
 
 ExitCode run(
-    const std::span<const std::string_view> args,
-    std::ostream& out,
-    std::ostream& err
-) {
+    const std::span<const std::string_view> args, std::ostream& out,
+    std::ostream& err ) {
     if (args.empty() || args.front() == "--help" || args.front() == "-h") {
         printHelp(out);
         return ExitCode::success;
@@ -146,8 +132,7 @@ ExitCode run(
         return detail::compareStlinkCommand(args, out, err);
     }
 
-    err << "fil: unknown command or option: " << args.front() << '\n'
-        << "Try 'fil --help' for usage.\n";
+    err << "fil: unknown command or option: " << args.front() << '\n' << "Try 'fil --help' for usage.\n";
     return ExitCode::usage_error;
 }
 

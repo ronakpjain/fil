@@ -109,8 +109,7 @@ std::uint32_t floatToIntBits(
         return lo_sat;
     }
     if (rounded != static_cast<double>(v)) flags |= fpscr::ixc;
-    return sgn ? std::bit_cast<std::uint32_t>(static_cast<std::int32_t>(rounded))
-               : static_cast<std::uint32_t>(rounded);
+    return sgn ? std::bit_cast<std::uint32_t>(static_cast<std::int32_t>(rounded)) : static_cast<std::uint32_t>(rounded);
 }
 
 std::uint16_t floatToHalfBits(const float v, std::uint32_t& flags) noexcept {
@@ -422,8 +421,7 @@ StopReason CortexM4::execute(const DecodedInstruction& d, DiagnosticSnapshot& di
             if (d.kind == InstrKind::ldrsb && (val & 0x80U)) val |= 0xffffff00U;
             if (d.kind == InstrKind::ldrsh && (val & 0x8000U)) val |= 0xffff0000U;
             if (d.rd == 15U) {
-                const auto stop = d.kind == InstrKind::ldr
-                    ? loadPc(val, "load to PC selected non-Thumb state")
+                const auto stop = d.kind == InstrKind::ldr ? loadPc(val, "load to PC selected non-Thumb state")
                     : (state_.branchWritePc(val) ? StopReason::step_complete : failInvalid("load to PC selected non-Thumb state"));
                 if (stop != StopReason::step_complete) return stop;
             } else state_.writeRegister(d.rd, val);

@@ -74,8 +74,7 @@ bool PaneLayout::shows(PaneKind kind) const {
 }
 
 const CanTraffic* MonitorHistory::observe(std::uint64_t now, std::uint64_t sequence,
-                                         std::string_view source, std::string_view type,
-                                         const TraceFields& fields) {
+                                         std::string_view source, std::string_view type, const TraceFields& fields) {
     const auto field = [&](std::string_view key) -> std::string_view {
         const auto match = std::ranges::find(fields, key, &TraceFields::value_type::first);
         return match == fields.end() ? std::string_view{} : match->second;

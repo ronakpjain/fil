@@ -62,13 +62,11 @@ std::vector<std::string_view> tokenize(const std::string_view line) {
     std::vector<std::string_view> tokens;
     std::size_t index = 0U;
     while (index < line.size()) {
-        while (index < line.size()
-            && std::isspace(static_cast<unsigned char>(line[index])) != 0) {
+        while (index < line.size() && std::isspace(static_cast<unsigned char>(line[index])) != 0) {
             ++index;
         }
         const std::size_t start = index;
-        while (index < line.size()
-            && std::isspace(static_cast<unsigned char>(line[index])) == 0) {
+        while (index < line.size() && std::isspace(static_cast<unsigned char>(line[index])) == 0) {
             ++index;
         }
         if (index > start) tokens.push_back(line.substr(start, index - start));
@@ -127,8 +125,7 @@ std::string registerText(const sim::Board& board) {
 
 /** @brief Resolves one named register for the `reg` command. */
 std::optional<std::uint64_t> registerByName(
-    const cpu::CpuState& state,
-    const std::string_view name
+    const cpu::CpuState& state, const std::string_view name
 ) {
     const auto decimalIndex = [&name](const std::size_t prefix, const std::uint32_t limit)
         -> std::optional<std::uint32_t> {
@@ -136,8 +133,7 @@ std::optional<std::uint64_t> registerByName(
         std::uint32_t value = 0U;
         const auto conversion = std::from_chars(
             name.data() + static_cast<std::ptrdiff_t>(prefix),
-            name.data() + static_cast<std::ptrdiff_t>(name.size()), value
-        );
+            name.data() + static_cast<std::ptrdiff_t>(name.size()), value );
         if (conversion.ec != std::errc{} || conversion.ptr != name.data() + name.size()) {
             return std::nullopt;
         }
@@ -178,12 +174,9 @@ std::optional<std::uint64_t> registerByName(
 
 /** @brief Reads one memory item, refusing side-effecting MMIO while running. */
 bool readItem(
-    sim::Board& board,
-    const std::uint32_t address,
-    const std::uint32_t width,
-    const bool running,
-    std::uint32_t& value,
-    std::string& error
+    sim::Board& board, const std::uint32_t address,
+    const std::uint32_t width, const bool running,
+    std::uint32_t& value, std::string& error
 ) {
     if (running && !board.memory().isBackedRange(address, width, false)) {
         error = "error: target is running; only RAM/ROM/flash reads are allowed ("
@@ -219,10 +212,8 @@ bool readItem(
 }
 
 std::string memoryText(
-    sim::Board& board,
-    const std::string_view command,
-    const std::span<const std::string_view> tokens,
-    const bool running
+    sim::Board& board, const std::string_view command,
+    const std::span<const std::string_view> tokens, const bool running
 ) {
     const std::uint32_t width = command == "mdw" ? 4U : command == "mdh" ? 2U : 1U;
     if (tokens.size() < 2U) {
@@ -235,8 +226,7 @@ std::string memoryText(
     std::uint64_t count = default_memory_count;
     if (tokens.size() >= 3U) {
         const auto parsed_count = config::parseUnsigned(tokens[2]);
-        if (!parsed_count || parsed_count.value() == 0U
-            || parsed_count.value() > maximum_memory_count) {
+        if (!parsed_count || parsed_count.value() == 0U || parsed_count.value() > maximum_memory_count) {
             return "error: count must be in [1, " + std::to_string(maximum_memory_count) + "]\n";
         }
         count = parsed_count.value();
@@ -254,8 +244,7 @@ std::string memoryText(
     while (index < count) {
         const auto row_address = static_cast<std::uint32_t>(address + index * width);
         const auto items = static_cast<std::uint32_t>(
-            std::min<std::uint64_t>(count - index, items_per_row)
-        );
+            std::min<std::uint64_t>(count - index, items_per_row) );
         std::string hex_part;
         std::string ascii;
         for (std::uint32_t item = 0U; item < items; ++item) {
@@ -269,10 +258,8 @@ std::string memoryText(
             hex_part += " " + hexValue(value, width * 2U).substr(2U);
             for (std::uint32_t byte = 0U; byte < width; ++byte) {
                 const auto character = static_cast<std::uint8_t>(
-                    (value >> (byte * 8U)) & 0xffU
-                );
-                ascii.push_back(character >= 0x20U && character < 0x7fU
-                    ? static_cast<char>(character) : '.');
+                    (value >> (byte * 8U)) & 0xffU );
+                ascii.push_back(character >= 0x20U && character < 0x7fU ? static_cast<char>(character) : '.');
             }
         }
         for (std::uint32_t item = items; item < items_per_row; ++item) {
@@ -298,8 +285,7 @@ std::string toCrlf(const std::string_view text) {
 /** @brief Telnet monitor endpoint over one non-blocking listener. */
 class TcpMonitorEndpoint final : public MonitorEndpoint {
 public:
-    TcpMonitorEndpoint(sim::Board& board, net::TcpListener listener)
-        : board_(board), listener_(std::move(listener)) {}
+    TcpMonitorEndpoint(sim::Board& board, net::TcpListener listener) : board_(board), listener_(std::move(listener)) {}
 
     void service(const bool running) override {
         acceptClients();
@@ -355,14 +341,11 @@ private:
         std::array<char, 512U> buffer{};
         for (;;) {
             const auto received = ::recv(
-                client.descriptor, buffer.data(), buffer.size(), 0
-            );
+                client.descriptor, buffer.data(), buffer.size(), 0 );
             if (received > 0) {
                 processBytes(
-                    client,
-                    std::string_view(buffer.data(), static_cast<std::size_t>(received)),
-                    running
-                );
+                    client, std::string_view(buffer.data(), static_cast<std::size_t>(received)),
+                    running );
                 if (client.closed) return;
                 continue;
             }
@@ -393,8 +376,7 @@ private:
                     client.iac_state = 0U;
                     continue;
                 }
-                if (byte == telnet_will || byte == telnet_wont
-                    || byte == telnet_do || byte == telnet_dont) {
+                if (byte == telnet_will || byte == telnet_wont || byte == telnet_do || byte == telnet_dont) {
                     client.iac_command = byte;
                     client.iac_state = 2U;
                     continue;
@@ -408,10 +390,8 @@ private:
     }
 
     void negotiate(
-        Client& client,
-        const std::uint8_t command,
-        const std::uint8_t option
-    ) {
+        Client& client, const std::uint8_t command,
+        const std::uint8_t option ) {
         if (option == telnet_echo && command == telnet_do) {
             client.echo = true;
             queueNegotiation(client, telnet_will, telnet_echo);
@@ -486,10 +466,8 @@ private:
     }
 
     void queueNegotiation(
-        Client& client,
-        const std::uint8_t command,
-        const std::uint8_t option
-    ) {
+        Client& client, const std::uint8_t command,
+        const std::uint8_t option ) {
         const char bytes[]{
             static_cast<char>(telnet_iac),
             static_cast<char>(command),
@@ -501,8 +479,7 @@ private:
     void flushClient(Client& client) {
         while (!client.outbox.empty()) {
             const auto sent = ::send(
-                client.descriptor, client.outbox.data(), client.outbox.size(),
-                net::socketSendFlags()
+                client.descriptor, client.outbox.data(), client.outbox.size(), net::socketSendFlags()
             );
             if (sent > 0) {
                 client.outbox.erase(0U, static_cast<std::size_t>(sent));
@@ -523,10 +500,8 @@ private:
 } // namespace
 
 MonitorReply executeMonitorCommand(
-    sim::Board& board,
-    const std::string_view line,
-    const bool running
-) {
+    sim::Board& board, const std::string_view line,
+    const bool running ) {
     const std::vector<std::string_view> tokens = tokenize(line);
     if (tokens.empty()) return {};
     const std::string_view command = tokens[0U];
@@ -561,17 +536,14 @@ MonitorReply executeMonitorCommand(
         }
         const auto parsed_address = config::parseUnsigned(tokens[1]);
         const auto parsed_value = config::parseUnsigned(tokens[2]);
-        if (!parsed_address
-            || parsed_address.value() > std::numeric_limits<std::uint32_t>::max()
+        if (!parsed_address || parsed_address.value() > std::numeric_limits<std::uint32_t>::max()
             || !parsed_value) {
             return {"error: invalid address or value\n"};
         }
         const auto address = static_cast<std::uint32_t>(parsed_address.value());
         const mem::AccessContext context{mem::AccessType::debug, 0U};
-        const bool ok = command == "mww"
-            ? static_cast<bool>(board.memory().write32(
-                  address, static_cast<std::uint32_t>(parsed_value.value()), context))
-            : command == "mwh"
+        const bool ok = command == "mww" ? static_cast<bool>(board.memory().write32(
+                  address, static_cast<std::uint32_t>(parsed_value.value()), context)) : command == "mwh"
             ? static_cast<bool>(board.memory().write16(
                   address, static_cast<std::uint16_t>(parsed_value.value()), context))
             : static_cast<bool>(board.memory().write8(
@@ -604,16 +576,13 @@ MonitorReply executeMonitorCommand(
 }
 
 Result<std::unique_ptr<MonitorEndpoint>> createTcpMonitorEndpoint(
-    sim::Board& board,
-    const std::string& bind_address,
-    const std::uint16_t port,
-    std::uint16_t& bound_port
+    sim::Board& board, const std::string& bind_address,
+    const std::uint16_t port, std::uint16_t& bound_port
 ) {
     auto listener = net::openTcpListener(bind_address, port, bound_port);
     if (!listener) return listener.error();
     return std::unique_ptr<MonitorEndpoint>(
-        std::make_unique<TcpMonitorEndpoint>(board, std::move(listener.value()))
-    );
+        std::make_unique<TcpMonitorEndpoint>(board, std::move(listener.value())) );
 }
 
 } // namespace fil::debug

@@ -26,16 +26,13 @@ struct McuMmioWindows {
  * zero-filled for firmware startup code.
  */
 [[nodiscard]] Result<MemoryBus> buildMcuMemoryMap(
-    const config::McuConfig& mcu,
-    const elf::ElfImage& image,
-    McuMmioWindows windows,
-    bool executable_sram = false
+    const config::McuConfig& mcu, const elf::ElfImage& image,
+    McuMmioWindows windows, bool executable_sram = false
 );
 
 /** @brief Validates reset vectors against an already constructed address map. */
 [[nodiscard]] Result<void> validateResetVectors(
-    const elf::ElfImage& image,
-    const MemoryBus& memory
+    const elf::ElfImage& image, const MemoryBus& memory
 );
 
 } // namespace fil::mem

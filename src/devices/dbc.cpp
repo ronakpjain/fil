@@ -76,8 +76,7 @@ Dbc Dbc::load(const std::filesystem::path& path) {
         R"dbc(^SG_\s+(\w+)\s*(M|m[0-9]+)?\s*:\s*([0-9]+)\|([0-9]+)@([01])([+-])\s*\(\s*([^,]+),\s*([^)]+)\)\s*\[[^\]]*\]\s*"((?:\\.|[^"\\])*)"\s*.*$)dbc");
     static const std::regex values_pattern(R"(^VAL_\s+([0-9]+)\s+(\w+)\s+(.*?)\s*;\s*$)");
     static const std::regex choice_pattern(R"dbc(\s*(-?[0-9]+)\s+"((?:\\.|[^"\\])*)")dbc");
-
-    Dbc database;
+ Dbc database;
     Message* current = nullptr;
     std::size_t line_number = 0;
     std::string line;
@@ -89,8 +88,7 @@ Dbc Dbc::load(const std::filesystem::path& path) {
     };
     std::vector<ChoiceTable> tables;
     const auto errorAt = [&](const std::string& message) {
-        return std::runtime_error(path.filename().string() + ":" + std::to_string(line_number)
-                                  + ": " + message);
+        return std::runtime_error(path.filename().string() + ":" + std::to_string(line_number) + ": " + message);
     };
     try {
         while (std::getline(input, line)) {
@@ -109,8 +107,7 @@ Dbc Dbc::load(const std::filesystem::path& path) {
             if (word != "BO_" && word != "SG_" && word != "VAL_") continue;
             if (line.find_first_not_of(" \t\r", word.size()) == std::string::npos) continue;
             if (line.size() > 8192U) throw std::runtime_error("Definition line exceeds 8192 bytes");
-
-            std::smatch match;
+ std::smatch match;
             if (word == "BO_") {
                 if (!std::regex_match(line, match, message_pattern)) {
                     throw std::runtime_error("Malformed message definition");
@@ -125,8 +122,7 @@ Dbc Dbc::load(const std::filesystem::path& path) {
                 if ((id & ~extended_flag) > limit || length > 64U) {
                     throw std::runtime_error("CAN identifier or message length is out of range");
                 }
-                const auto [entry, unique] = database.messages_.try_emplace(
-                    id, Message{match[2].str(), length, {}});
+                const auto [entry, unique] = database.messages_.try_emplace( id, Message{match[2].str(), length, {}});
                 if (!unique) throw std::runtime_error("Duplicate CAN identifier");
                 current = &entry->second;
             } else if (word == "SG_") {
@@ -187,8 +183,7 @@ Dbc Dbc::load(const std::filesystem::path& path) {
     }
     return database;
 }
-
-std::uint64_t Dbc::Signal::extract(std::span<const std::uint8_t> bytes) const {
+ std::uint64_t Dbc::Signal::extract(std::span<const std::uint8_t> bytes) const {
     std::uint64_t raw = 0;
     for (std::size_t index = 0; index < bits.size(); ++index) {
         const auto bit = bits[index];
@@ -196,20 +191,17 @@ std::uint64_t Dbc::Signal::extract(std::span<const std::uint8_t> bytes) const {
     }
     return raw;
 }
-
-std::int64_t Dbc::Signal::signedRaw(std::uint64_t raw) const {
+ std::int64_t Dbc::Signal::signedRaw(std::uint64_t raw) const {
     if (bits.size() < 64U && (raw >> (bits.size() - 1U)) != 0U) {
         raw |= ~std::uint64_t{0} << bits.size();
     }
     return std::bit_cast<std::int64_t>(raw);
 }
-
-double Dbc::Signal::physical(std::uint64_t raw) const {
+ double Dbc::Signal::physical(std::uint64_t raw) const {
     const auto number = signed_value ? static_cast<double>(signedRaw(raw)) : static_cast<double>(raw);
     return std::fma(number, factor, offset);
 }
-
-DecodedSignal Dbc::Signal::decode(std::uint64_t raw) const {
+ DecodedSignal Dbc::Signal::decode(std::uint64_t raw) const {
     DecodedSignal result{name, signed_value ? std::to_string(signedRaw(raw)) : std::to_string(raw),
                          physical(raw), unit};
     if (const auto choice = choices.find(result.value); choice != choices.end()) {
@@ -225,26 +217,21 @@ DecodedSignal Dbc::Signal::decode(std::uint64_t raw) const {
     if (!unit.empty()) result.value += " " + unit;
     return result;
 }
-
-std::uint64_t Dbc::Message::multiplex(std::span<const std::uint8_t> bytes) const {
+ std::uint64_t Dbc::Message::multiplex(std::span<const std::uint8_t> bytes) const {
     const auto selector = std::ranges::find_if(signals, &Signal::selector);
     return selector == signals.end() ? 0U : selector->extract(bytes);
 }
-
-const Dbc::Message* Dbc::findMessage(std::uint32_t id, bool extended, std::size_t payload_size) const {
+ const Dbc::Message* Dbc::findMessage(std::uint32_t id, bool extended, std::size_t payload_size) const {
     if (id > (extended ? 0x1fffffffU : 0x7ffU)) return nullptr;
     const auto found = messages_.find(id | (extended ? extended_flag : 0U));
     return found != messages_.end() && payload_size >= found->second.length ? &found->second : nullptr;
 }
-
-std::string_view Dbc::messageName(std::uint32_t id, bool extended, std::size_t payload_size) const {
+ std::string_view Dbc::messageName(std::uint32_t id, bool extended, std::size_t payload_size) const {
     const auto* message = findMessage(id, extended, payload_size);
     return message != nullptr ? std::string_view(message->name) : std::string_view{};
 }
-
-std::optional<double> Dbc::physicalValue(
-    std::uint32_t id, bool extended, std::span<const std::uint8_t> bytes,
-    std::string_view signal_name) const {
+ std::optional<double> Dbc::physicalValue(
+    std::uint32_t id, bool extended, std::span<const std::uint8_t> bytes, std::string_view signal_name) const {
     const auto* message = findMessage(id, extended, bytes.size());
     if (message == nullptr) return std::nullopt;
     const auto signal = std::ranges::find(message->signals, signal_name, &Signal::name);
@@ -252,8 +239,7 @@ std::optional<double> Dbc::physicalValue(
     if (signal->multiplex_value && *signal->multiplex_value != message->multiplex(bytes)) return std::nullopt;
     return signal->physical(signal->extract(bytes));
 }
-
-std::optional<DecodedCanMessage> Dbc::decode(
+ std::optional<DecodedCanMessage> Dbc::decode(
     std::uint32_t id, bool extended, std::span<const std::uint8_t> bytes) const {
     const auto* message = findMessage(id, extended, bytes.size());
     if (message == nullptr) return std::nullopt;

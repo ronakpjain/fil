@@ -109,8 +109,7 @@ struct CanFrame {
  * the frame selects BRS, the encoded payload and CRC are costed at that rate.
  */
 [[nodiscard]] Result<std::uint64_t> canDurationNs(const CanFrame& frame,
-                                                  std::uint32_t bitrate,
-                                                  std::uint32_t data_bitrate = 0U);
+                                                  std::uint32_t bitrate, std::uint32_t data_bitrate = 0U);
 
 /** @brief Stable record emitted for bus transmission and node reception. */
 struct CanTraceRecord {
@@ -150,8 +149,7 @@ public:
 
     /** @brief Creates a bus; immediate delivery is the compatibility default. */
     explicit VirtualCanBus(std::string name, std::uint32_t bitrate = 500000U,
-                           DeliveryMode mode = DeliveryMode::immediate,
-                           std::size_t queue_capacity = 256U);
+                           DeliveryMode mode = DeliveryMode::immediate, std::size_t queue_capacity = 256U);
     ~VirtualCanBus();
     VirtualCanBus(const VirtualCanBus&) = delete;
     VirtualCanBus& operator=(const VirtualCanBus&) = delete;
@@ -163,10 +161,8 @@ public:
 
     /** @brief Attaches one uniquely named receive callback. */
     [[nodiscard]] Result<NodeId> attach(
-        std::string node,
-        bool loopback,
-        ReceiveCallback callback
-    );
+        std::string node, bool loopback,
+        ReceiveCallback callback );
 
     /** @brief Removes an attachment; unknown IDs are harmless. */
     void detach(NodeId id) noexcept;
@@ -185,8 +181,7 @@ public:
 
     /** @brief Broadcasts a frame from an attached node. */
     [[nodiscard]] Result<void> send(NodeId sender, const CanFrame& frame, std::uint64_t time_ns,
-                                    CompletionCallback completion = {},
-                                    StartCallback start = {});
+                                    CompletionCallback completion = {}, StartCallback start = {});
 
     /** @brief Injects an external frame into every attached node. */
     [[nodiscard]] Result<void> inject(const CanFrame& frame, std::uint64_t time_ns,

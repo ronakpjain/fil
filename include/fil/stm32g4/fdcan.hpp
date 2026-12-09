@@ -92,36 +92,29 @@ private:
 };
 
 static_assert(FdcanMessageRam::standardFilterOffset
-                  + FdcanMessageRam::standardFilterCount
-                        * FdcanMessageRam::standardFilterElementSize
+                  + FdcanMessageRam::standardFilterCount * FdcanMessageRam::standardFilterElementSize
               == FdcanMessageRam::extendedFilterOffset);
 static_assert(FdcanMessageRam::extendedFilterOffset
-                  + FdcanMessageRam::extendedFilterCount
-                        * FdcanMessageRam::extendedFilterElementSize
+                  + FdcanMessageRam::extendedFilterCount * FdcanMessageRam::extendedFilterElementSize
               == FdcanMessageRam::rxFifo0Offset);
 static_assert(FdcanMessageRam::rxFifo0Offset
-                  + FdcanMessageRam::rxFifoElementCount
-                        * FdcanMessageRam::rxFifoElementSize
+                  + FdcanMessageRam::rxFifoElementCount * FdcanMessageRam::rxFifoElementSize
               == FdcanMessageRam::rxFifo1Offset);
 static_assert(FdcanMessageRam::rxFifo1Offset
-                  + FdcanMessageRam::rxFifoElementCount
-                        * FdcanMessageRam::rxFifoElementSize
+                  + FdcanMessageRam::rxFifoElementCount * FdcanMessageRam::rxFifoElementSize
               == FdcanMessageRam::txEventFifoOffset);
 static_assert(FdcanMessageRam::txEventFifoOffset
-                  + FdcanMessageRam::txEventElementCount
-                        * FdcanMessageRam::txEventElementSize
+                  + FdcanMessageRam::txEventElementCount * FdcanMessageRam::txEventElementSize
               == FdcanMessageRam::txFifoOffset);
 static_assert(FdcanMessageRam::txFifoOffset
-                  + FdcanMessageRam::txFifoElementCount
-                        * FdcanMessageRam::txFifoElementSize
+                  + FdcanMessageRam::txFifoElementCount * FdcanMessageRam::txFifoElementSize
               == FdcanMessageRam::controllerStride);
 
 /** @brief Register-level model of one of the three STM32G4 FDCAN cores. */
 class FdcanPeripheral final : public RegisterPeripheral {
 public:
     [[nodiscard]] mem::MmioDomain domain(
-        std::uint32_t offset, mem::AccessSize size
-    ) const noexcept override {
+        std::uint32_t offset, mem::AccessSize size ) const noexcept override {
         static_cast<void>(offset);
         static_cast<void>(size);
         return mem::MmioDomain::shared;
@@ -198,12 +191,10 @@ public:
     static constexpr std::uint32_t interruptProtocolDataError = 1U << 22U;
 
     explicit FdcanPeripheral(Instance instance, FdcanMessageRam& message_ram,
-                             sim::EventLoop* event_loop = nullptr,
-                             sim::TraceRecorder* trace = nullptr);
+                             sim::EventLoop* event_loop = nullptr, sim::TraceRecorder* trace = nullptr);
 
     explicit FdcanPeripheral(std::uint32_t instance_number, FdcanMessageRam& message_ram,
-                             sim::EventLoop* event_loop = nullptr,
-                             sim::TraceRecorder* trace = nullptr);
+                             sim::EventLoop* event_loop = nullptr, sim::TraceRecorder* trace = nullptr);
 
     FdcanPeripheral(std::string name, std::uint32_t instance_number, FdcanMessageRam& message_ram,
                     sim::EventLoop* event_loop = nullptr, sim::TraceRecorder* trace = nullptr);
@@ -261,8 +252,7 @@ public:
     void setRemoteResponseCallback(RemoteResponseCallback callback);
 
     /** @brief Installs one callback carrying the asserted FDCAN interrupt line (0
-     * or 1). */
-    void setInterruptCallback(InterruptCallback callback);
+     * or 1). */ void setInterruptCallback(InterruptCallback callback);
 
     /** @brief Installs a callback for one individual FDCAN interrupt line. */
     void setInterruptLineCallback(std::uint32_t line, LineInterruptCallback callback);
@@ -325,8 +315,7 @@ private:
     bool queueTransmission(const devices::CanFrame& frame);
     void acknowledgeRxFifo(RxFifoState& fifo, std::uint32_t acknowledged_index);
     bool receiveInto(RxFifoState& fifo, std::uint32_t element_offset,
-                     const devices::CanFrame& frame, std::uint64_t time_ns,
-                     const FilterDecision& decision);
+                     const devices::CanFrame& frame, std::uint64_t time_ns, const FilterDecision& decision);
     void updateRxFifoStatus(RxFifoState& fifo, std::uint32_t status_offset) noexcept;
     void pushTxEvent(std::uint32_t buffer_index, const devices::CanFrame& frame,
                      sim::SimTimeNs time_ns);

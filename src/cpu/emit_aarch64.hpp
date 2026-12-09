@@ -220,8 +220,7 @@ public:
     }
     void strIndexed(const std::uint32_t rt, const std::uint32_t rn, const std::uint32_t rm,
                     const std::uint32_t width) {
-        const std::uint32_t op = width == 1U ? 0x38206800U
-            : width == 2U ? 0x78206800U : 0xB8206800U;
+        const std::uint32_t op = width == 1U ? 0x38206800U : width == 2U ? 0x78206800U : 0xB8206800U;
         emit(op | (rm << 16U) | (rn << 5U) | rt);
     }
     void ldr64Scaled(const std::uint32_t rt, const std::uint32_t rn, const std::uint32_t rm) {
@@ -408,8 +407,7 @@ inline void emitAluOp(Assembler& a, const JitBlockOp& op, bool& host_flags_live)
             a.addSubImm32(op_code, rd, rn, d.imm);
         } else if (!imm && has_shift && d.shift_type != ShiftType::ror && d.shift_type != ShiftType::rrx
                    && d.shift_amount < 32U) {
-            const std::uint32_t st = d.shift_type == ShiftType::lsl ? 0U
-                : d.shift_type == ShiftType::lsr ? 1U : 2U;
+            const std::uint32_t st = d.shift_type == ShiftType::lsl ? 0U : d.shift_type == ShiftType::lsr ? 1U : 2U;
             a.addSubReg32(op_code, rd, rn, rm, st, d.shift_amount);
         } else {
             const auto rhs = loadRhs(false);
@@ -462,8 +460,7 @@ inline void emitAluOp(Assembler& a, const JitBlockOp& op, bool& host_flags_live)
             : (d.kind == InstrKind::orr || d.kind == InstrKind::orn) ? 1U : 2U;
         const bool inv = d.kind == InstrKind::bic || d.kind == InstrKind::orn;
         if (!imm && !need_carry && has_shift && d.shift_type != ShiftType::rrx && d.shift_amount < 32U) {
-            const std::uint32_t st = d.shift_type == ShiftType::lsl ? 0U
-                : d.shift_type == ShiftType::lsr ? 1U
+            const std::uint32_t st = d.shift_type == ShiftType::lsl ? 0U : d.shift_type == ShiftType::lsr ? 1U
                 : d.shift_type == ShiftType::asr ? 2U : 3U;
             a.logicReg32(opc, inv, dst, rn, rm, st, d.shift_amount);
         } else {
@@ -486,8 +483,7 @@ inline void emitAluOp(Assembler& a, const JitBlockOp& op, bool& host_flags_live)
         if (imm || d.kind == InstrKind::rrx) {
             // Immediate shift: source is rm (for Thumb-16/32 shift imm).
             DecodedInstruction synth = d;
-            synth.shift_type = d.kind == InstrKind::lsl ? ShiftType::lsl
-                : d.kind == InstrKind::lsr ? ShiftType::lsr
+            synth.shift_type = d.kind == InstrKind::lsl ? ShiftType::lsl : d.kind == InstrKind::lsr ? ShiftType::lsr
                 : d.kind == InstrKind::asr ? ShiftType::asr
                 : d.kind == InstrKind::ror ? ShiftType::ror : ShiftType::rrx;
             const bool need_carry = d.set_flags && (d.shift_amount != 0U || d.kind == InstrKind::rrx);
@@ -546,8 +542,7 @@ inline void emitAluOp(Assembler& a, const JitBlockOp& op, bool& host_flags_live)
                     }
                     a.ubfm32(1U, 1U, 0U, 0U);
                 }
-                const std::uint32_t op2 = d.kind == InstrKind::lsl ? 0U
-                    : d.kind == InstrKind::lsr ? 1U : 2U;
+                const std::uint32_t op2 = d.kind == InstrKind::lsl ? 0U : d.kind == InstrKind::lsr ? 1U : 2U;
                 a.shiftVar32(op2, rd, rn, 0U);
                 if (d.set_flags) updateNZ(a, rd, true, 1U);
                 a.b(done);
@@ -584,8 +579,7 @@ inline void emitAluOp(Assembler& a, const JitBlockOp& op, bool& host_flags_live)
     case InstrKind::sxth:
     case InstrKind::uxtb:
     case InstrKind::uxth: {
-        const auto src = d.shift_amount != 0U
-            ? (a.extr32(16U, rm, rm, d.shift_amount), 16U) : rm;
+        const auto src = d.shift_amount != 0U ? (a.extr32(16U, rm, rm, d.shift_amount), 16U) : rm;
         const std::uint32_t top = (d.kind == InstrKind::sxtb || d.kind == InstrKind::uxtb) ? 7U : 15U;
         if (d.kind == InstrKind::sxtb || d.kind == InstrKind::sxth) a.sbfm32(rd, src, 0U, top);
         else a.ubfm32(rd, src, 0U, top);
@@ -631,14 +625,10 @@ struct BlockFallbackStub {
 };
 
 inline bool emitRegion(
-    const std::vector<JitBasicBlock>& blocks,
-    const std::uint32_t code_base,
-    const std::uint32_t code_size,
-    const std::uint32_t seq_stall,
-    const std::uint32_t nonseq_delta,
-    std::vector<std::uint32_t>& out_words,
-    std::vector<std::size_t>& out_block_word_offsets
-) {
+    const std::vector<JitBasicBlock>& blocks, const std::uint32_t code_base,
+    const std::uint32_t code_size, const std::uint32_t seq_stall,
+    const std::uint32_t nonseq_delta, std::vector<std::uint32_t>& out_words,
+    std::vector<std::size_t>& out_block_word_offsets ) {
     Assembler a;
     const auto L_dispatch = a.makeLabel();
     const auto L_publish = a.makeLabel();

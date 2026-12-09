@@ -21,10 +21,8 @@
 namespace fil::cli::detail {
 
 ExitCode runBoardCommand(
-    const std::span<const std::string_view> args,
-    std::ostream& out,
-    std::ostream& err
-) {
+    const std::span<const std::string_view> args, std::ostream& out,
+    std::ostream& err ) {
     if (args.size() < 2) {
         err << "fil: run requires a config path\n";
         return ExitCode::usage_error;
@@ -105,8 +103,7 @@ ExitCode runBoardCommand(
     if (stop_symbol) {
         const auto& symbols = board.value()->image().symbols();
         const auto match = std::find_if(
-            symbols.begin(), symbols.end(),
-            [&](const elf::ElfSymbol& symbol) { return symbol.name == *stop_symbol; }
+            symbols.begin(), symbols.end(), [&](const elf::ElfSymbol& symbol) { return symbol.name == *stop_symbol; }
         );
         if (match == symbols.end()) {
             err << "fil: symbol not found: " << *stop_symbol << '\n';
@@ -149,8 +146,7 @@ ExitCode runBoardCommand(
     if (!jit_groups.empty()) printReportLines(out, 4U, jit_groups, style);
     for (const auto& access : unknown) {
         out << "    " << style.red() << formatHexWord(access.address)
-            << "  reads=" << access.reads << " writes=" << access.writes
-            << style.reset() << '\n';
+            << "  reads=" << access.reads << " writes=" << access.writes << style.reset() << '\n';
     }
     if (run.trace_path && !writeRunTrace(*run.trace_path, board.value()->trace(), err)) {
         return ExitCode::runtime_error;

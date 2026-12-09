@@ -275,17 +275,13 @@ struct ShiftResult {
 
 /** @brief Performs ARM AddWithCarry without signed-overflow undefined behavior. */
 [[nodiscard]] AddResult addWithCarry(
-    std::uint32_t x,
-    std::uint32_t y,
-    bool carry_in
-) noexcept;
+    std::uint32_t x, std::uint32_t y,
+    bool carry_in ) noexcept;
 
 /** @brief Performs an ARM shift and returns the resulting carry bit. */
 [[nodiscard]] ShiftResult shiftC(
-    std::uint32_t value,
-    ShiftType type,
-    std::uint32_t amount,
-    bool old_carry
+    std::uint32_t value, ShiftType type,
+    std::uint32_t amount, bool old_carry
 ) noexcept;
 
 /** @brief Evaluates one ARM condition against an xPSR value. */

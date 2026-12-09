@@ -16,22 +16,17 @@ Error routeError(std::string message) {
 } // namespace
 
 MmioRouter::MmioRouter(
-    const std::uint32_t absolute_base,
-    const std::uint32_t window_size,
-    std::string name,
-    const bool lenient,
-    const std::uint64_t unknown_read_value
-) : absolute_base_(absolute_base),
+    const std::uint32_t absolute_base, const std::uint32_t window_size,
+    std::string name, const bool lenient,
+    const std::uint64_t unknown_read_value ) : absolute_base_(absolute_base),
     window_size_(window_size),
     name_(std::move(name)),
     lenient_(lenient),
     unknown_read_value_(unknown_read_value) {}
 
 Result<void> MmioRouter::map(
-    const std::uint32_t offset,
-    const std::uint32_t size,
-    MmioDevice& device,
-    std::string name
+    const std::uint32_t offset, const std::uint32_t size,
+    MmioDevice& device, std::string name
 ) {
     if (size == 0U || !rangeFits(offset, size, window_size_)) {
         return routeError("MMIO route '" + name + "' has an empty or out-of-window range");
@@ -51,13 +46,11 @@ Result<void> MmioRouter::map(
 }
 
 const MmioRouter::Route* MmioRouter::find(
-    const std::uint32_t offset,
-    const std::uint32_t width
+    const std::uint32_t offset, const std::uint32_t width
 ) const {
     const std::uint64_t end = static_cast<std::uint64_t>(offset) + width;
     const auto contains = [&](const Route& route) {
-        return offset >= route.offset
-            && end <= static_cast<std::uint64_t>(route.offset) + route.size;
+        return offset >= route.offset && end <= static_cast<std::uint64_t>(route.offset) + route.size;
     };
     // Routes are non-overlapping and sorted: only the last start not greater
     // than this address can cover the complete access width.
@@ -70,8 +63,7 @@ const MmioRouter::Route* MmioRouter::find(
 }
 
 MmioDomain MmioRouter::domain(
-    const std::uint32_t offset, const AccessSize size
-) const noexcept {
+    const std::uint32_t offset, const AccessSize size ) const noexcept {
     const std::uint32_t width = byteCount(size);
     if (!rangeFits(offset, width, window_size_)) return MmioDomain::board_local;
     const Route* const route = find(offset, width);
@@ -93,10 +85,8 @@ UnknownMmioAccess& MmioRouter::record(const std::uint32_t absolute_address) {
 }
 
 BusFault MmioRouter::fault(
-    const std::uint32_t offset,
-    const AccessSize size,
-    const AccessContext& context,
-    std::string message
+    const std::uint32_t offset, const AccessSize size,
+    const AccessContext& context, std::string message
 ) const {
     return BusFault{
         BusFaultReason::device_error,
@@ -109,10 +99,8 @@ BusFault MmioRouter::fault(
 }
 
 MemoryResult<std::uint64_t> MmioRouter::read(
-    const std::uint32_t offset,
-    const AccessSize size,
-    const AccessContext& context
-) {
+    const std::uint32_t offset, const AccessSize size,
+    const AccessContext& context ) {
     const std::uint32_t width = byteCount(size);
     if (!rangeFits(offset, width, window_size_)) {
         return fault(offset, size, context, "MMIO read is outside the router window");
@@ -132,10 +120,8 @@ MemoryResult<std::uint64_t> MmioRouter::read(
 }
 
 MemoryResult<std::uint64_t> MmioRouter::write(
-    const std::uint32_t offset,
-    const AccessSize size,
-    const std::uint64_t value,
-    const AccessContext& context
+    const std::uint32_t offset, const AccessSize size,
+    const std::uint64_t value, const AccessContext& context
 ) {
     const std::uint32_t width = byteCount(size);
     if (!rangeFits(offset, width, window_size_)) {

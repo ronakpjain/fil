@@ -33,10 +33,8 @@ std::optional<CanTraceFrame> parseCanTraceFrame(const std::span<const TraceField
     frame.brs = field("brs") == "true";
     const auto pid = std::from_chars(id.data(), id.data() + id.size(), frame.id, 16);
     const auto pdlc = std::from_chars(dlc.data(), dlc.data() + dlc.size(), frame.dlc);
-    if (pid.ec != std::errc{} || pid.ptr != id.data() + id.size()
-        || frame.id > (frame.extended ? 0x1fffffffU : 0x7ffU)
-        || pdlc.ec != std::errc{} || pdlc.ptr != dlc.data() + dlc.size()
-        || frame.dlc > (frame.fd ? 15U : 8U)
+    if (pid.ec != std::errc{} || pid.ptr != id.data() + id.size() || frame.id > (frame.extended ? 0x1fffffffU : 0x7ffU)
+        || pdlc.ec != std::errc{} || pdlc.ptr != dlc.data() + dlc.size() || frame.dlc > (frame.fd ? 15U : 8U)
         || data.size() != devices::dlcToLength(frame.dlc) * 2U) return std::nullopt;
     frame.data.reserve(data.size() / 2U);
     for (std::size_t i = 0U; i < data.size(); i += 2U) {

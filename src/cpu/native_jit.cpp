@@ -38,8 +38,7 @@ constexpr std::uint32_t kMaxDispatchCodeSize = 1024U * 1024U; // 1 MB max Flash 
 }
 
 [[nodiscard]] bool isTerminator(const DecodedInstruction& d) noexcept {
-    return d.kind == InstrKind::b || d.kind == InstrKind::bl
-        || d.kind == InstrKind::cbz || d.kind == InstrKind::cbnz
+    return d.kind == InstrKind::b || d.kind == InstrKind::bl || d.kind == InstrKind::cbz || d.kind == InstrKind::cbnz
         || d.kind == InstrKind::bx || d.kind == InstrKind::blx
         || (d.kind == InstrKind::pop && (d.register_list & (1U << 15U)) != 0U);
 }
@@ -67,14 +66,11 @@ constexpr std::uint32_t kMaxDispatchCodeSize = 1024U * 1024U; // 1 MB max Flash 
 
 // Discover reachable basic blocks via BFS from entry_pc and split at interior branch targets.
 std::vector<JitBasicBlock> buildBlocks(
-    const std::span<const std::uint8_t> code,
-    const std::uint32_t code_base,
-    const std::uint32_t entry_pc,
-    const std::uint32_t seq_stall
+    const std::span<const std::uint8_t> code, const std::uint32_t code_base,
+    const std::uint32_t entry_pc, const std::uint32_t seq_stall
 ) {
     const auto inCode = [&](const std::uint32_t pc, const std::uint32_t width) noexcept {
-        return pc >= code_base
-            && static_cast<std::uint64_t>(pc - code_base) + width <= code.size();
+        return pc >= code_base && static_cast<std::uint64_t>(pc - code_base) + width <= code.size();
     };
     const auto decodeAt = [&](const std::uint32_t pc, JitBlockOp& out) -> bool {
         if ((pc & 1U) != 0U || !inCode(pc, 2U)) return false;
@@ -128,13 +124,11 @@ std::vector<JitBasicBlock> buildBlocks(
                     const bool wide = is32BitThumbPrefix(first);
                     const std::uint8_t size = wide ? 4U : 2U;
                     if (inCode(pc, size)) {
-                        const auto raw_dec = wide
-                            ? decode32(first, readHalfword(code, pc - code_base + 2U))
+                        const auto raw_dec = wide ? decode32(first, readHalfword(code, pc - code_base + 2U))
                             : decode16(first);
                         if (raw_dec && !isTerminator(*raw_dec)
                             && raw_dec->kind != InstrKind::tbb && raw_dec->kind != InstrKind::tbh
-                            && raw_dec->kind != InstrKind::bkpt
-                            && raw_dec->kind != InstrKind::svc) {
+                            && raw_dec->kind != InstrKind::bkpt && raw_dec->kind != InstrKind::svc) {
                             enqueue(pc + size);
                         }
                     }
@@ -228,8 +222,7 @@ std::vector<JitBasicBlock> buildBlocks(
         }
 
         // Link internal edges.
-        if (blk.end == JitBlockEnd::jump || blk.end == JitBlockEnd::call
-            || blk.end == JitBlockEnd::conditional) {
+        if (blk.end == JitBlockEnd::jump || blk.end == JitBlockEnd::call || blk.end == JitBlockEnd::conditional) {
             if (const auto it = pc_to_block.find(blk.target_pc); it != pc_to_block.end()) {
                 blk.target_block = it->second;
             }
@@ -338,14 +331,10 @@ struct NativeJit::Impl {
     }
 
     bool compileFor(
-        const std::span<const std::uint8_t> code,
-        const std::uint32_t base,
-        const std::uint32_t entry_pc,
-        const std::uint64_t cur_exec_gen,
-        const std::uint64_t cur_flash_gen,
-        const std::uint32_t cur_seq_stall,
-        const std::uint32_t cur_nonseq_stall,
-        NativeJitStats& stats
+        const std::span<const std::uint8_t> code, const std::uint32_t base,
+        const std::uint32_t entry_pc, const std::uint64_t cur_exec_gen,
+        const std::uint64_t cur_flash_gen, const std::uint32_t cur_seq_stall,
+        const std::uint32_t cur_nonseq_stall, NativeJitStats& stats
     ) {
         const std::uint32_t cur_code_size = static_cast<std::uint32_t>(
             std::min<std::size_t>(code.size(), kMaxDispatchCodeSize));
@@ -366,8 +355,7 @@ struct NativeJit::Impl {
             valid = true;
         }
 
-        const std::uint32_t delta = cur_nonseq_stall >= cur_seq_stall
-            ? cur_nonseq_stall - cur_seq_stall : 0U;
+        const std::uint32_t delta = cur_nonseq_stall >= cur_seq_stall ? cur_nonseq_stall - cur_seq_stall : 0U;
         auto blocks = buildBlocks(code.first(cur_code_size), base, entry_pc, cur_seq_stall);
         if (blocks.empty()) return false;
 
@@ -502,8 +490,7 @@ bool NativeJit::supportsInstruction(const DecodedInstruction& d) noexcept {
         if (d.form == OperandForm::immediate || d.kind == InstrKind::rrx) {
             return d.rm < 15U && d.rm != 13U;
         }
-        return d.form == OperandForm::register_value && d.rn < 15U && d.rn != 13U
-            && d.rm < 15U && d.rm != 13U;
+        return d.form == OperandForm::register_value && d.rn < 15U && d.rn != 13U && d.rm < 15U && d.rm != 13U;
 
     case InstrKind::mul:
         return d.rd < 15U && d.rd != 13U && d.rn < 15U && d.rn != 13U && d.rm < 15U && d.rm != 13U;
@@ -552,8 +539,7 @@ bool NativeJit::supportsInstruction(const DecodedInstruction& d) noexcept {
         if (!d.index && !d.writeback) return false;
         if (d.writeback && d.rd == d.rn) return false;
         if (d.rn == 15U) {
-            return d.kind == InstrKind::ldr && d.form == OperandForm::literal
-                && d.index && !d.writeback;
+            return d.kind == InstrKind::ldr && d.form == OperandForm::literal && d.index && !d.writeback;
         }
         if (d.rn > 15U) return false;
         if (d.form == OperandForm::immediate) return true;
@@ -569,8 +555,7 @@ bool NativeJit::supportsInstruction(const DecodedInstruction& d) noexcept {
 
     case InstrKind::ldm:
     case InstrKind::stm:
-        return d.register_list != 0U && d.rn < 15U
-            && (d.register_list & (1U << 15U)) == 0U
+        return d.register_list != 0U && d.rn < 15U && (d.register_list & (1U << 15U)) == 0U
             && !(d.kind == InstrKind::ldm && d.writeback && (d.register_list & (1U << d.rn)) != 0U)
             && !(d.kind == InstrKind::stm && d.writeback && (d.register_list & (1U << d.rn)) != 0U);
 
@@ -580,16 +565,11 @@ bool NativeJit::supportsInstruction(const DecodedInstruction& d) noexcept {
 }
 
 bool NativeJit::isPureIdleLoop(
-    const std::uint32_t pc,
-    const mem::MemoryBus& memory,
-    const std::uint64_t flash_generation,
-    const std::uint32_t seq_stall,
-    const std::uint32_t nonseq_stall
-) const noexcept {
-    if (impl_ && impl_->valid
-        && impl_->exec_gen == memory.executionGeneration()
-        && impl_->flash_gen == flash_generation
-        && impl_->seq_stall == seq_stall
+    const std::uint32_t pc, const mem::MemoryBus& memory,
+    const std::uint64_t flash_generation, const std::uint32_t seq_stall,
+    const std::uint32_t nonseq_stall ) const noexcept {
+    if (impl_ && impl_->valid && impl_->exec_gen == memory.executionGeneration()
+        && impl_->flash_gen == flash_generation && impl_->seq_stall == seq_stall
         && impl_->nonseq_stall == nonseq_stall) {
         if (impl_->pure_idle_pcs.contains(pc)) return true;
         if (impl_->compiled_pcs.contains(pc)) return false;
@@ -618,16 +598,11 @@ bool NativeJit::isPureIdleLoop(
 }
 
 NativeRunResult NativeJit::execute(
-    CpuState& cpu,
-    mem::MemoryBus& memory,
-    const std::uint64_t instruction_budget,
-    const std::uint64_t cycle_budget,
-    const std::uint64_t flash_generation,
-    const std::uint32_t seq_stall,
-    const std::uint32_t nonseq_stall,
-    const bool have_last_fetch,
-    const std::uint32_t last_fetch_end
-) {
+    CpuState& cpu, mem::MemoryBus& memory,
+    const std::uint64_t instruction_budget, const std::uint64_t cycle_budget,
+    const std::uint64_t flash_generation, const std::uint32_t seq_stall,
+    const std::uint32_t nonseq_stall, const bool have_last_fetch,
+    const std::uint32_t last_fetch_end ) {
     NativeRunResult result;
     if (!hostSupported() || instruction_budget == 0U || cycle_budget == 0U
         || cpu.halted || !cpu.thumb || (cpu.xpsr & xpsr_t) == 0U
@@ -646,19 +621,14 @@ NativeRunResult NativeJit::execute(
 
     // Look up or lazily compile entry_pc.
     const std::uint64_t cur_exec_gen = memory.executionGeneration();
-    const bool cache_match = impl_->valid
-        && impl_->exec_gen == cur_exec_gen
-        && impl_->flash_gen == flash_generation
-        && impl_->seq_stall == seq_stall
-        && impl_->nonseq_stall == nonseq_stall
-        && impl_->code_base == code_window.begin
-        && entry_pc >= impl_->code_base
-        && (entry_pc - impl_->code_base) < impl_->code_size;
+    const bool cache_match = impl_->valid && impl_->exec_gen == cur_exec_gen
+        && impl_->flash_gen == flash_generation && impl_->seq_stall == seq_stall
+        && impl_->nonseq_stall == nonseq_stall && impl_->code_base == code_window.begin
+        && entry_pc >= impl_->code_base && (entry_pc - impl_->code_base) < impl_->code_size;
     if (!cache_match || impl_->dispatch_table[(entry_pc - impl_->code_base) >> 1U] == nullptr) {
         if (!impl_->compileFor(
                 std::span<const std::uint8_t>(code_window.bytes, code_window.size),
-                code_window.begin, entry_pc, cur_exec_gen, flash_generation,
-                seq_stall, nonseq_stall, stats_)) {
+                code_window.begin, entry_pc, cur_exec_gen, flash_generation, seq_stall, nonseq_stall, stats_)) {
             result.reason = NativeExitReason::fallback;
             return result;
         }

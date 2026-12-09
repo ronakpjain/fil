@@ -29,14 +29,11 @@ private:
 
 /** @brief Types that must be recorded to evaluate the given expectation checks. */
 std::vector<std::string> expectationRecordTypes(
-    const std::vector<sim::ExpectationCheck>& expectations
-);
+    const std::vector<sim::ExpectationCheck>& expectations );
 
 Result<void> scheduleConfiguredStimuli(
-    const config::NetworkConfig& network,
-    sim::World& world,
-    std::vector<sim::ExpectationCheck>& expectations
-);
+    const config::NetworkConfig& network, sim::World& world,
+    std::vector<sim::ExpectationCheck>& expectations );
 
 /**
  * @brief A ready-to-run network world and the expectations it will evaluate.
@@ -74,10 +71,8 @@ struct NetworkSessionLoad {
  * @return The session on success, or an empty session with the exit status.
  */
 NetworkSessionLoad loadNetworkSession(
-    const config::NetworkConfig& network,
-    bool strict_mmio,
-    std::ostream& err
-);
+    const config::NetworkConfig& network, bool strict_mmio,
+    std::ostream& err );
 
 /**
  * @brief Loads a network configuration, accepting one board as a one-board network.

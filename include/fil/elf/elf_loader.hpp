@@ -100,8 +100,7 @@ public:
      * @return Copied bytes, or an error when the range is not file-backed.
      */
     [[nodiscard]] Result<std::vector<std::uint8_t>> readLoadImage(
-        std::uint32_t address,
-        std::uint32_t size
+        std::uint32_t address, std::uint32_t size
     ) const;
     /**
      * @brief Finds the nearest symbol whose address does not exceed a target.
@@ -131,8 +130,7 @@ private:
  * @return Parsed immutable image, or a source-aware parse/IO error.
  */
 [[nodiscard]] Result<ElfImage> load(
-    const std::filesystem::path& path,
-    std::optional<std::uint32_t> vector_base = std::nullopt
+    const std::filesystem::path& path, std::optional<std::uint32_t> vector_base = std::nullopt
 );
 
 /**

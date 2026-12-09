@@ -43,14 +43,12 @@ std::string describeExpectation(const sim::Expectation& expectation) {
             if (!specific.data.empty()) {
                 text << " data=";
                 for (const std::uint8_t byte : specific.data) {
-                    text << std::hex << std::setfill('0') << std::setw(2)
-                        << static_cast<unsigned>(byte);
+                    text << std::hex << std::setfill('0') << std::setw(2) << static_cast<unsigned>(byte);
                 }
             }
         } else {
             text << "GPIO " << specific.board << '.' << specific.port << " pin "
-                 << static_cast<unsigned>(specific.pin) << " level "
-                 << (specific.level ? "1" : "0");
+                 << static_cast<unsigned>(specific.pin) << " level " << (specific.level ? "1" : "0");
         }
         return text.str();
     }, expectation);
@@ -75,8 +73,7 @@ int expectationRank(const std::string_view status) noexcept {
 
 /** @brief Builds the expectation report rows, most severe status first. */
 std::vector<ExpectationRow> buildExpectationRows(
-    const std::vector<sim::ExpectationCheck>& expectations,
-    const sim::ExpectationEvaluator& evaluator
+    const std::vector<sim::ExpectationCheck>& expectations, const sim::ExpectationEvaluator& evaluator
 ) {
     std::vector<ExpectationRow> rows;
     rows.reserve(expectations.size());
@@ -85,16 +82,14 @@ std::vector<ExpectationRow> buildExpectationRows(
         std::string status(evaluator.status(index));
         std::ostringstream window;
         const std::uint64_t at_ms = sim::expectationStartMs(check.expectation);
-        window << '[' << at_ms << ", "
-               << (at_ms + sim::expectationWindowMs(check.expectation)) << "] ms";
+        window << '[' << at_ms << ", " << (at_ms + sim::expectationWindowMs(check.expectation)) << "] ms";
         std::string marker;
         if (status == "fail") marker = "[FAIL]";
         else if (status == "incomplete") marker = "[INCOMPLETE]";
         else if (status == "pass") marker = "[pass]";
         else marker = "[" + status + "]";
         rows.push_back(ExpectationRow{
-            std::move(marker), std::move(status), check.script,
-            describeExpectation(check.expectation), window.str()
+            std::move(marker), std::move(status), check.script, describeExpectation(check.expectation), window.str()
         });
     }
     std::stable_sort(rows.begin(), rows.end(),
@@ -128,8 +123,7 @@ std::string summarizeExpectationRows(const std::vector<ExpectationRow>& rows) {
 
 /** @brief Picks the header color for the expectation summary value. */
 std::string_view expectationSummaryColor(
-    const std::vector<ExpectationRow>& rows,
-    const ReportStyle& style
+    const std::vector<ExpectationRow>& rows, const ReportStyle& style
 ) {
     bool failed = false;
     bool incomplete = false;
@@ -144,10 +138,8 @@ std::string_view expectationSummaryColor(
 
 /** @brief Prints expectation rows in aligned columns, failures first. */
 void printExpectationRows(
-    std::ostream& out,
-    const std::vector<ExpectationRow>& rows,
-    const ReportStyle& style
-) {
+    std::ostream& out, const std::vector<ExpectationRow>& rows,
+    const ReportStyle& style ) {
     std::size_t marker_width = 0U, script_width = 0U, description_width = 0U;
     for (const ExpectationRow& row : rows) {
         marker_width = std::max(marker_width, row.marker.size());
@@ -163,20 +155,16 @@ void printExpectationRows(
         else if (row.status == "incomplete") color = style.yellow();
         else if (row.status == "pass") color = style.green();
         out << "    " << color << row.marker << style.reset()
-            << std::string(marker_width - row.marker.size(), ' ') << "  "
-            << padded(row.script, script_width) << "  "
-            << padded(row.description, description_width) << "  "
-            << row.window << '\n';
+            << std::string(marker_width - row.marker.size(), ' ') << "  " << padded(row.script, script_width) << "  "
+            << padded(row.description, description_width) << "  " << row.window << '\n';
     }
 }
 
 } // namespace
 
 ExitCode runNetworkCommand(
-    const std::span<const std::string_view> args,
-    std::ostream& out,
-    std::ostream& err
-) {
+    const std::span<const std::string_view> args, std::ostream& out,
+    std::ostream& err ) {
     if (args.size() < 2) {
         err << "fil: run requires a config path\n";
         return ExitCode::usage_error;
@@ -251,16 +239,14 @@ ExitCode runNetworkCommand(
         }
         sim::EventLoop* loop = &world->eventLoop();
         static_cast<void>(loop->scheduleAfter(
-            injection.at_ms * 1'000'000ULL,
-            [bus, loop, frame = injection.frame]() {
+            injection.at_ms * 1'000'000ULL, [bus, loop, frame = injection.frame]() {
                 static_cast<void>(bus->inject(frame, loop->now()));
             }
         ));
     }
 
     if (!expectations.empty()) expectation_evaluator.begin(
-        world->eventLoop().now(), world->eventLoop()
-    );
+        world->eventLoop().now(), world->eventLoop() );
 
     const auto options = run.worldOptions();
     auto result = world->run(options);
@@ -287,8 +273,7 @@ ExitCode runNetworkCommand(
     const bool run_succeeded =
         result.value().succeeded() && !unexpected_breakpoint && !unmet_expectation;
     std::vector<ExpectationRow> expectation_rows = buildExpectationRows(
-        expectations, expectation_evaluator
-    );
+        expectations, expectation_evaluator );
 
     std::vector<ReportLine> summary;
     summary.push_back({"stop", std::string(sim::worldStopReasonName(result.value().reason)), {},
@@ -326,15 +311,13 @@ ExitCode runNetworkCommand(
         const std::string_view stop_color = !board.result.succeeded()
             ? style.red() : (board_breakpoint ? style.yellow() : style.green());
         out << "  " << style.bold() << "board: " << board.name << style.reset()
-            << std::string(board_name_width - board.name.size(), ' ')
-            << "  stop: " << stop_color
+            << std::string(board_name_width - board.name.size(), ' ') << "  stop: " << stop_color
             << sim::boardStopReasonName(board.result.reason) << style.reset();
         if (!board.result.message.empty() && !board.result.succeeded()) {
             out << "  message: " << style.yellow() << board.result.message << style.reset();
         }
         out << "  instructions: " << board.result.instructions
-            << "  pc: " << style.cyan() << formatHexWord(board.result.diagnostic.next_pc)
-            << style.reset();
+            << "  pc: " << style.cyan() << formatHexWord(board.result.diagnostic.next_pc) << style.reset();
         sim::Board* instance = world->board(board.name);
         std::vector<mem::UnknownMmioAccess> unknown;
         if (instance != nullptr) {
@@ -347,14 +330,12 @@ ExitCode runNetworkCommand(
         out << '\n';
         for (const auto& access : unknown) {
             out << "    " << style.red() << "unknown_mmio: " << formatHexWord(access.address)
-                << "  reads=" << access.reads << " writes=" << access.writes
-                << style.reset() << '\n';
+                << "  reads=" << access.reads << " writes=" << access.writes << style.reset() << '\n';
         }
         if (run.show_jit_stats && instance != nullptr) {
             const std::vector<ReportLine> jit_groups = jitReportLines(instance->cpu(), style);
             if (jit_groups.empty()) {
-                out << "    " << style.dim() << "jit: no recorded counters"
-                    << style.reset() << '\n';
+                out << "    " << style.dim() << "jit: no recorded counters" << style.reset() << '\n';
             } else {
                 out << "    " << style.dim() << "jit:" << style.reset() << '\n';
                 printReportLines(out, 6U, jit_groups, style);

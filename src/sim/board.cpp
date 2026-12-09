@@ -31,8 +31,7 @@ SimTimeNs cycleTimeQuotient(const std::uint64_t numerator, const std::uint64_t f
 struct AccessWatchGuard {
     mem::MemoryBus& memory;
     bool previous;
-    AccessWatchGuard(mem::MemoryBus& bus, const bool enabled)
-        : memory(bus), previous(bus.accessWatchLogEnabled()) {
+    AccessWatchGuard(mem::MemoryBus& bus, const bool enabled) : memory(bus), previous(bus.accessWatchLogEnabled()) {
         memory.setAccessWatchLog(enabled);
     }
     ~AccessWatchGuard() { memory.setAccessWatchLog(previous); }
@@ -47,21 +46,15 @@ Error runtimeError(std::string message) {
 } // namespace
 
 bool BoardRunResult::succeeded() const noexcept {
-    return reason == BoardStopReason::target_reached
-        || reason == BoardStopReason::breakpoint
-        || reason == BoardStopReason::halted
-        || reason == BoardStopReason::instruction_budget
-        || reason == BoardStopReason::time_budget
-        || reason == BoardStopReason::synchronization_required;
+    return reason == BoardStopReason::target_reached || reason == BoardStopReason::breakpoint
+        || reason == BoardStopReason::halted || reason == BoardStopReason::instruction_budget
+        || reason == BoardStopReason::time_budget || reason == BoardStopReason::synchronization_required;
 }
 
 Board::Board(
-    config::BoardConfig config,
-    config::McuConfig mcu,
-    elf::ElfImage image,
-    EventLoop* shared_event_loop,
-    TraceRecorder* shared_trace
-) : config_(std::move(config)), mcu_config_(std::move(mcu)), image_(std::move(image)) {
+    config::BoardConfig config, config::McuConfig mcu,
+    elf::ElfImage image, EventLoop* shared_event_loop,
+    TraceRecorder* shared_trace ) : config_(std::move(config)), mcu_config_(std::move(mcu)), image_(std::move(image)) {
     if (shared_event_loop == nullptr) {
         owned_event_loop_ = std::make_unique<EventLoop>();
         event_loop_ = owned_event_loop_.get();
@@ -79,10 +72,8 @@ Board::Board(
 Board::~Board() = default;
 
 Result<std::unique_ptr<Board>> Board::load(
-    const config::BoardConfig& config,
-    const bool strict_mmio,
-    EventLoop* shared_event_loop,
-    TraceRecorder* shared_trace
+    const config::BoardConfig& config, const bool strict_mmio,
+    EventLoop* shared_event_loop, TraceRecorder* shared_trace
 ) {
     auto mcu = config::loadMcuConfig(config.mcu_path);
     if (!mcu) return mcu.error();
@@ -175,8 +166,7 @@ SimTimeNs Board::accountCycles(const std::uint64_t cycles) {
 SimTimeNs Board::advanceTime(const std::uint64_t cycles) {
     const SimTimeNs elapsed = accountCycles(cycles);
     if (elapsed != 0U) {
-        const auto summary = owner_slice_active_
-            ? event_loop_->runOwnedEvents(
+        const auto summary = owner_slice_active_ ? event_loop_->runOwnedEvents(
                 event_loop_->activeOwner(), saturatingAdd(event_loop_->now(), elapsed))
             : event_loop_->advanceBy(elapsed);
         if (summary.same_time_limit_hit) {
@@ -201,8 +191,7 @@ SimTimeNs Board::elapsedForCycles(const std::uint64_t cycles) const noexcept {
 }
 
 std::uint64_t Board::cyclesBeforeHorizon(
-    const SimTimeNs now, const std::optional<SimTimeNs> horizon
-) const noexcept {
+    const SimTimeNs now, const std::optional<SimTimeNs> horizon ) const noexcept {
     const std::uint64_t frequency = peripherals_->rcc().systemClockHz();
     if (frequency == 0U || time_fraction_ >= frequency) return 0U;
     const auto systick = system_->cyclesUntilSysTickInterrupt();
@@ -233,13 +222,11 @@ bool Board::isAtPureIdleLoop() const noexcept {
     const auto& flash = peripherals_->flash();
     const std::uint32_t pc = state.r[15];
     return cpu_->nativeJit().isPureIdleLoop(
-        pc, memory_, flash.acrGeneration(),
-        flash.fetchStallCycles(pc, true), flash.fetchStallCycles(pc, false));
+        pc, memory_, flash.acrGeneration(), flash.fetchStallCycles(pc, true), flash.fetchStallCycles(pc, false));
 }
 
 std::optional<SimTimeNs> Board::nextLocalWakeTime(
-    const SimTimeNs now, const EventOwner owner
-) const noexcept {
+    const SimTimeNs now, const EventOwner owner ) const noexcept {
     std::optional<SimTimeNs> wake = event_loop_->nextScheduledTime(owner);
     if (const auto systick = system_->cyclesUntilSysTickInterrupt()) {
         const SimTimeNs at = saturatingAdd(now, elapsedForCycles(*systick));
@@ -249,10 +236,8 @@ std::optional<SimTimeNs> Board::nextLocalWakeTime(
 }
 
 std::optional<cpu::NativeRunResult> Board::runNativeSpan(
-    const std::uint64_t max_instructions,
-    const SimTimeNs now,
-    const std::optional<SimTimeNs> horizon
-) {
+    const std::uint64_t max_instructions, const SimTimeNs now,
+    const std::optional<SimTimeNs> horizon ) {
     if (data_bus_timing_enabled_ || max_instructions == 0U || boundaryWorkPending()
         || (system_->ccr() & (1U << 3U)) != 0U) {
         return std::nullopt;
@@ -262,10 +247,8 @@ std::optional<cpu::NativeRunResult> Board::runNativeSpan(
     const auto& flash = peripherals_->flash();
     const std::uint32_t pc = cpu_->state().r[15];
     const auto res = cpu_->nativeJit().execute(
-        cpu_->state(), memory_, max_instructions, cycle_credit,
-        flash.acrGeneration(),
-        flash.fetchStallCycles(pc, true),
-        flash.fetchStallCycles(pc, false),
+        cpu_->state(), memory_, max_instructions, cycle_credit, flash.acrGeneration(),
+        flash.fetchStallCycles(pc, true), flash.fetchStallCycles(pc, false),
         have_last_fetch_, last_fetch_end_);
     if (!res.retired_any) return std::nullopt;
     have_last_fetch_ = true;
@@ -311,8 +294,7 @@ bool Board::boundaryWorkPending() const noexcept {
 }
 
 std::optional<WatchpointStop> Board::watchpointHit(
-    const std::span<const Watchpoint> watchpoints,
-    const std::span<const mem::MemoryBus::AccessWatchEntry> accesses
+    const std::span<const Watchpoint> watchpoints, const std::span<const mem::MemoryBus::AccessWatchEntry> accesses
 ) const {
     for (const auto& access : accesses) {
         const std::uint64_t access_end = static_cast<std::uint64_t>(access.address) + access.width;
@@ -395,13 +377,10 @@ std::optional<Board::BoundaryStop> Board::settleInstructionBoundarySlow() {
 }
 
 std::optional<Board::ProvenLoop> Board::observeLoopBoundary(
-    const cpu::FastStepResult& step,
-    const std::uint64_t logical_instructions,
-    const std::uint64_t logical_cycles
-) {
+    const cpu::FastStepResult& step, const std::uint64_t logical_instructions,
+    const std::uint64_t logical_cycles ) {
     const std::uint32_t boundary_pc = cpu_->state().r[15];
-    if (step.reason != cpu::StopReason::step_complete
-        || step.suppress_loop_observation
+    if (step.reason != cpu::StopReason::step_complete || step.suppress_loop_observation
         || boundary_pc > step.instruction_address) {
         return std::nullopt;
     }
@@ -502,8 +481,7 @@ BoardRunResult Board::run(const BoardRunOptions& options) {
     std::optional<std::uint32_t> proven_spin_pc;
     std::uint64_t proven_spin_instructions = 0U;
     peripherals_->setAdcDecimation(options.adc_decimation);
-    const SimTimeNs deadline = options.duration_ns == 0U
-        ? 0U : saturatingAdd(event_loop_->now(), options.duration_ns);
+    const SimTimeNs deadline = options.duration_ns == 0U ? 0U : saturatingAdd(event_loop_->now(), options.duration_ns);
     const auto limit_time = deadline == 0U ? std::nullopt : std::optional<SimTimeNs>{deadline};
 
     auto* const watchpoint_controller = options.watchpoint_controller;
@@ -511,8 +489,7 @@ BoardRunResult Board::run(const BoardRunOptions& options) {
         || (watchpoint_controller != nullptr && !watchpoint_controller->empty());
     AccessWatchGuard access_watch(memory_, watch_accesses_enabled);
     const bool native_eligible = options.enable_jit && cpu::NativeJit::hostSupported()
-        && !options.trace_instructions && !options.detect_spin
-        && !options.stop_address && options.breakpoints.empty()
+        && !options.trace_instructions && !options.detect_spin && !options.stop_address && options.breakpoints.empty()
         && !watch_accesses_enabled;
 
     while (aggregate.instructions < options.max_instructions) {
@@ -550,8 +527,7 @@ BoardRunResult Board::run(const BoardRunOptions& options) {
         // earliest event, SysTick, or deadline boundary, then falls through for 1 exact step.
         if (native_eligible) {
             auto horizon = limit_time;
-            const auto next_event = owner_slice_active_
-                ? event_loop_->nextScheduledTime(event_loop_->activeOwner())
+            const auto next_event = owner_slice_active_ ? event_loop_->nextScheduledTime(event_loop_->activeOwner())
                 : event_loop_->nextScheduledTime();
             if (next_event && (!horizon || *next_event < *horizon)) horizon = next_event;
             const auto native = runNativeSpan(

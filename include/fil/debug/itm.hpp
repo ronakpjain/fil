@@ -56,8 +56,7 @@ public:
     static constexpr std::size_t maximum_packet_payload = 4U;
 
     explicit ItmStimulus(
-        std::string source = "itm",
-        sim::TraceRecorder* trace = nullptr
+        std::string source = "itm", sim::TraceRecorder* trace = nullptr
     ) : source_(std::move(source)), trace_(trace) {}
 
     /** @brief Replaces the optional trace sink; null disables recording. */
@@ -71,27 +70,22 @@ public:
 
     /** @brief Appends one byte to a stimulus port. */
     [[nodiscard]] Result<void> write(
-        std::uint8_t port,
-        std::uint8_t byte,
-        sim::SimTimeNs time_ns
-    ) {
+        std::uint8_t port, std::uint8_t byte,
+        sim::SimTimeNs time_ns ) {
         return write(port, std::span<const std::uint8_t>(&byte, 1U), time_ns);
     }
 
     /** @brief Appends a byte sequence to a stimulus port at one timestamp. */
     [[nodiscard]] Result<void> write(
-        std::uint8_t port,
-        std::span<const std::uint8_t> bytes,
-        sim::SimTimeNs time_ns
-    ) {
+        std::uint8_t port, std::span<const std::uint8_t> bytes,
+        sim::SimTimeNs time_ns ) {
         if (port > maximum_port) {
             return Error{ErrorCategory::invalid_argument,
                 "ITM stimulus port must be in [0, 31]", std::nullopt};
         }
         if (bytes.empty()) return {};
         const std::uint64_t packets = packetCount(bytes.size());
-        if (!runs_.empty() && runs_.back().port == port
-            && runs_.back().time_ns == time_ns) {
+        if (!runs_.empty() && runs_.back().port == port && runs_.back().time_ns == time_ns) {
             auto& last = runs_.back();
             last.bytes.insert(last.bytes.end(), bytes.begin(), bytes.end());
             last.packet_count += packets;
@@ -101,8 +95,7 @@ public:
         }
         if (trace_ != nullptr && trace_->records("itm")) {
             static_cast<void>(trace_->record(time_ns, source_, "itm", {
-                {"port", std::to_string(port)},
-                {"data", fil::bytesToHex(bytes)},
+                {"port", std::to_string(port)}, {"data", fil::bytesToHex(bytes)},
                 {"length", std::to_string(bytes.size())},
             }));
         }
@@ -134,8 +127,7 @@ public:
      * because no three-byte ITM payload encoding exists.
      */
     [[nodiscard]] static Result<std::vector<std::uint8_t>> encode(
-        std::uint8_t port,
-        std::span<const std::uint8_t> bytes
+        std::uint8_t port, std::span<const std::uint8_t> bytes
     ) {
         if (port > maximum_port) {
             return Error{ErrorCategory::invalid_argument,
@@ -163,8 +155,7 @@ public:
      * @return Number of input bytes consumed, or a structured framing error.
      */
     [[nodiscard]] Result<std::size_t> decode(
-        std::span<const std::uint8_t> bytes,
-        sim::SimTimeNs time_ns
+        std::span<const std::uint8_t> bytes, sim::SimTimeNs time_ns
     ) {
         std::size_t offset = 0U;
         while (offset < bytes.size()) {
@@ -227,25 +218,19 @@ public:
     static constexpr std::uint32_t aperture_size = 0x80U;       ///< Thirty-two 32-bit ports.
 
     explicit ItmStimulusPorts(
-        ItmStimulus& stimulus,
-        sim::EventLoop* clock = nullptr,
-        std::string name = "itm"
-    ) : stimulus_(stimulus), clock_(clock), name_(std::move(name)) {}
+        ItmStimulus& stimulus, sim::EventLoop* clock = nullptr,
+        std::string name = "itm" ) : stimulus_(stimulus), clock_(clock), name_(std::move(name)) {}
 
     [[nodiscard]] mem::MemoryResult<std::uint64_t> read(
-        const std::uint32_t offset,
-        const mem::AccessSize size,
-        const mem::AccessContext& context
-    ) override {
+        const std::uint32_t offset, const mem::AccessSize size,
+        const mem::AccessContext& context ) override {
         if (!validAccess(offset, size)) return fault(offset, size, context);
         return std::uint64_t{1U};
     }
 
     [[nodiscard]] mem::MemoryResult<std::uint64_t> write(
-        const std::uint32_t offset,
-        const mem::AccessSize size,
-        const std::uint64_t value,
-        const mem::AccessContext& context
+        const std::uint32_t offset, const mem::AccessSize size,
+        const std::uint64_t value, const mem::AccessContext& context
     ) override {
         if (!validAccess(offset, size)) return fault(offset, size, context);
         const auto port = static_cast<std::uint8_t>(offset / 4U);
@@ -267,20 +252,16 @@ public:
 
 private:
     [[nodiscard]] static bool validAccess(
-        const std::uint32_t offset,
-        const mem::AccessSize size
+        const std::uint32_t offset, const mem::AccessSize size
     ) noexcept {
         const auto width = static_cast<std::uint32_t>(size);
-        return mem::validAccessSize(size) && width <= ItmStimulus::maximum_packet_payload
-            && (offset % 4U) + width <= 4U
+        return mem::validAccessSize(size) && width <= ItmStimulus::maximum_packet_payload && (offset % 4U) + width <= 4U
             && offset < (static_cast<std::uint32_t>(ItmStimulus::maximum_port) + 1U) * 4U;
     }
 
     [[nodiscard]] mem::BusFault fault(
-        const std::uint32_t offset,
-        const mem::AccessSize size,
-        const mem::AccessContext& context
-    ) const {
+        const std::uint32_t offset, const mem::AccessSize size,
+        const mem::AccessContext& context ) const {
         return mem::BusFault{mem::BusFaultReason::device_error, offset, size, context,
             name_, "unsupported ITM stimulus access"};
     }
@@ -304,8 +285,7 @@ public:
 
     /** @brief Appends transport bytes and decodes every complete packet. */
     [[nodiscard]] Result<std::size_t> push(
-        std::span<const std::uint8_t> bytes,
-        sim::SimTimeNs time_ns
+        std::span<const std::uint8_t> bytes, sim::SimTimeNs time_ns
     ) {
         pending_.insert(pending_.end(), bytes.begin(), bytes.end());
         std::size_t offset = 0U;

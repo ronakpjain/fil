@@ -113,8 +113,7 @@ std::string readAllRegisters(const sim::Board& board) {
 
 std::optional<std::string> readSingleRegister(
     const sim::Board& board,
-    const std::uint32_t index
-) {
+    const std::uint32_t index ) {
     const cpu::CpuState& state = board.cpu().state();
     if (index < sp_register_index) return hexValue(state.r[index], 4U);
     switch (index) {
@@ -138,8 +137,7 @@ std::optional<std::string> readSingleRegister(
         const std::uint32_t low = std::bit_cast<std::uint32_t>(state.s[pair * 2U]);
         const std::uint32_t high = std::bit_cast<std::uint32_t>(state.s[pair * 2U + 1U]);
         return hexValue(
-            static_cast<std::uint64_t>(low) | (static_cast<std::uint64_t>(high) << 32U), 8U
-        );
+            static_cast<std::uint64_t>(low) | (static_cast<std::uint64_t>(high) << 32U), 8U );
     }
     return std::nullopt;
 }
@@ -147,8 +145,7 @@ std::optional<std::string> readSingleRegister(
 bool writeSingleRegister(
     sim::Board& board,
     const std::uint32_t index,
-    const std::uint64_t value
-) {
+    const std::uint64_t value ) {
     cpu::CpuState& state = board.cpu().state();
     const auto word = static_cast<std::uint32_t>(value);
     if (index < sp_register_index) {
@@ -169,8 +166,7 @@ bool writeSingleRegister(
         state.xpsr = word;
         state.thumb = (word & cpu::xpsr_t) != 0U;
         state.it_state = static_cast<std::uint8_t>(
-            ((word >> 25U) & 0x3U) | (((word >> 10U) & 0x3fU) << 2U)
-        );
+            ((word >> 25U) & 0x3U) | (((word >> 10U) & 0x3fU) << 2U) );
         refreshActiveSpMirror(state);
         return true;
     case msp_register_index:
@@ -211,8 +207,7 @@ bool writeSingleRegister(
 bool writeAllRegisters(sim::Board& board, const std::string_view text) {
     std::size_t position = 0U;
     for (std::uint32_t index = 0U; index < register_count; ++index) {
-        const std::size_t nibbles = wideRegisterIndex(index)
-            ? double_register_nibbles : single_register_nibbles;
+        const std::size_t nibbles = wideRegisterIndex(index) ? double_register_nibbles : single_register_nibbles;
         if (position + nibbles > text.size()) return false;
         const auto value = parseLittleEndianHex(text.substr(position, nibbles));
         if (!value || !writeSingleRegister(board, index, *value)) return false;

@@ -28,8 +28,7 @@ std::vector<std::string> splitTokens(const std::string_view text) {
 } // namespace
 
 std::optional<std::string_view> nextOptionValue(
-    const std::span<const std::string_view> args,
-    std::size_t& index
+    const std::span<const std::string_view> args, std::size_t& index
 ) {
     if (index + 1U >= args.size()) return std::nullopt;
     return args[++index];
@@ -96,14 +95,12 @@ sim::WorldRunOptions RunArguments::worldOptions() const {
     auto options = world;
     options.duration_ns = duration_ns.value_or(0U);
     const auto budget = instruction_budget.value_or(0U);
-    options.max_instructions_per_board = budget == 0U
-        ? std::numeric_limits<std::uint64_t>::max() : budget;
+    options.max_instructions_per_board = budget == 0U ? std::numeric_limits<std::uint64_t>::max() : budget;
     return options;
 }
 
 Result<std::uint64_t> parseDurationNs(
-    const std::string_view option,
-    const std::string_view text
+    const std::string_view option, const std::string_view text
 ) {
     std::string_view number = text;
     std::uint64_t multiplier = 1'000'000'000ULL; // Bare numbers are seconds.
@@ -126,8 +123,7 @@ Result<std::uint64_t> parseDurationNs(
                      std::string(option) + " requires a number with an optional us, ms, s, or m suffix",
                      std::nullopt};
     }
-    if (parsed.value() != 0U
-        && parsed.value() > std::numeric_limits<std::uint64_t>::max() / multiplier) {
+    if (parsed.value() != 0U && parsed.value() > std::numeric_limits<std::uint64_t>::max() / multiplier) {
         return Error{ErrorCategory::invalid_argument, std::string(option) + " is too large", std::nullopt};
     }
     return parsed.value() * multiplier;
@@ -137,8 +133,7 @@ Result<PendingCanInjection> parseCanInjection(const std::string_view text) {
     const std::size_t first_colon = text.find(':');
     const std::size_t second_colon = first_colon == std::string_view::npos
         ? std::string_view::npos : text.find(':', first_colon + 1U);
-    if (first_colon == 0U || first_colon == std::string_view::npos
-        || second_colon == std::string_view::npos) {
+    if (first_colon == 0U || first_colon == std::string_view::npos || second_colon == std::string_view::npos) {
         return Error{ErrorCategory::invalid_argument,
                      "CAN injection must be BUS[@TIME_MS]:ID:HEXDATA", std::nullopt};
     }
@@ -157,8 +152,7 @@ Result<PendingCanInjection> parseCanInjection(const std::string_view text) {
     injection.bus = std::string(endpoint);
 
     auto parsed_id = config::parseUnsigned(
-        text.substr(first_colon + 1U, second_colon - first_colon - 1U)
-    );
+        text.substr(first_colon + 1U, second_colon - first_colon - 1U) );
     if (!parsed_id || parsed_id.value() > 0x1fffffffU) {
         return Error{ErrorCategory::invalid_argument, "invalid CAN injection identifier", std::nullopt};
     }

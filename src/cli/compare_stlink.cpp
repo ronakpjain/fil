@@ -25,10 +25,8 @@
 namespace fil::cli::detail {
 
 ExitCode compareStlinkCommand(
-    const std::span<const std::string_view> args,
-    std::ostream& out,
-    std::ostream& err
-) {
+    const std::span<const std::string_view> args, std::ostream& out,
+    std::ostream& err ) {
     if (args.size() < 2U) {
         err << "fil: compare-stlink requires a board config path\n";
         return ExitCode::usage_error;
@@ -55,8 +53,7 @@ ExitCode compareStlinkCommand(
             strict_mmio = true;
         } else if (option == "--lenient-mmio") {
             strict_mmio = false;
-        } else if (option == "--max-instructions" || option == "--stop-address"
-                   || option == "--timeout-ms") {
+        } else if (option == "--max-instructions" || option == "--stop-address" || option == "--timeout-ms") {
             const auto value = nextOptionValue(args, index);
             if (!value) {
                 err << "fil: " << option << " requires a value\n";
@@ -64,8 +61,7 @@ ExitCode compareStlinkCommand(
             }
             const auto parsed = config::parseUnsigned(*value);
             if (!parsed) {
-                err << "fil: invalid value for " << option << ": "
-                    << parsed.error().message << '\n';
+                err << "fil: invalid value for " << option << ": " << parsed.error().message << '\n';
                 return ExitCode::usage_error;
             }
             if (option == "--max-instructions") {
@@ -81,16 +77,13 @@ ExitCode compareStlinkCommand(
                     return ExitCode::usage_error;
                 }
             } else {
-                if (parsed.value() == 0U
-                    || parsed.value() > static_cast<std::uint64_t>(
-                        std::numeric_limits<std::chrono::milliseconds::rep>::max()
-                    )) {
+                if (parsed.value() == 0U || parsed.value() > static_cast<std::uint64_t>(
+                        std::numeric_limits<std::chrono::milliseconds::rep>::max() )) {
                     err << "fil: --timeout-ms is outside the supported range\n";
                     return ExitCode::usage_error;
                 }
                 timeout = std::chrono::milliseconds(
-                    static_cast<std::chrono::milliseconds::rep>(parsed.value())
-                );
+                    static_cast<std::chrono::milliseconds::rep>(parsed.value()) );
             }
         } else if (option == "--memory") {
             const auto value = nextOptionValue(args, index);
@@ -136,8 +129,7 @@ ExitCode compareStlinkCommand(
     auto board = sim::Board::load(board_config.value(), strict_mmio);
     if (!board) {
         err << "fil: " << formatError(board.error()) << '\n';
-        return board.error().category == ErrorCategory::config
-            ? ExitCode::config_error : ExitCode::runtime_error;
+        return board.error().category == ErrorCategory::config ? ExitCode::config_error : ExitCode::runtime_error;
     }
 
     if (stop_symbol) {
@@ -189,8 +181,7 @@ ExitCode compareStlinkCommand(
 
     sim::BoardRunOptions run_options;
     run_options.max_instructions = max_instructions.value_or(
-        board_config.value().run.max_instructions
-    );
+        board_config.value().run.max_instructions );
     if (run_options.max_instructions == 0U) {
         run_options.max_instructions = std::numeric_limits<std::uint64_t>::max();
     }
@@ -218,37 +209,32 @@ ExitCode compareStlinkCommand(
     capture_options.timeout = timeout;
     capture_options.flash = flash;
     auto target = hardware::captureStlink(
-        board_config.value().elf_path, memory_ranges, capture_options
-    );
+        board_config.value().elf_path, memory_ranges, capture_options );
     if (!target) {
         err << "fil: " << formatError(target.error()) << '\n';
         return ExitCode::runtime_error;
     }
 
     const hardware::Comparison comparison = hardware::compare(
-        emulator.value(), target.value(), selected_registers
-    );
+        emulator.value(), target.value(), selected_registers );
     hardware::writeJson(comparison, out);
 
     if (artifacts) {
         std::error_code directory_error;
         std::filesystem::create_directories(*artifacts, directory_error);
         if (directory_error) {
-            err << "fil: unable to create artifact directory: "
-                << directory_error.message() << '\n';
+            err << "fil: unable to create artifact directory: " << directory_error.message() << '\n';
             return ExitCode::runtime_error;
         }
         const auto writeArtifact = [&](
-            const std::string_view name,
-            const auto& value
+            const std::string_view name, const auto& value
         ) -> bool {
             std::ofstream file(*artifacts / std::string(name), std::ios::binary | std::ios::trunc);
             if (!file) return false;
             hardware::writeJson(value, file);
             return static_cast<bool>(file);
         };
-        if (!writeArtifact("emulator.json", emulator.value())
-            || !writeArtifact("hardware.json", target.value())
+        if (!writeArtifact("emulator.json", emulator.value()) || !writeArtifact("hardware.json", target.value())
             || !writeArtifact("comparison.json", comparison)) {
             err << "fil: unable to write comparison artifacts\n";
             return ExitCode::runtime_error;

@@ -35,8 +35,7 @@ public:
         std::uint32_t id, bool extended, std::size_t payload_size) const;
     /** @brief Scaled value of one active signal, including signals that have a choice label. */
     [[nodiscard]] std::optional<double> physicalValue(
-        std::uint32_t id, bool extended, std::span<const std::uint8_t> bytes,
-        std::string_view signal_name) const;
+        std::uint32_t id, bool extended, std::span<const std::uint8_t> bytes, std::string_view signal_name) const;
 
 private:
     struct Signal {

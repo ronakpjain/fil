@@ -38,8 +38,7 @@ constexpr std::uint32_t ovr_ack_armed = 1U << 31U;
 std::uint32_t frameBitCount(const std::uint32_t ds) noexcept { return ds < 3U ? 4U : (ds + 1U); }
 
 std::vector<std::uint8_t> encodeFrameBytes(
-    const std::uint32_t cr2_val, const std::uint32_t value, const std::uint32_t write_mask
-) {
+    const std::uint32_t cr2_val, const std::uint32_t value, const std::uint32_t write_mask ) {
     const std::uint32_t bits = frameBitCount((cr2_val & ds_mask) >> ds_shift);
     const std::uint32_t count = (bits + 7U) / 8U;
     std::vector<std::uint8_t> bytes(count, 0U);
@@ -55,8 +54,7 @@ std::vector<std::uint8_t> encodeFrameBytes(
 
 std::vector<std::uint8_t> fetchResponse(
     const SpiPeripheral::TransferCallback& cb, const bool echo,
-    const std::vector<std::uint8_t>& tx, const sim::SimTimeNs now
-) {
+    const std::vector<std::uint8_t>& tx, const sim::SimTimeNs now ) {
     std::vector<std::uint8_t> rx;
     if (cb) rx = cb(tx, now);
     else if (echo) rx = tx;
@@ -65,16 +63,14 @@ std::vector<std::uint8_t> fetchResponse(
 }
 
 bool clampRxFifo(
-    std::vector<std::uint8_t>& rx, const std::size_t current_size, const std::uint32_t depth
-) {
+    std::vector<std::uint8_t>& rx, const std::size_t current_size, const std::uint32_t depth ) {
     if (current_size + rx.size() <= depth) return false;
     rx.resize(current_size < depth ? depth - current_size : 0U);
     return true;
 }
 
 std::uint8_t accumulateCrc(
-    std::uint8_t poly, std::uint8_t crc, const std::span<const std::uint8_t> bytes
-) noexcept {
+    std::uint8_t poly, std::uint8_t crc, const std::span<const std::uint8_t> bytes ) noexcept {
     if (poly == 0U) poly = 0x07U;
     for (const std::uint8_t byte : bytes) {
         for (std::uint32_t bit = 8U; bit-- > 0U;) {
@@ -91,8 +87,7 @@ std::uint8_t accumulateCrc(
 
 SpiPeripheral::SpiPeripheral(
     std::string name, sim::EventLoop* const event_loop, sim::TraceRecorder* const trace
-) : RegisterPeripheral(std::move(name), 0x24, event_loop, trace),
-    transfer_event_(event_loop) {
+) : RegisterPeripheral(std::move(name), 0x24, event_loop, trace), transfer_event_(event_loop) {
     setResetValue(crcpr, 0x00000007U);
     setResetValue(cr2, cr2_reset);
     setResetValue(sr, txe);
@@ -100,8 +95,7 @@ SpiPeripheral::SpiPeripheral(
 }
 
 mem::MemoryResult<std::uint64_t> SpiPeripheral::read(
-    const std::uint32_t offset, const mem::AccessSize size, const mem::AccessContext& context
-) {
+    const std::uint32_t offset, const mem::AccessSize size, const mem::AccessContext& context ) {
     if (offset != dr || mem::byteCount(size) > 4U) {
         return RegisterPeripheral::read(offset, size, context);
     }
@@ -193,10 +187,8 @@ bool SpiPeripheral::nssAsserted() const noexcept {
 }
 
 std::uint32_t SpiPeripheral::loadRegister(
-    const std::uint32_t word_offset, const mem::AccessContext&
-) {
-    if (word_offset == sr && (registerValue(dr) & ovr_ack_armed) != 0U
-        && (registerValue(sr) & ovr) != 0U) {
+    const std::uint32_t word_offset, const mem::AccessContext& ) {
+    if (word_offset == sr && (registerValue(dr) & ovr_ack_armed) != 0U && (registerValue(sr) & ovr) != 0U) {
         setRegister(sr, registerValue(sr) & ~ovr);
         setRegister(dr, registerValue(dr) & ~ovr_ack_armed);
     }
@@ -206,8 +198,7 @@ std::uint32_t SpiPeripheral::loadRegister(
 
 void SpiPeripheral::storeRegister(
     const std::uint32_t word_offset, const std::uint32_t previous,
-    const std::uint32_t value, const std::uint32_t write_mask, const mem::AccessContext&
-) {
+    const std::uint32_t value, const std::uint32_t write_mask, const mem::AccessContext& ) {
     switch (word_offset) {
     case dr:
         if (timingEnabled() && eventLoop() != nullptr) {
@@ -394,8 +385,7 @@ void SpiPeripheral::signalRequests() {
     updateStatus();
     const std::uint32_t c2 = registerValue(cr2);
     const std::uint32_t s = registerValue(sr);
-    const bool pending = ((c2 & rxneie) != 0U && (s & rxne) != 0U)
-        || ((c2 & txeie) != 0U && (s & txe) != 0U)
+    const bool pending = ((c2 & rxneie) != 0U && (s & rxne) != 0U) || ((c2 & txeie) != 0U && (s & txe) != 0U)
         || ((c2 & err_irq) != 0U && (s & (udr | crcerr | modf | ovr)) != 0U);
     setInterruptLevel(0, pending);
     if (interrupt_callback_ && pending) interrupt_callback_();

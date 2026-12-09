@@ -38,8 +38,7 @@ struct WideQuotient {
  *  the true high word (a * b < 2^128, so no information is lost).
  */
 [[nodiscard]] constexpr WideProduct wideMultiply(
-    const std::uint64_t a,
-    const std::uint64_t b
+    const std::uint64_t a, const std::uint64_t b
 ) noexcept {
     constexpr std::uint64_t limb_mask = 0xffffffffULL;
     const std::uint64_t a_lo = a & limb_mask;
@@ -65,12 +64,10 @@ struct WideQuotient {
  *  divisor, and divisors below 2^63 keep every intermediate (rem * 2 + bit)
  *  inside 64 bits. A divisor of exactly 2^63 is an exact shift. Divisors
  *  above 2^63 cannot be a clock rate or counter divisor (that would be a
- *  sub-attosecond period); they saturate the quotient instead of widening
- *  beyond 64-bit operations.
+ *  sub-attosecond period); they saturate the quotient instead of widening *  beyond 64-bit operations.
  */
 [[nodiscard]] constexpr WideQuotient wideDivide(
-    const WideProduct value,
-    const std::uint64_t divisor
+    const WideProduct value, const std::uint64_t divisor
 ) noexcept {
     constexpr std::uint64_t two_to_63 = std::uint64_t{1} << 63U;
     constexpr std::uint64_t all_ones = ~std::uint64_t{0};
@@ -100,10 +97,8 @@ struct WideQuotient {
 
 /** @brief Exact (a * b) / divisor with divisor > 0; see wideDivide. */
 [[nodiscard]] constexpr WideQuotient wideMulDiv(
-    const std::uint64_t a,
-    const std::uint64_t b,
-    const std::uint64_t divisor
-) noexcept {
+    const std::uint64_t a, const std::uint64_t b,
+    const std::uint64_t divisor ) noexcept {
     return wideDivide(wideMultiply(a, b), divisor);
 }
 

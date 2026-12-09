@@ -48,10 +48,8 @@ bool writeRunTrace(const std::filesystem::path& path, const sim::TraceRecorder& 
 }
 
 void printReportLines(
-    std::ostream& out,
-    const std::size_t indent,
-    const std::vector<ReportLine>& lines,
-    const ReportStyle& style
+    std::ostream& out, const std::size_t indent,
+    const std::vector<ReportLine>& lines, const ReportStyle& style
 ) {
     std::size_t width = 0U;
     for (const ReportLine& line : lines) width = std::max(width, line.key.size());
@@ -59,8 +57,7 @@ void printReportLines(
         out << std::string(indent, ' ') << line.key_color << line.key << ':';
         if (!line.key_color.empty()) out << style.reset();
         if (!line.value.empty()) {
-            out << std::string(width - line.key.size() + 1U, ' ')
-                << line.value_color << line.value;
+            out << std::string(width - line.key.size() + 1U, ' ') << line.value_color << line.value;
             if (!line.value_color.empty()) out << style.reset();
         }
         out << '\n';
@@ -87,8 +84,7 @@ std::vector<ReportLine> jitReportLines(const cpu::CortexM4& cpu, const ReportSty
     const auto stats = cpu.jitStats();
     std::vector<ReportLine> groups;
     const auto add = [&groups, &style](
-        const std::string_view group,
-        const std::span<const JitCounter> counters
+        const std::string_view group, const std::span<const JitCounter> counters
     ) {
         std::string value;
         for (const JitCounter& counter : counters) {
@@ -105,17 +101,14 @@ std::vector<ReportLine> jitReportLines(const cpu::CortexM4& cpu, const ReportSty
         }
     };
     add("native", std::array{
-        JitCounter{"compilations", stats.native_compilations},
-        JitCounter{"executions", stats.native_executions},
+        JitCounter{"compilations", stats.native_compilations}, JitCounter{"executions", stats.native_executions},
         JitCounter{"instructions", stats.native_instructions},
         JitCounter{"folded_idle", stats.folded_idle_instructions},
     });
     if (stats.single_generic != 0U || stats.native_instructions != 0U) {
         groups.push_back(ReportLine{
-            "single",
-            "fast=" + std::to_string(stats.native_instructions)
-                + " generic=" + std::to_string(stats.single_generic),
-            style.dim(), style.dim()
+            "single", "fast=" + std::to_string(stats.native_instructions)
+                + " generic=" + std::to_string(stats.single_generic), style.dim(), style.dim()
         });
     }
     return groups;

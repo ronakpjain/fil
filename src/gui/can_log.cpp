@@ -44,10 +44,8 @@ void appendCsvField(std::string& output, std::string_view field) {
 }
 
 } // namespace
-
-std::vector<const CanTraffic*> filterCanLog(
-    const std::deque<CanTraffic>& frames, CanDirection direction, std::string_view query,
-    const devices::Dbc* decoder) {
+ std::vector<const CanTraffic*> filterCanLog(
+    const std::deque<CanTraffic>& frames, CanDirection direction, std::string_view query, const devices::Dbc* decoder) {
     const auto first = query.find_first_not_of(" \t");
     query = first == std::string_view::npos
         ? std::string_view{} : query.substr(first, query.find_last_not_of(" \t") - first + 1U);
@@ -67,15 +65,13 @@ std::vector<const CanTraffic*> filterCanLog(
     }
     return rows;
 }
-
-std::string canLogCsv(std::string_view bus, std::span<const CanTraffic* const> rows,
+ std::string canLogCsv(std::string_view bus, std::span<const CanTraffic* const> rows,
                       const devices::Dbc* decoder) {
     std::string csv = "time_ns,bus,direction,source,id,extended,fd,data,message,signals\r\n";
     for (const auto* frame : rows) {
         const auto time = std::to_string(frame->time_ns);
         auto decoded = decoder != nullptr && frame->payload
-            ? decoder->decode(frame->payload->id, frame->payload->extended, frame->payload->data)
-            : std::nullopt;
+            ? decoder->decode(frame->payload->id, frame->payload->extended, frame->payload->data) : std::nullopt;
         std::string signals;
         if (decoded) {
             for (const auto& signal : decoded->signals) {

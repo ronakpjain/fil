@@ -41,8 +41,7 @@ bool validUtf8(const std::string_view text) noexcept {
             const auto third = static_cast<std::uint8_t>(text[index + 2U]);
             if (third < 0x80U || third > 0xbfU) return false;
             if ((first == 0xe0U && (second < 0xa0U || second > 0xbfU))
-                || (first == 0xedU && (second < 0x80U || second > 0x9fU))
-                || (first != 0xe0U && first != 0xedU
+                || (first == 0xedU && (second < 0x80U || second > 0x9fU)) || (first != 0xe0U && first != 0xedU
                     && (second < 0x80U || second > 0xbfU))) return false;
             index += 3U;
             continue;
@@ -54,8 +53,7 @@ bool validUtf8(const std::string_view text) noexcept {
             const auto fourth = static_cast<std::uint8_t>(text[index + 3U]);
             if (third < 0x80U || third > 0xbfU || fourth < 0x80U || fourth > 0xbfU) return false;
             if ((first == 0xf0U && (second < 0x90U || second > 0xbfU))
-                || (first == 0xf4U && (second < 0x80U || second > 0x8fU))
-                || (first != 0xf0U && first != 0xf4U
+                || (first == 0xf4U && (second < 0x80U || second > 0x8fU)) || (first != 0xf0U && first != 0xf4U
                     && (second < 0x80U || second > 0xbfU))) return false;
             index += 4U;
             continue;
@@ -181,10 +179,8 @@ enum class ProtocolReplyStatus : std::uint16_t {
 };
 
 bool writeProtocolFrame(
-    std::ostream& out,
-    const network_protocol::MessageKind kind,
-    const std::uint32_t request_id,
-    BinaryPayloadWriter payload
+    std::ostream& out, const network_protocol::MessageKind kind,
+    const std::uint32_t request_id, BinaryPayloadWriter payload
 ) {
     if (!payload.valid()) return false;
     const network_protocol::Frame frame{kind, request_id, std::move(payload).take()};
@@ -192,12 +188,9 @@ bool writeProtocolFrame(
 }
 
 bool writeProtocolReply(
-    std::ostream& out,
-    const std::uint32_t request_id,
-    const ProtocolReplyStatus status,
-    const std::uint64_t time_ns,
-    const std::string_view message
-) {
+    std::ostream& out, const std::uint32_t request_id,
+    const ProtocolReplyStatus status, const std::uint64_t time_ns,
+    const std::string_view message ) {
     BinaryPayloadWriter payload;
     payload.u16(static_cast<std::uint16_t>(status));
     payload.u64(time_ns);
@@ -209,8 +202,7 @@ bool writeProtocolReply(
 } // namespace
 
 bool writeProtocolHello(
-    std::ostream& out, const std::string_view network_name, const sim::World& world
-) {
+    std::ostream& out, const std::string_view network_name, const sim::World& world ) {
     BinaryPayloadWriter hello;
     hello.string(network_name);
     hello.u32(static_cast<std::uint32_t>(world.boardCount()));
@@ -235,12 +227,9 @@ bool writeProtocolTrace(std::ostream& out, const sim::TraceRecord& record) {
 }
 
 bool writeProtocolEnd(
-    std::ostream& out,
-    const std::uint64_t time_ns,
-    const ProtocolEndReason reason,
-    const ExitCode exit_code,
-    const std::string_view message
-) {
+    std::ostream& out, const std::uint64_t time_ns,
+    const ProtocolEndReason reason, const ExitCode exit_code,
+    const std::string_view message ) {
     BinaryPayloadWriter payload;
     payload.u64(time_ns);
     payload.u8(static_cast<std::uint8_t>(reason));
@@ -252,8 +241,7 @@ bool writeProtocolEnd(
 
 ProtocolRequestOutcome handleProtocolRequest(
     const network_protocol::Frame& request, sim::World& world,
-    std::ostream& out, std::ostream& err, const bool& trace_output_failed
-) {
+    std::ostream& out, std::ostream& err, const bool& trace_output_failed ) {
     ProtocolReplyStatus status = ProtocolReplyStatus::ok;
     std::string message;
     bool stop_after_reply = false;
@@ -297,8 +285,7 @@ ProtocolRequestOutcome handleProtocolRequest(
                 } else {
                     const auto injected = bus->inject(frame, world.eventLoop().now());
                     if (!injected) {
-                        status = injected.error().message == "CAN transmit queue full"
-                            ? ProtocolReplyStatus::queue_full
+                        status = injected.error().message == "CAN transmit queue full" ? ProtocolReplyStatus::queue_full
                             : ProtocolReplyStatus::invalid_request;
                         message = injected.error().message;
                     }
@@ -311,8 +298,7 @@ ProtocolRequestOutcome handleProtocolRequest(
         std::uint8_t channel = 0U;
         std::uint16_t value = 0U;
         if (!payload.string(board_name) || !payload.string(instance_name)
-            || !payload.u8(channel) || !payload.u16(value) || !payload.finished()
-            || channel > 19U || value > 4095U) {
+            || !payload.u8(channel) || !payload.u16(value) || !payload.finished() || channel > 19U || value > 4095U) {
             status = ProtocolReplyStatus::invalid_request;
             message = "malformed ADC_SET payload or value out of range";
         } else if (sim::Board* board = world.board(board_name); board == nullptr) {
@@ -331,8 +317,7 @@ ProtocolRequestOutcome handleProtocolRequest(
         std::uint8_t pin = 0U;
         std::uint8_t action = 0U;
         if (!payload.string(board_name) || !payload.string(port_name)
-            || !payload.u8(pin) || !payload.u8(action) || !payload.finished()
-            || pin > 15U || action > 2U) {
+            || !payload.u8(pin) || !payload.u8(action) || !payload.finished() || pin > 15U || action > 2U) {
             status = ProtocolReplyStatus::invalid_request;
             message = "malformed GPIO_SET payload or value out of range";
         } else if (sim::Board* board = world.board(board_name); board == nullptr) {
@@ -369,8 +354,7 @@ ProtocolRequestOutcome handleProtocolRequest(
             reply.u16(state.external_mask);
             return !trace_output_failed && writeProtocolFrame(
                 out, network_protocol::MessageKind::gpio_state, request.request_id, std::move(reply))
-                ? ProtocolRequestOutcome::continue_session
-                : ProtocolRequestOutcome::output_failed;
+                ? ProtocolRequestOutcome::continue_session : ProtocolRequestOutcome::output_failed;
         }
     } else if (request.kind == network_protocol::MessageKind::stop) {
         if (!payload.finished()) {
@@ -391,10 +375,8 @@ ProtocolRequestOutcome handleProtocolRequest(
             for (const auto& bus : world.config().buses) targets.string(bus.name);
             if (targets.valid()) {
                 return !trace_output_failed && writeProtocolFrame(
-                    out, network_protocol::MessageKind::targets, request.request_id,
-                    std::move(targets))
-                    ? ProtocolRequestOutcome::continue_session
-                    : ProtocolRequestOutcome::output_failed;
+                    out, network_protocol::MessageKind::targets, request.request_id, std::move(targets))
+                    ? ProtocolRequestOutcome::continue_session : ProtocolRequestOutcome::output_failed;
             }
             status = ProtocolReplyStatus::invalid_request;
             message = "target list cannot fit in one frame";
@@ -411,8 +393,7 @@ ProtocolRequestOutcome handleProtocolRequest(
             out, request.request_id, status, world.eventLoop().now(), message)) {
         return ProtocolRequestOutcome::output_failed;
     }
-    return stop_after_reply ? ProtocolRequestOutcome::stop_session
-                            : ProtocolRequestOutcome::continue_session;
+    return stop_after_reply ? ProtocolRequestOutcome::stop_session : ProtocolRequestOutcome::continue_session;
 }
 
 } // namespace fil::cli::detail

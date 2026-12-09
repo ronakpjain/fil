@@ -54,8 +54,7 @@ constexpr std::uint32_t default_option_bytes = 0xFFEFF8AAU; // RM0440 Table 11: 
 
 // RM0440 §3.3.3 Table 9 minimum wait states for HCLK and voltage range.
 std::uint32_t minimumWaitStates(
-    const std::uint64_t hclk_hz, const bool range2, const bool range1_normal
-) noexcept {
+    const std::uint64_t hclk_hz, const bool range2, const bool range1_normal ) noexcept {
     static constexpr std::array<std::uint64_t, 3> r2{12'000'000U, 24'000'000U, 26'000'000U};
     static constexpr std::array<std::uint64_t, 5> r1n{
         30'000'000U, 60'000'000U, 90'000'000U, 120'000'000U, 150'000'000U,
@@ -63,10 +62,8 @@ std::uint32_t minimumWaitStates(
     static constexpr std::array<std::uint64_t, 5> r1b{
         34'000'000U, 68'000'000U, 102'000'000U, 136'000'000U, 170'000'000U,
     };
-    const std::span<const std::uint64_t> table = range2
-        ? std::span<const std::uint64_t>(r2)
-        : (range1_normal ? std::span<const std::uint64_t>(r1n)
-                         : std::span<const std::uint64_t>(r1b));
+    const std::span<const std::uint64_t> table = range2 ? std::span<const std::uint64_t>(r2)
+        : (range1_normal ? std::span<const std::uint64_t>(r1n) : std::span<const std::uint64_t>(r1b));
     for (std::size_t i = 0U; i < table.size(); ++i) {
         if (hclk_hz <= table[i]) return static_cast<std::uint32_t>(i);
     }
@@ -76,8 +73,7 @@ std::uint32_t minimumWaitStates(
 std::uint32_t pageNumber(const std::uint32_t control) noexcept { return (control >> 3U) & 0x7fU; }
 
 void updateBankGeometry(
-    const std::uint32_t optr_val, const std::uint32_t single_size,
-    std::uint32_t& page_size, std::uint32_t& bank_size
+    const std::uint32_t optr_val, const std::uint32_t single_size, std::uint32_t& page_size, std::uint32_t& bank_size
 ) noexcept {
     const bool dual = (optr_val & optr_dbank) != 0U;
     page_size = dual ? 2048U : 4096U;
@@ -121,15 +117,13 @@ void FlashPeripheral::clearProgramStage() noexcept {
 }
 
 void FlashPeripheral::rejectProgram(
-    const std::uint32_t error_bit, const char* const reason, const std::uint32_t address
-) {
+    const std::uint32_t error_bit, const char* const reason, const std::uint32_t address ) {
     clearProgramStage();
     std::uint32_t status = registerValue(sr) | error_bit;
     if ((registerValue(cr) & errie) != 0U) status |= operr;
     setRegister(sr, status);
     traceEvent("flash_program_error", {
-        {"address", hexValue(address)},
-        {"reason", reason == nullptr ? "invalid" : reason},
+        {"address", hexValue(address)}, {"reason", reason == nullptr ? "invalid" : reason},
         {"status", hexValue(registerValue(sr))},
     });
     updateInterruptLevel();
@@ -147,8 +141,7 @@ void FlashPeripheral::beginProgram(const std::uint32_t address, const std::uint6
 }
 
 void FlashPeripheral::programData(
-    const std::uint32_t address, const mem::AccessSize size, const std::uint64_t value
-) {
+    const std::uint32_t address, const mem::AccessSize size, const std::uint64_t value ) {
     if (operation_ != Operation::none) {
         traceEvent("flash_program_ignored", {{"address", hexValue(address)}, {"reason", "busy"}});
         return;
@@ -214,15 +207,13 @@ void FlashPeripheral::injectEccError(const std::uint32_t address, const bool dou
 }
 
 std::uint32_t FlashPeripheral::loadRegister(
-    const std::uint32_t word_offset, const mem::AccessContext&
-) {
+    const std::uint32_t word_offset, const mem::AccessContext& ) {
     return (word_offset == keyr || word_offset == optkeyr) ? 0U : registerValue(word_offset);
 }
 
 void FlashPeripheral::storeRegister(
     const std::uint32_t word_offset, const std::uint32_t previous,
-    const std::uint32_t value, const std::uint32_t write_mask, const mem::AccessContext&
-) {
+    const std::uint32_t value, const std::uint32_t write_mask, const mem::AccessContext& ) {
     switch (word_offset) {
     case acr: {
         constexpr std::uint32_t writable =
@@ -240,8 +231,7 @@ void FlashPeripheral::storeRegister(
                 {"reason", "FLASH_ACR.LATENCY is below the minimum for HCLK"},
             });
         }
-        if (((previous ^ next) & (0x0fU | (1U << 8U) | (1U << 9U) | (1U << 10U))) != 0U
-            && ++acr_generation_ == 0U) {
+        if (((previous ^ next) & (0x0fU | (1U << 8U) | (1U << 9U) | (1U << 10U))) != 0U && ++acr_generation_ == 0U) {
             acr_generation_ = 1U;
         }
         break;
@@ -331,8 +321,7 @@ void FlashPeripheral::startOperation(const Operation operation, const std::uint3
     const char* const name = operation == Operation::erase ? "erase"
         : operation == Operation::program ? "program" : "option_program";
     traceEvent("flash_operation_start", {
-        {"operation", name},
-        {"bank", (control & bker) != 0U ? "1" : "0"},
+        {"operation", name}, {"bank", (control & bker) != 0U ? "1" : "0"},
         {"page", std::to_string(pageNumber(control))},
     });
     if (eventLoop() == nullptr || operation_duration_ns_ == 0U) {
@@ -409,8 +398,7 @@ void FlashPeripheral::applyOptionBytes() {
     ++option_reload_count_;
     updateBankGeometry(option_bits_, single_bank_size_, page_size_, bank_size_);
     traceEvent("flash_option_reload", {
-        {"option_bytes", hexValue(option_bits_)},
-        {"dbank", (option_bits_ & optr_dbank) != 0U ? "1" : "0"},
+        {"option_bytes", hexValue(option_bits_)}, {"dbank", (option_bits_ & optr_dbank) != 0U ? "1" : "0"},
     });
     if (option_reload_callback_) option_reload_callback_(option_bits_);
 }
@@ -426,8 +414,7 @@ void FlashPeripheral::updateInterruptLevel() {
 }
 
 bool FlashPeripheral::advanceKeySequence(
-    KeySequence& sequence, const std::uint32_t value,
-    const std::uint32_t first_key, const std::uint32_t second_key
+    KeySequence& sequence, const std::uint32_t value, const std::uint32_t first_key, const std::uint32_t second_key
 ) noexcept {
     if (sequence == KeySequence::first_key_seen && value == second_key) {
         sequence = KeySequence::idle;

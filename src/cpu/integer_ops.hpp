@@ -22,8 +22,7 @@ inline void setNzc(CpuState& s, const std::uint32_t v, const bool c) noexcept {
 }
 
 [[nodiscard]] inline ShiftResult shiftInstruction(const CpuState& s, const DecodedInstruction& op) noexcept {
-    return op.form == OperandForm::immediate
-        ? shiftedRegister(s, op)
+    return op.form == OperandForm::immediate ? shiftedRegister(s, op)
         : shiftC(s.readRegister(op.rn), op.shift_type, s.readRegister(op.rm) & 0xffU, carryFlag(s));
 }
 

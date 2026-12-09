@@ -67,8 +67,7 @@ struct LiveGdbSession::Implementation {
 };
 
 bool LiveGdbSession::Implementation::handle(
-    const std::string_view packet,
-    const bool running
+    const std::string_view packet, const bool running
 ) {
     if (packet.empty()) return reply("");
     switch (packet.front()) {
@@ -78,8 +77,7 @@ bool LiveGdbSession::Implementation::handle(
         const auto index = parseHex(packet.substr(1U));
         if (!index || *index >= detail::register_count) return reply("E01");
         const auto value = detail::readSingleRegister(
-            board, static_cast<std::uint32_t>(*index)
-        );
+            board, static_cast<std::uint32_t>(*index) );
         if (!value) return reply("E01");
         return reply(*value);
     }
@@ -119,8 +117,7 @@ bool LiveGdbSession::Implementation::handleV(const std::string_view packet) {
 }
 
 bool LiveGdbSession::Implementation::handleMemoryRead(
-    const std::string_view packet,
-    const bool running
+    const std::string_view packet, const bool running
 ) {
     // While running, refuse unbacked (side-effecting MMIO) bytes untouched.
     const auto text = detail::readMemoryHexPacket(board, packet, running);
@@ -136,8 +133,7 @@ using detail::SocketTransport;
 /** @brief Accepts and serves read-only GDB clients on a borrowed listener. */
 class LiveGdbServer final : public DebugEndpoint {
 public:
-    LiveGdbServer(sim::Board& board, const int listener_descriptor)
-        : board_(board), listener_(listener_descriptor) {}
+    LiveGdbServer(sim::Board& board, const int listener_descriptor) : board_(board), listener_(listener_descriptor) {}
 
     void service(const bool running) override {
         acceptClients();
@@ -146,11 +142,9 @@ public:
             client.session->service(running);
         }
         clients_.erase(
-            std::remove_if(
-                clients_.begin(), clients_.end(),
+            std::remove_if( clients_.begin(), clients_.end(),
                 [](const Client& client) { return client.session->closed(); }
-            ),
-            clients_.end()
+            ), clients_.end()
         );
     }
 
@@ -196,8 +190,7 @@ bool LiveGdbSession::closed() const noexcept {
 }
 
 std::unique_ptr<DebugEndpoint> createLiveGdbServer(
-    sim::Board& board,
-    const int listener_descriptor
+    sim::Board& board, const int listener_descriptor
 ) {
     return std::make_unique<LiveGdbServer>(board, listener_descriptor);
 }

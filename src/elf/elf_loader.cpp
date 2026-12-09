@@ -37,8 +37,7 @@ bool addressRangeFits(const std::uint32_t address, const std::uint32_t size) {
 class Reader {
 public:
     /// @brief Creates a checked reader over immutable ELF bytes.
-    Reader(const std::span<const std::uint8_t> bytes, const std::filesystem::path& path)
-        : bytes_(bytes), path_(path) {}
+    Reader(const std::span<const std::uint8_t> bytes, const std::filesystem::path& path) : bytes_(bytes), path_(path) {}
 
     /// @brief Reads one byte at a file offset.
     Result<std::uint8_t> u8(const std::size_t offset) const {
@@ -80,10 +79,8 @@ private:
     /// @brief Builds a diagnostic for an invalid file range.
     Error outOfBounds(const std::size_t offset, const std::size_t size) const {
         return elfError(
-            path_,
-            "ELF read outside file at offset " + std::to_string(offset)
-                + " for " + std::to_string(size) + " bytes"
-        );
+            path_, "ELF read outside file at offset " + std::to_string(offset)
+                + " for " + std::to_string(size) + " bytes" );
     }
 
     std::span<const std::uint8_t> bytes_;
@@ -127,10 +124,8 @@ Result<std::vector<std::uint8_t>> readFile(const std::filesystem::path& path) {
 
 /// @brief Reads a null-terminated string from an ELF string table.
 Result<std::string> stringAt(
-    const std::span<const std::uint8_t> table,
-    const std::uint32_t offset,
-    const std::filesystem::path& path,
-    const std::string_view description
+    const std::span<const std::uint8_t> table, const std::uint32_t offset,
+    const std::filesystem::path& path, const std::string_view description
 ) {
     if (offset >= table.size()) {
         return elfError(path, std::string(description) + " string offset is outside its string table");
@@ -143,21 +138,16 @@ Result<std::string> stringAt(
         return elfError(path, std::string(description) + " string is not null terminated");
     }
     return std::string(
-        reinterpret_cast<const char*>(table.data() + offset),
-        end - static_cast<std::size_t>(offset)
+        reinterpret_cast<const char*>(table.data() + offset), end - static_cast<std::size_t>(offset)
     );
 }
 
 /// @brief Parses and names all ELF32 section headers.
 Result<std::vector<Section>> parseSections(
-    const Reader& reader,
-    const std::span<const std::uint8_t> file,
-    const std::filesystem::path& path,
-    const std::uint32_t table_offset,
-    const std::uint16_t entry_size,
-    const std::uint16_t count,
-    const std::uint16_t names_index
-) {
+    const Reader& reader, const std::span<const std::uint8_t> file,
+    const std::filesystem::path& path, const std::uint32_t table_offset,
+    const std::uint16_t entry_size, const std::uint16_t count,
+    const std::uint16_t names_index ) {
     if (count == 0) {
         return std::vector<Section>{};
     }
@@ -216,10 +206,8 @@ Result<std::vector<Section>> parseSections(
 
 /// @brief Parses linked symbol and string tables into sorted symbols.
 Result<std::vector<ElfSymbol>> parseSymbols(
-    const Reader& reader,
-    const std::vector<Section>& sections,
-    const std::filesystem::path& path
-) {
+    const Reader& reader, const std::vector<Section>& sections,
+    const std::filesystem::path& path ) {
     std::vector<ElfSymbol> symbols;
     for (const Section& section : sections) {
         if (section.type != section_type_symbol_table && section.type != section_type_dynamic_symbols) {
@@ -266,8 +254,7 @@ Result<std::vector<ElfSymbol>> parseSymbols(
             }
             const bool function = (info.value() & 0x0fU) == symbol_type_function;
             symbols.push_back(ElfSymbol{
-                function ? (value.value() & ~1U) : value.value(), size.value(),
-                std::move(name).value(), function,
+                function ? (value.value() & ~1U) : value.value(), size.value(), std::move(name).value(), function,
             });
         }
     }
@@ -280,8 +267,7 @@ Result<std::vector<ElfSymbol>> parseSymbols(
     symbols.erase(
         std::unique(symbols.begin(), symbols.end(), [](const ElfSymbol& left, const ElfSymbol& right) {
             return left.address == right.address && left.name == right.name;
-        }),
-        symbols.end()
+        }), symbols.end()
     );
     return symbols;
 }
@@ -296,10 +282,8 @@ std::uint32_t rawU32(const std::span<const std::uint8_t> bytes, const std::size_
 
 /// @brief Decodes one bounded unsigned LEB128 value and advances the cursor.
 bool readUleb(
-    const std::span<const std::uint8_t> bytes,
-    std::size_t& cursor,
-    const std::size_t end,
-    std::uint32_t& result
+    const std::span<const std::uint8_t> bytes, std::size_t& cursor,
+    const std::size_t end, std::uint32_t& result
 ) {
     result = 0;
     std::uint32_t shift = 0;
@@ -362,8 +346,7 @@ void recordAttribute(ArmAttributes& attributes, const std::uint32_t tag, const s
  * pairs. Unknown values are consumed but not exposed by the initial public API.
  */
 void parseArmAttributes(
-    const std::span<const std::uint8_t> bytes,
-    ArmAttributes& attributes
+    const std::span<const std::uint8_t> bytes, ArmAttributes& attributes
 ) {
     if (bytes.empty() || bytes.front() != static_cast<std::uint8_t>('A')) {
         return;
@@ -382,8 +365,7 @@ void parseArmAttributes(
             return;
         }
         const std::string_view vendor(
-            reinterpret_cast<const char*>(bytes.data() + vendor_name_start),
-            cursor - vendor_name_start - 1
+            reinterpret_cast<const char*>(bytes.data() + vendor_name_start), cursor - vendor_name_start - 1
         );
         if (vendor != "aeabi") {
             cursor = vendor_end;
@@ -393,8 +375,7 @@ void parseArmAttributes(
         while (cursor < vendor_end) {
             const std::size_t subsection_start = cursor;
             std::uint32_t subsection_tag = 0;
-            if (!readUleb(bytes, cursor, vendor_end, subsection_tag)
-                || !rangeFits(cursor, 4, vendor_end)) {
+            if (!readUleb(bytes, cursor, vendor_end, subsection_tag) || !rangeFits(cursor, 4, vendor_end)) {
                 return;
             }
             const std::uint32_t subsection_size = rawU32(bytes, cursor);
@@ -421,8 +402,7 @@ void parseArmAttributes(
                     }
                     if (tag == 5) {
                         attributes.cpu_name = std::string(
-                            reinterpret_cast<const char*>(bytes.data() + string_start),
-                            cursor - string_start - 1
+                            reinterpret_cast<const char*>(bytes.data() + string_start), cursor - string_start - 1
                         );
                     }
                 } else if (tag == 32) {
@@ -451,10 +431,8 @@ void parseArmAttributes(
  * physical address would make the load image ambiguous and are rejected.
  */
 Result<void> validateFileBackedOverlap(
-    const ElfLoadSegment& candidate,
-    const std::vector<ElfLoadSegment>& existing,
-    const std::span<const std::uint8_t> file,
-    const std::filesystem::path& path
+    const ElfLoadSegment& candidate, const std::vector<ElfLoadSegment>& existing,
+    const std::span<const std::uint8_t> file, const std::filesystem::path& path
 ) {
     const std::uint64_t candidate_end = static_cast<std::uint64_t>(candidate.physical_address)
         + candidate.file_size;
@@ -474,10 +452,8 @@ Result<void> validateFileBackedOverlap(
                 + static_cast<std::size_t>(address - other.physical_address);
             if (file[candidate_offset] != file[other_offset]) {
                 return elfError(
-                    path,
-                    "PT_LOAD file ranges overlap with different bytes at load address "
-                        + hexValue(address) + " (new segment and segment "
-                        + std::to_string(index) + ")"
+                    path, "PT_LOAD file ranges overlap with different bytes at load address "
+                        + hexValue(address) + " (new segment and segment " + std::to_string(index) + ")"
                 );
             }
         }
@@ -498,8 +474,7 @@ std::string permissions(const ElfLoadSegment& segment) {
 
 Result<ElfImage> load(
     const std::filesystem::path& path,
-    const std::optional<std::uint32_t> vector_base
-) {
+    const std::optional<std::uint32_t> vector_base ) {
     auto bytes = readFile(path);
     if (!bytes) {
         return bytes.error();
@@ -638,8 +613,7 @@ Result<ElfImage> load(
 
     auto sections = parseSections(
         reader, image.file_bytes_, path, section_offset.value(), section_entry_size.value(),
-        section_count.value(), section_names.value()
-    );
+        section_count.value(), section_names.value() );
     if (!sections) {
         return sections.error();
     }
@@ -661,8 +635,7 @@ Result<ElfImage> load(
 
 Result<std::vector<std::uint8_t>> ElfImage::readLoadImage(
     const std::uint32_t address,
-    const std::uint32_t size
-) const {
+    const std::uint32_t size ) const {
     if (!addressRangeFits(address, size)) {
         return Error{ErrorCategory::invalid_argument, "requested load-image range wraps 32-bit space", std::nullopt};
     }
@@ -677,8 +650,7 @@ Result<std::vector<std::uint8_t>> ElfImage::readLoadImage(
             + static_cast<std::size_t>(address - segment.physical_address);
         return std::vector<std::uint8_t>(
             file_bytes_.begin() + static_cast<std::ptrdiff_t>(offset),
-            file_bytes_.begin() + static_cast<std::ptrdiff_t>(offset + size)
-        );
+            file_bytes_.begin() + static_cast<std::ptrdiff_t>(offset + size) );
     }
     return Error{ErrorCategory::invalid_argument, "requested range is not file-backed load memory", std::nullopt};
 }
@@ -696,26 +668,18 @@ const ElfSymbol* ElfImage::symbolAtOrBefore(const std::uint32_t address) const n
 
 std::string inspect(const ElfImage& image, const std::filesystem::path& path) {
     std::ostringstream output;
-    output << "ELF: " << path.string() << '\n'
-           << "class: ELF32\n"
-           << "endian: little\n"
-           << "machine: ARM\n"
-           << "entry: " << hex32(image.entryPoint()) << '\n'
-           << "abi: EABI" << ((image.flags() >> 24U) & 0xffU)
-           << (image.hardFloatAbi() ? " hard-float" : " soft-float-or-unspecified") << '\n'
-           << "load segments:\n";
+    output << "ELF: " << path.string() << '\n' << "class: ELF32\n"
+           << "endian: little\n" << "machine: ARM\n"
+           << "entry: " << hex32(image.entryPoint()) << '\n' << "abi: EABI" << ((image.flags() >> 24U) & 0xffU)
+           << (image.hardFloatAbi() ? " hard-float" : " soft-float-or-unspecified") << '\n' << "load segments:\n";
     for (const ElfLoadSegment& segment : image.segments()) {
-        output << "  vaddr=" << hex32(segment.virtual_address)
-               << " paddr=" << hex32(segment.physical_address)
-               << " mem=" << segment.memory_size
-               << " file=" << segment.file_size
-               << " offset=" << hex32(segment.file_offset)
-               << " " << permissions(segment) << '\n';
+        output << "  vaddr=" << hex32(segment.virtual_address) << " paddr=" << hex32(segment.physical_address)
+               << " mem=" << segment.memory_size << " file=" << segment.file_size
+               << " offset=" << hex32(segment.file_offset) << " " << permissions(segment) << '\n';
     }
     output << "vector table: " << hex32(image.vectorBase()) << '\n'
            << "initial MSP: " << hex32(image.initialMsp()) << '\n'
-           << "reset handler: " << hex32(image.resetHandler()) << '\n'
-           << "symbols: " << image.symbols().size() << '\n';
+           << "reset handler: " << hex32(image.resetHandler()) << '\n' << "symbols: " << image.symbols().size() << '\n';
 
     const ArmAttributes& attributes = image.armAttributes();
     if (attributes.cpu_name.has_value()) output << "ARM CPU name: " << *attributes.cpu_name << '\n';

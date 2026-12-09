@@ -144,28 +144,20 @@ public:
      * Always leaves `cpu` at an exact architectural instruction boundary.
      */
     [[nodiscard]] NativeRunResult execute(
-        CpuState& cpu,
-        mem::MemoryBus& memory,
-        std::uint64_t instruction_budget,
-        std::uint64_t cycle_budget,
-        std::uint64_t flash_generation,
-        std::uint32_t seq_stall,
-        std::uint32_t nonseq_stall,
-        bool have_last_fetch,
-        std::uint32_t last_fetch_end
-    );
+        CpuState& cpu, mem::MemoryBus& memory,
+        std::uint64_t instruction_budget, std::uint64_t cycle_budget,
+        std::uint64_t flash_generation, std::uint32_t seq_stall,
+        std::uint32_t nonseq_stall, bool have_last_fetch,
+        std::uint32_t last_fetch_end );
 
     /**
      * @brief Reports true if `pc` is the start of a compiled pure-idle self-loop
      *        (zero side effects, zero memory/MMIO, unconditional branch to self).
      */
     [[nodiscard]] bool isPureIdleLoop(
-        std::uint32_t pc,
-        const mem::MemoryBus& memory,
-        std::uint64_t flash_generation,
-        std::uint32_t seq_stall,
-        std::uint32_t nonseq_stall
-    ) const noexcept;
+        std::uint32_t pc, const mem::MemoryBus& memory,
+        std::uint64_t flash_generation, std::uint32_t seq_stall,
+        std::uint32_t nonseq_stall ) const noexcept;
 
     [[nodiscard]] const NativeJitStats& stats() const noexcept { return stats_; }
     void resetStats() noexcept { stats_ = {}; }

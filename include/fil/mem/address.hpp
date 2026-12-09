@@ -94,13 +94,11 @@ struct BusFault {
 
 /** @brief Returns a low-bit mask for an access width. */
 [[nodiscard]] constexpr std::uint64_t accessWidthMask(
-    const AccessSize size
-) noexcept {
+    const AccessSize size ) noexcept {
     if (size == AccessSize::doubleword) {
         return std::numeric_limits<std::uint64_t>::max();
     }
-    return validAccessSize(size)
-        ? (std::uint64_t{1} << (byteCount(size) * 8U)) - 1U
+    return validAccessSize(size) ? (std::uint64_t{1} << (byteCount(size) * 8U)) - 1U
         : 0U;
 }
 

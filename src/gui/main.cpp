@@ -59,8 +59,7 @@ Font loadUiFont(const char* filename) {
     std::vector<int> codepoints{0xf011, 0xf120, 0xf12d, 0xf1de};
     // Latin, Greek, Cyrillic, and UI punctuation (including arrows and units).
     for (const auto& [first, last] : std::array{
-             std::pair{32, 591}, std::pair{0x0370, 0x052f}, std::pair{0x2000, 0x2070},
-             std::pair{0x2190, 0x2199}}) {
+             std::pair{32, 591}, std::pair{0x0370, 0x052f}, std::pair{0x2000, 0x2070}, std::pair{0x2190, 0x2199}}) {
         for (int point = first; point <= last; ++point) codepoints.push_back(point);
     }
     const auto path = std::string(GetApplicationDirectory()) + "fil-gui-fonts/" + filename;
@@ -619,8 +618,7 @@ private:
             const auto request = outstanding_.find(frame.request_id);
             if (request == outstanding_.end()) throw std::runtime_error("Unexpected REPLY");
             failed_ = result != 0U;
-            status_ = request->second + (failed_
-                ? ": " + (message.empty() ? std::to_string(result) : message)
+            status_ = request->second + (failed_ ? ": " + (message.empty() ? std::to_string(result) : message)
                 : " accepted at " + timeLabel(when));
             if (frame.request_id == describe_id_) describe_id_ = 0U;
             if (request->second == "Stop" && failed_) stopping_ = false;
@@ -644,8 +642,7 @@ private:
             Event event{payload.number(8), payload.number(8), payload.text(), payload.text(), {}, {}};
             latest_time_ns_ = std::max(latest_time_ns_, event.time_ns);
             fil::gui::TraceFields monitor_fields;
-            const bool monitor_event = event.type == "adc_sample" || event.type == "can_tx"
-                || event.type == "can_rx";
+            const bool monitor_event = event.type == "adc_sample" || event.type == "can_tx" || event.type == "can_rx";
             const auto count = payload.number(2);
             for (std::uint64_t index = 0; index < count; ++index) {
                 const auto key = payload.text();
@@ -1244,8 +1241,7 @@ private:
 
     std::vector<const fil::gui::CanTraffic*> drawCanLogToolbar(
         const std::string& bus, const fil::devices::Dbc* decoder,
-        const std::deque<fil::gui::CanTraffic>& live, int x, int y, int width,
-        Rectangle table, int visible_rows) {
+        const std::deque<fil::gui::CanTraffic>& live, int x, int y, int width, Rectangle table, int visible_rows) {
         if (can_log_bus_ != bus) {
             can_log_bus_ = bus;
             held_can_log_.reset();
@@ -1476,8 +1472,7 @@ private:
 
                 const auto label = eventLabel(*next);
                 const Color category = next->type.starts_with("gpio_") ? teal
-                    : next->type.starts_with("adc_") ? lavender
-                    : next->type.starts_with("can_") ? peach : muted;
+                    : next->type.starts_with("adc_") ? lavender : next->type.starts_with("can_") ? peach : muted;
                 clippedText(std::to_string(next->time_ns / 1000U), x + 10, y + 7,
                             source_x - x - 16, 13, muted);
                 clippedText(next->source, source_x, y + 7, type_x - source_x - 12, 13, foreground);

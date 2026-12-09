@@ -56,8 +56,7 @@ std::optional<std::string> memoryMapXml(const sim::Board& board) {
 [[nodiscard]] std::string chunkedXferReply(std::string_view contents, std::string_view range);
 
 std::optional<std::string> readMemoryMapPacket(
-    const sim::Board& board,
-    const std::string_view packet
+    const sim::Board& board, const std::string_view packet
 ) {
     constexpr std::string_view prefix = "qXfer:memory-map:read:";
     if (!packet.starts_with(prefix)) return std::nullopt;

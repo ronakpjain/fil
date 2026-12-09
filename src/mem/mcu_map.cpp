@@ -58,17 +58,14 @@ Result<void> validateResetVectors(const elf::ElfImage& image, const MemoryBus& m
 }
 
 Result<MemoryBus> buildMcuMemoryMap(
-    const config::McuConfig& mcu,
-    const elf::ElfImage& image,
-    const McuMmioWindows windows,
-    const bool executable_sram
+    const config::McuConfig& mcu, const elf::ElfImage& image,
+    const McuMmioWindows windows, const bool executable_sram
 ) {
     MemoryBus memory;
     auto flash = memory.mapFlash(mcu.flash_base, mcu.flash_size, "flash", true);
     if (!flash) return flash.error();
     auto ccm = memory.mapRam(
-        mcu.ccm_sram_base, mcu.ccm_sram_size, "ccm-sram", executable_sram
-    );
+        mcu.ccm_sram_base, mcu.ccm_sram_size, "ccm-sram", executable_sram );
     if (!ccm) return ccm.error();
     auto sram = memory.mapRam(mcu.sram_base, mcu.sram_size, "sram", executable_sram);
     if (!sram) return sram.error();
@@ -77,12 +74,10 @@ Result<MemoryBus> buildMcuMemoryMap(
     auto boot_alias = memory.mapAlias(0x00000000U, mcu.flash_base, mcu.flash_size, "boot-alias");
     if (!boot_alias) return boot_alias.error();
     auto peripherals = memory.mapMmio(
-        0x40000000U, 0x20000000U, windows.peripherals, "stm32-peripherals"
-    );
+        0x40000000U, 0x20000000U, windows.peripherals, "stm32-peripherals" );
     if (!peripherals) return peripherals.error();
     auto system_control = memory.mapMmio(
-        0xe0000000U, 0x00100000U, windows.system_control, "cortexm-system"
-    );
+        0xe0000000U, 0x00100000U, windows.system_control, "cortexm-system" );
     if (!system_control) return system_control.error();
     auto loaded = memory.materialize(image);
     if (!loaded) return loaded.error();

@@ -108,8 +108,7 @@ void DmaPeripheral::runDue(const sim::SimTimeNs now) {
 
 bool DmaPeripheral::ownerLocalAdcTransferSafe(
     const std::uint32_t channel, const mem::MemoryBus* const expected_bus,
-    const std::uint32_t expected_source, const std::uint64_t trusted_interrupt_generation
-) const {
+    const std::uint32_t expected_source, const std::uint64_t trusted_interrupt_generation ) const {
     if (channel == 0U || channel > channel_count_ || expected_bus == nullptr
         || memory_ != expected_bus || interrupt_callback_ || traceObserverActive()
         || interruptLevelCallbackGeneration() != trusted_interrupt_generation) return false;

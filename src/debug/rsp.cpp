@@ -38,8 +38,7 @@ std::optional<std::uint8_t> SocketTransport::readByte() {
 bool SocketTransport::inputPending() {
     pollfd pending{descriptor_, POLLIN, 0};
     const int ready = ::poll(&pending, 1, 0);
-    return ready > 0
-        && (pending.revents & (POLLIN | POLLHUP | POLLERR | POLLNVAL)) != 0;
+    return ready > 0 && (pending.revents & (POLLIN | POLLHUP | POLLERR | POLLNVAL)) != 0;
 }
 
 TransportWait SocketTransport::waitForInput(const std::chrono::milliseconds timeout) {
@@ -140,8 +139,7 @@ std::optional<std::vector<std::uint8_t>> decodeBinaryBytes(const std::string_vie
         if (byte == static_cast<std::uint8_t>('}')) {
             if (++index >= text.size()) return std::nullopt;
             byte = static_cast<std::uint8_t>(
-                static_cast<std::uint8_t>(text[index]) ^ 0x20U
-            );
+                static_cast<std::uint8_t>(text[index]) ^ 0x20U );
         }
         bytes.push_back(byte);
     }
@@ -173,14 +171,12 @@ std::optional<std::string> RspConnection::readPacket() {
         std::uint8_t checksum = 0U;
         for (const char character : payload) {
             checksum = static_cast<std::uint8_t>(
-                checksum + static_cast<std::uint8_t>(character)
-            );
+                checksum + static_cast<std::uint8_t>(character) );
         }
         const int high_digit = hexDigitValue(static_cast<char>(*high));
         const int low_digit = hexDigitValue(static_cast<char>(*low));
         const auto expected = static_cast<std::uint8_t>(
-            ((high_digit < 0 ? 0 : high_digit) << 4) | (low_digit < 0 ? 0 : low_digit)
-        );
+            ((high_digit < 0 ? 0 : high_digit) << 4) | (low_digit < 0 ? 0 : low_digit) );
         if (checksum != expected) {
             if (!no_ack_ && !transport_->write("-")) return std::nullopt;
             continue;
@@ -199,8 +195,7 @@ bool RspConnection::sendPacket(const std::string_view payload) {
     std::uint8_t checksum = 0U;
     for (const char character : payload) {
         checksum = static_cast<std::uint8_t>(
-            checksum + static_cast<std::uint8_t>(character)
-        );
+            checksum + static_cast<std::uint8_t>(character) );
     }
     frame += hexValue(checksum, 1U);
     last_frame_ = frame;

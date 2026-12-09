@@ -24,8 +24,7 @@ Error mapError(std::string message) {
 
 BusFault makeFault(
     const BusFaultReason reason, const std::uint32_t address, const AccessSize size,
-    const AccessContext& context, std::string region, std::string message
-) {
+    const AccessContext& context, std::string region, std::string message ) {
     return BusFault{reason, address, size, context, std::move(region), std::move(message)};
 }
 
@@ -53,8 +52,7 @@ struct MemoryBus::Region {
         return info.kind == RegionKind::ram && !info.executable;
     }
     [[nodiscard]] bool canReadBacked(
-        const std::uint32_t address, const std::uint32_t width, const bool fetch = false
-    ) const noexcept {
+        const std::uint32_t address, const std::uint32_t width, const bool fetch = false ) const noexcept {
         return backed() && info.readable && containsRange(address, width) && (!fetch || info.executable);
     }
     [[nodiscard]] bool canWriteBacked(const std::uint32_t address, const std::uint32_t width) const noexcept {
@@ -73,8 +71,7 @@ void MemoryBus::setAccessWatchLog(const bool enabled) noexcept {
 }
 
 void MemoryBus::storeBackedBytes(
-    Region& region, const std::uint32_t address, const std::uint32_t width, const std::uint64_t value
-) noexcept {
+    Region& region, const std::uint32_t address, const std::uint32_t width, const std::uint64_t value ) noexcept {
     const std::size_t offset = address - region.info.base;
     bool changed = false;
     for (std::uint32_t i = 0U; i < width; ++i) {
@@ -109,8 +106,7 @@ Result<void> MemoryBus::addRegion(std::unique_ptr<Region> region) {
 }
 
 Result<void> MemoryBus::mapRam(
-    const std::uint32_t base, const std::uint32_t size, std::string name, const bool executable
-) {
+    const std::uint32_t base, const std::uint32_t size, std::string name, const bool executable ) {
     auto region = std::make_unique<Region>();
     region->info = MemoryRegionInfo{base, size, RegionKind::ram, std::move(name), true, true, executable};
     if (validRange(base, size)) region->bytes.assign(size, 0U);
@@ -118,8 +114,7 @@ Result<void> MemoryBus::mapRam(
 }
 
 Result<void> MemoryBus::mapRom(
-    const std::uint32_t base, const std::uint32_t size, std::string name, const bool executable
-) {
+    const std::uint32_t base, const std::uint32_t size, std::string name, const bool executable ) {
     auto region = std::make_unique<Region>();
     region->info = MemoryRegionInfo{base, size, RegionKind::rom, std::move(name), true, false, executable};
     if (validRange(base, size)) region->bytes.assign(size, 0xffU);
@@ -127,8 +122,7 @@ Result<void> MemoryBus::mapRom(
 }
 
 Result<void> MemoryBus::mapFlash(
-    const std::uint32_t base, const std::uint32_t size, std::string name, const bool executable
-) {
+    const std::uint32_t base, const std::uint32_t size, std::string name, const bool executable ) {
     auto region = std::make_unique<Region>();
     region->info = MemoryRegionInfo{base, size, RegionKind::flash, std::move(name), true, true, executable};
     if (validRange(base, size)) region->bytes.assign(size, 0xffU);
@@ -136,8 +130,7 @@ Result<void> MemoryBus::mapFlash(
 }
 
 Result<void> MemoryBus::mapAlias(
-    const std::uint32_t alias_base, const std::uint32_t target_base,
-    const std::uint32_t size, std::string name
+    const std::uint32_t alias_base, const std::uint32_t target_base, const std::uint32_t size, std::string name
 ) {
     if (!validRange(target_base, size)) {
         return mapError("alias '" + name + "' has an empty or wrapping target range");
@@ -156,8 +149,7 @@ Result<void> MemoryBus::mapAlias(
 }
 
 Result<void> MemoryBus::mapMmio(
-    const std::uint32_t base, const std::uint32_t size, MmioDevice& device, std::string name
-) {
+    const std::uint32_t base, const std::uint32_t size, MmioDevice& device, std::string name ) {
     auto region = std::make_unique<Region>();
     region->info = MemoryRegionInfo{base, size, RegionKind::mmio, std::move(name), true, true, false};
     region->device = &device;
@@ -177,8 +169,7 @@ MemoryBus::Region* MemoryBus::find(const std::uint32_t address) {
 }
 
 Result<void> MemoryBus::loadBytes(
-    const std::uint32_t address, const std::span<const std::uint8_t> bytes
-) {
+    const std::uint32_t address, const std::span<const std::uint8_t> bytes ) {
     if (bytes.empty()) return {};
     if (bytes.size() > std::numeric_limits<std::uint32_t>::max()
         || !validRange(address, static_cast<std::uint32_t>(bytes.size()))) {
@@ -220,8 +211,7 @@ Result<void> MemoryBus::materialize(const elf::ElfImage& image) {
 }
 
 AccessCost MemoryBus::accessCost(
-    std::uint32_t address, const AccessSize size, const AccessType type, const Master master
-) const {
+    std::uint32_t address, const AccessSize size, const AccessType type, const Master master ) const {
     if (!validAccessSize(size) || (type != AccessType::data_read && type != AccessType::data_write)) {
         return {};
     }
@@ -237,8 +227,7 @@ AccessCost MemoryBus::accessCost(
     AccessCost cost{beats - 1U};
     if (region->info.kind == RegionKind::flash) {
         cost.wait_states += beats * flash_data_latency_;
-    } else if (region->info.kind == RegionKind::mmio
-               && address >= 0x40000000U && address < 0x40020000U) {
+    } else if (region->info.kind == RegionKind::mmio && address >= 0x40000000U && address < 0x40020000U) {
         cost.bridge_cycles = beats;
         cost.posted = master == Master::cpu && type == AccessType::data_write;
     }
@@ -251,8 +240,7 @@ MemoryBus::DataTimingScope::DataTimingScope(MemoryBus& bus) noexcept
 MemoryBus::DataTimingScope::~DataTimingScope() { bus_.cpu_data_cycles_ = previous_; }
 
 void MemoryBus::chargeCpuData(
-    const std::uint32_t address, const AccessSize size, const AccessContext& context
-) const noexcept {
+    const std::uint32_t address, const AccessSize size, const AccessContext& context ) const noexcept {
     if (cpu_data_cycles_ == nullptr || !context.cpu_data_access) return;
     const auto cost = accessCost(address, size, context.type, Master::cpu);
     if (!cost.posted) *cpu_data_cycles_ += cost.wait_states + cost.bridge_cycles;
@@ -265,8 +253,7 @@ bool MemoryBus::interceptsFlashStore(const Region& region, const AccessContext& 
 
 void MemoryBus::recordBackedWatchWrite(
     const Region& region, const std::uint32_t address, const std::uint32_t width,
-    const std::uint64_t value, const AccessContext& context
-) noexcept {
+    const std::uint64_t value, const AccessContext& context ) noexcept {
     const std::size_t offset = address - region.info.base;
     const auto old_value = detail::decodeLittleEndianBytes(region.bytes.data() + offset, width);
     const std::uint64_t mask = width >= 8U ? ~std::uint64_t{0} : (std::uint64_t{1} << (width * 8U)) - 1U;
@@ -275,8 +262,7 @@ void MemoryBus::recordBackedWatchWrite(
 }
 
 MemoryResult<std::uint64_t> MemoryBus::read(
-    const std::uint32_t address, const AccessSize size,
-    const AccessContext& context, const std::uint32_t alias_depth
+    const std::uint32_t address, const AccessSize size, const AccessContext& context, const std::uint32_t alias_depth
 ) const {
     const std::uint32_t width = byteCount(size);
     if (!validRange(address, width)) {
@@ -338,8 +324,7 @@ MemoryResult<std::uint64_t> MemoryBus::read(
 
 MemoryResult<std::uint64_t> MemoryBus::write(
     const std::uint32_t address, const AccessSize size, const std::uint64_t value,
-    const AccessContext& context, const std::uint32_t alias_depth
-) {
+    const AccessContext& context, const std::uint32_t alias_depth ) {
     const std::uint32_t width = byteCount(size);
     if (!validRange(address, width)) {
         return makeFault(BusFaultReason::address_overflow, address, size, context, {},
@@ -425,8 +410,7 @@ MemoryResult<std::uint64_t> MemoryBus::write64(const std::uint32_t address, cons
 }
 
 bool MemoryBus::tryFastRead(
-    const std::uint32_t address, const AccessSize size,
-    std::uint64_t& value_out, const AccessContext context
+    const std::uint32_t address, const AccessSize size, std::uint64_t& value_out, const AccessContext context
 ) const noexcept {
     const std::uint32_t width = byteCount(size);
     if (!validRange(address, width)) return false;
@@ -444,8 +428,7 @@ bool MemoryBus::tryFastRead(
 }
 
 bool MemoryBus::tryFastRead32(
-    const std::uint32_t address, std::uint32_t& value_out, const AccessContext context
-) const noexcept {
+    const std::uint32_t address, std::uint32_t& value_out, const AccessContext context ) const noexcept {
     std::uint64_t wide = 0U;
     if (!tryFastRead(address, AccessSize::word, wide, context)) return false;
     value_out = static_cast<std::uint32_t>(wide);
@@ -453,8 +436,7 @@ bool MemoryBus::tryFastRead32(
 }
 
 bool MemoryBus::tryFastWrite(
-    const std::uint32_t address, const AccessSize size,
-    const std::uint64_t value, const AccessContext context
+    const std::uint32_t address, const AccessSize size, const std::uint64_t value, const AccessContext context
 ) noexcept {
     const std::uint32_t width = byteCount(size);
     if (!validRange(address, width)) return false;
@@ -470,14 +452,12 @@ bool MemoryBus::tryFastWrite(
 }
 
 bool MemoryBus::tryFastWrite32(
-    const std::uint32_t address, const std::uint32_t value, const AccessContext context
-) noexcept {
+    const std::uint32_t address, const std::uint32_t value, const AccessContext context ) noexcept {
     return tryFastWrite(address, AccessSize::word, value, context);
 }
 
 bool MemoryBus::isBackedRange(
-    const std::uint32_t address, const std::uint32_t size, const bool is_store
-) const noexcept {
+    const std::uint32_t address, const std::uint32_t size, const bool is_store ) const noexcept {
     if (!validRange(address, size)) return false;
     const Region* region = find(address);
     if (region == nullptr) return false;
@@ -493,8 +473,7 @@ bool MemoryBus::directFetchWindow(const std::uint32_t probe, DirectReadWindow& o
 }
 
 bool MemoryBus::borrowReadWindow(
-    const std::uint32_t probe, DirectReadWindow& out, const bool fetch
-) const noexcept {
+    const std::uint32_t probe, DirectReadWindow& out, const bool fetch ) const noexcept {
     if (access_watch_log_enabled_) return false;
     const Region* const region = find(probe);
     if (region == nullptr || !region->canReadBacked(probe, fetch ? 2U : 1U, fetch)) return false;
@@ -547,8 +526,7 @@ bool MemoryBus::isMmioRange(const std::uint32_t address, const std::uint32_t siz
 }
 
 bool MemoryBus::isMmioDeviceRange(
-    const std::uint32_t address, const std::uint32_t size,
-    const MmioDevice& device, const std::uint32_t expected_offset
+    const std::uint32_t address, const std::uint32_t size, const MmioDevice& device, const std::uint32_t expected_offset
 ) const noexcept {
     if (!validRange(address, size)) return false;
     const Region* region = find(address);

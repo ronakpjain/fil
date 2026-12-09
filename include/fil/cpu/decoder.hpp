@@ -38,8 +38,7 @@ struct DecodePattern32 {
 
 /** @brief Decodes two halfwords of one Thumb-2 encoding, in memory order. */
 [[nodiscard]] std::optional<DecodedInstruction> decode32(
-    std::uint16_t first,
-    std::uint16_t second
+    std::uint16_t first, std::uint16_t second
 ) noexcept;
 
 /** @brief Proves that no two rows in either decoder table can match one encoding. */

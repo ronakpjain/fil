@@ -59,8 +59,7 @@ private:
  * @return Endpoint owned by the caller.
  */
 [[nodiscard]] std::unique_ptr<DebugEndpoint> createLiveGdbServer(
-    sim::Board& board,
-    int listener_descriptor
+    sim::Board& board, int listener_descriptor
 );
 
 } // namespace fil::debug

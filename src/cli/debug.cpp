@@ -21,10 +21,8 @@
 namespace fil::cli::detail {
 
 ExitCode debugBoardCommand(
-    const std::span<const std::string_view> args,
-    std::ostream& out,
-    std::ostream& err
-) {
+    const std::span<const std::string_view> args, std::ostream& out,
+    std::ostream& err ) {
     if (args.size() < 2U) {
         err << "fil: debug requires a board config or network config path\n";
         return ExitCode::usage_error;
@@ -123,8 +121,7 @@ ExitCode debugBoardCommand(
     auto board = sim::Board::load(board_config.value(), strict_mmio);
     if (!board) {
         err << "fil: " << formatError(board.error()) << '\n';
-        return board.error().category == ErrorCategory::config
-            ? ExitCode::config_error : ExitCode::runtime_error;
+        return board.error().category == ErrorCategory::config ? ExitCode::config_error : ExitCode::runtime_error;
     }
 
     if (debug_board_name && *debug_board_name != board.value()->config().name) {

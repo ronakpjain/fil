@@ -30,11 +30,9 @@ enum CrBit : std::uint32_t {
 };
 
 void flushWriteBuffer(
-    const I2cPeripheral::TargetCallback& target_cb,
-    const I2cPeripheral::WriteCallback& write_cb,
+    const I2cPeripheral::TargetCallback& target_cb, const I2cPeripheral::WriteCallback& write_cb,
     std::vector<I2cTransaction>& log, const bool retain,
-    const std::uint16_t address, std::vector<std::uint8_t>& buf, const sim::SimTimeNs now
-) {
+    const std::uint16_t address, std::vector<std::uint8_t>& buf, const sim::SimTimeNs now ) {
     if (buf.empty()) return;
     if (target_cb) static_cast<void>(target_cb(address, false, buf, now));
     if (write_cb) write_cb(buf, now);
@@ -46,8 +44,7 @@ void flushWriteBuffer(
 
 I2cPeripheral::I2cPeripheral(
     std::string name, sim::EventLoop* const event_loop, sim::TraceRecorder* const trace
-) : RegisterPeripheral(std::move(name), 0x2c, event_loop, trace),
-    event_(event_loop) {
+) : RegisterPeripheral(std::move(name), 0x2c, event_loop, trace), event_(event_loop) {
     setResetValue(isr, txe);
     reset();
 }
@@ -122,8 +119,7 @@ sim::SimTimeNs I2cPeripheral::phaseDurationNs() noexcept {
 }
 
 std::uint32_t I2cPeripheral::loadRegister(
-    const std::uint32_t word_offset, const mem::AccessContext&
-) {
+    const std::uint32_t word_offset, const mem::AccessContext& ) {
     if (word_offset == rxdr) {
         const std::uint32_t value = registerValue(rxdr);
         setRegister(isr, registerValue(isr) & ~rxne);
@@ -146,8 +142,7 @@ std::uint32_t I2cPeripheral::loadRegister(
 
 void I2cPeripheral::storeRegister(
     const std::uint32_t word_offset, const std::uint32_t previous,
-    const std::uint32_t value, const std::uint32_t, const mem::AccessContext&
-) {
+    const std::uint32_t value, const std::uint32_t, const mem::AccessContext& ) {
     switch (word_offset) {
     case cr1:
         if ((value & pe) == 0U) onReset(); // RM0440 §39.4.6: PE=0 releases bus & resets flags.
@@ -171,8 +166,7 @@ void I2cPeripheral::storeRegister(
                 setRegister(isr, registerValue(isr) & ~(tc | tcr));
             }
             const bool ten_bit = (value & add10) != 0U;
-            const std::uint16_t address = ten_bit
-                ? static_cast<std::uint16_t>(value & 0x03ffU)
+            const std::uint16_t address = ten_bit ? static_cast<std::uint16_t>(value & 0x03ffU)
                 : static_cast<std::uint16_t>((value >> 1U) & 0x007fU);
             startTransaction((value & rd_wrn) != 0U, address, ten_bit,
                 (value & autoend_bit) != 0U, (value & reload_bit) != 0U);
@@ -243,8 +237,7 @@ void I2cPeripheral::onReset() {
 }
 
 void I2cPeripheral::startTransaction(
-    const bool read, const std::uint16_t address, const bool ten_bit,
-    const bool autoend, const bool reload
+    const bool read, const std::uint16_t address, const bool ten_bit, const bool autoend, const bool reload
 ) {
     current_read_ = read;
     current_address_ = address;
@@ -324,8 +317,7 @@ void I2cPeripheral::processDeadline(const sim::SimTimeNs now) {
         }
         if (!ack) { nack_and_stop(); return; }
         traceEvent("i2c_address", {
-            {"address", std::to_string(current_address_)},
-            {"read", current_read_ ? "1" : "0"},
+            {"address", std::to_string(current_address_)}, {"read", current_read_ ? "1" : "0"},
         });
         if (current_read_) {
             const std::uint32_t nbytes = (registerValue(cr2) & nbytes_mask) >> nbytes_shift;

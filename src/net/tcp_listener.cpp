@@ -44,18 +44,15 @@ void setNoSigPipe(const int descriptor) noexcept {
 #if defined(SO_NOSIGPIPE)
     const int enabled = 1;
     static_cast<void>(::setsockopt(
-        descriptor, SOL_SOCKET, SO_NOSIGPIPE, &enabled, sizeof(enabled)
-    ));
+        descriptor, SOL_SOCKET, SO_NOSIGPIPE, &enabled, sizeof(enabled) ));
 #else
     static_cast<void>(descriptor);
 #endif
 }
 
 Result<TcpListener> openTcpListener(
-    const std::string& bind_address,
-    const std::uint16_t port,
-    std::uint16_t& bound_port
-) {
+    const std::string& bind_address, const std::uint16_t port,
+    std::uint16_t& bound_port ) {
     addrinfo hints{};
     hints.ai_family = AF_UNSPEC;
     hints.ai_socktype = SOCK_STREAM;
@@ -63,8 +60,7 @@ Result<TcpListener> openTcpListener(
     addrinfo* resolved = nullptr;
     const std::string service = std::to_string(port);
     const int status = ::getaddrinfo(
-        bind_address.empty() ? nullptr : bind_address.c_str(),
-        service.c_str(), &hints, &resolved
+        bind_address.empty() ? nullptr : bind_address.c_str(), service.c_str(), &hints, &resolved
     );
     if (status != 0) {
         return Error{
@@ -77,19 +73,16 @@ Result<TcpListener> openTcpListener(
     std::string last_error = "no usable address";
     for (addrinfo* candidate = resolved; candidate != nullptr; candidate = candidate->ai_next) {
         const int descriptor = ::socket(
-            candidate->ai_family, candidate->ai_socktype, candidate->ai_protocol
-        );
+            candidate->ai_family, candidate->ai_socktype, candidate->ai_protocol );
         if (descriptor < 0) {
             last_error = std::strerror(errno);
             continue;
         }
         const int enabled = 1;
         static_cast<void>(::setsockopt(
-            descriptor, SOL_SOCKET, SO_REUSEADDR, &enabled, sizeof(enabled)
-        ));
+            descriptor, SOL_SOCKET, SO_REUSEADDR, &enabled, sizeof(enabled) ));
         setNoSigPipe(descriptor);
-        if (::bind(descriptor, candidate->ai_addr, candidate->ai_addrlen) == 0
-            && ::listen(descriptor, 4) == 0) {
+        if (::bind(descriptor, candidate->ai_addr, candidate->ai_addrlen) == 0 && ::listen(descriptor, 4) == 0) {
             if (!setNonBlocking(descriptor)) {
                 last_error = std::strerror(errno);
                 static_cast<void>(::close(descriptor));
@@ -124,8 +117,7 @@ bool writeSocket(const int descriptor, const std::string_view bytes) {
     std::size_t written = 0U;
     while (written < bytes.size()) {
         const auto sent = ::send(
-            descriptor, bytes.data() + written, bytes.size() - written,
-            socketSendFlags()
+            descriptor, bytes.data() + written, bytes.size() - written, socketSendFlags()
         );
         if (sent > 0) {
             written += static_cast<std::size_t>(sent);

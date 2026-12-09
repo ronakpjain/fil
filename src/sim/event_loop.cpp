@@ -154,8 +154,7 @@ struct EventLoop::Impl {
     void discardDeadFront(Queue& queue) const {
         while (!queue.empty()) {
             const Entry& e = queue.top();
-            if (e.slot < slots.size() && slots[e.slot].state == SlotState::queued
-                && slots[e.slot].id == e.id) return;
+            if (e.slot < slots.size() && slots[e.slot].state == SlotState::queued && slots[e.slot].id == e.id) return;
             queue.pop();
         }
     }
@@ -611,8 +610,7 @@ void EventLoop::LaneDomainsScope::close() {
 EventLoop::LaneDomainScope::LaneDomainScope(EventLoop& loop, const EventOwner owner)
     : loop_(&loop), previous_loop_(laneBindingLoop()), previous_impl_(laneBindingImpl()), owner_(owner) {
     if (previous_loop_ != nullptr) {
-        throw std::logic_error(previous_loop_ == &loop
-            ? "lane domain scopes cannot be nested"
+        throw std::logic_error(previous_loop_ == &loop ? "lane domain scopes cannot be nested"
             : "cannot nest lane domains from different EventLoops");
     }
     Impl& root = *loop.impl_;
@@ -879,8 +877,7 @@ ObservationBarrier EventLoop::exchangeObservationBarrier(ObservationBarrier barr
     Impl* s = resolvedImpl();
     Impl::Lock lock(*s);
     ObservationBarrier prev = s->observation_barrier ? *s->observation_barrier : ObservationBarrier{};
-    s->observation_barrier = barrier
-        ? std::make_shared<const ObservationBarrier>(std::move(barrier)) : nullptr;
+    s->observation_barrier = barrier ? std::make_shared<const ObservationBarrier>(std::move(barrier)) : nullptr;
     if (!s->lane_domain && s->lane_domains_active) {
         for (auto& d : s->lane_domains) d->observation_barrier = s->observation_barrier;
     }

@@ -30,8 +30,7 @@ Error argumentError(std::string message) {
 }
 
 void initializeSnapshot(
-    WorldBoardRunResult& output, Board& board, const SimTimeNs now, const std::uint32_t adc_decimation
-) {
+    WorldBoardRunResult& output, Board& board, const SimTimeNs now, const std::uint32_t adc_decimation ) {
     output.name = board.config().name;
     output.result.reason = BoardStopReason::instruction_budget;
     output.result.time_ns = now;
@@ -42,8 +41,7 @@ void initializeSnapshot(
 /** @param terminal Whether this stop is a boundary of the board itself. */
 void stopBoard(
     WorldBoardRunResult& output, const Board& board, const BoardStopReason reason,
-    std::string message, const SimTimeNs now, const bool terminal = true
-) {
+    std::string message, const SimTimeNs now, const bool terminal = true ) {
     output.result.reason = reason;
     output.result.time_ns = now;
     output.result.message = std::move(message);
@@ -122,8 +120,7 @@ World::World(config::NetworkConfig config) : config_(std::move(config)) {}
 World::~World() = default;
 
 Result<std::unique_ptr<World>> World::load(
-    const config::NetworkConfig& config, const bool strict_mmio
-) {
+    const config::NetworkConfig& config, const bool strict_mmio ) {
     auto world = std::unique_ptr<World>(new World(config));
     auto initialized = world->initialize(strict_mmio);
     if (!initialized) return initialized.error();
@@ -156,10 +153,8 @@ Result<void> World::initialize(const bool strict_mmio) {
         auto entry = std::make_unique<BusEntry>();
         entry->name = bus_config.name;
         entry->bus = std::make_unique<devices::VirtualCanBus>(
-            bus_config.name, bus_config.bitrate,
-            bus_config.timed_delivery ? devices::VirtualCanBus::DeliveryMode::timed
-                                      : devices::VirtualCanBus::DeliveryMode::immediate,
-            bus_config.queue_capacity);
+            bus_config.name, bus_config.bitrate, bus_config.timed_delivery ? devices::VirtualCanBus::DeliveryMode::timed
+                                      : devices::VirtualCanBus::DeliveryMode::immediate, bus_config.queue_capacity);
         entry->bus->setEventLoop(bus_config.timed_delivery ? &event_loop_ : nullptr);
         entry->bus->setTraceCallback(
             [this, bus_name = bus_config.name](const devices::CanTraceRecord& record) {
@@ -172,15 +167,11 @@ Result<void> World::initialize(const bool strict_mmio) {
                 const std::size_t length = devices::dlcToLength(record.frame.dlc);
                 frame.data.assign(record.frame.data.begin(), record.frame.data.begin() + length);
                 if (record.direction == devices::CanTraceRecord::Direction::rejected) {
-                    static_cast<void>(trace_.record(
-                        record.time_ns, bus_name + "/" + record.node, "can_tx_rejected",
-                        {{"id", std::to_string(record.frame.id)},
-                         {"dlc", std::to_string(record.frame.dlc)},
-                         {"reason", "queue_or_timing_rejection"},
-                         {"bus", bus_name}, {"node", record.node}}));
+                    static_cast<void>(trace_.record( record.time_ns, bus_name + "/" + record.node, "can_tx_rejected",
+                        {{"id", std::to_string(record.frame.id)}, {"dlc", std::to_string(record.frame.dlc)},
+                         {"reason", "queue_or_timing_rejection"}, {"bus", bus_name}, {"node", record.node}}));
                 } else {
-                    static_cast<void>(trace_.recordCanFrame(
-                        record.time_ns, bus_name + "/" + record.node,
+                    static_cast<void>(trace_.recordCanFrame( record.time_ns, bus_name + "/" + record.node,
                         record.direction == devices::CanTraceRecord::Direction::transmit,
                         frame, bus_name, record.node));
                 }
@@ -208,8 +199,7 @@ Result<void> World::initialize(const bool strict_mmio) {
                     + attachment.instance + " to undeclared CAN bus '" + attachment.bus + "'", path);
             }
             const auto duplicate = std::find_if(
-                board_config.value().can.begin(),
-                board_config.value().can.begin() + static_cast<std::ptrdiff_t>(index),
+                board_config.value().can.begin(), board_config.value().can.begin() + static_cast<std::ptrdiff_t>(index),
                 [&](const config::CanControllerConfig& prior) {
                     return prior.instance == attachment.instance;
                 });
@@ -267,8 +257,7 @@ Result<WorldRunResult> World::runIndependent(const WorldRunOptions& options) {
     devices::DeferredCanOutbox pending;
 
     const bool parallel = options.enable_parallel_lanes && boards_.size() > 1U
-        && boards_.size() <= 64U && std::thread::hardware_concurrency() > 1U
-        && !event_loop_.hasObservationBarrier();
+        && boards_.size() <= 64U && std::thread::hardware_concurrency() > 1U && !event_loop_.hasObservationBarrier();
 
     for (std::size_t i = 0U; i < boards_.size(); ++i) {
         initializeSnapshot(output.boards[i], *boards_[i]->board, output.start_time_ns,
@@ -462,8 +451,7 @@ Result<WorldRunResult> World::runIndependent(const WorldRunOptions& options) {
         if (runnable[i]) {
             result.reason = failed && options.stop_on_board_failure
                 ? BoardStopReason::synchronization_required : BoardStopReason::time_budget;
-            result.message = failed && options.stop_on_board_failure
-                ? "world stopped after another board failed"
+            result.message = failed && options.stop_on_board_failure ? "world stopped after another board failed"
                 : "bounded-skew simulated-time budget exhausted";
             result.time_ns = event_loop_.now(static_cast<EventOwner>(i));
         }
@@ -532,8 +520,7 @@ Result<WorldRunResult> World::run(const WorldRunOptions& options) {
     const SimTimeNs deadline = options.duration_ns == 0U
         ? 0U : saturatingAdd(output.start_time_ns, options.duration_ns);
     static_cast<void>(trace_.record(output.start_time_ns, config_.name, "world_start",
-        {{"boards", std::to_string(boards_.size())},
-         {"quantum", std::to_string(options.instruction_quantum)}}));
+        {{"boards", std::to_string(boards_.size())}, {"quantum", std::to_string(options.instruction_quantum)}}));
     const auto initial_events = event_loop_.runDueEvents(output.start_time_ns);
     output.event_callbacks = saturatingAdd(output.event_callbacks, initial_events.events_executed);
     if (initial_events.same_time_limit_hit) trace_.record(event_loop_.now(), config_.name, "event_livelock");
@@ -629,8 +616,7 @@ Result<WorldRunResult> World::run(const WorldRunOptions& options) {
         // When every runnable board is parked in a pure-idle loop (or there is 1 board),
         // settle any already-started in-flight steps that complete strictly before the
         // earliest event/wake/deadline horizon, then advance natively straight to that horizon.
-        if (fast_exact_jit && !time_exhausted && any_runnable
-            && now < std::numeric_limits<SimTimeNs>::max()) {
+        if (fast_exact_jit && !time_exhausted && any_runnable && now < std::numeric_limits<SimTimeNs>::max()) {
             bool all_eligible = (boards_.size() == 1U && !any_in_flight);
             if (!all_eligible) {
                 all_eligible = true;
@@ -640,8 +626,7 @@ Result<WorldRunResult> World::run(const WorldRunOptions& options) {
                         all_eligible = false;
                         break;
                     }
-                    if (states[i].in_flight
-                        && states[i].step.cpu_result.reason != cpu::StopReason::step_complete) {
+                    if (states[i].in_flight && states[i].step.cpu_result.reason != cpu::StopReason::step_complete) {
                         all_eligible = false;
                         break;
                     }
@@ -861,8 +846,7 @@ Result<WorldRunResult> World::run(const WorldRunOptions& options) {
 
     static_cast<void>(trace_.record(output.end_time_ns, config_.name, "world_stop",
         {{"reason", std::string(worldStopReasonName(output.reason))},
-         {"instructions", std::to_string(output.instructions)},
-         {"cycles", std::to_string(output.cycles)}}));
+         {"instructions", std::to_string(output.instructions)}, {"cycles", std::to_string(output.cycles)}}));
     return output;
 }
 

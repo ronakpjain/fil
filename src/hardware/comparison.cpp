@@ -61,8 +61,7 @@ const RegisterValue* findRegister(const Snapshot& snapshot, const std::string_vi
 
 const MemoryValue* findMemory(const Snapshot& snapshot, const MemoryRange range) {
     const auto match = std::find_if(
-        snapshot.memory.begin(), snapshot.memory.end(),
-        [range](const MemoryValue& value) {
+        snapshot.memory.begin(), snapshot.memory.end(), [range](const MemoryValue& value) {
             return value.range.address == range.address && value.range.size == range.size;
         }
     );
@@ -70,19 +69,16 @@ const MemoryValue* findMemory(const Snapshot& snapshot, const MemoryRange range)
 }
 
 bool rangeIsInspectable(
-    const std::span<const mem::MemoryRegionInfo> regions,
-    const MemoryRange range
+    const std::span<const mem::MemoryRegionInfo> regions, const MemoryRange range
 ) {
-    if (range.size == 0U
-        || !fil::rangeFits(range.address, range.size, std::uint64_t{1U} << 32U)) {
+    if (range.size == 0U || !fil::rangeFits(range.address, range.size, std::uint64_t{1U} << 32U)) {
         return false;
     }
     const std::uint64_t end = static_cast<std::uint64_t>(range.address) + range.size;
     std::uint64_t cursor = range.address;
     while (cursor < end) {
         const auto match = std::find_if(
-            regions.begin(), regions.end(),
-            [cursor](const mem::MemoryRegionInfo& region) {
+            regions.begin(), regions.end(), [cursor](const mem::MemoryRegionInfo& region) {
                 const std::uint64_t region_end = static_cast<std::uint64_t>(region.base) + region.size;
                 return cursor >= region.base && cursor < region_end;
             }
@@ -93,8 +89,7 @@ bool rangeIsInspectable(
             return false;
         }
         cursor = std::min(
-            end, static_cast<std::uint64_t>(match->base) + match->size
-        );
+            end, static_cast<std::uint64_t>(match->base) + match->size );
     }
     return true;
 }
@@ -106,8 +101,7 @@ struct ProcessOutput {
 };
 
 Result<ProcessOutput> runProcess(
-    const std::vector<std::string>& arguments,
-    const std::chrono::milliseconds timeout
+    const std::vector<std::string>& arguments, const std::chrono::milliseconds timeout
 ) {
 #if defined(__APPLE__) || defined(__unix__)
     if (arguments.empty()) {
@@ -140,8 +134,7 @@ Result<ProcessOutput> runProcess(
 
     pid_t pid = 0;
     const std::int32_t spawn_error = posix_spawnp(
-        &pid, argv.front(), &actions, nullptr, argv.data(), environ
-    );
+        &pid, argv.front(), &actions, nullptr, argv.data(), environ );
     static_cast<void>(posix_spawn_file_actions_destroy(&actions));
     ::close(output_pipe[1]);
     if (spawn_error != 0) {
@@ -179,8 +172,7 @@ Result<ProcessOutput> runProcess(
                     continue;
                 }
                 if (count == 0 || (errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR)) {
-                    drain = drain == DrainState::child_exited
-                        ? DrainState::complete
+                    drain = drain == DrainState::child_exited ? DrainState::complete
                         : DrainState::pipe_closed;
                 }
                 break;
@@ -194,8 +186,7 @@ Result<ProcessOutput> runProcess(
         case DrainState::running:
         case DrainState::pipe_closed:
             if (const pid_t waited = ::waitpid(pid, &status, WNOHANG); waited == pid) {
-                drain = drain == DrainState::pipe_closed
-                    ? DrainState::complete
+                drain = drain == DrainState::pipe_closed ? DrainState::complete
                     : DrainState::child_exited;
             }
             break;
@@ -258,8 +249,7 @@ private:
 bool safeOpenOcdToken(const std::string_view text, const bool allow_slash) {
     return !text.empty() && std::all_of(text.begin(), text.end(), [allow_slash](const char value) {
         const auto byte = static_cast<std::uint8_t>(value);
-        return std::isalnum(byte) != 0 || value == '_' || value == '-' || value == '.'
-            || (allow_slash && value == '/');
+        return std::isalnum(byte) != 0 || value == '_' || value == '-' || value == '.' || (allow_slash && value == '/');
     });
 }
 
@@ -281,8 +271,7 @@ std::string openOcdRegisterName(const std::string_view canonical) {
 }
 
 Result<std::uint32_t> parseMarker(
-    const std::string_view output,
-    const std::string_view marker
+    const std::string_view output, const std::string_view marker
 ) {
     const std::size_t marker_at = output.find(marker);
     if (marker_at == std::string_view::npos) {
@@ -305,8 +294,7 @@ Result<std::uint32_t> parseMarker(
 }
 
 Result<std::vector<std::uint8_t>> readBinaryFile(
-    const std::filesystem::path& path,
-    const std::uint32_t expected_size
+    const std::filesystem::path& path, const std::uint32_t expected_size
 ) {
     std::ifstream input(path, std::ios::binary);
     if (!input) {
@@ -355,10 +343,8 @@ Result<MemoryRange> parseMemoryRange(const std::string_view text) {
 }
 
 Result<Snapshot> captureEmulator(
-    const sim::Board& board,
-    const sim::BoardRunResult& result,
-    const std::span<const MemoryRange> ranges
-) {
+    const sim::Board& board, const sim::BoardRunResult& result,
+    const std::span<const MemoryRange> ranges ) {
     Snapshot snapshot;
     snapshot.source = "emulator";
     snapshot.stop_reason = std::string(sim::boardStopReasonName(result.reason));
@@ -388,8 +374,7 @@ Result<Snapshot> captureEmulator(
     for (const MemoryRange range : ranges) {
         if (!rangeIsInspectable(regions, range)) {
             return error(ErrorCategory::invalid_argument,
-                         "snapshot memory range is not wholly readable RAM or ROM: "
-                         + hex32(range.address));
+                         "snapshot memory range is not wholly readable RAM or ROM: " + hex32(range.address));
         }
         MemoryValue value;
         value.range = range;
@@ -408,15 +393,12 @@ Result<Snapshot> captureEmulator(
 }
 
 Result<Snapshot> captureStlink(
-    const std::filesystem::path& elf_path,
-    const std::span<const MemoryRange> ranges,
-    const StlinkCaptureOptions& options
-) {
+    const std::filesystem::path& elf_path, const std::span<const MemoryRange> ranges,
+    const StlinkCaptureOptions& options ) {
     if (options.timeout <= std::chrono::milliseconds::zero()) {
         return error(ErrorCategory::invalid_argument, "ST-Link timeout must be positive");
     }
-    if (!safeOpenOcdToken(options.interface_config, true)
-        || !safeOpenOcdToken(options.target_config, true)
+    if (!safeOpenOcdToken(options.interface_config, true) || !safeOpenOcdToken(options.target_config, true)
         || (options.serial && !safeOpenOcdToken(*options.serial, false))) {
         return error(ErrorCategory::invalid_argument,
                      "OpenOCD config names and probe serial must contain only safe token characters");
@@ -433,28 +415,22 @@ Result<Snapshot> captureStlink(
     if (!script) {
         return error(ErrorCategory::io, "unable to create temporary OpenOCD script");
     }
-    script << "source [find " << options.interface_config << "]\n"
-           << "source [find " << options.target_config << "]\n"
-           << "gdb_port disabled\n"
-           << "tcl_port disabled\n"
+    script << "source [find " << options.interface_config << "]\n" << "source [find " << options.target_config << "]\n"
+           << "gdb_port disabled\n" << "tcl_port disabled\n"
            << "telnet_port disabled\n";
     if (options.serial) script << "adapter serial " << *options.serial << "\n";
-    script << "adapter speed 1800\n"
-           << "init\n"
-           << "reset halt\n"
-           << "set fil_chip_id [mrw 0xe0042000]\n"
+    script << "adapter speed 1800\n" << "init\n"
+           << "reset halt\n" << "set fil_chip_id [mrw 0xe0042000]\n"
            << "echo FIL_CHIP_ID=$fil_chip_id\n"
            << "if {[expr {$fil_chip_id & 0x0fff}] != 0x0469} { error \"unexpected target chip\" }\n";
     if (options.flash) {
-        script << "flash write_image erase " << elf_word.value() << "\n"
-               << "verify_image " << elf_word.value() << "\n";
+        script << "flash write_image erase " << elf_word.value() << "\n" << "verify_image " << elf_word.value() << "\n";
     }
     script << "reset halt\n";
     if (options.stop_address) {
         script << "bp " << hex32(*options.stop_address) << " 2 hw\n";
     }
-    script << "resume\n"
-           << "wait_halt " << options.timeout.count() << "\n";
+    script << "resume\n" << "wait_halt " << options.timeout.count() << "\n";
     for (const std::string_view name : register_names) {
         script << "echo FIL_REG_" << name << "=[reg " << openOcdRegisterName(name) << "]\n";
     }
@@ -471,8 +447,7 @@ Result<Snapshot> captureStlink(
     }
 
     const auto process = runProcess(
-        {options.openocd.string(), "-f", script_path.string()}, options.timeout + std::chrono::seconds(5)
-    );
+        {options.openocd.string(), "-f", script_path.string()}, options.timeout + std::chrono::seconds(5) );
     if (!process) return process.error();
     if (process.value().timed_out) {
         return error(ErrorCategory::runtime, "OpenOCD timed out while waiting for the target");
@@ -501,8 +476,7 @@ Result<Snapshot> captureStlink(
     snapshot.memory.reserve(ranges.size());
     for (std::size_t index = 0U; index < ranges.size(); ++index) {
         auto bytes = readBinaryFile(
-            temporary.path() / ("memory-" + std::to_string(index) + ".bin"), ranges[index].size
-        );
+            temporary.path() / ("memory-" + std::to_string(index) + ".bin"), ranges[index].size );
         if (!bytes) return bytes.error();
         snapshot.memory.push_back({ranges[index], std::move(bytes.value())});
     }
@@ -510,18 +484,15 @@ Result<Snapshot> captureStlink(
 }
 
 Comparison compare(
-    const Snapshot& emulator,
-    const Snapshot& hardware,
-    const std::span<const std::string> selected_registers
-) {
+    const Snapshot& emulator, const Snapshot& hardware,
+    const std::span<const std::string> selected_registers ) {
     Comparison result;
     for (const std::string& name : selected_registers) {
         const RegisterValue* left = findRegister(emulator, name);
         const RegisterValue* right = findRegister(hardware, name);
         if (left == nullptr || right == nullptr || left->value != right->value) {
             result.register_differences.push_back({
-                name,
-                left == nullptr ? std::nullopt : std::optional<std::uint32_t>(left->value),
+                name, left == nullptr ? std::nullopt : std::optional<std::uint32_t>(left->value),
                 right == nullptr ? std::nullopt : std::optional<std::uint32_t>(right->value),
             });
         }
@@ -562,8 +533,7 @@ void writeJson(const Snapshot& snapshot, std::ostream& output) {
     output << "  },\n  \"memory\": [";
     for (std::size_t index = 0U; index < snapshot.memory.size(); ++index) {
         const MemoryValue& value = snapshot.memory[index];
-        output << (index == 0U ? "\n    " : ",\n    ")
-               << "{\"address\": ";
+        output << (index == 0U ? "\n    " : ",\n    ") << "{\"address\": ";
         output << '"';
         writeJsonEscaped(output, hex32(value.range.address));
         output << "\", \"size\": " << value.range.size << ", \"bytes\": ";
@@ -576,8 +546,7 @@ void writeJson(const Snapshot& snapshot, std::ostream& output) {
 }
 
 void writeJson(const Comparison& comparison, std::ostream& output) {
-    output << "{\n  \"schema_version\": 1,\n  \"match\": "
-           << (comparison.matches() ? "true" : "false")
+    output << "{\n  \"schema_version\": 1,\n  \"match\": " << (comparison.matches() ? "true" : "false")
            << ",\n  \"register_differences\": [";
     for (std::size_t index = 0U; index < comparison.register_differences.size(); ++index) {
         const RegisterDifference& difference = comparison.register_differences[index];

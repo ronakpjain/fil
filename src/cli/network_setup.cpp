@@ -14,8 +14,7 @@
 namespace fil::cli::detail {
 
 std::vector<std::string> expectationRecordTypes(
-    const std::vector<sim::ExpectationCheck>& expectations
-) {
+    const std::vector<sim::ExpectationCheck>& expectations ) {
     std::vector<std::string> types{
         "expectation_pending", "expectation_pass", "expectation_fail", "expectation_incomplete",
     };
@@ -32,10 +31,8 @@ std::vector<std::string> expectationRecordTypes(
 }
 
 Result<void> scheduleConfiguredStimuli(
-    const config::NetworkConfig& network,
-    sim::World& world,
-    std::vector<sim::ExpectationCheck>& expectations
-) {
+    const config::NetworkConfig& network, sim::World& world,
+    std::vector<sim::ExpectationCheck>& expectations ) {
     for (std::size_t stimulus_index = 0; stimulus_index < network.stimulus_paths.size(); ++stimulus_index) {
         const std::filesystem::path& path = network.stimulus_paths[stimulus_index];
         auto script = sim::loadStimulusScript(path);
@@ -52,10 +49,8 @@ Result<void> scheduleConfiguredStimuli(
 }
 
 NetworkSessionLoad loadNetworkSession(
-    const config::NetworkConfig& network,
-    const bool strict_mmio,
-    std::ostream& err
-) {
+    const config::NetworkConfig& network, const bool strict_mmio,
+    std::ostream& err ) {
     NetworkSessionLoad load;
     auto world = sim::World::load(network, strict_mmio);
     if (!world) {
