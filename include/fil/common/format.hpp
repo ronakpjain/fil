@@ -5,7 +5,10 @@
  */
 
 #include <cstdint>
+#include <iosfwd>
+#include <span>
 #include <string>
+#include <string_view>
 
 namespace fil {
 
@@ -17,5 +20,14 @@ namespace fil {
 
 /** @brief Formats a 32-bit target value as eight lowercase hexadecimal digits. */
 [[nodiscard]] std::string hex32(std::uint32_t value);
+
+/**
+ * @brief Writes `text` with JSON string escaping but without surrounding quotes.
+ * @details Escapes quote, backslash, and ASCII control bytes; the caller supplies quotes.
+ */
+void writeJsonEscaped(std::ostream& output, std::string_view text);
+
+/** @brief Encodes bytes as stable lowercase hexadecimal without separators. */
+[[nodiscard]] std::string bytesToHex(std::span<const std::uint8_t> bytes);
 
 } // namespace fil

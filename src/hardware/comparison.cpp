@@ -17,7 +17,6 @@
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
-#include <iomanip>
 #include <iterator>
 #include <limits>
 #include <ostream>
@@ -50,41 +49,6 @@ Error error(const ErrorCategory category, std::string message) {
 
 std::string hex32(const std::uint32_t value) {
     return fil::hexValue(value, 8U);
-}
-
-void writeJsonString(std::ostream& output, const std::string_view text) {
-    output << '"';
-    for (const char value : text) {
-        const auto byte = static_cast<std::uint8_t>(value);
-        switch (byte) {
-        case '"': output << "\\\""; break;
-        case '\\': output << "\\\\"; break;
-        case '\b': output << "\\b"; break;
-        case '\f': output << "\\f"; break;
-        case '\n': output << "\\n"; break;
-        case '\r': output << "\\r"; break;
-        case '\t': output << "\\t"; break;
-        default:
-            if (byte < 0x20U) {
-                output << "\\u00" << std::hex << std::setw(2) << std::setfill('0')
-                       << static_cast<std::uint32_t>(byte) << std::dec;
-            } else {
-                output << static_cast<char>(byte);
-            }
-        }
-    }
-    output << '"';
-}
-
-std::string bytesToHex(const std::span<const std::uint8_t> bytes) {
-    constexpr char digits[] = "0123456789abcdef";
-    std::string result;
-    result.resize(bytes.size() * 2U);
-    for (std::size_t index = 0; index < bytes.size(); ++index) {
-        result[index * 2U] = digits[bytes[index] >> 4U];
-        result[index * 2U + 1U] = digits[bytes[index] & 0x0fU];
-    }
-    return result;
 }
 
 const RegisterValue* findRegister(const Snapshot& snapshot, const std::string_view name) {
@@ -580,15 +544,19 @@ Comparison compare(
 
 void writeJson(const Snapshot& snapshot, std::ostream& output) {
     output << "{\n  \"schema_version\": 1,\n  \"source\": ";
-    writeJsonString(output, snapshot.source);
-    output << ",\n  \"stop_reason\": ";
-    writeJsonString(output, snapshot.stop_reason);
-    output << ",\n  \"instructions\": " << snapshot.instructions << ",\n  \"registers\": {";
+    output << '"';
+    writeJsonEscaped(output, snapshot.source);
+    output << "\",\n  \"stop_reason\": ";
+    output << '"';
+    writeJsonEscaped(output, snapshot.stop_reason);
+    output << "\",\n  \"instructions\": " << snapshot.instructions << ",\n  \"registers\": {";
     for (std::size_t index = 0U; index < snapshot.registers.size(); ++index) {
-        output << (index == 0U ? "\n    " : ",\n    ");
-        writeJsonString(output, snapshot.registers[index].name);
-        output << ": ";
-        writeJsonString(output, hex32(snapshot.registers[index].value));
+        output << (index == 0U ? "\n    " : ",\n    ") << '"';
+        writeJsonEscaped(output, snapshot.registers[index].name);
+        output << "\": ";
+        output << '"';
+        writeJsonEscaped(output, hex32(snapshot.registers[index].value));
+        output << '"';
     }
     if (!snapshot.registers.empty()) output << '\n';
     output << "  },\n  \"memory\": [";
@@ -596,10 +564,12 @@ void writeJson(const Snapshot& snapshot, std::ostream& output) {
         const MemoryValue& value = snapshot.memory[index];
         output << (index == 0U ? "\n    " : ",\n    ")
                << "{\"address\": ";
-        writeJsonString(output, hex32(value.range.address));
-        output << ", \"size\": " << value.range.size << ", \"bytes\": ";
-        writeJsonString(output, bytesToHex(value.bytes));
-        output << '}';
+        output << '"';
+        writeJsonEscaped(output, hex32(value.range.address));
+        output << "\", \"size\": " << value.range.size << ", \"bytes\": ";
+        output << '"';
+        writeJsonEscaped(output, fil::bytesToHex(value.bytes));
+        output << "\"}";
     }
     if (snapshot.memory.empty()) output << "]\n}\n";
     else output << "\n  ]\n}\n";
@@ -612,13 +582,24 @@ void writeJson(const Comparison& comparison, std::ostream& output) {
     for (std::size_t index = 0U; index < comparison.register_differences.size(); ++index) {
         const RegisterDifference& difference = comparison.register_differences[index];
         output << (index == 0U ? "\n    " : ",\n    ") << "{\"register\": ";
-        writeJsonString(output, difference.name);
-        output << ", \"emulator\": ";
-        if (difference.emulator) writeJsonString(output, hex32(*difference.emulator));
-        else output << "null";
+        output << '"';
+        writeJsonEscaped(output, difference.name);
+        output << "\", \"emulator\": ";
+        if (difference.emulator) {
+            output << '"';
+            writeJsonEscaped(output, hex32(*difference.emulator));
+            output << '"';
+        } else {
+            output << "null";
+        }
         output << ", \"hardware\": ";
-        if (difference.hardware) writeJsonString(output, hex32(*difference.hardware));
-        else output << "null";
+        if (difference.hardware) {
+            output << '"';
+            writeJsonEscaped(output, hex32(*difference.hardware));
+            output << '"';
+        } else {
+            output << "null";
+        }
         output << '}';
     }
     if (comparison.register_differences.empty()) {
@@ -629,12 +610,15 @@ void writeJson(const Comparison& comparison, std::ostream& output) {
     for (std::size_t index = 0U; index < comparison.memory_differences.size(); ++index) {
         const MemoryDifference& difference = comparison.memory_differences[index];
         output << (index == 0U ? "\n    " : ",\n    ") << "{\"address\": ";
-        writeJsonString(output, hex32(difference.range.address));
-        output << ", \"size\": " << difference.range.size << ", \"emulator\": ";
-        writeJsonString(output, bytesToHex(difference.emulator));
-        output << ", \"hardware\": ";
-        writeJsonString(output, bytesToHex(difference.hardware));
-        output << '}';
+        output << '"';
+        writeJsonEscaped(output, hex32(difference.range.address));
+        output << "\", \"size\": " << difference.range.size << ", \"emulator\": ";
+        output << '"';
+        writeJsonEscaped(output, fil::bytesToHex(difference.emulator));
+        output << "\", \"hardware\": ";
+        output << '"';
+        writeJsonEscaped(output, fil::bytesToHex(difference.hardware));
+        output << "\"}";
     }
     if (comparison.memory_differences.empty()) output << "]\n}\n";
     else output << "\n  ]\n}\n";

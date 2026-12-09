@@ -1,5 +1,6 @@
 #include "fil/sim/trace.hpp"
 
+#include "fil/common/format.hpp"
 #include "fil/devices/can_bus.hpp"
 
 #include <algorithm>
@@ -11,27 +12,6 @@
 
 namespace fil::sim {
 namespace {
-
-constexpr char kHex[] = "0123456789abcdef";
-
-void writeEscaped(std::ostream& out, const std::string_view text) {
-    for (const char ch : text) {
-        const auto b = static_cast<std::uint8_t>(ch);
-        switch (b) {
-        case '"': out << "\\\""; break;
-        case '\\': out << "\\\\"; break;
-        case '\b': out << "\\b"; break;
-        case '\f': out << "\\f"; break;
-        case '\n': out << "\\n"; break;
-        case '\r': out << "\\r"; break;
-        case '\t': out << "\\t"; break;
-        default:
-            if (b < 0x20U) out << "\\u00" << kHex[b >> 4U] << kHex[b & 0x0fU];
-            else out << static_cast<char>(b);
-            break;
-        }
-    }
-}
 
 thread_local std::size_t g_current_lane = TraceRecorder::coordinator_lane;
 
@@ -167,15 +147,15 @@ void TraceRecorder::clear() noexcept {
 void TraceRecorder::writeJsonLines(std::ostream& out) const {
     for (const TraceRecord& rec : records_) {
         out << "{\"time_ns\":" << rec.time_ns << ",\"sequence\":" << rec.sequence << ",\"source\":\"";
-        writeEscaped(out, rec.source);
+        fil::writeJsonEscaped(out, rec.source);
         out << "\",\"type\":\"";
-        writeEscaped(out, rec.type);
+        fil::writeJsonEscaped(out, rec.type);
         out << '"';
         for (const auto& [k, v] : rec.fields) {
             out << ",\"";
-            writeEscaped(out, k);
+            fil::writeJsonEscaped(out, k);
             out << "\":\"";
-            writeEscaped(out, v);
+            fil::writeJsonEscaped(out, v);
             out << '"';
         }
         out << "}\n";
@@ -189,13 +169,7 @@ std::string TraceRecorder::jsonLines() const {
 }
 
 std::string TraceRecorder::hexBytes(const std::span<const std::uint8_t> bytes) {
-    std::string out;
-    out.reserve(bytes.size() * 2U);
-    for (const std::uint8_t b : bytes) {
-        out.push_back(kHex[b >> 4U]);
-        out.push_back(kHex[b & 0x0fU]);
-    }
-    return out;
+    return fil::bytesToHex(bytes);
 }
 
 } // namespace fil::sim
