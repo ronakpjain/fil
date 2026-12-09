@@ -246,9 +246,7 @@ void GpioPeripheral::recomputePins(const bool emit_events) {
                 const auto sink = sig->input; // Copy before invoking: sink may rewire the port.
                 sink(res.level, currentTime());
             }
-        } else if (!emit_events) {
-            af_input_levels_[pin] = level;
-        }
+        } else if (!emit_events) { af_input_levels_[pin] = level; }
     }
     last_inputs_ = new_inputs & 0xffffU;
     recomputing_ = false;

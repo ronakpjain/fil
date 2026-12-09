@@ -91,9 +91,7 @@ public:
         for (std::size_t i = 0U; i < count_; ++i) order_[i] = i;
         threads_.reserve(worker_count_);
         try {
-            for (std::size_t w = 0U; w < worker_count_; ++w) {
-                threads_.emplace_back([this, w] { workerLoop(w); });
-            }
+            for (std::size_t w = 0U; w < worker_count_; ++w) { threads_.emplace_back([this, w] { workerLoop(w); }); }
         } catch (...) {
             startup_failed_.store(true, std::memory_order_relaxed);
             ready_.store(true, std::memory_order_release);
@@ -141,10 +139,7 @@ public:
         const auto us = laneCyclesPerMicrosecond();
         spin_cycles_.store(std::clamp((laneCycleCount() - t0) * 4U, us * 10U, us * 250U), std::memory_order_relaxed);
         std::exception_ptr first;
-        for (auto& f : failures_) {
-            auto ex = std::exchange(f, {});
-            if (!first && ex) first = std::move(ex);
-        }
+        for (auto& f : failures_) { auto ex = std::exchange(f, {}); if (!first && ex) first = std::move(ex); }
         if (first) std::rethrow_exception(first);
     }
 

@@ -93,9 +93,7 @@ public:
         const std::span<const std::uint8_t> device_output, const sim::SimTimeNs now_ns ) {
         transmitted_.insert(transmitted_.end(), device_output.begin(), device_output.end());
         for (Response& response : responses_) {
-            if (!available(response) || !detail::byteRangesEqual(response.request, device_output)) {
-                continue;
-            }
+            if (!available(response) || !detail::byteRangesEqual(response.request, device_output)) { continue; }
             ++response.uses;
             pending_.push_back(Pending{now_ns + response.delay_ns, response.response});
             return {};
@@ -106,10 +104,7 @@ public:
     /** @brief Releases every response whose delay has elapsed. */
     [[nodiscard]] Result<void> advance(const sim::SimTimeNs now_ns) {
         for (auto iterator = pending_.begin(); iterator != pending_.end();) {
-            if (iterator->due_ns > now_ns) {
-                ++iterator;
-                continue;
-            }
+            if (iterator->due_ns > now_ns) { ++iterator; continue; }
             auto queued = queueReceive(iterator->bytes);
             if (!queued) return queued.error();
             iterator = pending_.erase(iterator);
@@ -124,9 +119,7 @@ public:
     [[nodiscard]] std::size_t receiveAvailable() const noexcept { return receive_.size(); }
 
     /** @brief Complete device output observed by this peer. */
-    [[nodiscard]] const std::vector<std::uint8_t>& transmitted() const noexcept {
-        return transmitted_;
-    }
+    [[nodiscard]] const std::vector<std::uint8_t>& transmitted() const noexcept { return transmitted_; }
 
 private:
     struct Response {
@@ -210,9 +203,7 @@ public:
     }
 
     /** @brief Last MOSI frame presented to the peer. */
-    [[nodiscard]] const std::vector<std::uint8_t>& transmitted() const noexcept {
-        return transmitted_;
-    }
+    [[nodiscard]] const std::vector<std::uint8_t>& transmitted() const noexcept { return transmitted_; }
 
 private:
     struct Response {
@@ -324,9 +315,7 @@ public:
     }
 
     /** @brief Sets one register byte directly. */
-    void setRegister(const std::uint8_t address, const std::uint8_t value) noexcept {
-        registers_[address] = value;
-    }
+    void setRegister(const std::uint8_t address, const std::uint8_t value) noexcept { registers_[address] = value; }
 
     /** @brief Reads one register byte directly. */
     [[nodiscard]] std::uint8_t registerValue(const std::uint8_t address) const noexcept {
@@ -382,9 +371,7 @@ public:
         return peer;
     }
 
-    ~ScriptedCanPeer() {
-        if (bus_ != nullptr && node_id_ != 0U) bus_->detach(node_id_);
-    }
+    ~ScriptedCanPeer() { if (bus_ != nullptr && node_id_ != 0U) bus_->detach(node_id_); }
     ScriptedCanPeer(const ScriptedCanPeer&) = delete;
     ScriptedCanPeer& operator=(const ScriptedCanPeer&) = delete;
     ScriptedCanPeer(ScriptedCanPeer&&) = delete;

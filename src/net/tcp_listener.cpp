@@ -11,13 +11,9 @@
 
 namespace fil::net {
 
-TcpListener::~TcpListener() {
-    if (descriptor_ >= 0) static_cast<void>(::close(descriptor_));
-}
+TcpListener::~TcpListener() { if (descriptor_ >= 0) static_cast<void>(::close(descriptor_)); }
 
-TcpListener::TcpListener(TcpListener&& other) noexcept : descriptor_(other.descriptor_) {
-    other.descriptor_ = -1;
-}
+TcpListener::TcpListener(TcpListener&& other) noexcept : descriptor_(other.descriptor_) { other.descriptor_ = -1; }
 
 TcpListener& TcpListener::operator=(TcpListener&& other) noexcept {
     if (this == &other) return *this;
@@ -72,10 +68,7 @@ Result<TcpListener> openTcpListener(
     for (addrinfo* candidate = resolved; candidate != nullptr; candidate = candidate->ai_next) {
         const int descriptor = ::socket(
             candidate->ai_family, candidate->ai_socktype, candidate->ai_protocol );
-        if (descriptor < 0) {
-            last_error = std::strerror(errno);
-            continue;
-        }
+        if (descriptor < 0) { last_error = std::strerror(errno); continue; }
         const int enabled = 1;
         static_cast<void>(::setsockopt(
             descriptor, SOL_SOCKET, SO_REUSEADDR, &enabled, sizeof(enabled) ));
@@ -116,10 +109,7 @@ bool writeSocket(const int descriptor, const std::string_view bytes) {
     while (written < bytes.size()) {
         const auto sent = ::send(
             descriptor, bytes.data() + written, bytes.size() - written, socketSendFlags() );
-        if (sent > 0) {
-            written += static_cast<std::size_t>(sent);
-            continue;
-        }
+        if (sent > 0) { written += static_cast<std::size_t>(sent); continue; }
         if (sent < 0 && errno == EINTR) continue;
         return false;
     }

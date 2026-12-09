@@ -95,29 +95,20 @@ std::vector<HrtimEventRecord> eventsOfKind(
     const HrtimPeripheral& hrtim, const HrtimEventRecord::Kind kind
 ) {
     std::vector<HrtimEventRecord> result;
-    for (const auto& event : hrtim.eventHistory()) {
-        if (event.kind == kind) result.push_back(event);
-    }
+    for (const auto& event : hrtim.eventHistory()) { if (event.kind == kind) result.push_back(event); }
     return result;
 }
 
 HrtimPeripheral makeHrtim(
     fil::sim::EventLoop& loop, const std::uint64_t clock_hz = 1'000'000U
-) {
-    return HrtimPeripheral("HRTIM1", clock_hz, &loop);
-}
+) { return HrtimPeripheral("HRTIM1", clock_hz, &loop); }
 
-std::uint32_t unitControl(const std::uint32_t extra = 0U) {
-    return crCkPsc1Mhz | extra;
-}
+std::uint32_t unitControl(const std::uint32_t extra = 0U) { return crCkPsc1Mhz | extra; }
 
 void configureUnit(
     HrtimPeripheral& hrtim, const std::uint32_t unit,
     const std::uint32_t period, const std::uint32_t compare1
-) {
-    writeWord(hrtim, unitOffset(unit, per), period);
-    writeWord(hrtim, unitOffset(unit, cmp1), compare1);
-}
+) { writeWord(hrtim, unitOffset(unit, per), period); writeWord(hrtim, unitOffset(unit, cmp1), compare1); }
 
 void startUnit(
     HrtimPeripheral& hrtim, const std::uint32_t unit,

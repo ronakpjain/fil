@@ -71,9 +71,7 @@ inline void divide(CpuState& s, const DecodedInstruction& op, const bool sgn) no
         if (sgn) {
             const auto ln = std::bit_cast<std::int32_t>(n), ld = std::bit_cast<std::int32_t>(d);
             q = (ln == std::numeric_limits<std::int32_t>::min() && ld == -1) ? n : static_cast<std::uint32_t>(ln / ld);
-        } else {
-            q = n / d;
-        }
+        } else { q = n / d; }
     }
     s.writeRegister(op.rd, q);
 }
@@ -109,10 +107,7 @@ inline void reverseRegister(CpuState& s, const DecodedInstruction& op) noexcept 
             | ((v & 0x00ff0000U) >> 8U) | ((v & 0xff000000U) >> 24U);
     } else if (op.kind == InstrKind::rev16) {
         out = ((v & 0x00ff00ffU) << 8U) | ((v & 0xff00ff00U) >> 8U);
-    } else {
-        out = ((v & 0xffU) << 8U) | ((v >> 8U) & 0xffU);
-        if ((out & 0x8000U) != 0U) out |= 0xffff0000U;
-    }
+    } else { out = ((v & 0xffU) << 8U) | ((v >> 8U) & 0xffU); if ((out & 0x8000U) != 0U) out |= 0xffff0000U; }
     s.writeRegister(op.rd, out);
 }
 

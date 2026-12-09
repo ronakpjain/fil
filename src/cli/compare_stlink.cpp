@@ -26,10 +26,7 @@ namespace fil::cli::detail {
 
 ExitCode compareStlinkCommand(
     const std::span<const std::string_view> args, std::ostream& out, std::ostream& err ) {
-    if (args.size() < 2U) {
-        err << "fil: compare-stlink requires a board config path\n";
-        return ExitCode::usage_error;
-    }
+    if (args.size() < 2U) { err << "fil: compare-stlink requires a board config path\n"; return ExitCode::usage_error; }
 
     std::optional<std::uint64_t> max_instructions;
     std::optional<std::uint32_t> stop_address;
@@ -54,10 +51,7 @@ ExitCode compareStlinkCommand(
             strict_mmio = false;
         } else if (option == "--max-instructions" || option == "--stop-address" || option == "--timeout-ms") {
             const auto value = nextOptionValue(args, index);
-            if (!value) {
-                err << "fil: " << option << " requires a value\n";
-                return ExitCode::usage_error;
-            }
+            if (!value) { err << "fil: " << option << " requires a value\n"; return ExitCode::usage_error; }
             const auto parsed = config::parseUnsigned(*value);
             if (!parsed) {
                 err << "fil: invalid value for " << option << ": " << parsed.error().message << '\n';
@@ -86,10 +80,7 @@ ExitCode compareStlinkCommand(
             }
         } else if (option == "--memory") {
             const auto value = nextOptionValue(args, index);
-            if (!value) {
-                err << "fil: --memory requires ADDRESS:LENGTH\n";
-                return ExitCode::usage_error;
-            }
+            if (!value) { err << "fil: --memory requires ADDRESS:LENGTH\n"; return ExitCode::usage_error; }
             auto parsed = hardware::parseMemoryRange(*value);
             if (!parsed) {
                 err << "fil: invalid --memory value: " << parsed.error().message << '\n';
@@ -100,20 +91,14 @@ ExitCode compareStlinkCommand(
                    || option == "--openocd" || option == "--artifacts"
                    || option == "--register" || option == "--ignore-register") {
             const auto value = nextOptionValue(args, index);
-            if (!value) {
-                err << "fil: " << option << " requires a value\n";
-                return ExitCode::usage_error;
-            }
+            if (!value) { err << "fil: " << option << " requires a value\n"; return ExitCode::usage_error; }
             if (option == "--stop-at-symbol") stop_symbol = std::string(*value);
             else if (option == "--serial") serial = std::string(*value);
             else if (option == "--openocd") openocd = std::filesystem::path(*value);
             else if (option == "--artifacts") artifacts = std::filesystem::path(*value);
             else if (option == "--register") explicit_registers.emplace_back(*value);
             else ignored_registers.emplace_back(*value);
-        } else {
-            err << "fil: unknown compare-stlink option: " << option << '\n';
-            return ExitCode::usage_error;
-        }
+        } else { err << "fil: unknown compare-stlink option: " << option << '\n'; return ExitCode::usage_error; }
     }
     if (stop_address && stop_symbol) {
         err << "fil: --stop-address and --stop-at-symbol are mutually exclusive\n";
@@ -121,10 +106,7 @@ ExitCode compareStlinkCommand(
     }
 
     auto board_config = config::loadBoardConfig(args[1]);
-    if (!board_config) {
-        err << "fil: " << formatError(board_config.error()) << '\n';
-        return ExitCode::config_error;
-    }
+    if (!board_config) { err << "fil: " << formatError(board_config.error()) << '\n'; return ExitCode::config_error; }
     auto board = sim::Board::load(board_config.value(), strict_mmio);
     if (!board) {
         err << "fil: " << formatError(board.error()) << '\n';
@@ -148,9 +130,7 @@ ExitCode compareStlinkCommand(
         for (const std::string_view name : hardware::comparableRegisterNames()) {
             selected_registers.emplace_back(name);
         }
-    } else {
-        selected_registers = explicit_registers;
-    }
+    } else { selected_registers = explicit_registers; }
     const auto knownRegister = [](const std::string_view name) {
         const auto names = hardware::comparableRegisterNames();
         return std::find(names.begin(), names.end(), name) != names.end();
@@ -196,10 +176,7 @@ ExitCode compareStlinkCommand(
         return ExitCode::runtime_error;
     }
     auto emulator = hardware::captureEmulator(*board.value(), run_result, memory_ranges);
-    if (!emulator) {
-        err << "fil: " << formatError(emulator.error()) << '\n';
-        return ExitCode::runtime_error;
-    }
+    if (!emulator) { err << "fil: " << formatError(emulator.error()) << '\n'; return ExitCode::runtime_error; }
 
     hardware::StlinkCaptureOptions capture_options;
     capture_options.openocd = openocd;
@@ -209,10 +186,7 @@ ExitCode compareStlinkCommand(
     capture_options.flash = flash;
     auto target = hardware::captureStlink(
         board_config.value().elf_path, memory_ranges, capture_options );
-    if (!target) {
-        err << "fil: " << formatError(target.error()) << '\n';
-        return ExitCode::runtime_error;
-    }
+    if (!target) { err << "fil: " << formatError(target.error()) << '\n'; return ExitCode::runtime_error; }
 
     const hardware::Comparison comparison = hardware::compare(
         emulator.value(), target.value(), selected_registers );

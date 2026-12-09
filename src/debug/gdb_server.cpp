@@ -75,9 +75,7 @@ namespace detail {
     text.reserve(static_cast<std::size_t>(*length) * 2U);
     for (std::uint64_t offset = 0U; offset < *length; ++offset) {
         const std::uint32_t current = static_cast<std::uint32_t>(*address + offset);
-        if (refuse_unbacked && !board.memory().isBackedRange(current, 1U, false)) {
-            return std::nullopt;
-        }
+        if (refuse_unbacked && !board.memory().isBackedRange(current, 1U, false)) { return std::nullopt; }
         const auto byte = board.memory().read8(
             current, mem::AccessContext{mem::AccessType::debug, 0U}
         );
@@ -153,21 +151,14 @@ struct GdbSession::Implementation {
     }
 
     [[nodiscard]] std::optional<std::string> readPacket() { return connection.readPacket(); }
-    [[nodiscard]] bool sendPacket(const std::string_view payload) {
-        return connection.sendPacket(payload);
-    }
-    [[nodiscard]] bool sendMonitor(const std::string_view text) {
-        return connection.sendConsole(text);
-    }
+    [[nodiscard]] bool sendPacket(const std::string_view payload) { return connection.sendPacket(payload); }
+    [[nodiscard]] bool sendMonitor(const std::string_view text) { return connection.sendConsole(text); }
     [[nodiscard]] bool sendStopReply(
         const std::uint8_t signal, const std::string_view reason = {}
     ) {
         std::string payload = "T";
         payload += detail::hexValue(signal, 1U);
-        if (!reason.empty()) {
-            payload.append(reason);
-            payload += ":;";
-        }
+        if (!reason.empty()) { payload.append(reason); payload += ":;"; }
         last_stop = payload;
         return sendPacket(payload);
     }
@@ -292,13 +283,8 @@ bool GdbSession::Implementation::handleBreakpoint(
         const std::uint32_t target = *address & ~std::uint32_t{1U};
         const auto position = std::find(list.begin(), list.end(), target);
         if (insert) {
-            if (position == list.end()) {
-                list.push_back(target);
-                std::sort(list.begin(), list.end());
-            }
-        } else if (position != list.end()) {
-            list.erase(position);
-        }
+            if (position == list.end()) { list.push_back(target); std::sort(list.begin(), list.end()); }
+        } else if (position != list.end()) { list.erase(position); }
         refreshCombinedBreakpoints();
         return sendPacket("OK");
     }
@@ -316,9 +302,7 @@ bool GdbSession::Implementation::handleBreakpoint(
     const auto position = std::find_if(watchpoints.begin(), watchpoints.end(), same);
     if (insert) {
         if (position == watchpoints.end()) watchpoints.push_back(watchpoint);
-    } else if (position != watchpoints.end()) {
-        watchpoints.erase(position);
-    }
+    } else if (position != watchpoints.end()) { watchpoints.erase(position); }
     return sendPacket("OK");
 }
 
@@ -372,9 +356,7 @@ public:
         }
     }
     bool inputPending() override { return transport_.inputPending(); }
-    TransportWait waitForInput(std::chrono::milliseconds timeout) override {
-        return transport_.waitForInput(timeout);
-    }
+    TransportWait waitForInput(std::chrono::milliseconds timeout) override { return transport_.waitForInput(timeout); }
     bool write(std::string_view bytes) override { return transport_.write(bytes); }
 
 private:
@@ -390,9 +372,7 @@ sim::BoardRunResult GdbSession::Implementation::runSlice(const sim::BoardRunOpti
     if (!options.world) return board.run(run);
     auto result = advanceNetwork(*options.world, board, &run, options.cross_board_window_ns);
     if (result) {
-        for (const auto& lane : result.value().boards) {
-            if (lane.name == board.config().name) return lane.result;
-        }
+        for (const auto& lane : result.value().boards) { if (lane.name == board.config().name) return lane.result; }
     }
     sim::BoardRunResult failure;
     failure.reason = sim::BoardStopReason::host_error;
@@ -426,9 +406,7 @@ bool GdbSession::Implementation::resumeTarget(const bool step) {
         // reads never halt the running target and side-effecting MMIO stays
         // refused.
         serviceEndpoints(true);
-        if (!step && transport.inputPending()) {
-            return sendStopReply(signal_interrupt);
-        }
+        if (!step && transport.inputPending()) { return sendStopReply(signal_interrupt); }
         run.breakpoints = stops;
         run.watchpoints = std::span<const sim::Watchpoint>{watchpoints};
         const sim::BoardRunResult result = runSlice(run);
@@ -553,18 +531,10 @@ bool GdbSession::Implementation::handleMonitor(const std::string_view hex) {
     if (!bytes) return replyError();
     const std::string_view command(
         reinterpret_cast<const char*>(bytes->data()), bytes->size() );
-    if (command == "arm semihosting enable") {
-        semihosting = true;
-        return sendPacket("OK");
-    }
-    if (command == "arm semihosting disable") {
-        semihosting = false;
-        return sendPacket("OK");
-    }
+    if (command == "arm semihosting enable") { semihosting = true; return sendPacket("OK"); }
+    if (command == "arm semihosting disable") { semihosting = false; return sendPacket("OK"); }
     if (command == "arm semihosting") {
-        if (!sendMonitor(semihosting ? "semihosting is enabled\n" : "semihosting is disabled\n")) {
-            return false;
-        }
+        if (!sendMonitor(semihosting ? "semihosting is enabled\n" : "semihosting is disabled\n")) { return false; }
         return sendPacket("OK");
     }
     // Share the telnet monitor command layer so `monitor reset halt`,
@@ -683,10 +653,7 @@ bool GdbSession::Implementation::dispatch(const std::string_view packet) {
     case 'H':
     case 'T':
     case '!': return sendPacket("OK");
-    case 'R': {
-        const auto result = board.reset();
-        return result ? sendPacket("OK") : replyError();
-    }
+    case 'R': { const auto result = board.reset(); return result ? sendPacket("OK") : replyError(); }
     case 'D':
         if (!sendPacket("OK")) return false;
         end = GdbSessionEnd::detached;
@@ -719,15 +686,9 @@ Result<GdbSessionEnd> GdbSession::run() {
         }
         const auto wait = self.transport.waitForInput(std::chrono::milliseconds(self.options.world ? 1 : 20));
         if (wait == TransportWait::timeout) continue;
-        if (wait == TransportWait::closed) {
-            if (self.end) break;
-            return GdbSessionEnd::disconnected;
-        }
+        if (wait == TransportWait::closed) { if (self.end) break; return GdbSessionEnd::disconnected; }
         const auto packet = self.readPacket();
-        if (!packet) {
-            if (self.end) break;
-            return GdbSessionEnd::disconnected;
-        }
+        if (!packet) { if (self.end) break; return GdbSessionEnd::disconnected; }
         if (!self.dispatch(*packet)) break;
     }
     return self.end.value_or(GdbSessionEnd::disconnected);

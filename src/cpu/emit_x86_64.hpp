@@ -82,10 +82,7 @@ public:
         }
     }
 
-    std::size_t makeLabel() {
-        labels.push_back(static_cast<std::size_t>(-1));
-        return labels.size() - 1U;
-    }
+    std::size_t makeLabel() { labels.push_back(static_cast<std::size_t>(-1)); return labels.size() - 1U; }
     void bind(const std::size_t label) { labels[label] = bytes.size(); }
 
     bool patch() {
@@ -192,9 +189,7 @@ public:
             rex(false, dst, idx, base); b(0x0FU); b(sign ? 0xBEU : 0xB6U);
         } else if (width == 2U) {
             rex(false, dst, idx, base); b(0x0FU); b(sign ? 0xBFU : 0xB7U);
-        } else {
-            rex(false, dst, idx, base); b(0x8BU);
-        }
+        } else { rex(false, dst, idx, base); b(0x8BU); }
         modrm(0U, dst, 4U);
         b(static_cast<std::uint8_t>(((idx & 7U) << 3U) | (base & 7U)));
         if ((base & 7U) == 5U) { bytes[bytes.size() - 2U] |= 0x40U; b(0U); }
@@ -249,9 +244,7 @@ public:
         default: return d.shift_amount <= 31U; // ROR
         }
     }
-    if (d.form == OperandForm::register_value) {
-        return d.rn < 15U && d.rn != 13U && d.rm < 15U && d.rm != 13U;
-    }
+    if (d.form == OperandForm::register_value) { return d.rn < 15U && d.rn != 13U && d.rm < 15U && d.rm != 13U; }
     return false;
 }
 
@@ -264,9 +257,7 @@ public:
  */
 [[nodiscard]] inline bool supportsShiftedOperand(const DecodedInstruction& d) noexcept {
     if (d.form != OperandForm::register_value) return true;
-    if (d.shift_type == ShiftType::rrx) {
-        return d.shift_amount == 0U && d.rm < 15U && d.rm != 13U;
-    }
+    if (d.shift_type == ShiftType::rrx) { return d.shift_amount == 0U && d.rm < 15U && d.rm != 13U; }
     if (d.shift_amount == 0U) return d.shift_type == ShiftType::lsl;
     if (d.rm >= 15U || d.rm == 13U) return false;
     switch (d.shift_type) {
@@ -317,10 +308,7 @@ inline bool emitRegion(
 
     std::vector<std::size_t> L_block(blocks.size());
     std::vector<std::size_t> L_budget(blocks.size());
-    for (std::size_t i = 0U; i < blocks.size(); ++i) {
-        L_block[i] = a.makeLabel();
-        L_budget[i] = a.makeLabel();
-    }
+    for (std::size_t i = 0U; i < blocks.size(); ++i) { L_block[i] = a.makeLabel(); L_budget[i] = a.makeLabel(); }
 
     // L_publish reads the resumed PC from eax and the exit reason from edx.
     auto publish = [&](const std::uint32_t pc, const NativeExitReason reason) {
@@ -338,9 +326,7 @@ inline bool emitRegion(
             a.movRR(false, kR8, src);
             a.movImm32(kRdi, 1U);
             a.store8(kR12, static_cast<std::int32_t>(offsetof(NativeRunContext, sp_dirty)), kRdi);
-        } else {
-            a.store32(kR13, r_off + static_cast<std::int32_t>(reg) * 4, src);
-        }
+        } else { a.store32(kR13, r_off + static_cast<std::int32_t>(reg) * 4, src); }
     };
     auto bankSp = [&](const bool store) {
         const auto msp = a.makeLabel(), done = a.makeLabel();
@@ -423,10 +409,7 @@ inline bool emitRegion(
     // RRX in place: eax = (guest C << 31) | (eax >> 1). When requested, esi
     // bit 0 receives the new carry (the old eax bit 0).
     auto emitRrx = [&](const bool need_carry) {
-        if (need_carry) {
-            a.movRR(false, kRsi, kRax);
-            a.aluRI(false, 4U, kRsi, 1U);
-        }
+        if (need_carry) { a.movRR(false, kRsi, kRax); a.aluRI(false, 4U, kRsi, 1U); }
         a.movRR(false, kRdx, kR9);
         a.shiftImm32(5U, kRdx, 29U);
         a.aluRI(false, 4U, kRdx, 1U);
@@ -445,10 +428,7 @@ inline bool emitRegion(
             if (need_carry) loadSignBit(kRsi, kRax);
             if (kind == InstrKind::asr) a.shiftImm32(7U, kRax, 31U);
             else a.movImm32(kRax, 0U);
-        } else {
-            a.shiftImm32(ext, kRax, static_cast<std::uint8_t>(amt));
-            if (need_carry) a.setcc(0x92U, kRsi);
-        }
+        } else { a.shiftImm32(ext, kRax, static_cast<std::uint8_t>(amt)); if (need_carry) a.setcc(0x92U, kRsi); }
     };
 
     // Compute a shifted register operand into edx; when requested, the
@@ -578,9 +558,7 @@ inline bool emitRegion(
         a.jcc(0x84U, L_ns);
         a.movImm32(kR10, 0U);
         a.bind(L_ns);
-    } else {
-        a.movImm32(kR10, 0U);
-    }
+    } else { a.movImm32(kR10, 0U); }
     a.load32(kRax, kR12, static_cast<std::int32_t>(offsetof(NativeRunContext, next_pc)));
     a.jmp(L_dispatch);
 
@@ -646,10 +624,7 @@ inline bool emitRegion(
                             const std::uint8_t guest_reg) {
         if (access.load) {
             a.loadIndexed(kRdx, host_base, kRcx, access.width, access.sign_extend);
-        } else {
-            loadGuest(kRdx, guest_reg);
-            a.storeIndexed(host_base, kRcx, kRdx, access.width);
-        }
+        } else { loadGuest(kRdx, guest_reg); a.storeIndexed(host_base, kRcx, kRdx, access.width); }
     };
     auto retirePrefix = [&](const std::uint32_t count, const std::uint32_t cycles,
                             const std::uint32_t last_fetch) {
@@ -662,10 +637,7 @@ inline bool emitRegion(
     for (std::size_t bi = 0U; bi < blocks.size(); ++bi) {
         const auto& blk = blocks[bi];
         a.bind(L_block[bi]);
-        if (blk.ops.empty()) {
-            publish(blk.start_pc, NativeExitReason::fallback);
-            continue;
-        }
+        if (blk.ops.empty()) { publish(blk.start_pc, NativeExitReason::fallback); continue; }
         const auto n_ops = static_cast<std::uint32_t>(blk.ops.size());
         const auto& last_op = blk.ops.back();
         const std::uint32_t last_packed = last_op.pc | (last_op.size == 4U ? 1U : 0U);
@@ -742,9 +714,7 @@ inline bool emitRegion(
                     loadGuest(kRdx, d.rm);
                     if (d.shift_amount != 0U) a.shiftImm32(4U, kRdx, d.shift_amount);
                     a.aluRR(false, d.add ? 0x01U : 0x29U, adjusted, kRdx);
-                } else if (d.imm != 0U) {
-                    a.aluRI(false, d.add ? 0U : 5U, adjusted, static_cast<std::int32_t>(d.imm));
-                }
+                } else if (d.imm != 0U) { a.aluRI(false, d.add ? 0U : 5U, adjusted, static_cast<std::int32_t>(d.imm)); }
                 const auto slow = a.makeLabel();
                 const auto done = a.makeLabel();
                 checkWindow(sram, access.width, slow);
@@ -784,9 +754,7 @@ inline bool emitRegion(
                     a.movRR(false, kRsi, kR8);
                     a.aluRI(false, 5U, kRsi, static_cast<std::int32_t>(bytes));
                     a.movRR(false, kRax, kRsi);
-                } else {
-                    a.movRR(false, kRax, kR8);
-                }
+                } else { a.movRR(false, kRax, kR8); }
                 a.movRR(false, kRcx, kRax);
                 a.aluRI(false, 4U, kRcx, 3U);
                 a.jcc(0x85U, fb); // A3.2.1: unaligned SP -> fallback
@@ -928,10 +896,7 @@ inline bool emitRegion(
                 const std::uint8_t opc = d.kind == InstrKind::and_ ? 0x21U : d.kind == InstrKind::orr ? 0x09U : 0x31U;
                 a.aluRR(false, opc, kRax, kRdx);
                 storeGuest(d.rd, kRax);
-                if (d.set_flags) {
-                    if (has_shift) updateNZC(kRax, kRsi);
-                    else updateNZ(kRax);
-                }
+                if (d.set_flags) { if (has_shift) updateNZC(kRax, kRsi); else updateNZ(kRax); }
                 break;
             }
             case InstrKind::mul:
@@ -1147,9 +1112,7 @@ inline bool emitRegion(
     if (!a.patch()) return false;
     out_bytes = std::move(a.bytes);
     out_block_byte_offsets.resize(blocks.size());
-    for (std::size_t i = 0U; i < blocks.size(); ++i) {
-        out_block_byte_offsets[i] = a.labels[L_block[i]];
-    }
+    for (std::size_t i = 0U; i < blocks.size(); ++i) { out_block_byte_offsets[i] = a.labels[L_block[i]]; }
     return true;
 }
 

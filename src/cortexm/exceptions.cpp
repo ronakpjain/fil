@@ -97,10 +97,7 @@ Result<void> ExceptionController::enter(cpu::CpuState& state, const std::uint16_
         state.fp_lazy_active = true;
         state.fp_lazy_base = new_sp + kFpS0Offset;
         system_.setLspact(true);
-    } else if (ext_fp && state.fp_lazy_active) {
-        state.fp_lazy_active = false;
-        system_.setLspact(false);
-    }
+    } else if (ext_fp && state.fp_lazy_active) { state.fp_lazy_active = false; system_.setLspact(false); }
 
     const std::array<std::uint32_t, 8> frame{
         state.r[0], state.r[1], state.r[2], state.r[3], state.r[12], state.r[14],

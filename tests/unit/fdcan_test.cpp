@@ -89,17 +89,9 @@ struct TimedLink {
         bus.setEventLoop(&loop);
     }
 
-    void attachSender() {
-        ASSERT_TRUE(sender.attachBus(bus, "sender").hasValue());
-    }
-    void attachBoth() {
-        attachSender();
-        ASSERT_TRUE(receiver.attachBus(bus, "receiver").hasValue());
-    }
-    void startBoth() {
-        startController(sender);
-        startController(receiver);
-    }
+    void attachSender() { ASSERT_TRUE(sender.attachBus(bus, "sender").hasValue()); }
+    void attachBoth() { attachSender(); ASSERT_TRUE(receiver.attachBus(bus, "receiver").hasValue()); }
+    void startBoth() { startController(sender); startController(receiver); }
 
     fil::sim::EventLoop loop;
     fil::stm32g4::FdcanMessageRam ram;
@@ -293,10 +285,7 @@ TEST(FdcanTest, TimedTransmitUsesAheadOwnerClockForSharedBusRequest) {
     ram.storeWord(0U, offset, 0x123U << 18U);
     ram.storeWord(0U, offset + 4U, 1U << 16U);
     ram.storeWord(0U, offset + 8U, 0xa5U);
-    {
-        auto owner = loop.useOwner(board_owner);
-        writeWord(sender, fil::stm32g4::FdcanPeripheral::txbarOffset, 1U);
-    }
+    { auto owner = loop.useOwner(board_owner); writeWord(sender, fil::stm32g4::FdcanPeripheral::txbarOffset, 1U); }
 
     ASSERT_TRUE(loop.nextScheduledTime(fil::sim::shared_event_owner).has_value());
     EXPECT_EQ(*loop.nextScheduledTime(fil::sim::shared_event_owner), board_time);
@@ -793,9 +782,7 @@ TEST(FdcanTest, MissingAckGrowsTecEntersBusOffAndRecovers) {
     storeTxElement(ram, 0U, 0U, 0x123U, 0U);
     writeWord(sender, fil::stm32g4::FdcanPeripheral::txbarOffset, 1U);
     // Step in small slices so bus-off is observed before the recovery deadline.
-    for (std::uint32_t slice = 0; slice < 2'000U && !sender.busOff(); ++slice) {
-        runFor(loop, 10'000U);
-    }
+    for (std::uint32_t slice = 0; slice < 2'000U && !sender.busOff(); ++slice) { runFor(loop, 10'000U); }
 
     EXPECT_TRUE(sender.busOff());
     // MODEL CONTRACT: ISO 11898-1 TEC is an 8-bit counter; the model API
@@ -853,9 +840,7 @@ TEST(FdcanTest, ErrorCountersRaiseWarningAndPassiveStatus) {
     frame.dlc = 1U;
     frame.remote = true;
     frame.fd = true; // malformed: CAN-FD forbids remote request frames
-    for (std::uint32_t count = 0; count < 96U; ++count) {
-        ASSERT_FALSE(controller.receiveFrame(frame, count));
-    }
+    for (std::uint32_t count = 0; count < 96U; ++count) { ASSERT_FALSE(controller.receiveFrame(frame, count)); }
     EXPECT_TRUE(controller.errorWarning());
     EXPECT_FALSE(controller.errorPassive());
     EXPECT_EQ(controller.receiveErrorCounter(), 96U);
@@ -863,9 +848,7 @@ TEST(FdcanTest, ErrorCountersRaiseWarningAndPassiveStatus) {
         readWord(controller, fil::stm32g4::FdcanPeripheral::psrOffset);
     EXPECT_NE(warning_status & (1U << 6U), 0U);
     EXPECT_EQ(warning_status & 0x7U, 2U) << "PSR.LEC=2 (form error) for a malformed frame";
-    for (std::uint32_t count = 96U; count < 128U; ++count) {
-        ASSERT_FALSE(controller.receiveFrame(frame, count));
-    }
+    for (std::uint32_t count = 96U; count < 128U; ++count) { ASSERT_FALSE(controller.receiveFrame(frame, count)); }
     EXPECT_TRUE(controller.errorPassive());
     EXPECT_EQ(controller.receiveErrorCounter(), 128U);
     EXPECT_NE(readWord(controller, fil::stm32g4::FdcanPeripheral::psrOffset) & (1U << 5U), 0U);
@@ -1081,9 +1064,7 @@ TEST(FdcanTest, TxEventFifoPacksElementFieldsAndSofTimestamp) {
     for (std::uint32_t buffer = 0; buffer < 3U; ++buffer) {
         std::vector<std::uint8_t> payload{static_cast<std::uint8_t>(buffer), 0xaaU};
         const bool fd = buffer == 1U;
-        if (fd) {
-            payload.assign(12U, 0x5aU);
-        }
+        if (fd) { payload.assign(12U, 0x5aU); }
         storeTxElement(ram, 0U, buffer, identifiers[buffer], fd ? 9U : 2U, payload,
                        false, false, fd, fd, markers[buffer], true, fd);
         writeWord(sender, fil::stm32g4::FdcanPeripheral::txbarOffset, 1U << buffer);
@@ -1237,9 +1218,7 @@ TEST(FdcanTest, IlsPerrGroupDoesNotIncludeErrorPassiveOrLoggingOverflow) {
     malformed.dlc = 1U;
     malformed.remote = true;
     malformed.fd = true;
-    for (std::uint32_t count = 0; count < 128U; ++count) {
-        ASSERT_FALSE(controller.receiveFrame(malformed, count));
-    }
+    for (std::uint32_t count = 0; count < 128U; ++count) { ASSERT_FALSE(controller.receiveFrame(malformed, count)); }
     ASSERT_TRUE(controller.errorPassive());
     ASSERT_FALSE(lines.empty());
     EXPECT_EQ(lines.front(), 0U) << "IR.EP is routed by ILS.BERR (default line 0), not ILS.PERR";
@@ -1510,9 +1489,7 @@ TEST(FdcanTest, ErrorPassiveReceiverAcknowledgesAndReceives) {
     malformed.dlc = 1U;
     malformed.remote = true;
     malformed.fd = true;
-    for (std::uint32_t count = 0; count < 128U; ++count) {
-        ASSERT_FALSE(receiver.receiveFrame(malformed, count));
-    }
+    for (std::uint32_t count = 0; count < 128U; ++count) { ASSERT_FALSE(receiver.receiveFrame(malformed, count)); }
     ASSERT_TRUE(receiver.errorPassive());
 
     storeTxElement(ram, 0U, 0U, 0x123U, 2U, {0x11U, 0x22U});

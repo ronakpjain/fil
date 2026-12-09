@@ -51,10 +51,7 @@ protected:
 
     void cancelScheduled() noexcept {
         ++*generation_;
-        if (event_ != 0) {
-            static_cast<void>(eventLoop()->cancel(event_));
-            event_ = 0;
-        }
+        if (event_ != 0) { static_cast<void>(eventLoop()->cancel(event_)); event_ = 0; }
         deadline_.reset();
         callback_ = {};
     }

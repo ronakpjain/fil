@@ -27,9 +27,7 @@ template <std::integral Offset, std::integral Size, std::integral Total>
         if constexpr (std::signed_integral<T>) return value >= 0;
         return true;
     };
-    if (!is_nonnegative(offset) || !is_nonnegative(size) || !is_nonnegative(total)) {
-        return false;
-    }
+    if (!is_nonnegative(offset) || !is_nonnegative(size) || !is_nonnegative(total)) { return false; }
 
     using Common = std::common_type_t<
         std::make_unsigned_t<Offset>,

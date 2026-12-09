@@ -89,9 +89,7 @@ T* named(std::vector<std::unique_ptr<T>>& devices, const std::string_view name) 
     return nullptr;
 }
 template <typename Fn, typename... Vecs>
-void forEachDevice(Fn&& fn, Vecs&... vecs) {
-    (([&](auto& v) { for (auto& d : v) fn(*d); }(vecs)), ...);
-}
+void forEachDevice(Fn&& fn, Vecs&... vecs) { (([&](auto& v) { for (auto& d : v) fn(*d); }(vecs)), ...); }
 
 } // namespace
 
@@ -464,10 +462,7 @@ void Stm32G4::queuePeripheralEvent(const sim::SimTimeNs at, std::function<void(s
             adc_trigger_events_.erase(pending);
             cb(deadline);
         });
-    } catch (...) {
-        adc_trigger_events_.erase(pending);
-        throw;
-    }
+    } catch (...) { adc_trigger_events_.erase(pending); throw; }
 }
 
 void Stm32G4::cancelQueuedAdcTriggers() {

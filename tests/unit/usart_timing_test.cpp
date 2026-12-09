@@ -314,9 +314,7 @@ TEST(UsartTimingTest, RxLineSamplingAssemblesGpioDrivenFrames) {
     };
     drive(0U, false); // start bit
     constexpr std::uint8_t value = 0x55U;
-    for (std::uint32_t index = 0U; index < 8U; ++index) {
-        drive(bit * (index + 1U), ((value >> index) & 1U) != 0U);
-    }
+    for (std::uint32_t index = 0U; index < 8U; ++index) { drive(bit * (index + 1U), ((value >> index) & 1U) != 0U); }
     drive(bit * 9U, true); // stop bit
 
     ASSERT_EQ(loop.runDueEvents(frame).events_executed >= 9U, true);
@@ -413,9 +411,7 @@ TEST(UsartTimingTest, FifoTransmitThresholdDrivesTxftAndInterrupt) {
     const fil::sim::SimTimeNs frame = uart.frameDurationNs();
     ASSERT_TRUE(uart.write(0x08U, word, txftie, write_context));
 
-    for (std::uint8_t value = 0U; value < 8U; ++value) {
-        ASSERT_TRUE(uart.write(tdr, byte, value, write_context));
-    }
+    for (std::uint8_t value = 0U; value < 8U; ++value) { ASSERT_TRUE(uart.write(tdr, byte, value, write_context)); }
     EXPECT_EQ(uart.peekRegister(isr) & txft_flag, 0U) << "TXFIFO is full";
     static_cast<void>(loop.runDueEvents(frame));
     EXPECT_NE(uart.peekRegister(isr) & txft_flag, 0U) << "one empty TXFIFO location matches the 1/8 threshold";

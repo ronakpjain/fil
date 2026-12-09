@@ -35,9 +35,7 @@ struct ItmRun {
     std::uint64_t packet_count{0};      ///< Wire packets contributing to this run.
 
     /** @brief Timestamp in seconds as specified by the debug trace contract. */
-    [[nodiscard]] double seconds() const noexcept {
-        return static_cast<double>(time_ns) / 1'000'000'000.0;
-    }
+    [[nodiscard]] double seconds() const noexcept { return static_cast<double>(time_ns) / 1'000'000'000.0; }
 };
 
 /**
@@ -138,9 +136,7 @@ public:
             if (chunk == 3U) chunk = 2U;
             const std::uint8_t size_code = chunk == 4U ? 3U : static_cast<std::uint8_t>(chunk);
             packet.push_back(static_cast<std::uint8_t>((port << 3U) | size_code));
-            for (std::size_t index = 0U; index < chunk; ++index) {
-                packet.push_back(bytes[offset + index]);
-            }
+            for (std::size_t index = 0U; index < chunk; ++index) { packet.push_back(bytes[offset + index]); }
             offset += chunk;
         }
         return packet;
@@ -281,10 +277,7 @@ public:
         std::size_t offset = 0U;
         while (offset < pending_.size()) {
             const std::uint8_t header = pending_[offset];
-            if (header == 0x00U || header == 0x70U) {
-                ++offset;
-                continue;
-            }
+            if (header == 0x00U || header == 0x70U) { ++offset; continue; }
             const auto width = ItmStimulus::stimulusWidth(header);
             if (width == 0U) {
                 return Error{ErrorCategory::parse,

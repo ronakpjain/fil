@@ -54,9 +54,7 @@ bool TraceRecorder::passesFilter(const std::string_view type) const noexcept {
     return allowlist_.empty() || std::find(allowlist_.begin(), allowlist_.end(), type) != allowlist_.end();
 }
 
-bool TraceRecorder::records(const std::string_view type) const noexcept {
-    return enabled_ && passesFilter(type);
-}
+bool TraceRecorder::records(const std::string_view type) const noexcept { return enabled_ && passesFilter(type); }
 
 void TraceRecorder::beginLaneCapture(const std::size_t lane_count) {
     capture_mode_ = CaptureMode::lane_buffered;
@@ -71,36 +69,23 @@ void TraceRecorder::flushLaneCapture() {
     if (captured == 0U) return;
     std::vector<TraceRecord> pending;
     pending.reserve(captured);
-    for (auto& lane : lane_records_) {
-        for (auto& rec : lane) pending.push_back(std::move(rec));
-        lane.clear();
-    }
+    for (auto& lane : lane_records_) { for (auto& rec : lane) pending.push_back(std::move(rec)); lane.clear(); }
     std::stable_sort(pending.begin(), pending.end(),
         [](const TraceRecord& a, const TraceRecord& b) { return a.time_ns < b.time_ns; });
-    for (auto& rec : pending) {
-        rec.sequence = next_sequence_++;
-        appendRecord(std::move(rec));
-    }
+    for (auto& rec : pending) { rec.sequence = next_sequence_++; appendRecord(std::move(rec)); }
 }
 
 void TraceRecorder::appendRecord(TraceRecord record) {
     if (retain_records_) {
         records_.push_back(std::move(record));
-        if (observer_) {
-            const TraceRecord copy = records_.back();
-            observer_(copy);
-        }
-    } else if (observer_) {
-        observer_(record);
-    }
+        if (observer_) { const TraceRecord copy = records_.back(); observer_(copy); }
+    } else if (observer_) { observer_(record); }
 }
 
 std::uint64_t TraceRecorder::record(
     const SimTimeNs time_ns, std::string source, std::string type, std::vector<TraceField> fields) {
     if (!enabled_) return next_sequence_;
-    if (!passesFilter(type)) {
-        return capture_mode_ == CaptureMode::lane_buffered ? next_sequence_ : next_sequence_++;
-    }
+    if (!passesFilter(type)) { return capture_mode_ == CaptureMode::lane_buffered ? next_sequence_ : next_sequence_++; }
     if (capture_mode_ == CaptureMode::lane_buffered && currentLane() != coordinator_lane
         && currentLane() < lane_records_.size()) {
         lane_records_[currentLane()].push_back({time_ns, 0U, std::move(source), std::move(type), std::move(fields)});
@@ -116,9 +101,7 @@ std::uint64_t TraceRecorder::recordCanFrame(
     const CanTraceFrame& frame, std::string bus, std::string origin) {
     if (!enabled_) return next_sequence_;
     const char* type = transmit ? "can_tx" : "can_rx";
-    if (!passesFilter(type)) {
-        return capture_mode_ == CaptureMode::lane_buffered ? next_sequence_ : next_sequence_++;
-    }
+    if (!passesFilter(type)) { return capture_mode_ == CaptureMode::lane_buffered ? next_sequence_ : next_sequence_++; }
     std::ostringstream id;
     id << "0x" << std::hex << frame.id;
     std::vector<TraceField> fields{

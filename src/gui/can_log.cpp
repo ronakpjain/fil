@@ -9,9 +9,7 @@
 namespace fil::gui {
 namespace {
 
-char lower(char value) {
-    return value >= 'A' && value <= 'Z' ? static_cast<char>(value - 'A' + 'a') : value;
-}
+char lower(char value) { return value >= 'A' && value <= 'Z' ? static_cast<char>(value - 'A' + 'a') : value; }
 
 bool contains(std::string_view text, std::string_view query) {
     return !std::ranges::search(text, query, [](char lhs, char rhs) {
@@ -31,15 +29,9 @@ std::optional<std::uint32_t> hexId(std::string_view text) {
 }
 
 void appendCsvField(std::string& output, std::string_view field) {
-    if (field.find_first_of(",\"\r\n") == std::string_view::npos) {
-        output += field;
-        return;
-    }
+    if (field.find_first_of(",\"\r\n") == std::string_view::npos) { output += field; return; }
     output += '"';
-    for (const char character : field) {
-        if (character == '"') output += '"';
-        output += character;
-    }
+    for (const char character : field) { if (character == '"') output += '"'; output += character; }
     output += '"';
 }
 

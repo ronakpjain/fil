@@ -59,9 +59,7 @@ void SystemControl::advanceCycles(const std::uint64_t cycles) {
         const std::uint64_t total = cycles + systick_cycle_remainder_;
         ticks = total / 8U;
         systick_cycle_remainder_ = static_cast<std::uint32_t>(total % 8U);
-    } else {
-        systick_cycle_remainder_ = 0U;
-    }
+    } else { systick_cycle_remainder_ = 0U; }
     if (ticks == 0U) return;
     const std::uint32_t period = systick_load_ + 1U;
     if (systick_cycles_to_wrap_ == 0U) systick_cycles_to_wrap_ = period;
@@ -321,10 +319,7 @@ void SystemControl::writeWord(const std::uint32_t off, const std::uint32_t val, 
         break;
     case 0xed08U: vtor_ = merge(vtor_) & 0xffffff80U; break;
     case 0xed0cU:
-        if ((val >> 16U) == 0x05faU) {
-            aircr_ = val & 0x00000700U;
-            if (val & (1U << 2U)) reset_requested_ = true;
-        }
+        if ((val >> 16U) == 0x05faU) { aircr_ = val & 0x00000700U; if (val & (1U << 2U)) reset_requested_ = true; }
         break;
     case 0xed10U: scr_ = merge(scr_); break;
     case 0xed14U: ccr_ = merge(ccr_); break;

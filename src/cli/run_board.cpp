@@ -22,10 +22,7 @@ namespace fil::cli::detail {
 
 ExitCode runBoardCommand(
     const std::span<const std::string_view> args, std::ostream& out, std::ostream& err ) {
-    if (args.size() < 2) {
-        err << "fil: run requires a config path\n";
-        return ExitCode::usage_error;
-    }
+    if (args.size() < 2) { err << "fil: run requires a config path\n"; return ExitCode::usage_error; }
     RunArguments run;
     std::optional<std::uint32_t> stop_address;
     std::optional<std::string> stop_symbol;
@@ -33,42 +30,24 @@ ExitCode runBoardCommand(
     for (std::size_t index = 2; index < args.size(); ++index) {
         const std::string_view option = args[index];
         const auto consumed = run.consume(args, index, RunMode::board);
-        if (!consumed) {
-            err << "fil: " << consumed.error().message << '\n';
-            return ExitCode::usage_error;
-        }
+        if (!consumed) { err << "fil: " << consumed.error().message << '\n'; return ExitCode::usage_error; }
         if (consumed.value()) continue;
         if (option == "--stop-address" || option == "--stop-at-symbol") {
             const auto value = requireOptionValue(args, index);
-            if (!value) {
-                err << "fil: " << value.error().message << '\n';
-                return ExitCode::usage_error;
-            }
-            if (option == "--stop-at-symbol") {
-                stop_symbol.emplace(value.value());
-                continue;
-            }
+            if (!value) { err << "fil: " << value.error().message << '\n'; return ExitCode::usage_error; }
+            if (option == "--stop-at-symbol") { stop_symbol.emplace(value.value()); continue; }
             const auto parsed = parseUnsignedOption(option, value.value());
-            if (!parsed) {
-                err << "fil: " << parsed.error().message << '\n';
-                return ExitCode::usage_error;
-            }
+            if (!parsed) { err << "fil: " << parsed.error().message << '\n'; return ExitCode::usage_error; }
             if (parsed.value() > std::numeric_limits<std::uint32_t>::max()) {
                 err << "fil: --stop-address exceeds 32-bit target address space\n";
                 return ExitCode::usage_error;
             }
             stop_address = static_cast<std::uint32_t>(parsed.value());
-        } else {
-            err << "fil: unknown run option: " << option << '\n';
-            return ExitCode::usage_error;
-        }
+        } else { err << "fil: unknown run option: " << option << '\n'; return ExitCode::usage_error; }
     }
 
     auto board_config = config::loadBoardConfig(args[1]);
-    if (!board_config) {
-        err << "fil: " << formatError(board_config.error()) << '\n';
-        return ExitCode::config_error;
-    }
+    if (!board_config) { err << "fil: " << formatError(board_config.error()) << '\n'; return ExitCode::config_error; }
     auto board = sim::Board::load(board_config.value(), run.strict_mmio);
     if (!board) {
         err << "fil: " << formatError(board.error()) << '\n';
@@ -80,9 +59,7 @@ ExitCode runBoardCommand(
 
     sim::BoardRunOptions options;
     options.max_instructions = run.instruction_budget.value_or(board_config.value().run.max_instructions);
-    if (options.max_instructions == 0U) {
-        options.max_instructions = std::numeric_limits<std::uint64_t>::max();
-    }
+    if (options.max_instructions == 0U) { options.max_instructions = std::numeric_limits<std::uint64_t>::max(); }
     std::uint64_t resolved_duration_ns = 0U;
     if (run.duration_ns) {
         resolved_duration_ns = *run.duration_ns;

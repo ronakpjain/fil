@@ -47,17 +47,12 @@ struct LiveGdbSession::Implementation {
         RspTransport& transport = connection.transport();
         while (!closed && transport.inputPending()) {
             const auto packet = connection.readPacket();
-            if (!packet) {
-                closed = true;
-                return;
-            }
+            if (!packet) { closed = true; return; }
             if (!handle(*packet, running)) closed = true;
         }
     }
 
-    [[nodiscard]] bool reply(const std::string_view payload) {
-        return connection.sendPacket(payload);
-    }
+    [[nodiscard]] bool reply(const std::string_view payload) { return connection.sendPacket(payload); }
 
     [[nodiscard]] bool handle(std::string_view packet, bool running);
     [[nodiscard]] bool handleQuery(std::string_view packet);
@@ -135,10 +130,7 @@ public:
 
     void service(const bool running) override {
         acceptClients();
-        for (Client& client : clients_) {
-            if (client.session->closed()) continue;
-            client.session->service(running);
-        }
+        for (Client& client : clients_) { if (client.session->closed()) continue; client.session->service(running); }
         clients_.erase(
             std::remove_if( clients_.begin(), clients_.end(),
                 [](const Client& client) { return client.session->closed(); }
@@ -155,10 +147,7 @@ private:
         for (;;) {
             const int descriptor = ::accept(listener_, nullptr, nullptr);
             if (descriptor < 0) return;
-            if (!setNonBlocking(descriptor)) {
-                static_cast<void>(::close(descriptor));
-                continue;
-            }
+            if (!setNonBlocking(descriptor)) { static_cast<void>(::close(descriptor)); continue; }
             setNoSigPipe(descriptor);
             auto transport = std::make_unique<SocketTransport>(descriptor);
             auto session = std::make_unique<LiveGdbSession>(board_, *transport);
@@ -178,13 +167,9 @@ LiveGdbSession::LiveGdbSession(sim::Board& board, RspTransport& transport)
 
 LiveGdbSession::~LiveGdbSession() = default;
 
-void LiveGdbSession::service(const bool running) {
-    implementation_->service(running);
-}
+void LiveGdbSession::service(const bool running) { implementation_->service(running); }
 
-bool LiveGdbSession::closed() const noexcept {
-    return implementation_->closed;
-}
+bool LiveGdbSession::closed() const noexcept { return implementation_->closed; }
 
 std::unique_ptr<DebugEndpoint> createLiveGdbServer(
     sim::Board& board, const int listener_descriptor ) {

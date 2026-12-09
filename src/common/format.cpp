@@ -32,9 +32,7 @@ std::string hexValue(
     return result;
 }
 
-std::string hex32(const std::uint32_t value) {
-    return hexValue(value, 8U);
-}
+std::string hex32(const std::uint32_t value) { return hexValue(value, 8U); }
 
 void writeJsonEscaped(std::ostream& output, const std::string_view text) {
     for (const char value : text) {
@@ -56,9 +54,7 @@ void writeJsonEscaped(std::ostream& output, const std::string_view text) {
                 output.put('0');
                 output.put(kHexDigits[byte >> 4U]);
                 output.put(kHexDigits[byte & 0x0fU]);
-            } else {
-                output.put(static_cast<char>(byte));
-            }
+            } else { output.put(static_cast<char>(byte)); }
             break;
         }
     }

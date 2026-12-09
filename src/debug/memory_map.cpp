@@ -42,9 +42,7 @@ std::optional<std::string> memoryMapXml(const sim::Board& board) {
             // STM32G4 flash erases in 2 KiB pages; GDB requires a block size
             // as a child property, not an attribute.
             xml += "\">\n    <property name=\"blocksize\">0x800</property>\n  </memory>\n";
-        } else {
-            xml += "\"/>\n";
-        }
+        } else { xml += "\"/>\n"; }
     }
     xml += "</memory-map>\n";
     return xml;

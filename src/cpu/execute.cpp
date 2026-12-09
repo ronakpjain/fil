@@ -65,10 +65,7 @@ float evaluateFloat(CpuState& s, Op op) {
     if (raised & FE_OVERFLOW) s.fpscr |= fpscr::ofc;
     if (raised & FE_UNDERFLOW) s.fpscr |= fpscr::ufc;
     if (raised & FE_INEXACT) s.fpscr |= fpscr::ixc;
-    if ((s.fpscr & fpscr::fz) && isSubnormal(r)) {
-        r = std::copysign(0.0F, r);
-        s.fpscr |= fpscr::ufc | fpscr::ixc;
-    }
+    if ((s.fpscr & fpscr::fz) && isSubnormal(r)) { r = std::copysign(0.0F, r); s.fpscr |= fpscr::ufc | fpscr::ixc; }
     if ((s.fpscr & fpscr::dn) && std::isnan(r)) r = std::bit_cast<float>(fpscr::default_nan);
     return r;
 }

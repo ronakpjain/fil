@@ -33,10 +33,7 @@ ExitCode debugBoardCommand(
         const std::string_view option = args[index];
         if (option == "--cross-board-window-ns") {
             const auto value = nextOptionValue(args, index);
-            if (!value) {
-                err << "fil: --cross-board-window-ns requires a value\n";
-                return ExitCode::usage_error;
-            }
+            if (!value) { err << "fil: --cross-board-window-ns requires a value\n"; return ExitCode::usage_error; }
             const auto parsed = config::parseUnsigned(*value);
             if (!parsed) {
                 err << "fil: --cross-board-window-ns requires a non-negative nanosecond value\n";
@@ -52,10 +49,7 @@ ExitCode debugBoardCommand(
             debug_board_name = std::string(*value);
         } else if (option == "--gdb-port" || option == "--gdb-address" || option == "--telnet-port") {
             const auto value = nextOptionValue(args, index);
-            if (!value) {
-                err << "fil: " << option << " requires a value\n";
-                return ExitCode::usage_error;
-            }
+            if (!value) { err << "fil: " << option << " requires a value\n"; return ExitCode::usage_error; }
             if (option == "--gdb-address") {
                 if (value->empty()) {
                     err << "fil: --gdb-address requires a non-empty address\n";
@@ -75,10 +69,7 @@ ExitCode debugBoardCommand(
         else if (option == "--once") options.once = true;
         else if (option == "--strict-mmio") strict_mmio = true;
         else if (option == "--lenient-mmio") strict_mmio = false;
-        else {
-            err << "fil: unknown debug option: " << option << '\n';
-            return ExitCode::usage_error;
-        }
+        else { err << "fil: unknown debug option: " << option << '\n'; return ExitCode::usage_error; }
     }
 
     auto board_config = config::loadBoardConfig(args[1]);
@@ -89,10 +80,7 @@ ExitCode debugBoardCommand(
                 return ExitCode::usage_error;
             }
             auto world = sim::World::load(network_config.value(), strict_mmio);
-            if (!world) {
-                err << "fil: " << formatError(world.error()) << '\n';
-                return ExitCode::runtime_error;
-            }
+            if (!world) { err << "fil: " << formatError(world.error()) << '\n'; return ExitCode::runtime_error; }
             auto* selected = world.value()->board(*debug_board_name);
             if (!selected) {
                 err << "fil: unknown debug board: " << *debug_board_name << '\n';
@@ -101,17 +89,11 @@ ExitCode debugBoardCommand(
             world.value()->setDiagnosticsEnabled(false);
             std::vector<sim::ExpectationCheck> expectations;
             auto scheduled = scheduleConfiguredStimuli(network_config.value(), *world.value(), expectations);
-            if (!scheduled) {
-                err << "fil: " << formatError(scheduled.error()) << '\n';
-                return ExitCode::config_error;
-            }
+            if (!scheduled) { err << "fil: " << formatError(scheduled.error()) << '\n'; return ExitCode::config_error; }
             sim::ExpectationEvaluator evaluator(world.value()->trace(), expectations);
             options.world = world.value().get();
             auto served = debug::serveGdb(*selected, options, out);
-            if (!served) {
-                err << "fil: " << formatError(served.error()) << '\n';
-                return ExitCode::runtime_error;
-            }
+            if (!served) { err << "fil: " << formatError(served.error()) << '\n'; return ExitCode::runtime_error; }
             return ExitCode::success;
         }
         err << "fil: " << formatError(board_config.error()) << '\n';
@@ -128,10 +110,7 @@ ExitCode debugBoardCommand(
         return ExitCode::usage_error;
     }
     auto served = debug::serveGdb(*board.value(), options, out);
-    if (!served) {
-        err << "fil: " << formatError(served.error()) << '\n';
-        return ExitCode::runtime_error;
-    }
+    if (!served) { err << "fil: " << formatError(served.error()) << '\n'; return ExitCode::runtime_error; }
     return ExitCode::success;
 }
 

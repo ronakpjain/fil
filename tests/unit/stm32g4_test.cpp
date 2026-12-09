@@ -280,9 +280,7 @@ TEST(Stm32G4Test, AdcCommonCkmodeClocksSeparateGroupsAndHonorsPartialCcrWrites) 
     ASSERT_TRUE(adc3.write(0x08U, word, 1U, {}));
     ASSERT_TRUE(adc4.write(0x08U, word, 1U, {}));
     ASSERT_TRUE(adc5.write(0x08U, word, 1U, {}));
-    for (auto* adc : {&adc1, &adc2, &adc3, &adc4, &adc5}) {
-        ASSERT_TRUE(adc->write(0x08U, word, 1U | (1U << 2U), {}));
-    }
+    for (auto* adc : {&adc1, &adc2, &adc3, &adc4, &adc5}) { ASSERT_TRUE(adc->write(0x08U, word, 1U | (1U << 2U), {})); }
     EXPECT_EQ(events.nextScheduledTime(), 89U) << "ADC3/4 use 170 MHz HCLK (15 conversion cycles, rounded up)";
     ASSERT_EQ(events.runDueEvents(1000U).events_executed, 5U);
     const std::array<fil::stm32g4::AdcPeripheral*, 5> adcs{&adc1, &adc2, &adc3, &adc4, &adc5};
@@ -451,9 +449,7 @@ TEST_P(Stm32G4HookMutationTest, PublicAdcHookChangesForceGlobalDispatch) {
         rig.adc->setSampleCallback([](const fil::stm32g4::AdcSample&) {});
     } else if (mutation == 1U) {
         rig.adc->setInterruptCallback([]() {});
-    } else {
-        rig.adc->setInterruptLevelCallback([](std::uint32_t, bool) {});
-    }
+    } else { rig.adc->setInterruptLevelCallback([](std::uint32_t, bool) {}); }
     rig.observe();
     ASSERT_EQ(rig.events.runOwnedEvents(rig.owner, 10U).events_executed, 1U);
     ASSERT_EQ(rig.observations.size(), 1U);

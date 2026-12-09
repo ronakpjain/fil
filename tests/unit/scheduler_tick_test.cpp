@@ -16,9 +16,7 @@ namespace {
 std::optional<std::uint32_t> schedulerSymbol(
     const fil::elf::ElfImage& image, const std::string_view name
 ) {
-    for (const auto& symbol : image.symbols()) {
-        if (symbol.name == name) return symbol.address;
-    }
+    for (const auto& symbol : image.symbols()) { if (symbol.name == name) return symbol.address; }
     return std::nullopt;
 }
 

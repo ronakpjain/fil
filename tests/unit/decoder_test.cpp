@@ -47,9 +47,7 @@ void expectDecoded(std::initializer_list<DecodeCase> cases) {
         EXPECT_TRUE(decoded);
         if (!decoded) continue;
         const auto field = [](const auto& want, const auto got, const char* name) {
-            if (want) {
-                EXPECT_EQ(got, *want) << name;
-            }
+            if (want) { EXPECT_EQ(got, *want) << name; }
         };
         field(expected.kind, decoded->kind, "kind");
         field(expected.form, decoded->form, "form");

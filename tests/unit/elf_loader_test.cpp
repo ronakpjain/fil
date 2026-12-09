@@ -45,9 +45,7 @@ void writeU32(std::vector<std::uint8_t>& bytes, const std::size_t offset, const 
 TEST(ElfLoaderTest, LoadsSplitAddressImage) {
     const auto image = fil::elf::load(fixture_path);
     EXPECT_TRUE(image.hasValue()) << "loads synthetic ELF fixture";
-    if (!image) {
-        return;
-    }
+    if (!image) { return; }
 
     EXPECT_TRUE(image.value().entryPoint() == 0x08000009U) << "reads ELF entry point";
     EXPECT_TRUE(image.value().initialMsp() == 0x20020000U) << "reads initial MSP";
@@ -69,10 +67,7 @@ TEST(ElfLoaderTest, LoadsSplitAddressImage) {
 /// @brief Verifies symbol and ARM build-attribute parsing.
 TEST(ElfLoaderTest, LoadsSymbolsAndAttributes) {
     const auto image = fil::elf::load(fixture_path);
-    if (!image) {
-        EXPECT_TRUE(false) << "fixture is available for metadata test";
-        return;
-    }
+    if (!image) { EXPECT_TRUE(false) << "fixture is available for metadata test"; return; }
 
     const fil::elf::ElfSymbol* reset = image.value().symbolAtOrBefore(0x0800000aU);
     EXPECT_TRUE(reset != nullptr && reset->name == "Reset_Handler") << "finds nearest function symbol";

@@ -43,9 +43,7 @@ constexpr std::uint32_t sr_pgserr = 1U << 7U;
 constexpr std::uint32_t sr_bsy = 1U << 16U;
 constexpr std::uint32_t opt_dbank = 1U << 22U;
 
-std::vector<std::uint8_t> erasedPage(const std::uint32_t size) {
-    return std::vector<std::uint8_t>(size, 0xffU);
-}
+std::vector<std::uint8_t> erasedPage(const std::uint32_t size) { return std::vector<std::uint8_t>(size, 0xffU); }
 
 /** @brief Wires a FLASH peripheral to a memory backing exactly like Stm32G4 does. */
 void attachEraseToMemory(
@@ -731,9 +729,7 @@ TEST(FlashPeripheralTest, LatencyBelowClockRequirementIsDiagnosed) {
     for (const auto& record : trace.records()) {
         if (record.source != "FLASH" || record.type != "clock_diagnostic") continue;
         for (const auto& field : record.fields) {
-            if (field.first == "reason" && field.second.find("LATENCY") != std::string::npos) {
-                diagnosed = true;
-            }
+            if (field.first == "reason" && field.second.find("LATENCY") != std::string::npos) { diagnosed = true; }
         }
     }
     EXPECT_TRUE(diagnosed) << "0 wait states at 170 MHz is illegal";

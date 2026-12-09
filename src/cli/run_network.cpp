@@ -112,10 +112,7 @@ std::string summarizeExpectationRows(const std::vector<ExpectationRow>& rows) {
     if (passed != 0U) parts.push_back(std::to_string(passed) + " passed");
     if (other != 0U) parts.push_back(std::to_string(other) + " pending");
     std::string summary;
-    for (const std::string& part : parts) {
-        if (!summary.empty()) summary += ", ";
-        summary += part;
-    }
+    for (const std::string& part : parts) { if (!summary.empty()) summary += ", "; summary += part; }
     return summary;
 }
 
@@ -157,29 +154,20 @@ std::string summarizeExpectationRows(const std::vector<ExpectationRow>& rows) {
 } // namespace
  ExitCode runNetworkCommand(
     const std::span<const std::string_view> args, std::ostream& out, std::ostream& err ) {
-    if (args.size() < 2) {
-        err << "fil: run requires a config path\n";
-        return ExitCode::usage_error;
-    }
+    if (args.size() < 2) { err << "fil: run requires a config path\n"; return ExitCode::usage_error; }
  RunArguments run;
     std::vector<PendingCanInjection> injections;
  for (std::size_t index = 2; index < args.size(); ++index) {
         const std::string_view option = args[index];
         const auto consumed = run.consume(args, index, RunMode::network);
-        if (!consumed) {
-            err << "fil: " << consumed.error().message << '\n';
-            return ExitCode::usage_error;
-        }
+        if (!consumed) { err << "fil: " << consumed.error().message << '\n'; return ExitCode::usage_error; }
         if (consumed.value()) continue;
         if (option != "--inject-can") {
             err << "fil: unknown run option: " << option << '\n';
             return ExitCode::usage_error;
         }
         const auto value = requireOptionValue(args, index);
-        if (!value) {
-            err << "fil: " << value.error().message << '\n';
-            return ExitCode::usage_error;
-        }
+        if (!value) { err << "fil: " << value.error().message << '\n'; return ExitCode::usage_error; }
         auto injection = parseCanInjection(value.value());
         if (!injection) {
             err << "fil: invalid --inject-can value: " << injection.error().message << '\n';
@@ -246,10 +234,7 @@ std::string summarizeExpectationRows(const std::vector<ExpectationRow>& rows) {
     bool unexpected_breakpoint = false;
     if (!run.allow_breakpoint) {
         for (const auto& board : result.value().boards) {
-            if (board.result.reason == sim::BoardStopReason::breakpoint) {
-                unexpected_breakpoint = true;
-                break;
-            }
+            if (board.result.reason == sim::BoardStopReason::breakpoint) { unexpected_breakpoint = true; break; }
         }
     }
     const bool unmet_expectation = expectation_evaluator.hasFailures();
@@ -276,10 +261,7 @@ std::string summarizeExpectationRows(const std::vector<ExpectationRow>& rows) {
     }
     out << style.bold() << "network: " << network_config.value().name << style.reset() << '\n';
     printReportLines(out, 2U, summary, style);
-    if (!expectation_rows.empty()) {
-        out << '\n';
-        printExpectationRows(out, expectation_rows, style);
-    }
+    if (!expectation_rows.empty()) { out << '\n'; printExpectationRows(out, expectation_rows, style); }
     std::size_t board_name_width = 0U;
     for (const auto& board : result.value().boards) {
         board_name_width = std::max(board_name_width, board.name.size());
@@ -303,9 +285,7 @@ std::string summarizeExpectationRows(const std::vector<ExpectationRow>& rows) {
             out << "  clock: " << instance->peripherals().rcc().systemClockHz() << " Hz";
             unknown = instance->peripherals().router().unknownAccesses();
         }
-        if (!unknown.empty()) {
-            out << "  unknown_mmio: " << style.red() << unknown.size() << style.reset();
-        }
+        if (!unknown.empty()) { out << "  unknown_mmio: " << style.red() << unknown.size() << style.reset(); }
         out << '\n';
         for (const auto& access : unknown) {
             out << "    " << style.red() << "unknown_mmio: " << formatHexWord(access.address)

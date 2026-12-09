@@ -438,10 +438,7 @@ TEST(MemoryBusTest, MaterializesElfLoadImage) {
 TEST(MemoryBusTest, BuildsMcuResetMap) {
     const auto fixture = std::filesystem::path(FIL_SOURCE_DIR) / "tests/fixtures/elf/split_image.elf";
     const auto image = fil::elf::load(fixture);
-    if (!image) {
-        EXPECT_TRUE(false) << "loads ELF fixture for MCU map";
-        return;
-    }
+    if (!image) { EXPECT_TRUE(false) << "loads ELF fixture for MCU map"; return; }
     const fil::config::McuConfig mcu{
         1, "fixture-mcu", 0x08000000U, 0x1000U,
         0x20000000U, 0x20000U, 0x10000000U, 0x8000U,

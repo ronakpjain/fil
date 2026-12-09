@@ -142,9 +142,7 @@ std::vector<JitBasicBlock> buildBlocks(
                     const std::uint32_t target = computeBranchTarget(d, pc);
                     enqueue(target);
                     if (d.kind != InstrKind::b || d.condition != Condition::al) enqueue(next);
-                } else if (d.kind == InstrKind::blx) {
-                    enqueue(next);
-                }
+                } else if (d.kind == InstrKind::blx) { enqueue(next); }
                 break;
             }
             pc = next;
@@ -168,15 +166,9 @@ std::vector<JitBasicBlock> buildBlocks(
         std::uint32_t pc = blk.start_pc;
         blk.end = JitBlockEnd::fallthrough;
         while (blk.ops.size() < kMaxOpsPerBlock) {
-            if (!blk.ops.empty() && pc_to_block.contains(pc)) {
-                blk.end = JitBlockEnd::fallthrough;
-                break;
-            }
+            if (!blk.ops.empty() && pc_to_block.contains(pc)) { blk.end = JitBlockEnd::fallthrough; break; }
             JitBlockOp op;
-            if (!decodeAt(pc, op)) {
-                blk.end = JitBlockEnd::fallback;
-                break;
-            }
+            if (!decodeAt(pc, op)) { blk.end = JitBlockEnd::fallback; break; }
             blk.ops.push_back(op);
             pc += op.size;
             const auto& d = op.decoded;
@@ -190,9 +182,7 @@ std::vector<JitBasicBlock> buildBlocks(
                 } else if (d.kind == InstrKind::cbz || d.kind == InstrKind::cbnz) {
                     blk.target_pc = computeBranchTarget(d, op.pc);
                     blk.end = JitBlockEnd::conditional;
-                } else {
-                    blk.end = JitBlockEnd::indirect;
-                }
+                } else { blk.end = JitBlockEnd::indirect; }
                 break;
             }
         }
@@ -215,9 +205,7 @@ std::vector<JitBasicBlock> buildBlocks(
                 // Not-taken conditional branch costs 1 cycle; taken costs base_cycles + taken_penalty.
                 blk.taken_cycles = total_seq - 1U + last.base_cycles
                     + (blk.target_pc != blk.end_pc ? last.taken_penalty : 0U);
-            } else if (blk.end == JitBlockEnd::indirect) {
-                blk.taken_cycles = total_seq + last.taken_penalty;
-            }
+            } else if (blk.end == JitBlockEnd::indirect) { blk.taken_cycles = total_seq + last.taken_penalty; }
         }
 
         // Link internal edges.
@@ -227,9 +215,7 @@ std::vector<JitBasicBlock> buildBlocks(
             }
         }
         if (blk.end == JitBlockEnd::fallthrough || blk.end == JitBlockEnd::conditional) {
-            if (const auto it = pc_to_block.find(blk.end_pc); it != pc_to_block.end()) {
-                blk.fall_block = it->second;
-            }
+            if (const auto it = pc_to_block.find(blk.end_pc); it != pc_to_block.end()) { blk.fall_block = it->second; }
         }
 
         // Detect effect-free self-loop (e.g. nop* + b, wfi + b, barrier* + b).
@@ -302,10 +288,7 @@ struct NativeJit::Impl {
     std::uint8_t* installCode(const void* data, const std::size_t byte_count) noexcept {
 #if defined(FIL_NATIVE_JIT_AARCH64) || defined(FIL_NATIVE_JIT_X86_64)
         if (!ensureArena()) return nullptr;
-        if (sealed) {
-            if (::mprotect(arena, capacity, PROT_READ | PROT_WRITE) != 0) return nullptr;
-            sealed = false;
-        }
+        if (sealed) { if (::mprotect(arena, capacity, PROT_READ | PROT_WRITE) != 0) return nullptr; sealed = false; }
         constexpr std::size_t kProbePrefix = 16U;
         const std::size_t aligned = (byte_count + 15U) & ~std::size_t{15U};
         if (used + kProbePrefix + aligned > capacity) {
@@ -336,9 +319,7 @@ struct NativeJit::Impl {
         const std::uint32_t cur_nonseq_stall, NativeJitStats& stats ) {
         const std::uint32_t cur_code_size = static_cast<std::uint32_t>(
             std::min<std::size_t>(code.size(), kMaxDispatchCodeSize));
-        if (entry_pc < base || entry_pc - base >= cur_code_size || (entry_pc & 1U) != 0U) {
-            return false;
-        }
+        if (entry_pc < base || entry_pc - base >= cur_code_size || (entry_pc & 1U) != 0U) { return false; }
         if (!valid || exec_gen != cur_exec_gen || flash_gen != cur_flash_gen
             || seq_stall != cur_seq_stall || nonseq_stall != cur_nonseq_stall
             || code_base != base || code_size != cur_code_size) {
@@ -385,9 +366,7 @@ struct NativeJit::Impl {
 #else
         return false;
 #endif
-        if (entry_fn == nullptr) {
-            entry_fn = std::bit_cast<EntryFn>(installed);
-        }
+        if (entry_fn == nullptr) { entry_fn = std::bit_cast<EntryFn>(installed); }
         for (std::size_t i = 0U; i < blocks.size(); ++i) {
             const std::uint32_t pc = blocks[i].start_pc;
             const std::size_t idx = static_cast<std::size_t>((pc - base) >> 1U);
@@ -413,9 +392,7 @@ bool NativeJit::hostSupported() noexcept {
 #endif
 }
 
-void NativeJit::invalidate() noexcept {
-    if (impl_) impl_->resetCache();
-}
+void NativeJit::invalidate() noexcept { if (impl_) impl_->resetCache(); }
 
 bool NativeJit::supportsInstruction(const DecodedInstruction& d) noexcept {
     if (d.condition != Condition::al && d.kind != InstrKind::b) return false;
@@ -485,9 +462,7 @@ bool NativeJit::supportsInstruction(const DecodedInstruction& d) noexcept {
     case InstrKind::ror:
     case InstrKind::rrx:
         if (d.rd >= 15U || d.rd == 13U) return false;
-        if (d.form == OperandForm::immediate || d.kind == InstrKind::rrx) {
-            return d.rm < 15U && d.rm != 13U;
-        }
+        if (d.form == OperandForm::immediate || d.kind == InstrKind::rrx) { return d.rm < 15U && d.rm != 13U; }
         return d.form == OperandForm::register_value && d.rn < 15U && d.rn != 13U && d.rm < 15U && d.rm != 13U;
 
     case InstrKind::mul:
@@ -586,9 +561,7 @@ bool NativeJit::isPureIdleLoop(
         if (static_cast<std::uint64_t>(off) + sz > win.size) return false;
         const auto d = wide ? decode32(first, readHalfword(code, off + 2U)) : decode16(first);
         if (!d) return false;
-        if (d->kind == InstrKind::b && d->condition == Condition::al) {
-            return computeBranchTarget(*d, cur) == pc;
-        }
+        if (d->kind == InstrKind::b && d->condition == Condition::al) { return computeBranchTarget(*d, cur) == pc; }
         if (!isPureNoopKind(d->kind)) return false;
         cur += sz;
     }
@@ -610,10 +583,7 @@ NativeRunResult NativeJit::execute(
 
     const std::uint32_t entry_pc = cpu.r[15];
     mem::MemoryBus::DirectReadWindow code_window;
-    if (!memory.directFetchWindow(entry_pc, code_window)) {
-        result.reason = NativeExitReason::fallback;
-        return result;
-    }
+    if (!memory.directFetchWindow(entry_pc, code_window)) { result.reason = NativeExitReason::fallback; return result; }
 
     // Look up or lazily compile entry_pc.
     const std::uint64_t cur_exec_gen = memory.executionGeneration();
@@ -637,9 +607,7 @@ NativeRunResult NativeJit::execute(
         if (sp >= 4U) static_cast<void>(memory.directWriteWindow(sp - 4U, sram_win));
     }
     mem::MemoryBus::DirectWriteWindow ccm_win{};
-    if (memory.directWriteWindow(0x10000000U, ccm_win) && ccm_win.begin == sram_win.begin) {
-        ccm_win = {};
-    }
+    if (memory.directWriteWindow(0x10000000U, ccm_win) && ccm_win.begin == sram_win.begin) { ccm_win = {}; }
 
     NativeRunContext ctx{};
     ctx.cpu = &cpu;

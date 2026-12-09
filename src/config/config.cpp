@@ -30,22 +30,16 @@ public:
     Result<JsonValue> parse() {
         skipWhitespace();
         auto value = parseValue();
-        if (!value) {
-            return value.error();
-        }
+        if (!value) { return value.error(); }
         skipWhitespace();
-        if (position_ != input_.size()) {
-            return makeError("unexpected characters after JSON value");
-        }
+        if (position_ != input_.size()) { return makeError("unexpected characters after JSON value"); }
         return std::move(value).value();
     }
 
 private:
     /// @brief Parses the next JSON value based on its leading byte.
     Result<JsonValue> parseValue() {
-        if (position_ == input_.size()) {
-            return makeError("expected a JSON value");
-        }
+        if (position_ == input_.size()) { return makeError("expected a JSON value"); }
 
         switch (input_[position_]) {
         case '{':
@@ -54,9 +48,7 @@ private:
             return parseArray();
         case '"': {
             auto string = parseString();
-            if (!string) {
-                return string.error();
-            }
+            if (!string) { return string.error(); }
             return JsonValue{std::move(string).value()};
         }
         case 't': return parseLiteral("true", JsonValue{true});
@@ -74,40 +66,26 @@ private:
         ++position_;
         skipWhitespace();
         JsonValue::Object object;
-        if (consume('}')) {
-            return JsonValue{std::move(object)};
-        }
+        if (consume('}')) { return JsonValue{std::move(object)}; }
  while (true) {
             if (position_ == input_.size() || input_[position_] != '"') {
                 return makeError("expected a quoted object key");
             }
             auto key = parseString();
-            if (!key) {
-                return key.error();
-            }
+            if (!key) { return key.error(); }
             for (const auto& [existing, value] : object) {
                 static_cast<void>(value);
-                if (existing == key.value()) {
-                    return makeError("duplicate object key '" + key.value() + "'");
-                }
+                if (existing == key.value()) { return makeError("duplicate object key '" + key.value() + "'"); }
             }
  skipWhitespace();
-            if (!consume(':')) {
-                return makeError("expected ':' after object key");
-            }
+            if (!consume(':')) { return makeError("expected ':' after object key"); }
             skipWhitespace();
             auto value = parseValue();
-            if (!value) {
-                return value.error();
-            }
+            if (!value) { return value.error(); }
             object.emplace_back( std::move(key).value(), std::make_unique<JsonValue>(std::move(value).value()) );
  skipWhitespace();
-            if (consume('}')) {
-                return JsonValue{std::move(object)};
-            }
-            if (!consume(',')) {
-                return makeError("expected ',' or '}' in object");
-            }
+            if (consume('}')) { return JsonValue{std::move(object)}; }
+            if (!consume(',')) { return makeError("expected ',' or '}' in object"); }
             skipWhitespace();
         }
     }
@@ -117,22 +95,14 @@ private:
         ++position_;
         skipWhitespace();
         JsonValue::Array array;
-        if (consume(']')) {
-            return JsonValue{std::move(array)};
-        }
+        if (consume(']')) { return JsonValue{std::move(array)}; }
  while (true) {
             auto value = parseValue();
-            if (!value) {
-                return value.error();
-            }
+            if (!value) { return value.error(); }
             array.push_back(std::move(value).value());
             skipWhitespace();
-            if (consume(']')) {
-                return JsonValue{std::move(array)};
-            }
-            if (!consume(',')) {
-                return makeError("expected ',' or ']' in array");
-            }
+            if (consume(']')) { return JsonValue{std::move(array)}; }
+            if (!consume(',')) { return makeError("expected ',' or ']' in array"); }
             skipWhitespace();
         }
     }
@@ -143,19 +113,12 @@ private:
         std::string result;
         while (position_ < input_.size()) {
             const char character = input_[position_++];
-            if (character == '"') {
-                return result;
-            }
+            if (character == '"') { return result; }
             if (static_cast<std::uint8_t>(character) < 0x20U) {
                 return makeError("unescaped control character in string");
             }
-            if (character != '\\') {
-                result.push_back(character);
-                continue;
-            }
-            if (position_ == input_.size()) {
-                return makeError("unterminated string escape");
-            }
+            if (character != '\\') { result.push_back(character); continue; }
+            if (position_ == input_.size()) { return makeError("unterminated string escape"); }
             const char escaped = input_[position_++];
             switch (escaped) {
             case '"': case '\\': case '/': result.push_back(escaped);
@@ -172,9 +135,7 @@ private:
                 break;
             case 'u': {
                 auto codepoint = parseUnicodeEscape();
-                if (!codepoint) {
-                    return codepoint.error();
-                }
+                if (!codepoint) { return codepoint.error(); }
                 appendUtf8(result, codepoint.value());
                 break;
             }
@@ -186,9 +147,7 @@ private:
 
     /// @brief Parses one four-digit JSON Unicode escape.
     Result<std::uint32_t> parseUnicodeEscape() {
-        if (input_.size() - position_ < 4) {
-            return makeError("incomplete Unicode escape");
-        }
+        if (input_.size() - position_ < 4) { return makeError("incomplete Unicode escape"); }
         std::uint32_t value = 0;
         for (std::int32_t index = 0; index < 4; ++index) {
             const char digit = input_[position_++];
@@ -199,9 +158,7 @@ private:
                 value |= static_cast<std::uint32_t>(digit - 'a' + 10);
             } else if (digit >= 'A' && digit <= 'F') {
                 value |= static_cast<std::uint32_t>(digit - 'A' + 10);
-            } else {
-                return makeError("invalid Unicode escape");
-            }
+            } else { return makeError("invalid Unicode escape"); }
         }
         if (value >= 0xd800U && value <= 0xdfffU) {
             return makeError("Unicode surrogate pairs are not supported in config files");
@@ -244,9 +201,7 @@ private:
 
     /// @brief Parses a fixed JSON literal such as true, false, or null.
     Result<JsonValue> parseLiteral(const std::string_view literal, JsonValue value) {
-        if (input_.substr(position_, literal.size()) != literal) {
-            return makeError("invalid JSON literal");
-        }
+        if (input_.substr(position_, literal.size()) != literal) { return makeError("invalid JSON literal"); }
         position_ += literal.size();
         return value;
     }
@@ -255,19 +210,14 @@ private:
     void skipWhitespace() {
         while (position_ < input_.size()) {
             const char character = input_[position_];
-            if (character != ' ' && character != '\t' && character != '\r' && character != '\n') {
-                break;
-            }
+            if (character != ' ' && character != '\t' && character != '\r' && character != '\n') { break; }
             ++position_;
         }
     }
 
     /// @brief Consumes an expected byte when present.
     bool consume(const char expected) {
-        if (position_ < input_.size() && input_[position_] == expected) {
-            ++position_;
-            return true;
-        }
+        if (position_ < input_.size() && input_[position_] == expected) { ++position_; return true; }
         return false;
     }
 
@@ -279,9 +229,7 @@ private:
             if (input_[index] == '\n') {
                 ++line;
                 column = 1;
-            } else {
-                ++column;
-            }
+            } else { ++column; }
         }
         return Error{
             ErrorCategory::parse, std::move(message), SourceContext{path_, line, column},
@@ -300,14 +248,10 @@ Error configError(const std::filesystem::path& path, std::string message) {
 /// @brief Reads and parses one JSON configuration document.
 static Result<JsonValue> loadJson(const std::filesystem::path& path) {
     std::ifstream input(path, std::ios::binary);
-    if (!input) {
-        return Error{ErrorCategory::io, "unable to open config file", SourceContext{path, 0, 0}};
-    }
+    if (!input) { return Error{ErrorCategory::io, "unable to open config file", SourceContext{path, 0, 0}}; }
     std::ostringstream contents;
     contents << input.rdbuf();
-    if (input.bad()) {
-        return Error{ErrorCategory::io, "failed while reading config file", SourceContext{path, 0, 0}};
-    }
+    if (input.bad()) { return Error{ErrorCategory::io, "failed while reading config file", SourceContext{path, 0, 0}}; }
     const std::string text = contents.str();
     return JsonParser(text, path).parse();
 }
@@ -315,9 +259,7 @@ static Result<JsonValue> loadJson(const std::filesystem::path& path) {
 /// @brief Finds an object member without modifying insertion order.
 const JsonValue* find(const JsonValue::Object& object, const std::string_view key) {
     for (const auto& [candidate, value] : object) {
-        if (candidate == key) {
-            return value.get();
-        }
+        if (candidate == key) { return value.get(); }
     }
     return nullptr;
 }
@@ -326,9 +268,7 @@ const JsonValue* find(const JsonValue::Object& object, const std::string_view ke
 Result<const JsonValue::Object*> requireObject( const JsonValue& value,
     const std::filesystem::path& path, const std::string_view description ) {
     const auto* object = std::get_if<JsonValue::Object>(&value.storage);
-    if (object == nullptr) {
-        return configError(path, std::string(description) + " must be an object");
-    }
+    if (object == nullptr) { return configError(path, std::string(description) + " must be an object"); }
     return object;
 }
 
@@ -336,9 +276,7 @@ Result<const JsonValue::Object*> requireObject( const JsonValue& value,
 Result<const JsonValue*> requireField( const JsonValue::Object& object,
     const std::filesystem::path& path, const std::string_view key ) {
     const JsonValue* value = find(object, key);
-    if (value == nullptr) {
-        return configError(path, "missing required key '" + std::string(key) + "'");
-    }
+    if (value == nullptr) { return configError(path, "missing required key '" + std::string(key) + "'"); }
     return value;
 }
 
@@ -363,9 +301,7 @@ Result<std::string> requireString( const JsonValue::Object& object,
 Result<std::string> stringValue( const JsonValue& value, const std::filesystem::path& path, const std::string_view key
 ) {
     const auto* string = std::get_if<std::string>(&value.storage);
-    if (string == nullptr) {
-        return configError(path, "key '" + std::string(key) + "' must be a string");
-    }
+    if (string == nullptr) { return configError(path, "key '" + std::string(key) + "' must be a string"); }
     return *string;
 }
 
@@ -373,9 +309,7 @@ Result<std::string> stringValue( const JsonValue& value, const std::filesystem::
 Result<bool> booleanValue( const JsonValue& value, const std::filesystem::path& path, const std::string_view key
 ) {
     const auto* boolean = std::get_if<bool>(&value.storage);
-    if (boolean == nullptr) {
-        return configError(path, "key '" + std::string(key) + "' must be a boolean");
-    }
+    if (boolean == nullptr) { return configError(path, "key '" + std::string(key) + "' must be a boolean"); }
     return *boolean;
 }
 
@@ -383,23 +317,17 @@ Result<bool> booleanValue( const JsonValue& value, const std::filesystem::path& 
 Result<const JsonValue::Array*> requireArray( const JsonValue& value,
     const std::filesystem::path& path, const std::string_view description ) {
     const auto* array = std::get_if<JsonValue::Array>(&value.storage);
-    if (array == nullptr) {
-        return configError(path, std::string(description) + " must be an array");
-    }
+    if (array == nullptr) { return configError(path, std::string(description) + " must be an array"); }
     return array;
 }
 
 /// @brief Converts a JSON integer or numeric string to an unsigned value.
 Result<std::uint64_t> numericValue( const JsonValue& value,
     const std::filesystem::path& path, const std::string_view key ) {
-    if (const auto* number = std::get_if<std::uint64_t>(&value.storage)) {
-        return *number;
-    }
+    if (const auto* number = std::get_if<std::uint64_t>(&value.storage)) { return *number; }
     if (const auto* string = std::get_if<std::string>(&value.storage)) {
         auto parsed = parseUnsigned(*string);
-        if (parsed) {
-            return parsed.value();
-        }
+        if (parsed) { return parsed.value(); }
         return configError(path, "invalid value for key '" + std::string(key) + "': " + parsed.error().message);
     }
     return configError(path, "key '" + std::string(key) + "' must be an integer or numeric string");
@@ -409,9 +337,7 @@ Result<std::uint64_t> numericValue( const JsonValue& value,
 Result<std::uint64_t> requireUnsigned( const JsonValue::Object& object,
     const std::filesystem::path& path, const std::string_view key ) {
     auto field = requireField(object, path, key);
-    if (!field) {
-        return field.error();
-    }
+    if (!field) { return field.error(); }
     return numericValue(*field.value(), path, key);
 }
 
@@ -419,9 +345,7 @@ Result<std::uint64_t> requireUnsigned( const JsonValue::Object& object,
 Result<std::uint32_t> requireUint32( const JsonValue::Object& object,
     const std::filesystem::path& path, const std::string_view key ) {
     auto value = requireUnsigned(object, path, key);
-    if (!value) {
-        return value.error();
-    }
+    if (!value) { return value.error(); }
     if (value.value() > std::numeric_limits<std::uint32_t>::max()) {
         return configError(path, "key '" + std::string(key) + "' exceeds 32-bit range");
     }
@@ -431,9 +355,7 @@ Result<std::uint32_t> requireUint32( const JsonValue::Object& object,
 /// @brief Validates the required config schema version.
 static Result<void> validateSchema(const JsonValue::Object& object, const std::filesystem::path& path) {
     auto version = requireUint32(object, path, "schema_version");
-    if (!version) {
-        return version.error();
-    }
+    if (!version) { return version.error(); }
     if (version.value() != current_schema_version) {
         return configError( path, "unsupported schema_version " + std::to_string(version.value())
                 + "; expected " + std::to_string(current_schema_version) );
@@ -455,9 +377,7 @@ static Result<std::filesystem::path> absoluteNormalized(const std::filesystem::p
 /// @brief Resolves a referenced path relative to its containing config file.
 std::filesystem::path resolveRelative( const std::filesystem::path& config_path,
     const std::filesystem::path& referenced_path ) {
-    if (referenced_path.is_absolute()) {
-        return referenced_path.lexically_normal();
-    }
+    if (referenced_path.is_absolute()) { return referenced_path.lexically_normal(); }
     return (config_path.parent_path() / referenced_path).lexically_normal();
 }
  Result<ConfigDocument> loadConfigDocument(const std::filesystem::path& path,
@@ -677,9 +597,7 @@ Result<AdcChannelConfig> parseAdcChannel(const JsonValue& value, const std::file
         config.minimum = static_cast<std::uint16_t>(minimum);
         config.maximum = static_cast<std::uint16_t>(maximum);
         config.period_ms = period;
-    } else {
-        return configError(path, "unsupported ADC source type '" + type.value() + "'");
-    }
+    } else { return configError(path, "unsupported ADC source type '" + type.value() + "'"); }
     return config;
 }
 
@@ -735,30 +653,21 @@ Result<std::vector<SpiConfig>> parseSpi(const JsonValue& value, const std::files
 } // namespace
  using namespace detail;
  Result<std::uint64_t> parseUnsigned(const std::string_view text) {
-    if (text.empty()) {
-        return Error{ErrorCategory::invalid_argument, "numeric value is empty", std::nullopt};
-    }
+    if (text.empty()) { return Error{ErrorCategory::invalid_argument, "numeric value is empty", std::nullopt}; }
  std::uint64_t multiplier = 1;
     std::string_view digits = text;
     const char suffix = text.back();
     if (suffix == 'K' || suffix == 'k') {
         multiplier = 1024;
         digits.remove_suffix(1);
-    } else if (suffix == 'M' || suffix == 'm') {
-        multiplier = 1024 * 1024;
-        digits.remove_suffix(1);
-    }
-    if (digits.empty()) {
-        return Error{ErrorCategory::invalid_argument, "numeric value has no digits", std::nullopt};
-    }
+    } else if (suffix == 'M' || suffix == 'm') { multiplier = 1024 * 1024; digits.remove_suffix(1); }
+    if (digits.empty()) { return Error{ErrorCategory::invalid_argument, "numeric value has no digits", std::nullopt}; }
  std::int32_t base = 10;
     if (digits.size() >= 2 && digits[0] == '0' && (digits[1] == 'x' || digits[1] == 'X')) {
         base = 16;
         digits.remove_prefix(2);
     }
-    if (digits.empty()) {
-        return Error{ErrorCategory::invalid_argument, "numeric value has no digits", std::nullopt};
-    }
+    if (digits.empty()) { return Error{ErrorCategory::invalid_argument, "numeric value has no digits", std::nullopt}; }
  std::uint64_t value = 0;
     const auto conversion = std::from_chars(digits.data(), digits.data() + digits.size(), value, base);
     if (conversion.ec != std::errc{} || conversion.ptr != digits.data() + digits.size()) {
@@ -898,9 +807,7 @@ Result<std::vector<SpiConfig>> parseSpi(const JsonValue& value, const std::files
     output << "schema_version: " << config.schema_version << '\n' << "type: board\n"
            << "name: " << config.name << '\n' << "source: " << config.source_path.string() << '\n'
            << "mcu: " << config.mcu_path.string() << '\n' << "elf: " << config.elf_path.string() << '\n';
-    if (config.vector_base.has_value()) {
-        output << "vector_base: " << hex32(*config.vector_base) << '\n';
-    }
+    if (config.vector_base.has_value()) { output << "vector_base: " << hex32(*config.vector_base) << '\n'; }
     output << "duration_ms: " << config.run.default_duration_ms << '\n'
            << "max_instructions: " << config.run.max_instructions << '\n' << "gpio_pins: " << config.gpio.size() << '\n'
            << "can_controllers: " << config.can.size() << '\n' << "usarts: " << config.usart.size() << '\n'
@@ -920,9 +827,7 @@ Result<std::vector<SpiConfig>> parseSpi(const JsonValue& value, const std::files
     output << "boards: " << config.board_paths.size() << '\n';
     for (const auto& board : config.board_paths) output << "board: " << board.string() << '\n';
     output << "stimulus_scripts: " << config.stimulus_paths.size() << '\n';
-    for (const auto& stimulus : config.stimulus_paths) {
-        output << "stimulus: " << stimulus.string() << '\n';
-    }
+    for (const auto& stimulus : config.stimulus_paths) { output << "stimulus: " << stimulus.string() << '\n'; }
     return output.str();
 }
 

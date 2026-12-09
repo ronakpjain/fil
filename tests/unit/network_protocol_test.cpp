@@ -88,9 +88,7 @@ TEST(NetworkProtocolTest, RejectsInvalidHeadersAndOversizedPayloads) {
         if (index == 8U) {
             ASSERT_TRUE(result);
             EXPECT_FALSE(result.value().has_value());
-        } else {
-            EXPECT_FALSE(result);
-        }
+        } else { EXPECT_FALSE(result); }
     }
 
     auto oversized = encoded;

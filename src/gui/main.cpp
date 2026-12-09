@@ -95,9 +95,7 @@ public:
         return result;
     }
 
-    void finish() const {
-        if (!bytes_.empty()) throw std::runtime_error("Unexpected bytes in server payload");
-    }
+    void finish() const { if (!bytes_.empty()) throw std::runtime_error("Unexpected bytes in server payload"); }
 
 private:
     std::span<const std::uint8_t> take(std::size_t count) {
@@ -122,9 +120,7 @@ void appendText(std::vector<std::uint8_t>& payload, const std::string& value) {
     payload.insert(payload.end(), value.begin(), value.end());
 }
 
-std::string timeLabel(std::uint64_t ns) {
-    return std::to_string(ns / 1000U) + " µs";
-}
+std::string timeLabel(std::uint64_t ns) { return std::to_string(ns / 1000U) + " µs"; }
 
 void text(const std::string& value, int x, int y, int size, Color color, bool strong = false) {
     DrawTextEx(strong ? bold_font : regular_font, value.c_str(),
@@ -186,15 +182,11 @@ bool button(int x, int y, int width, const std::string& label, bool enabled = tr
 void choices(int x, int y, int width, const std::string& label, std::size_t& index,
              std::size_t count) {
     panel(x, y, width, 28, mantle);
-    if (button(x, y, 24, "‹", count > 1U, lavender, ButtonStyle::quiet)) {
-        index = (index + count - 1U) % count;
-    }
+    if (button(x, y, 24, "‹", count > 1U, lavender, ButtonStyle::quiet)) { index = (index + count - 1U) % count; }
     const int label_x = std::max(27, (width - textWidth(label, 13)) / 2);
     clippedText(label, x + label_x, y + 7, width - label_x - 25, 13,
                 count == 0U ? overlay : foreground);
-    if (button(x + width - 24, y, 24, "›", count > 1U, lavender, ButtonStyle::quiet)) {
-        index = (index + 1U) % count;
-    }
+    if (button(x + width - 24, y, 24, "›", count > 1U, lavender, ButtonStyle::quiet)) { index = (index + 1U) % count; }
 }
 
 enum class TextField { none, can_id, can_data, adc_label, gpio_label, dbc_path, can_filter, adc_count };
@@ -211,21 +203,14 @@ std::size_t glyphBoundary(std::string_view value, std::size_t current, int direc
         if (direction < 0) {
             if (current == 0) break;
             --current;
-        } else {
-            if (current == value.size()) break;
-            ++current;
-        }
+        } else { if (current == value.size()) break; ++current; }
     } while (current < value.size() && (static_cast<unsigned char>(value[current]) & 0xc0U) == 0x80U);
     return current;
 }
 
-bool keyPressed(KeyboardKey key) {
-    return IsKeyPressed(key) || IsKeyPressedRepeat(key);
-}
+bool keyPressed(KeyboardKey key) { return IsKeyPressed(key) || IsKeyPressedRepeat(key); }
 
-bool enterPressed() {
-    return IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_KP_ENTER);
-}
+bool enterPressed() { return IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_KP_ENTER); }
 
 void editText(TextFocus& focus, std::string& value, std::size_t limit, bool digits_only) {
     focus.caret = std::min(focus.caret, value.size());
@@ -269,10 +254,7 @@ void editText(TextFocus& focus, std::string& value, std::size_t limit, bool digi
     const bool shortcut = IsKeyDown(KEY_LEFT_CONTROL) || IsKeyDown(KEY_RIGHT_CONTROL)
         || IsKeyDown(KEY_LEFT_SUPER) || IsKeyDown(KEY_RIGHT_SUPER);
     if (shortcut) {
-        if (IsKeyPressed(KEY_A)) {
-            focus.anchor = 0U;
-            focus.caret = value.size();
-        }
+        if (IsKeyPressed(KEY_A)) { focus.anchor = 0U; focus.caret = value.size(); }
         const bool cut = IsKeyPressed(KEY_X);
         if ((cut || IsKeyPressed(KEY_C)) && focus.anchor != focus.caret) {
             const auto [from, to] = std::minmax(focus.caret, focus.anchor);
@@ -316,9 +298,7 @@ void textEntry(int x, int y, int width, TextField field, TextFocus& focus, std::
                 boundary = next;
             }
             focus = {field, boundary, boundary, offset};
-        } else if (focus.field == field) {
-            focus = {};
-        }
+        } else if (focus.field == field) { focus = {}; }
     }
     if (focus.field == field && IsKeyPressed(KEY_ESCAPE)) focus = {};
     const bool focused = focus.field == field;
@@ -600,10 +580,7 @@ private:
             status_ = "Connected";
             try {
                 decoders_.restore(network_name_, std::move(default_decoders_));
-            } catch (const std::exception& error) {
-                status_ = error.what();
-                failed_ = true;
-            }
+            } catch (const std::exception& error) { status_ = error.what(); failed_ = true; }
             break;
         case MessageKind::reply: {
             const auto result = payload.number(2);
@@ -718,9 +695,7 @@ private:
         textEntry(x + 198, 232, 61, TextField::adc_count, input_focus_, adc_count_, 4U, "0", true);
         const Rectangle slider = rect(x, 260, width, 21);
         const auto mouse = GetMousePosition();
-        if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && CheckCollisionPointRec(mouse, slider)) {
-            dragging_ = true;
-        }
+        if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && CheckCollisionPointRec(mouse, slider)) { dragging_ = true; }
         if (IsMouseButtonUp(MOUSE_BUTTON_LEFT)) dragging_ = false;
         if (dragging_) {
             const float fraction = std::clamp((mouse.x - slider.x - 8.0F) / (slider.width - 16.0F),
@@ -796,10 +771,7 @@ private:
                 status_ = editor.draft.empty() ? "Label cleared" : "Label saved: " + editor.draft;
                 failed_ = false;
                 input_focus_ = {};
-            } catch (const std::exception& error) {
-                status_ = error.what();
-                failed_ = true;
-            }
+            } catch (const std::exception& error) { status_ = error.what(); failed_ = true; }
         }
     }
 
@@ -890,10 +862,7 @@ private:
             payload.insert(payload.end(), frame.data.begin(),
                            frame.data.begin() + static_cast<std::ptrdiff_t>(length));
             request(MessageKind::can_inject, "CAN 0x" + std::string(id), std::move(payload));
-        } catch (const std::exception& error) {
-            status_ = error.what();
-            failed_ = true;
-        }
+        } catch (const std::exception& error) { status_ = error.what(); failed_ = true; }
     }
 
     void drawWorkspace(int width, int height) {
@@ -926,22 +895,13 @@ private:
             status_ = file.empty() ? "Showing raw CAN frames on " + bus : "Loaded DBC for " + bus;
             failed_ = false;
             input_focus_ = {};
-        } catch (const std::exception& error) {
-            status_ = error.what();
-            failed_ = true;
-        }
+        } catch (const std::exception& error) { status_ = error.what(); failed_ = true; }
     }
 
     void drawDecoderSettings(int x, int width) {
         text("CAN decoding", x, 156, 18, foreground, true);
-        if (button(x + width - 113, 148, 113, "Back to CAN")) {
-            workspace_ = Workspace::can;
-            input_focus_ = {};
-        }
-        if (buses_.empty()) {
-            text("No CAN buses in this session", x, 193, 14, muted);
-            return;
-        }
+        if (button(x + width - 113, 148, 113, "Back to CAN")) { workspace_ = Workspace::can; input_focus_ = {}; }
+        if (buses_.empty()) { text("No CAN buses in this session", x, 193, 14, muted); return; }
         choices(x, 194, 200, buses_[bus_], bus_, buses_.size());
         const auto& bus = buses_[bus_];
         if (dbc_bus_ != bus_) {
@@ -957,19 +917,14 @@ private:
         }
         if (IsFileDropped()) {
             const auto files = LoadDroppedFiles();
-            if (files.count != 0U) {
-                dbc_path_ = files.paths[0];
-                configureDecoder(bus, dbc_path_);
-            }
+            if (files.count != 0U) { dbc_path_ = files.paths[0]; configureDecoder(bus, dbc_path_); }
             UnloadDroppedFiles(files);
         }
         const auto& active_path = decoders_.path(bus);
         clippedText(active_path.empty() ? "Decoder: none" :
                     std::string(decoders_.loaded(bus) ? "Loaded: " : "Unavailable: ") + active_path.string(),
                     x, 322, width - 100, 13, active_path.empty() ? muted : peach);
-        if (button(x + width - 89, 311, 89, "Remove", !active_path.empty(), muted)) {
-            configureDecoder(bus, {});
-        }
+        if (button(x + width - 89, 311, 89, "Remove", !active_path.empty(), muted)) { configureDecoder(bus, {}); }
         text("Paste a path or drop a DBC file here.", x, 363, 13, muted);
         text("Mappings are saved locally for each network and bus.", x, 385, 13, muted);
     }
@@ -979,10 +934,7 @@ private:
             layout_.save();
             status_ = "Pane layout saved";
             failed_ = false;
-        } catch (const std::exception& error) {
-            status_ = error.what();
-            failed_ = true;
-        }
+        } catch (const std::exception& error) { status_ = error.what(); failed_ = true; }
     }
 
     void drawLayout(int x, int width) {
@@ -998,10 +950,7 @@ private:
             layout_.stacked = true;
             saveLayout();
         }
-        if (button(x + width - 87, 225, 87, "Reset", true, muted, ButtonStyle::quiet)) {
-            layout_ = {};
-            saveLayout();
-        }
+        if (button(x + width - 87, 225, 87, "Reset", true, muted, ButtonStyle::quiet)) { layout_ = {}; saveLayout(); }
 
         for (std::size_t index = 0; index < layout_.order.size(); ++index) {
             auto& entry = layout_.order[index];
@@ -1227,9 +1176,7 @@ private:
             const auto summary = std::to_string(count) + " / " + std::to_string(total)
                 + (held_can_log_ ? " frames  ·  Held" : " frames  ·  Live");
             text(summary, x + 14, footer + 10, 11, held_can_log_ ? peach : muted);
-        } else {
-            text("Select a frame to inspect", x + 14, footer + 10, 11, overlay);
-        }
+        } else { text("Select a frame to inspect", x + 14, footer + 10, 11, overlay); }
         if (button(x + width - 109, footer, 95, "DBC…", !buses_.empty(),
                    decoder ? peach : muted, ButtonStyle::quiet)) {
             workspace_ = Workspace::dbc;
@@ -1264,10 +1211,7 @@ private:
         const float wheel = CheckCollisionPointRec(GetMousePosition(), table) ? GetMouseWheelMove() : 0.0F;
         const bool toggle_hold = button(x + width - 182, y, 74, held_can_log_ ? "Resume" : "Hold",
                                         held_can_log_ || !live.empty(), peach);
-        if (toggle_hold && held_can_log_) {
-            held_can_log_.reset();
-            can_scroll_ = 0.0F;
-        }
+        if (toggle_hold && held_can_log_) { held_can_log_.reset(); can_scroll_ = 0.0F; }
         auto matching = fil::gui::filterCanLog(held_can_log_ ? *held_can_log_ : live,
                                               can_direction_, can_query_, decoder);
         if (!held_can_log_ && ((toggle_hold && !live.empty())
@@ -1302,9 +1246,7 @@ private:
         if (button(x + width - 72, y + 3, 72, "Copy", true, muted, ButtonStyle::quiet)) {
             auto summary = title + '\n' + details;
             if (decoded) {
-                for (const auto& signal : decoded->signals) {
-                    summary += '\n' + signal.name + " = " + signal.value;
-                }
+                for (const auto& signal : decoded->signals) { summary += '\n' + signal.name + " = " + signal.value; }
             }
             SetClipboardText(summary.c_str());
             status_ = "Copied CAN frame " + frame.id;
@@ -1387,10 +1329,7 @@ private:
         for (int index = 0; index < count; ++index) {
             const int top = y + 38 + slot_height * index;
             const auto plot_area = rect(left, top + 34, chart_width, slot_height - 62);
-            if (CheckCollisionPointRec(mouse, plot_area)) {
-                cursor = (mouse.x - plot_area.x) / plot_area.width;
-                break;
-            }
+            if (CheckCollisionPointRec(mouse, plot_area)) { cursor = (mouse.x - plot_area.x) / plot_area.width; break; }
         }
         constexpr std::array colors{lavender, teal, peach, mauve};
         for (int index = 0; index < count; ++index) {
@@ -1501,9 +1440,7 @@ private:
             if (button(right - 74, details_y + 5, 74, "Copy", true, muted, ButtonStyle::quiet)) {
                 SetClipboardText((title + "\n" + selected_->fields).c_str());
             }
-        } else {
-            text("Select an event to inspect its payload", x + 10, details_y + 17, 13, overlay);
-        }
+        } else { text("Select an event to inspect its payload", x + 10, details_y + 17, 13, overlay); }
         text(std::to_string(count) + " / " + std::to_string(events_.size()) + " events",
              x + 10, height - 80, 12, muted);
         const std::string follow = scroll_rows == 0 ? "Following latest" : "Scroll down to follow";
@@ -1605,9 +1542,7 @@ int main(int argc, char** argv) {
         } else if (argument.starts_with('-') || endpoint.size() == 2U) {
             std::cerr << "fil-gui: unexpected argument: " << argument << '\n';
             return 2;
-        } else {
-            endpoint.push_back(argv[index]);
-        }
+        } else { endpoint.push_back(argv[index]); }
     }
     const auto port = fil::config::parseUnsigned(endpoint.size() == 2U ? endpoint[1] : "5555");
     if (!port || port.value() == 0U || port.value() > 65535U) {
@@ -1635,8 +1570,5 @@ int main(int argc, char** argv) {
         UnloadFont(bold_font);
         UnloadFont(regular_font);
         CloseWindow();
-    } catch (const std::exception& error) {
-        std::cerr << "fil-gui: " << error.what() << '\n';
-        return 4;
-    }
+    } catch (const std::exception& error) { std::cerr << "fil-gui: " << error.what() << '\n'; return 4; }
 }

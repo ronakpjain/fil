@@ -301,9 +301,7 @@ TEST(WorldTimeTest, ExactNativeAdmissionRespectsDataTimingAndAlignmentTraps) {
             const auto cfsr = board.memory().read32(0xE000ED28U);
             ASSERT_TRUE(cfsr);
             EXPECT_NE(cfsr.value() & (1U << 24U), 0U);
-        } else {
-            EXPECT_EQ(actual.value().cycles, 3U);
-        }
+        } else { EXPECT_EQ(actual.value().cycles, 3U); }
     }
 }
 
@@ -315,10 +313,7 @@ TEST(WorldTimeTest, TimeBudgetProgressIsIndependentOfBoardCount) {
 
     auto one = fil::sim::World::load(files.network({alpha}));
     auto three = fil::sim::World::load(files.network({alpha, beta, gamma}));
-    if (!one || !three) {
-        EXPECT_TRUE(false) << "loads worlds for concurrent time-budget test";
-        return;
-    }
+    if (!one || !three) { EXPECT_TRUE(false) << "loads worlds for concurrent time-budget test"; return; }
 
     ASSERT_TRUE(configureZeroWaitFixture(*one.value()));
     ASSERT_TRUE(configureZeroWaitFixture(*three.value()));
@@ -352,10 +347,7 @@ TEST(WorldTimeTest, ConcurrentScheduleIsByteDeterministic) {
     const auto config = files.network({alpha, beta});
     auto first = fil::sim::World::load(config);
     auto second = fil::sim::World::load(config);
-    if (!first || !second) {
-        EXPECT_TRUE(false) << "loads repeated worlds for virtual-time determinism test";
-        return;
-    }
+    if (!first || !second) { EXPECT_TRUE(false) << "loads repeated worlds for virtual-time determinism test"; return; }
     ASSERT_TRUE(configureZeroWaitFixture(*first.value()));
     ASSERT_TRUE(configureZeroWaitFixture(*second.value()));
 
@@ -372,9 +364,7 @@ TEST(WorldTimeTest, ConcurrentScheduleIsByteDeterministic) {
 
     std::vector<std::string> starts;
     for (const fil::sim::TraceRecord& record : first.value()->trace().records()) {
-        if (record.type == "instr") {
-            starts.push_back(std::to_string(record.time_ns) + ":" + record.source);
-        }
+        if (record.type == "instr") { starts.push_back(std::to_string(record.time_ns) + ":" + record.source); }
     }
     // Real-timing model: each fixture LDR costs 2 cycles (125 ns at
     // 16 MHz), so same-time frontiers land on 125 ns boundaries instead of
@@ -411,10 +401,7 @@ TEST(WorldTimeTest, SharedEventsKeepTheirExactDeadlines) {
     const auto alpha = files.writeBoard("alpha.json", "alpha");
     const auto beta = files.writeBoard("beta.json", "beta");
     auto world = fil::sim::World::load(files.network({alpha, beta}));
-    if (!world) {
-        EXPECT_TRUE(false) << "loads world for shared event-deadline test";
-        return;
-    }
+    if (!world) { EXPECT_TRUE(false) << "loads world for shared event-deadline test"; return; }
 
     fil::sim::SimTimeNs callback_time = 0U;
     static_cast<void>(world.value()->eventLoop().scheduleAt(100U, [&] {
@@ -448,10 +435,7 @@ TEST(WorldTimeTest, AcceleratedPhaseMismatchedLoopsMatchExactExecution) {
     const auto config = files.network({alpha, beta});
     auto exact = fil::sim::World::load(config);
     auto accelerated = fil::sim::World::load(config);
-    if (!exact || !accelerated) {
-        EXPECT_TRUE(false) << "loads worlds for accelerated-loop equivalence";
-        return;
-    }
+    if (!exact || !accelerated) { EXPECT_TRUE(false) << "loads worlds for accelerated-loop equivalence"; return; }
     EXPECT_TRUE(installIdleLoop(*exact.value(), "alpha", 0U) &&
                 installIdleLoop(*exact.value(), "beta", 1U) && installIdleLoop(*accelerated.value(), "alpha", 0U) &&
                 installIdleLoop(*accelerated.value(), "beta", 1U) && selectExtremePllClock(*exact.value(), "alpha") &&
@@ -588,9 +572,7 @@ TEST(WorldTimeTest, SynchronizedJitMatchesInterpreterAcrossLaneShapes) {
         for (auto* world : {exact.value().get(), jit.value().get()}) {
             ASSERT_TRUE(installIdleLoop(*world, "alpha", shape.nop_counts[0]));
             ASSERT_TRUE(installIdleLoop(*world, "beta", shape.nop_counts[1]));
-            if (shape.extreme_clock_on_second) {
-                ASSERT_TRUE(selectExtremePllClock(*world, "beta"));
-            }
+            if (shape.extreme_clock_on_second) { ASSERT_TRUE(selectExtremePllClock(*world, "beta")); }
         }
         if (shape.schedule_wake) {
             const auto schedule = [](fil::sim::World& world) {
@@ -616,9 +598,7 @@ TEST(WorldTimeTest, SynchronizedJitMatchesInterpreterAcrossLaneShapes) {
         ASSERT_TRUE(reference && result);
         expectEquivalentRun(result.value(), reference.value(),
                             *jit.value(), *exact.value(), std::array{"alpha", "beta"}, shape.check_reason);
-        if (shape.expect_exact_dispatches) {
-            EXPECT_EQ(result.value().exact_dispatches, result.value().instructions);
-        }
+        if (shape.expect_exact_dispatches) { EXPECT_EQ(result.value().exact_dispatches, result.value().instructions); }
     }
 }
 
@@ -724,9 +704,7 @@ TEST(WorldTimeTest, JitPreservesSmallBudgetsEventsAndSysTick) {
         expectEquivalentRun(result.value(), reference.value(),
                             *jit.value(), *exact.value(), std::array{"jit-alpha", "jit-beta"}, true);
         if (tick) EXPECT_GT(jit.value()->board("jit-alpha")->cpu().state().r[6], 0U);
-        else for (const auto& board : result.value().boards) {
-            EXPECT_EQ(board.result.instructions, 3U);
-        }
+        else for (const auto& board : result.value().boards) { EXPECT_EQ(board.result.instructions, 3U); }
     }
 }
 
@@ -932,9 +910,7 @@ TEST(WorldTimeTest, QueuedLaneWorkersJoinEveryConsumerBeforeTheNextWindow) {
             const auto coordinator = std::this_thread::get_id();
             fil::sim::detail::LaneWorkers workers(jobs, [&](const auto index) {
                 EXPECT_EQ(counts[index].fetch_add(1U, std::memory_order_relaxed), epoch);
-                if (background == 0U) {
-                    EXPECT_EQ(std::this_thread::get_id(), coordinator);
-                }
+                if (background == 0U) { EXPECT_EQ(std::this_thread::get_id(), coordinator); }
                 if (index + 1U == jobs && epoch % 31U == 0U)
                     std::this_thread::sleep_for(std::chrono::microseconds{100});
                 else if (epoch % 7U == 0U) std::this_thread::yield();
@@ -962,9 +938,7 @@ TEST(WorldTimeTest, QueuedLaneWorkersDrainAllFailuresAndClearThemBeforeRethrow) 
             try {
                 workers.run();
                 FAIL() << "expected both failing jobs to be captured";
-            } catch (const std::runtime_error& error) {
-                EXPECT_STREQ(error.what(), "1");
-            }
+            } catch (const std::runtime_error& error) { EXPECT_STREQ(error.what(), "1"); }
             for (const auto count : counts) EXPECT_EQ(count, 2U * invocation + 1U);
             fail = false;
             EXPECT_NO_THROW(workers.run());
@@ -1009,9 +983,7 @@ TEST(WorldTimeTest, QueuedLaneWorkersRestoreCoordinatorOwnerDomainsAfterExceptio
                 } else if (fail && index == 2U) throw std::runtime_error("coordinator owner failure");
             }, background);
             EXPECT_THROW(workers.run(), std::runtime_error);
-            if (background != 0U) {
-                EXPECT_TRUE(background_failed.load(std::memory_order_acquire));
-            }
+            if (background != 0U) { EXPECT_TRUE(background_failed.load(std::memory_order_acquire)); }
             EXPECT_FALSE(fil::devices::DeferredCanScope::active());
             EXPECT_EQ(events.activeOwner(), fil::sim::shared_event_owner);
             EXPECT_NO_THROW(static_cast<void>(events.now()));
@@ -1050,9 +1022,7 @@ TEST(WorldTimeTest, ParallelOwnerWindowsMatchSerialOwnerExecution) {
         options.enable_parallel_lanes = false;
         const auto expected = serial.value()->run(options);
         ASSERT_TRUE(actual && expected);
-        if (std::thread::hardware_concurrency() > 1U) {
-            EXPECT_EQ(actual.value().parallel_lanes, 2U);
-        }
+        if (std::thread::hardware_concurrency() > 1U) { EXPECT_EQ(actual.value().parallel_lanes, 2U); }
         EXPECT_EQ(expected.value().parallel_lanes, 0U);
         expectSameRunCounters(actual.value(), expected.value());
         EXPECT_EQ(actual.value().event_callbacks, expected.value().event_callbacks);
@@ -1262,9 +1232,7 @@ TEST(WorldTimeTest, OwnerMmioReadsKeepUnchangedEventHorizonAndExactClock) {
         expectSameRunCounters(result.value(), reference.value(), true);
         expectSameBoardStates(*jit.value(), *exact.value(), std::array{"alpha"});
         auto& a = *jit.value()->board("alpha");
-        if (fil::cpu::NativeJit::hostSupported()) {
-            EXPECT_GT(a.cpu().jitStats().native_instructions, 0U);
-        }
+        if (fil::cpu::NativeJit::hostSupported()) { EXPECT_GT(a.cpu().jitStats().native_instructions, 0U); }
     }
 }
 

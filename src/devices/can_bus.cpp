@@ -21,9 +21,7 @@ std::uint64_t DeferredCanScope::timestamp() noexcept {
     return active_can_scope ? active_can_scope->clock->now(active_can_scope->owner) : 0U;
 }
 std::uint32_t DeferredCanScope::boardIndex() noexcept { return active_can_scope ? active_can_scope->board : 0; }
-std::uint64_t DeferredCanScope::nextSequence() noexcept {
-    return active_can_scope ? active_can_scope->sequence++ : 0;
-}
+std::uint64_t DeferredCanScope::nextSequence() noexcept { return active_can_scope ? active_can_scope->sequence++ : 0; }
 
 std::uint8_t dlcToLength(const std::uint8_t dlc) noexcept {
     constexpr std::array<std::uint8_t, 16> lengths{
@@ -33,9 +31,7 @@ std::uint8_t dlcToLength(const std::uint8_t dlc) noexcept {
 }
 
 std::optional<std::uint8_t> lengthToDlc(const std::size_t length) noexcept {
-    for (std::uint8_t dlc = 0; dlc < 16U; ++dlc) {
-        if (length <= dlcToLength(dlc)) return dlc;
-    }
+    for (std::uint8_t dlc = 0; dlc < 16U; ++dlc) { if (length <= dlcToLength(dlc)) return dlc; }
     return std::nullopt;
 }
 
@@ -46,9 +42,7 @@ std::uint8_t payloadLength(const CanFrame& frame) noexcept {
 }
 
 Result<void> validate(const CanFrame& frame) {
-    if (frame.dlc > 15U) {
-        return Error{ErrorCategory::invalid_argument, "CAN DLC exceeds 15", std::nullopt};
-    }
+    if (frame.dlc > 15U) { return Error{ErrorCategory::invalid_argument, "CAN DLC exceeds 15", std::nullopt}; }
     if (frame.extended ? frame.id > 0x1fffffffU : frame.id > 0x7ffU) {
         return Error{ErrorCategory::invalid_argument, "CAN identifier exceeds selected format", std::nullopt};
     }
@@ -72,9 +66,7 @@ constexpr std::uint16_t classic_crc_polynomial = 0x4599U;
 constexpr std::uint16_t classic_crc_mask = 0x7fffU;
 
 void appendBits(std::vector<bool>& bits, const std::uint32_t value, const unsigned width) {
-    for (unsigned shift = width; shift > 0; --shift) {
-        bits.push_back(((value >> (shift - 1U)) & 1U) != 0U);
-    }
+    for (unsigned shift = width; shift > 0; --shift) { bits.push_back(((value >> (shift - 1U)) & 1U) != 0U); }
 }
 
 } // namespace
@@ -107,9 +99,7 @@ Result<std::uint32_t> classicCanStuffedFrameBits(const CanFrame& frame) {
     appendBits(bits, frame.dlc, 4U);
     if (!frame.remote) {
         const std::uint8_t length = payloadLength(frame);
-        for (std::uint32_t byte = 0; byte < length; ++byte) {
-            appendBits(bits, frame.data[byte], 8U);
-        }
+        for (std::uint32_t byte = 0; byte < length; ++byte) { appendBits(bits, frame.data[byte], 8U); }
     }
 
     std::uint16_t crc = 0;
@@ -126,10 +116,7 @@ Result<std::uint32_t> classicCanStuffedFrameBits(const CanFrame& frame) {
     for (std::size_t index = 1; index < bits.size(); ++index) {
         if (bits[index] == previous) {
             ++run;
-        } else {
-            previous = bits[index];
-            run = 1U;
-        }
+        } else { previous = bits[index]; run = 1U; }
         if (run == 5U) {
             ++stuffed;
             previous = !previous;
@@ -142,9 +129,7 @@ Result<std::uint32_t> classicCanStuffedFrameBits(const CanFrame& frame) {
 
 Result<std::uint64_t> classicCanDurationNs(const CanFrame& frame,
                                             const std::uint32_t bitrate) {
-    if (bitrate == 0U) {
-        return Error{ErrorCategory::invalid_argument, "CAN bitrate must be nonzero", std::nullopt};
-    }
+    if (bitrate == 0U) { return Error{ErrorCategory::invalid_argument, "CAN bitrate must be nonzero", std::nullopt}; }
     auto bits = classicCanStuffedFrameBits(frame);
     if (!bits) return bits.error();
     const std::uint64_t occupancy_bits = static_cast<std::uint64_t>(bits.value()) + 3U;
@@ -165,10 +150,7 @@ std::uint32_t stuffedSize(const std::vector<bool>& bits) {
     for (std::size_t index = 1; index < bits.size(); ++index) {
         if (bits[index] == previous) {
             ++run;
-        } else {
-            previous = bits[index];
-            run = 1U;
-        }
+        } else { previous = bits[index]; run = 1U; }
         if (run == 5U) {
             ++stuffed;
             previous = !previous;
@@ -213,9 +195,7 @@ Result<FdBitCounts> fdBitCounts(const CanFrame& frame) {
     const std::uint32_t before_data = stuffedSize(bits);
 
     const std::uint8_t length = dlcToLength(frame.dlc);
-    for (std::uint32_t byte = 0; byte < length; ++byte) {
-        appendBits(bits, frame.data[byte], 8U);
-    }
+    for (std::uint32_t byte = 0; byte < length; ++byte) { appendBits(bits, frame.data[byte], 8U); }
     appendBits(bits, 0x0U, 17U); // CRC-17 placeholder: stuffing is data-dependent only by position.
     return FdBitCounts{stuffedSize(bits), before_data};
 }
@@ -231,9 +211,7 @@ Result<std::uint32_t> canStuffedFrameBits(const CanFrame& frame) {
 
 Result<std::uint64_t> canDurationNs(const CanFrame& frame, const std::uint32_t bitrate,
                                     const std::uint32_t data_bitrate) {
-    if (bitrate == 0U) {
-        return Error{ErrorCategory::invalid_argument, "CAN bitrate must be nonzero", std::nullopt};
-    }
+    if (bitrate == 0U) { return Error{ErrorCategory::invalid_argument, "CAN bitrate must be nonzero", std::nullopt}; }
     if (!frame.fd) return classicCanDurationNs(frame, bitrate);
     auto counts = fdBitCounts(frame);
     if (!counts) return counts.error();
@@ -263,9 +241,7 @@ VirtualCanBus::VirtualCanBus(std::string name, const std::uint32_t bitrate,
     : name_(std::move(name)), bitrate_(bitrate), mode_(mode), queue_capacity_(queue_capacity) {}
 
 VirtualCanBus::~VirtualCanBus() {
-    if (event_loop_ != nullptr && timed_event_id_ != 0U) {
-        static_cast<void>(event_loop_->cancel(timed_event_id_));
-    }
+    if (event_loop_ != nullptr && timed_event_id_ != 0U) { static_cast<void>(event_loop_->cancel(timed_event_id_)); }
 }
 
 void VirtualCanBus::cancelSender(const NodeId sender) noexcept {
@@ -312,9 +288,7 @@ Result<VirtualCanBus::NodeId> VirtualCanBus::attach(
     if (DeferredCanScope::active()) {
         return Error{ErrorCategory::runtime, "CAN attachment mutation is unsupported during deferred staging", std::nullopt};
     }
-    if (node.empty()) {
-        return Error{ErrorCategory::invalid_argument, "CAN node name is empty", std::nullopt};
-    }
+    if (node.empty()) { return Error{ErrorCategory::invalid_argument, "CAN node name is empty", std::nullopt}; }
     if (!callback) {
         return Error{ErrorCategory::invalid_argument, "CAN node receive callback is empty", std::nullopt};
     }
@@ -360,10 +334,7 @@ bool VirtualCanBus::acknowledged(const Transmission& transmission) const {
     if (!transmission.sender) return true;
     const Node* sender = nullptr;
     for (const Node& node : nodes_) {
-        if (node.id == *transmission.sender) {
-            sender = &node;
-            break;
-        }
+        if (node.id == *transmission.sender) { sender = &node; break; }
     }
     // Legacy endpoints have no modelled protocol layer: preserve optimistic ACK.
     if (sender == nullptr || !sender->state) return true;
@@ -383,9 +354,7 @@ bool VirtualCanBus::acknowledged(const Transmission& transmission) const {
     return !any_other;
 }
 
-bool VirtualCanBus::nodeReceives(const Node& node) const {
-    return !node.state || node.state() != NodeState::bus_off;
-}
+bool VirtualCanBus::nodeReceives(const Node& node) const { return !node.state || node.state() != NodeState::bus_off; }
 
 void VirtualCanBus::failSender(const NodeId sender, const std::uint64_t time_ns) {
     std::vector<CompletionCallback> failures;
@@ -405,9 +374,7 @@ void VirtualCanBus::trace(
         // Keep the active sink alive if it replaces itself reentrantly.
         const auto callback = trace_callback_;
         callback(CanTraceRecord{direction, time_ns, next_sequence_++, node, frame});
-    } else {
-        ++next_sequence_;
-    }
+    } else { ++next_sequence_; }
 }
 
 void VirtualCanBus::deliver(
@@ -518,10 +485,7 @@ void VirtualCanBus::scheduleArbitration() {
     for (std::size_t i = 0; i < pending_.size(); ++i) {
         bool has_earlier_from_sender = false;
         for (std::size_t j = 0; j < i; ++j) {
-            if (pending_[j].sender == pending_[i].sender) {
-                has_earlier_from_sender = true;
-                break;
-            }
+            if (pending_[j].sender == pending_[i].sender) { has_earlier_from_sender = true; break; }
         }
         if (!has_earlier_from_sender)
             earliest = std::min(earliest, pending_[i].requested_ns);
@@ -548,10 +512,7 @@ void VirtualCanBus::arbitrate() {
     for (std::size_t i = 0; i < pending_.size(); ++i) {
         bool has_earlier_from_sender = false;
         for (std::size_t j = 0; j < i; ++j) {
-            if (pending_[j].sender == pending_[i].sender) {
-                has_earlier_from_sender = true;
-                break;
-            }
+            if (pending_[j].sender == pending_[i].sender) { has_earlier_from_sender = true; break; }
         }
         if (has_earlier_from_sender || pending_[i].requested_ns > start) continue;
         const std::vector<bool> key = arbitrationKey(pending_[i].frame);
@@ -562,10 +523,7 @@ void VirtualCanBus::arbitrate() {
             winner_key = key;
         }
     }
-    if (!winner) {
-        scheduleArbitration();
-        return;
-    }
+    if (!winner) { scheduleArbitration(); return; }
     in_flight_ = std::move(pending_[*winner]);
     pending_.erase(pending_.begin() + static_cast<std::ptrdiff_t>(*winner));
     auto bits = canStuffedFrameBits(in_flight_->frame);
@@ -622,9 +580,7 @@ void VirtualCanBus::completeInFlight() {
         Node* sender = completed.sender ? find(*completed.sender) : nullptr;
         bool retry = sender != nullptr && sender->error ? sender->error(BusError::no_acknowledgement) : false;
         const bool sender_bus_off = sender != nullptr && sender->state && sender->state() == NodeState::bus_off;
-        if (sender_bus_off) {
-            retry = false;
-        }
+        if (sender_bus_off) { retry = false; }
         if (retry) {
             completed.requested_ns = at;
             pending_.insert(pending_.begin(), std::move(completed));
@@ -656,9 +612,7 @@ Result<void> VirtualCanBus::send(
     auto valid = validate(frame);
     if (!valid) return valid.error();
     Node* node = find(sender);
-    if (node == nullptr) {
-        return Error{ErrorCategory::invalid_argument, "CAN sender is not attached", std::nullopt};
-    }
+    if (node == nullptr) { return Error{ErrorCategory::invalid_argument, "CAN sender is not attached", std::nullopt}; }
     if (DeferredCanScope::active()) {
         const auto staged_time = time_ns;
         const std::string sender_name = node->name;

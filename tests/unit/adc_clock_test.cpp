@@ -30,9 +30,7 @@ protected:
         ASSERT_TRUE(adc->write(0x08U, word, 1U, {}));
         ASSERT_TRUE(adc->write(0x08U, word, 5U, {}));
     }
-    static std::uint64_t delay(const std::uint64_t hz) {
-        return (15'000'000'000ULL + hz - 1U) / hz;
-    }
+    static std::uint64_t delay(const std::uint64_t hz) { return (15'000'000'000ULL + hz - 1U) / hz; }
     void expectConversion(fil::stm32g4::AdcPeripheral* adc, const std::uint64_t hz) {
         const auto before = adc->samples().size();
         const auto deadline = rig.events.now() + delay(hz);

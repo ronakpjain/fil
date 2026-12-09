@@ -32,10 +32,7 @@ public:
         std::uint32_t, fil::mem::AccessSize, const fil::mem::AccessContext& ) override { return std::uint64_t{0}; }
     fil::mem::MemoryResult<std::uint64_t> write(
         std::uint32_t, fil::mem::AccessSize, std::uint64_t, const fil::mem::AccessContext&
-    ) override {
-        ++writes;
-        return std::uint64_t{0};
-    }
+    ) override { ++writes; return std::uint64_t{0}; }
     std::string_view name() const noexcept override { return "shared-mmio"; }
     fil::mem::MmioDomain domain(
         std::uint32_t, fil::mem::AccessSize ) const noexcept override { return fil::mem::MmioDomain::shared; }
@@ -625,9 +622,7 @@ TEST_F(CpuStepTest, ExecutesExtendDoublewordAndVfpContextTransfers) {
         << "LDRD loads both consecutive words";
 
     cpu.state().r[0] = ram_base + 0xc0U;
-    for (std::size_t index = 16U; index < 32U; ++index) {
-        cpu.state().s[index] = static_cast<float>(index) + 0.25F;
-    }
+    for (std::size_t index = 16U; index < 32U; ++index) { cpu.state().s[index] = static_cast<float>(index) + 0.25F; }
     EXPECT_TRUE(cpu.step().reason == fil::cpu::StopReason::step_complete) << "executes FreeRTOS VSTMDB context save";
     EXPECT_TRUE(cpu.state().r[0] == ram_base + 0x80U) << "VSTMDB writes back decremented base";
     for (std::size_t index = 16U; index < 32U; ++index) cpu.state().s[index] = 0.0F;
@@ -721,10 +716,7 @@ TEST_F(CpuStepTest, WordLoadToPcRecognizesExceptionReturnAndPreservesWriteback) 
             ASSERT_TRUE(cpu.state().pending_exc_return.has_value());
             EXPECT_EQ(*cpu.state().pending_exc_return, target);
             EXPECT_EQ(cpu.state().r[15], flash_base + 4U);
-        } else {
-            EXPECT_FALSE(cpu.state().pending_exc_return.has_value());
-            EXPECT_EQ(cpu.state().r[15], target & ~1U);
-        }
+        } else { EXPECT_FALSE(cpu.state().pending_exc_return.has_value()); EXPECT_EQ(cpu.state().r[15], target & ~1U); }
     }
 }
 
@@ -744,9 +736,7 @@ TEST_F(CpuStepTest, PrefetchDataImmediateHintDoesNotReadMemoryOrModifyRegisters)
     const auto xpsr = cpu.state().xpsr;
     for (unsigned step = 0U; step < 2U; ++step) {
         EXPECT_EQ(cpu.step().reason, fil::cpu::StopReason::step_complete);
-        for (unsigned reg = 0U; reg < 15U; ++reg) {
-            EXPECT_EQ(cpu.state().r[reg], registers[reg]);
-        }
+        for (unsigned reg = 0U; reg < 15U; ++reg) { EXPECT_EQ(cpu.state().r[reg], registers[reg]); }
         EXPECT_EQ(cpu.state().r[15], flash_base + (step + 1U) * 4U);
         EXPECT_EQ(cpu.state().xpsr, xpsr);
     }

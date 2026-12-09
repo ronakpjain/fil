@@ -37,10 +37,7 @@ ReportStyle detectReportStyle(std::ostream& out) {
 bool writeRunTrace(const std::filesystem::path& path, const sim::TraceRecorder& recorder,
                    std::ostream& err) {
     std::ofstream trace(path, std::ios::binary | std::ios::trunc);
-    if (!trace) {
-        err << "fil: unable to open trace output: " << path.string() << '\n';
-        return false;
-    }
+    if (!trace) { err << "fil: unable to open trace output: " << path.string() << '\n'; return false; }
     recorder.writeJsonLines(trace);
     if (trace) return true;
     err << "fil: failed while writing trace output\n";

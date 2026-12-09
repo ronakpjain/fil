@@ -63,10 +63,7 @@ void I2cPeripheral::setClockEnabled(const bool enabled) {
     clock_enabled_ = enabled;
     const sim::SimTimeNs now = currentTime();
     if (enabled) {
-        if (event_paused_) {
-            event_paused_ = false;
-            armEvent(now + event_remaining_ns_);
-        }
+        if (event_paused_) { event_paused_ = false; armEvent(now + event_remaining_ns_); }
     } else if (event_.pending()) {
         event_remaining_ns_ = event_deadline_ns_ > now ? event_deadline_ns_ - now : 0U;
         event_paused_ = true;
@@ -97,9 +94,7 @@ void I2cPeripheral::setDmaRequestCallback(DmaRequestCallback cb) {
     signalDmaRequests();
 }
 
-bool I2cPeripheral::busy() const noexcept {
-    return state_ != State::idle || (registerValue(isr) & busy_flag) != 0U;
-}
+bool I2cPeripheral::busy() const noexcept { return state_ != State::idle || (registerValue(isr) & busy_flag) != 0U; }
 
 sim::SimTimeNs I2cPeripheral::sclPeriodNs() const noexcept {
     if (input_clock_hz_ == 0U) return 0U;
@@ -186,10 +181,7 @@ void I2cPeripheral::storeRegister(
             if (current_read_) {
                 state_ = State::read_phase;
                 scheduleEvent(currentTime() + phaseDurationNs());
-            } else {
-                state_ = State::write_wait;
-                setRegister(isr, registerValue(isr) | txe | txis);
-            }
+            } else { state_ = State::write_wait; setRegister(isr, registerValue(isr) | txe | txis); }
         }
         setRegister(cr2, value & ~(start_bit | stop_bit | nack_bit));
         break;
@@ -348,10 +340,7 @@ void I2cPeripheral::processDeadline(const sim::SimTimeNs now) {
             }
             setRegister(isr, (registerValue(isr) & ~(txe | txis)) | (reload_ ? tcr : tc));
             state_ = State::nack_wait;
-        } else {
-            state_ = State::write_wait;
-            setRegister(isr, registerValue(isr) | txe | txis);
-        }
+        } else { state_ = State::write_wait; setRegister(isr, registerValue(isr) | txe | txis); }
         notify();
         return;
     }
@@ -368,9 +357,7 @@ void I2cPeripheral::processDeadline(const sim::SimTimeNs now) {
             if (autoend_ && !reload_) { scheduleStop(now); return; }
             setRegister(isr, registerValue(isr) | (reload_ ? tcr : tc));
             state_ = State::nack_wait;
-        } else {
-            state_ = State::read_wait;
-        }
+        } else { state_ = State::read_wait; }
         notify();
         return;
     }
@@ -393,9 +380,7 @@ void I2cPeripheral::scheduleStop(const sim::SimTimeNs now) {
 
 void I2cPeripheral::finishTransaction(const sim::SimTimeNs now, const bool generate_stop) {
     if (!current_read_ && !write_buffer_.empty()) {
-        if (target_callback_) {
-            static_cast<void>(target_callback_(current_address_, false, write_buffer_, now));
-        }
+        if (target_callback_) { static_cast<void>(target_callback_(current_address_, false, write_buffer_, now)); }
         if (target_write_callback_) target_write_callback_(write_buffer_, now);
     }
     if (retain_transactions_ && (current_read_ || !write_buffer_.empty())) {

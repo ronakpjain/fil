@@ -12,13 +12,9 @@
 
 namespace fil::debug::detail {
 
-SocketTransport::SocketTransport(const int descriptor) : descriptor_(descriptor) {
-    net::setNoSigPipe(descriptor);
-}
+SocketTransport::SocketTransport(const int descriptor) : descriptor_(descriptor) { net::setNoSigPipe(descriptor); }
 
-SocketTransport::~SocketTransport() {
-    if (descriptor_ >= 0) static_cast<void>(::close(descriptor_));
-}
+SocketTransport::~SocketTransport() { if (descriptor_ >= 0) static_cast<void>(::close(descriptor_)); }
 
 std::optional<std::uint8_t> SocketTransport::readByte() {
     std::uint8_t byte = 0U;
@@ -45,16 +41,12 @@ TransportWait SocketTransport::waitForInput(const std::chrono::milliseconds time
     pollfd pending{descriptor_, POLLIN, 0};
     const int ready = ::poll(&pending, 1, static_cast<int>(timeout.count()));
     if (ready == 0) return TransportWait::timeout;
-    if (ready < 0) {
-        return errno == EINTR ? TransportWait::timeout : TransportWait::closed;
-    }
+    if (ready < 0) { return errno == EINTR ? TransportWait::timeout : TransportWait::closed; }
     if ((pending.revents & POLLIN) != 0) return TransportWait::ready;
     return TransportWait::closed;
 }
 
-bool SocketTransport::write(const std::string_view bytes) {
-    return net::writeSocket(descriptor_, bytes);
-}
+bool SocketTransport::write(const std::string_view bytes) { return net::writeSocket(descriptor_, bytes); }
 
 constexpr std::size_t maximum_packet_bytes = 64U * 1024U;
 
@@ -177,10 +169,7 @@ std::optional<std::string> RspConnection::readPacket() {
         const int low_digit = hexDigitValue(static_cast<char>(*low));
         const auto expected = static_cast<std::uint8_t>(
             ((high_digit < 0 ? 0 : high_digit) << 4) | (low_digit < 0 ? 0 : low_digit) );
-        if (checksum != expected) {
-            if (!no_ack_ && !transport_->write("-")) return std::nullopt;
-            continue;
-        }
+        if (checksum != expected) { if (!no_ack_ && !transport_->write("-")) return std::nullopt; continue; }
         if (!no_ack_ && !transport_->write("+")) return std::nullopt;
         return payload;
     }
@@ -206,17 +195,13 @@ bool RspConnection::sendPacket(const std::string_view payload) {
         const auto byte = transport_->readByte();
         if (!byte) return false;
         if (*byte == static_cast<std::uint8_t>('+')) return true;
-        if (*byte == static_cast<std::uint8_t>('-')) {
-            if (!transport_->write(frame)) return false;
-        }
+        if (*byte == static_cast<std::uint8_t>('-')) { if (!transport_->write(frame)) return false; }
     }
 }
 
 bool RspConnection::sendConsole(const std::string_view text) {
     std::string payload = "O";
-    for (const char character : text) {
-        payload += hexValue(static_cast<std::uint8_t>(character), 1U);
-    }
+    for (const char character : text) { payload += hexValue(static_cast<std::uint8_t>(character), 1U); }
     return sendPacket(payload);
 }
 

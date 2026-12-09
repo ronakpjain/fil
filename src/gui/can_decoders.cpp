@@ -50,9 +50,7 @@ void CanDecoders::restore(const std::string& network, CanDecoderPaths defaults) 
         entry.path = file;
         try {
             entry.database = devices::Dbc::load(file);
-        } catch (const std::exception& failure) {
-            if (error.empty()) error = bus + ": " + failure.what();
-        }
+        } catch (const std::exception& failure) { if (error.empty()) error = bus + ": " + failure.what(); }
     }
     if (!error.empty()) throw std::runtime_error(error);
 }
@@ -92,9 +90,7 @@ const std::filesystem::path& CanDecoders::path(const std::string& bus) const {
     return found == entries_.end() ? empty : found->second.path;
 }
 
-bool CanDecoders::loaded(const std::string& bus) const {
-    return database(bus) != nullptr;
-}
+bool CanDecoders::loaded(const std::string& bus) const { return database(bus) != nullptr; }
 
 const devices::Dbc* CanDecoders::database(const std::string& bus) const {
     const auto found = entries_.find(bus);

@@ -12,9 +12,7 @@ constexpr fil::mem::AccessContext write_context{fil::mem::AccessType::data_write
 constexpr fil::mem::AccessContext read_context{fil::mem::AccessType::data_read, 0};
 constexpr auto word = fil::mem::AccessSize::word;
 
-std::uint32_t pending1(fil::stm32g4::ExtiPeripheral& exti) {
-    return exti.peekRegister(0x14U) & 0xffffU;
-}
+std::uint32_t pending1(fil::stm32g4::ExtiPeripheral& exti) { return exti.peekRegister(0x14U) & 0xffffU; }
 
 // §9.3: rising/falling selection, SWIER, W1C PR and event-mode latching.
 TEST(ExtiEventTest, RisingFallingSoftwareAndEventModesAreDistinct) {

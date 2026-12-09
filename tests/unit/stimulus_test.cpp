@@ -29,9 +29,7 @@ class TempStimulusFiles {
 public:
     [[nodiscard]] std::filesystem::path write(
         const std::filesystem::path& relative, const std::string_view contents
-    ) const {
-        return directory_.write(relative, contents);
-    }
+    ) const { return directory_.write(relative, contents); }
 
     [[nodiscard]] std::filesystem::path writeBoard(const std::string_view name) const {
         const auto fixture = fil::test::fixtureBoardConfig(name);
@@ -416,9 +414,7 @@ TEST(StimulusTest, SchedulesCanGpioAdcAndUsartInputs) {
             gpio_input_high = std::find(record.fields.begin(), record.fields.end(),
                 fil::sim::TraceField{"value", "1"}) != record.fields.end();
         }
-        if (record.source == "vehicle/external" && record.type == "can_tx") {
-            can_times.push_back(record.time_ns);
-        }
+        if (record.source == "vehicle/external" && record.type == "can_tx") { can_times.push_back(record.time_ns); }
     }
     EXPECT_TRUE(gpio_input_high);
     EXPECT_EQ(can_times, (std::vector<fil::sim::SimTimeNs>{5'000'000U, 7'000'000U, 9'000'000U}));

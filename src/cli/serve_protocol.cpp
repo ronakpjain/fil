@@ -24,10 +24,7 @@ bool validUtf8(const std::string_view text) noexcept {
     std::size_t index = 0U;
     while (index < text.size()) {
         const auto first = static_cast<std::uint8_t>(text[index]);
-        if (first <= 0x7fU) {
-            ++index;
-            continue;
-        }
+        if (first <= 0x7fU) { ++index; continue; }
         if (first >= 0xc2U && first <= 0xdfU) {
             if (index + 1U >= text.size()) return false;
             const auto second = static_cast<std::uint8_t>(text[index + 1U]);
@@ -85,17 +82,12 @@ public:
     }
 
     void string(const std::string_view value) {
-        if (value.size() > std::numeric_limits<std::uint16_t>::max() || !validUtf8(value)) {
-            valid_ = false;
-            return;
-        }
+        if (value.size() > std::numeric_limits<std::uint16_t>::max() || !validUtf8(value)) { valid_ = false; return; }
         u16(static_cast<std::uint16_t>(value.size()));
         bytes_.insert(bytes_.end(), value.begin(), value.end());
     }
 
-    void raw(const std::span<const std::uint8_t> value) {
-        bytes_.insert(bytes_.end(), value.begin(), value.end());
-    }
+    void raw(const std::span<const std::uint8_t> value) { bytes_.insert(bytes_.end(), value.begin(), value.end()); }
 
     [[nodiscard]] bool valid() const noexcept {
         return valid_ && bytes_.size() <= network_protocol::maximum_payload_size;
@@ -216,10 +208,7 @@ bool writeProtocolTrace(std::ostream& out, const sim::TraceRecord& record) {
     payload.string(record.source);
     payload.string(record.type);
     payload.u16(static_cast<std::uint16_t>(record.fields.size()));
-    for (const auto& [key, value] : record.fields) {
-        payload.string(key);
-        payload.string(value);
-    }
+    for (const auto& [key, value] : record.fields) { payload.string(key); payload.string(value); }
     return writeProtocolFrame(out, network_protocol::MessageKind::trace, 0U,
                               std::move(payload));
 }
@@ -305,9 +294,7 @@ ProtocolRequestOutcome handleProtocolRequest(
                    adc == nullptr) {
             status = ProtocolReplyStatus::unknown_target;
             message = "ADC_SET names an unknown ADC instance";
-        } else {
-            adc->setChannelValue(channel, value);
-        }
+        } else { adc->setChannelValue(channel, value); }
     } else if (request.kind == network_protocol::MessageKind::gpio_set) {
         std::string board_name;
         std::string port_name;
@@ -326,9 +313,7 @@ ProtocolRequestOutcome handleProtocolRequest(
             message = "GPIO_SET names an unknown GPIO port";
         } else if (action == 2U) {
             port->releaseInput(pin);
-        } else {
-            port->setInput(pin, action == 1U);
-        }
+        } else { port->setInput(pin, action == 1U); }
     } else if (request.kind == network_protocol::MessageKind::gpio_read) {
         std::string board_name;
         std::string port_name;
@@ -357,9 +342,7 @@ ProtocolRequestOutcome handleProtocolRequest(
         if (!payload.finished()) {
             status = ProtocolReplyStatus::invalid_request;
             message = "STOP payload must be empty";
-        } else {
-            stop_after_reply = true;
-        }
+        } else { stop_after_reply = true; }
     } else if (request.kind == network_protocol::MessageKind::describe) {
         if (!payload.finished()) {
             status = ProtocolReplyStatus::invalid_request;
@@ -378,10 +361,7 @@ ProtocolRequestOutcome handleProtocolRequest(
             status = ProtocolReplyStatus::invalid_request;
             message = "target list cannot fit in one frame";
         }
-    } else {
-        status = ProtocolReplyStatus::unsupported_message;
-        message = "unsupported client message kind";
-    }
+    } else { status = ProtocolReplyStatus::unsupported_message; message = "unsupported client message kind"; }
 
     if (status != ProtocolReplyStatus::ok) {
         err << "fil: serve request " << request.request_id << ": " << message << '\n';

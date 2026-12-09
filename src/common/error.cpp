@@ -10,9 +10,7 @@ std::string formatError(const Error& error) {
         output << error.source->path.string();
         if (error.source->line != 0) {
             output << ':' << error.source->line;
-            if (error.source->column != 0) {
-                output << ':' << error.source->column;
-            }
+            if (error.source->column != 0) { output << ':' << error.source->column; }
         }
         output << ": ";
     }

@@ -96,10 +96,7 @@ struct EventLoop::Impl {
     std::array<OwnerFlag, dense_owner_count> lane_owner_active{};
     std::recursive_mutex coordinator_gate_mutex;
 
-    static Impl*& exclusiveImpl() noexcept {
-        static thread_local Impl* current = nullptr;
-        return current;
-    }
+    static Impl*& exclusiveImpl() noexcept { static thread_local Impl* current = nullptr; return current; }
 
     struct CoordinatorGateGuard {
         explicit CoordinatorGateGuard(Impl& root) {
@@ -268,9 +265,7 @@ struct EventLoop::Impl {
         if (lane_domain && owner != lane_owner) {
             throw std::logic_error("lane domain cannot schedule another owner's event");
         }
-        if (at < timeFor(owner)) {
-            throw std::invalid_argument("cannot schedule a simulation event in the past");
-        }
+        if (at < timeFor(owner)) { throw std::invalid_argument("cannot schedule a simulation event in the past"); }
         const EventId id = allocateId();
         const bool global_obs = !guard || owner == shared_event_owner;
         const std::uint32_t idx = acquireSlot();
@@ -502,10 +497,7 @@ struct EventLoop::Impl {
             add_cb(d->executed_callbacks);
             merged_ids[d->lane_owner] = d->lane_next_id;
             merged_clocks[d->lane_owner] = d->dense_owner_now[d->lane_owner];
-            if (d->lane_owner == 0U) {
-                merged_max = d->maximum_same_time_events;
-                merged_obs = d->observation_barrier;
-            }
+            if (d->lane_owner == 0U) { merged_max = d->maximum_same_time_events; merged_obs = d->observation_barrier; }
         }
         for (const Src& s : sources) {
             prepared.slots[s.dst].callback = std::move(s.domain->slots[s.src].callback);
@@ -685,10 +677,7 @@ bool EventLoop::cancel(const EventId id) {
     Impl::Lock lock(*s);
     if (s->cancelId(id)) return true;
     if (!s->lane_domain && s->lane_domains_active) {
-        for (auto& d : s->lane_domains) {
-            Impl::Lock dl(*d);
-            if (d->cancelId(id)) return true;
-        }
+        for (auto& d : s->lane_domains) { Impl::Lock dl(*d); if (d->cancelId(id)) return true; }
     }
     return false;
 }
@@ -765,17 +754,13 @@ void EventLoop::clear() {
         std::iota(d.free_slots.begin(), d.free_slots.end(), 0U);
     };
     clear_one(*s);
-    if (!s->lane_domain && s->lane_domains_active) {
-        for (auto& d : s->lane_domains) clear_one(*d);
-    }
+    if (!s->lane_domain && s->lane_domains_active) { for (auto& d : s->lane_domains) clear_one(*d); }
 }
 
 SimTimeNs EventLoop::now() const {
     if (laneBindingLoop() == this) {
         Impl* const b = static_cast<Impl*>(laneBindingImpl());
-        if (b && b->lane_domain && b->serial_active_owner == b->lane_owner) {
-            return b->timeFor(b->lane_owner);
-        }
+        if (b && b->lane_domain && b->serial_active_owner == b->lane_owner) { return b->timeFor(b->lane_owner); }
     }
     Impl* s = resolvedImpl();
     Impl::CoordinatorGateGuard cg(*s);
@@ -846,9 +831,7 @@ std::optional<SimTimeNs> EventLoop::nextScheduledTime() {
     };
     auto best = earliest(*s);
     if (!s->lane_domain && s->lane_domains_active) {
-        for (auto& d : s->lane_domains) {
-            if (const auto c = earliest(*d); c && (!best || *c < *best)) best = c;
-        }
+        for (auto& d : s->lane_domains) { if (const auto c = earliest(*d); c && (!best || *c < *best)) best = c; }
     }
     return best;
 }
@@ -859,9 +842,7 @@ std::optional<SimTimeNs> EventLoop::nextScheduledTime(const EventOwner owner) {
     if (s->lane_domain && owner != s->lane_owner) {
         throw std::logic_error("lane domain cannot inspect another owner's queue");
     }
-    if (!s->lane_domain && s->lane_domains_active && owner < s->lane_owner_count) {
-        s = s->lane_domains[owner].get();
-    }
+    if (!s->lane_domain && s->lane_domains_active && owner < s->lane_owner_count) { s = s->lane_domains[owner].get(); }
     Impl::Lock lock(*s);
     Impl::Queue* q = s->ownerQueue(owner);
     return (q == nullptr || q->empty()) ? std::nullopt : std::optional<SimTimeNs>{q->top().at};

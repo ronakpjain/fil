@@ -112,10 +112,7 @@ bool RunResult::succeeded() const noexcept {
 CortexM4::CortexM4(mem::MemoryBus& memory) : memory_(memory) {}
 CortexM4::~CortexM4() = default;
 
-bool CortexM4::reset(const elf::ElfImage& image) noexcept {
-    native_jit_.invalidate();
-    return state_.reset(image);
-}
+bool CortexM4::reset(const elf::ElfImage& image) noexcept { native_jit_.invalidate(); return state_.reset(image); }
 
 JitStats CortexM4::jitStats() const noexcept {
     const auto& s = native_jit_.stats();
@@ -144,17 +141,12 @@ void CortexM4::enterLockup() noexcept {
 }
 
 void CortexM4::requestFault(const std::uint16_t n) noexcept {
-    if (!system_ || (system_->faultEnabled(n) && faultCanPreempt(n))) {
-        state_.pending_exception = n;
-        return;
-    }
+    if (!system_ || (system_->faultEnabled(n) && faultCanPreempt(n))) { state_.pending_exception = n; return; }
     const auto hf = static_cast<std::uint16_t>(cortexm::ExceptionNumber::hard_fault);
     if (faultCanPreempt(hf)) {
         system_->setHfsrBits(cortexm::SystemControl::hfsr_forced);
         state_.pending_exception = hf;
-    } else {
-        enterLockup();
-    }
+    } else { enterLockup(); }
 }
 
 void CortexM4::raiseUsageFault(const std::uint32_t cfsr, const std::uint32_t stacked_pc) noexcept {
@@ -319,9 +311,7 @@ RunResult CortexM4::step() {
         r.diagnostic.raw = f.raw;
         r.diagnostic.instruction_size = f.instruction_size;
         capture(r.diagnostic);
-    } else {
-        r.diagnostic = last_diagnostic_;
-    }
+    } else { r.diagnostic = last_diagnostic_; }
     return r;
 }
 

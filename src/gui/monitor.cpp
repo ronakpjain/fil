@@ -91,10 +91,7 @@ const CanTraffic* MonitorHistory::observe(std::uint64_t now, std::uint64_t seque
         if (!samples.empty() && now < samples.back().time_ns) return nullptr;
         if (!samples.empty() && now / bucket_ns == samples.back().time_ns / bucket_ns) {
             samples.back() = point;
-        } else {
-            if (samples.size() == 180U) samples.pop_front();
-            samples.push_back(point);
-        }
+        } else { if (samples.size() == 180U) samples.pop_front(); samples.push_back(point); }
     } else if (type == "can_tx" || type == "can_rx") {
         const auto bus = std::string(field("bus"));
         if (bus.empty() || field("id").empty()) return nullptr;

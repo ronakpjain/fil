@@ -28,9 +28,7 @@ public:
 
 /** @brief Spins (yielding) until the predicate holds; used for thread handshakes. */
 template <typename Predicate>
-void spinUntil(Predicate&& predicate) {
-    while (!predicate()) std::this_thread::yield();
-}
+void spinUntil(Predicate&& predicate) { while (!predicate()) std::this_thread::yield(); }
 
 class EventLoopTest : public testing::TestWithParam<fil::sim::EventOwner> {};
 
@@ -73,9 +71,7 @@ TEST(ScheduledPeripheralTest, ResetAndDestructionInvalidateDequeuedEvents) {
             device->reset();
             EXPECT_FALSE(device->nextDeadline());
             device->scheduleAt(5U, [&](auto) { ++replacement_calls; });
-        } else if (at == 6U) {
-            device.reset();
-        }
+        } else if (at == 6U) { device.reset(); }
     }));
     EXPECT_EQ(loop.runDueEvents(5U).events_executed, 2U);
     EXPECT_EQ(replacement_calls, 1U);
@@ -136,10 +132,7 @@ TEST(EventLoopTest, ExclusiveExecutionNestedScopesRestorePriorLoop) {
     fil::sim::EventLoop second;
     {
         auto outer = first.useExclusiveExecution();
-        {
-            auto same = first.useExclusiveExecution();
-            static_cast<void>(first.scheduleAfter(1U, [] {}));
-        }
+        { auto same = first.useExclusiveExecution(); static_cast<void>(first.scheduleAfter(1U, [] {})); }
         {
             auto other = second.useExclusiveExecution();
             static_cast<void>(second.scheduleAfter(1U, [] {}));
@@ -407,9 +400,7 @@ TEST(EventLoopTest, ObservationBarrierReportsDefaultGlobalEventsAndNestedOrder) 
     EXPECT_EQ(loop.runDueEvents(4U).events_executed, 3U);
     EXPECT_EQ(callbacks, (std::vector<std::int32_t>{1, 2, 3}));
     EXPECT_EQ(observed.size(), 3U);
-    for (const auto& entry : observed) {
-        EXPECT_EQ(entry, (std::tuple{4U, 7U, Observation::global}));
-    }
+    for (const auto& entry : observed) { EXPECT_EQ(entry, (std::tuple{4U, 7U, Observation::global})); }
 }
 
 TEST(EventLoopTest, SelfClearingObserverSnapshotSurvivesNestedEventScheduling) {
@@ -434,10 +425,7 @@ TEST(EventLoopTest, ObservationBarrierExceptionRestoresInvocationOwner) {
     static_cast<void>(loop.exchangeObservationBarrier([](auto, auto, auto) {
         throw std::runtime_error("observer failed");
     }));
-    {
-        auto scope = loop.useOwner(9U);
-        static_cast<void>(loop.scheduleAt(3U, [] {}));
-    }
+    { auto scope = loop.useOwner(9U); static_cast<void>(loop.scheduleAt(3U, [] {})); }
     EXPECT_THROW(static_cast<void>(loop.runDueEvents(3U)), std::runtime_error);
     EXPECT_EQ(loop.activeOwner(), fil::sim::shared_event_owner);
 }
@@ -510,10 +498,7 @@ TEST(EventLoopTest, SharedRendezvousLeavesOwnerClockAndCallbacksUntouched) {
     fil::sim::EventLoop loop(2U);
     constexpr auto shared = fil::sim::shared_event_owner;
     std::vector<int> order;
-    {
-        auto owner = loop.useOwner(4U);
-        static_cast<void>(loop.scheduleAt(21U, [&] { order.push_back(4); }));
-    }
+    { auto owner = loop.useOwner(4U); static_cast<void>(loop.scheduleAt(21U, [&] { order.push_back(4); })); }
     static_cast<void>(loop.runOwnedEvents(4U, 20U));
     const auto canceled = loop.scheduleAt(3U, [&] { order.push_back(99); });
     EXPECT_TRUE(loop.cancel(canceled));
@@ -545,10 +530,7 @@ TEST(EventLoopTest, SharedRendezvousLeavesOwnerClockAndCallbacksUntouched) {
 TEST(EventLoopTest, SharedRendezvousReportsSameTimeLivelockWithoutRunningOwnerWork) {
     fil::sim::EventLoop loop(2U);
     std::uint32_t calls = 0U;
-    {
-        auto owner = loop.useOwner(1U);
-        static_cast<void>(loop.scheduleAt(0U, [&] { calls += 100U; }));
-    }
+    { auto owner = loop.useOwner(1U); static_cast<void>(loop.scheduleAt(0U, [&] { calls += 100U; })); }
     std::function<void()> repeat;
     repeat = [&] {
         ++calls;
@@ -717,10 +699,7 @@ TEST(EventLoopTest, LaneDomainsRunConcurrentlyPreserveHandlesAndReturnToExactMod
     EXPECT_EQ(loop.now(0U), 12U);
     EXPECT_EQ(loop.now(1U), 18U);
     EXPECT_TRUE(loop.cancel(migrated_id) == false);
-    {
-        auto owner = loop.useOwner(0U);
-        static_cast<void>(loop.scheduleAt(13U, [&] { exact_order.push_back(3); }));
-    }
+    { auto owner = loop.useOwner(0U); static_cast<void>(loop.scheduleAt(13U, [&] { exact_order.push_back(3); })); }
     EXPECT_EQ(loop.runOwnedEvents(0U, 13U).events_executed, 1U);
     EXPECT_EQ(exact_order, (std::vector<int>{3}));
 
@@ -776,10 +755,7 @@ TEST(EventLoopTest, RepeatedDomainCloseKeepsPendingCallbackAndIdentity) {
     fil::sim::EventLoop loop;
     std::uint32_t calls = 0U;
     fil::sim::ScheduledEvent handle(&loop);
-    {
-        auto owner = loop.useOwner(0U);
-        static_cast<void>(handle.scheduleAt(50U, [&] { ++calls; }));
-    }
+    { auto owner = loop.useOwner(0U); static_cast<void>(handle.scheduleAt(50U, [&] { ++calls; })); }
     const auto original_id = handle.id();
     for (unsigned iteration = 0U; iteration < 100U; ++iteration) {
         auto domains = loop.useLaneDomains(1U);
@@ -799,10 +775,7 @@ TEST(EventLoopTest, RepeatedDomainCloseKeepsPendingCallbackAndIdentity) {
 TEST(EventLoopTest, LaneDomainCloseFailureIsRetryableAndWorkerExceptionUnwinds) {
     fil::sim::EventLoop loop;
     std::uint32_t calls = 0U;
-    {
-        auto owner = loop.useOwner(0U);
-        static_cast<void>(loop.scheduleAt(5U, [&] { ++calls; }));
-    }
+    { auto owner = loop.useOwner(0U); static_cast<void>(loop.scheduleAt(5U, [&] { ++calls; })); }
     {
         auto domains = loop.useLaneDomains(1U);
         std::atomic<bool> entered{false};
@@ -836,9 +809,7 @@ TEST(EventLoopTest, LaneDomainCloseFailureIsRetryableAndWorkerExceptionUnwinds) 
             auto lane = throwing_loop.useLaneDomain(0U);
             try {
                 static_cast<void>(throwing_loop.runOwnedEvents(0U, 7U));
-            } catch (const std::runtime_error&) {
-                caught.store(true, std::memory_order_release);
-            }
+            } catch (const std::runtime_error&) { caught.store(true, std::memory_order_release); }
         });
         worker.join();
         domains.close();
@@ -851,10 +822,7 @@ TEST(EventLoopTest, LaneDomainCloseFailureIsRetryableAndWorkerExceptionUnwinds) 
 TEST(EventLoopTest, LaneDomainDestructorOrphansAndLaterRecoversPendingEvents) {
     fil::sim::EventLoop loop;
     std::uint32_t calls = 0U;
-    {
-        auto owner = loop.useOwner(0U);
-        static_cast<void>(loop.scheduleAt(9U, [&] { ++calls; }));
-    }
+    { auto owner = loop.useOwner(0U); static_cast<void>(loop.scheduleAt(9U, [&] { ++calls; })); }
     std::atomic<bool> entered{false};
     std::atomic<bool> leave{false};
     std::thread worker;
@@ -884,9 +852,7 @@ TEST(EventLoopTest, LaneDomainsRejectCrossOwnerAndUnboundWorkerOperations) {
         std::thread worker([&] {
             try {
                 static_cast<void>(loop.pending());
-            } catch (const std::logic_error&) {
-                rejected.store(true, std::memory_order_release);
-            }
+            } catch (const std::logic_error&) { rejected.store(true, std::memory_order_release); }
             auto lane = loop.useLaneDomain(0U);
             EXPECT_THROW(static_cast<void>(loop.runOwnedEvents(1U, 0U)), std::logic_error);
             EXPECT_THROW(static_cast<void>(loop.nextScheduledTime(1U)), std::logic_error);
@@ -904,14 +870,8 @@ TEST(EventLoopTest, LaneDomainsRejectCrossOwnerAndUnboundWorkerOperations) {
 TEST(EventLoopTest, AdvancesOneOwnerIndependently) {
     fil::sim::EventLoop loop;
     std::vector<std::uint32_t> calls;
-    {
-        auto owner = loop.useOwner(1U);
-        static_cast<void>(loop.scheduleAt(7U, [&]() { calls.push_back(1U); }));
-    }
-    {
-        auto owner = loop.useOwner(2U);
-        static_cast<void>(loop.scheduleAt(7U, [&]() { calls.push_back(2U); }));
-    }
+    { auto owner = loop.useOwner(1U); static_cast<void>(loop.scheduleAt(7U, [&]() { calls.push_back(1U); })); }
+    { auto owner = loop.useOwner(2U); static_cast<void>(loop.scheduleAt(7U, [&]() { calls.push_back(2U); })); }
     static_cast<void>(loop.scheduleAt(7U, [&]() { calls.push_back(3U); }));
 
     const auto local = loop.runOwnedEvents(1U, 7U);
@@ -974,9 +934,7 @@ TEST(EventLoopTest, CancelsAndRejectsInvalidTime) {
     bool rejected = false;
     try {
         static_cast<void>(loop.runDueEvents(9));
-    } catch (const std::invalid_argument&) {
-        rejected = true;
-    }
+    } catch (const std::invalid_argument&) { rejected = true; }
     EXPECT_TRUE(rejected) << "event loop rejects backwards time";
 }
 

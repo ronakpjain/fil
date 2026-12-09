@@ -18,9 +18,7 @@ bool validRange(const std::uint32_t base, const std::uint32_t size) noexcept {
     return size != 0U && base <= std::numeric_limits<std::uint32_t>::max() - (size - 1U);
 }
 
-Error mapError(std::string message) {
-    return Error{ErrorCategory::invalid_argument, std::move(message), std::nullopt};
-}
+Error mapError(std::string message) { return Error{ErrorCategory::invalid_argument, std::move(message), std::nullopt}; }
 
 BusFault makeFault(
     const BusFaultReason reason, const std::uint32_t address, const AccessSize size,
@@ -36,9 +34,7 @@ struct MemoryBus::Region {
     std::uint32_t alias_target{0};
     MmioDevice* device{nullptr};
 
-    [[nodiscard]] std::uint64_t end() const noexcept {
-        return static_cast<std::uint64_t>(info.base) + info.size;
-    }
+    [[nodiscard]] std::uint64_t end() const noexcept { return static_cast<std::uint64_t>(info.base) + info.size; }
     [[nodiscard]] bool contains(const std::uint32_t address) const noexcept {
         return address >= info.base && static_cast<std::uint64_t>(address) < end();
     }
@@ -48,9 +44,7 @@ struct MemoryBus::Region {
     [[nodiscard]] bool backed() const noexcept {
         return info.kind == RegionKind::ram || info.kind == RegionKind::rom || info.kind == RegionKind::flash;
     }
-    [[nodiscard]] bool nonExecutableRam() const noexcept {
-        return info.kind == RegionKind::ram && !info.executable;
-    }
+    [[nodiscard]] bool nonExecutableRam() const noexcept { return info.kind == RegionKind::ram && !info.executable; }
     [[nodiscard]] bool canReadBacked(
         const std::uint32_t address, const std::uint32_t width, const bool fetch = false ) const noexcept {
         return backed() && info.readable && containsRange(address, width) && (!fetch || info.executable);
@@ -76,10 +70,7 @@ void MemoryBus::storeBackedBytes(
     bool changed = false;
     for (std::uint32_t i = 0U; i < width; ++i) {
         const auto byte = static_cast<std::uint8_t>((value >> (i * 8U)) & 0xffU);
-        if (region.bytes[offset + i] != byte) {
-            region.bytes[offset + i] = byte;
-            changed = true;
-        }
+        if (region.bytes[offset + i] != byte) { region.bytes[offset + i] = byte; changed = true; }
     }
     if (changed) ++side_effect_generation_;
 }
@@ -202,18 +193,14 @@ Result<void> MemoryBus::materialize(const elf::ElfImage& image) {
         if (segment.file_size == 0U) continue;
         auto bytes = image.readLoadImage(segment.physical_address, segment.file_size);
         if (!bytes) return bytes.error();
-        if (auto loaded = loadBytes(segment.physical_address, bytes.value()); !loaded) {
-            return loaded.error();
-        }
+        if (auto loaded = loadBytes(segment.physical_address, bytes.value()); !loaded) { return loaded.error(); }
     }
     return {};
 }
 
 AccessCost MemoryBus::accessCost(
     std::uint32_t address, const AccessSize size, const AccessType type, const Master master ) const {
-    if (!validAccessSize(size) || (type != AccessType::data_read && type != AccessType::data_write)) {
-        return {};
-    }
+    if (!validAccessSize(size) || (type != AccessType::data_read && type != AccessType::data_write)) { return {}; }
     const auto width = byteCount(size);
     const Region* region = find(address);
     for (std::uint32_t depth = 0U; region != nullptr && region->info.kind == RegionKind::alias; ++depth) {

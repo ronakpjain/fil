@@ -7,21 +7,15 @@
 namespace fil::mem {
 namespace {
 
-Error configFailure(std::string message) {
-    return Error{ErrorCategory::config, std::move(message), std::nullopt};
-}
+Error configFailure(std::string message) { return Error{ErrorCategory::config, std::move(message), std::nullopt}; }
 
 bool isWritableStackAddress(const MemoryBus& memory, const std::uint32_t address) {
     for (const MemoryRegionInfo& region : memory.regions()) {
-        if (!region.writable || region.kind == RegionKind::mmio) {
-            continue;
-        }
+        if (!region.writable || region.kind == RegionKind::mmio) { continue; }
         const std::uint64_t begin = region.base;
         const std::uint64_t end = begin + region.size;
         // An initial full-descending stack pointer may point one byte past RAM.
-        if (address >= begin && address <= end) {
-            return true;
-        }
+        if (address >= begin && address <= end) { return true; }
     }
     return false;
 }
@@ -29,9 +23,7 @@ bool isWritableStackAddress(const MemoryBus& memory, const std::uint32_t address
 bool isExecutableAddress(const MemoryBus& memory, const std::uint32_t address) {
     for (const MemoryRegionInfo& region : memory.regions()) {
         const std::uint64_t end = static_cast<std::uint64_t>(region.base) + region.size;
-        if (region.executable && address >= region.base && address < end) {
-            return true;
-        }
+        if (region.executable && address >= region.base && address < end) { return true; }
     }
     return false;
 }
@@ -39,18 +31,12 @@ bool isExecutableAddress(const MemoryBus& memory, const std::uint32_t address) {
 } // namespace
 
 Result<void> validateResetVectors(const elf::ElfImage& image, const MemoryBus& memory) {
-    if ((image.vectorBase() & 0x7fU) != 0) {
-        return configFailure("vector-table base must be 128-byte aligned");
-    }
-    if ((image.initialMsp() & 0x7U) != 0) {
-        return configFailure("initial MSP must be 8-byte aligned");
-    }
+    if ((image.vectorBase() & 0x7fU) != 0) { return configFailure("vector-table base must be 128-byte aligned"); }
+    if ((image.initialMsp() & 0x7U) != 0) { return configFailure("initial MSP must be 8-byte aligned"); }
     if (!isWritableStackAddress(memory, image.initialMsp())) {
         return configFailure("initial MSP does not lie in or immediately above writable memory");
     }
-    if ((image.resetHandler() & 1U) == 0) {
-        return configFailure("reset handler does not select Thumb state");
-    }
+    if ((image.resetHandler() & 1U) == 0) { return configFailure("reset handler does not select Thumb state"); }
     if (!isExecutableAddress(memory, image.resetHandler() & ~1U)) {
         return configFailure("reset handler does not resolve to executable memory");
     }

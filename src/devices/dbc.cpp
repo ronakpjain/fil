@@ -113,10 +113,7 @@ Dbc Dbc::load(const std::filesystem::path& path) {
                     throw std::runtime_error("Malformed message definition");
                 }
                 const auto id = integer<std::uint32_t>(match[1].str());
-                if (match[2] == "VECTOR__INDEPENDENT_SIG_MSG") {
-                    current = nullptr;
-                    continue;
-                }
+                if (match[2] == "VECTOR__INDEPENDENT_SIG_MSG") { current = nullptr; continue; }
                 const auto limit = (id & extended_flag) != 0U ? 0x1fffffffU : 0x7ffU;
                 const auto length = integer<unsigned>(match[3].str());
                 if ((id & ~extended_flag) > limit || length > 64U) {
@@ -178,9 +175,7 @@ Dbc Dbc::load(const std::filesystem::path& path) {
             const auto signal = std::ranges::find(message->second.signals, table.signal, &Signal::name);
             if (signal != message->second.signals.end()) signal->choices.merge(table.values);
         }
-    } catch (const std::exception& error) {
-        throw errorAt(error.what());
-    }
+    } catch (const std::exception& error) { throw errorAt(error.what()); }
     return database;
 }
  std::uint64_t Dbc::Signal::extract(std::span<const std::uint8_t> bytes) const {
@@ -192,9 +187,7 @@ Dbc Dbc::load(const std::filesystem::path& path) {
     return raw;
 }
  std::int64_t Dbc::Signal::signedRaw(std::uint64_t raw) const {
-    if (bits.size() < 64U && (raw >> (bits.size() - 1U)) != 0U) {
-        raw |= ~std::uint64_t{0} << bits.size();
-    }
+    if (bits.size() < 64U && (raw >> (bits.size() - 1U)) != 0U) { raw |= ~std::uint64_t{0} << bits.size(); }
     return std::bit_cast<std::int64_t>(raw);
 }
  double Dbc::Signal::physical(std::uint64_t raw) const {

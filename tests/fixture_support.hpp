@@ -35,19 +35,14 @@ public:
         throw std::runtime_error("unable to allocate a unique temporary test directory");
     }
 
-    ~TemporaryDirectory() {
-        std::error_code error;
-        std::filesystem::remove_all(root_, error);
-    }
+    ~TemporaryDirectory() { std::error_code error; std::filesystem::remove_all(root_, error); }
 
     TemporaryDirectory(const TemporaryDirectory&) = delete;
     TemporaryDirectory& operator=(const TemporaryDirectory&) = delete;
     TemporaryDirectory(TemporaryDirectory&&) = delete;
     TemporaryDirectory& operator=(TemporaryDirectory&&) = delete;
 
-    [[nodiscard]] const std::filesystem::path& root() const noexcept {
-        return root_;
-    }
+    [[nodiscard]] const std::filesystem::path& root() const noexcept { return root_; }
 
     [[nodiscard]] std::filesystem::path write(
         const std::filesystem::path& relative, const std::string_view contents
@@ -60,9 +55,7 @@ public:
                 "unable to create temporary test path: " + error.message() );
         }
         std::ofstream output(path, std::ios::binary | std::ios::trunc);
-        if (!output) {
-            throw std::runtime_error("unable to write temporary test file: " + path.string());
-        }
+        if (!output) { throw std::runtime_error("unable to write temporary test file: " + path.string()); }
         output << contents;
         return path;
     }

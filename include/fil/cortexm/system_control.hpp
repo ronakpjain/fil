@@ -110,22 +110,13 @@ public:
     /** @brief ORs architectural fault bits into HFSR. */
     void setHfsrBits(const std::uint32_t bits) noexcept { hfsr_ |= bits; }
     /** @brief Records a precise bus-fault address and BFARVALID. */
-    void setBfar(const std::uint32_t address) noexcept {
-        bfar_ = address;
-        cfsr_ |= cfsr_bfarvalid;
-    }
+    void setBfar(const std::uint32_t address) noexcept { bfar_ = address; cfsr_ |= cfsr_bfarvalid; }
     /** @brief True when UsageFault is enabled in SHCSR. */
-    [[nodiscard]] bool usageFaultEnabled() const noexcept {
-        return (shcsr_ & shcsr_usgfaultena) != 0U;
-    }
+    [[nodiscard]] bool usageFaultEnabled() const noexcept { return (shcsr_ & shcsr_usgfaultena) != 0U; }
     /** @brief True when BusFault is enabled in SHCSR. */
-    [[nodiscard]] bool busFaultEnabled() const noexcept {
-        return (shcsr_ & shcsr_busfaultena) != 0U;
-    }
+    [[nodiscard]] bool busFaultEnabled() const noexcept { return (shcsr_ & shcsr_busfaultena) != 0U; }
     /** @brief True when MemManage is enabled in SHCSR. */
-    [[nodiscard]] bool memFaultEnabled() const noexcept {
-        return (shcsr_ & shcsr_memfaultena) != 0U;
-    }
+    [[nodiscard]] bool memFaultEnabled() const noexcept { return (shcsr_ & shcsr_memfaultena) != 0U; }
 
     /**
      * @brief Architectural priority of one exception (-2 NMI, -1 HardFault).
@@ -180,9 +171,7 @@ public:
     /** @brief Reads the default FP status control register. */
     [[nodiscard]] std::uint32_t fpdcsr() const noexcept { return fpdcsr_; }
     /** @brief Sets/clears FPCCR.LSPACT. */
-    void setLspact(const bool active) noexcept {
-        fpccr_ = active ? (fpccr_ | fpccr_lspact) : (fpccr_ & ~fpccr_lspact);
-    }
+    void setLspact(const bool active) noexcept { fpccr_ = active ? (fpccr_ | fpccr_lspact) : (fpccr_ & ~fpccr_lspact); }
     /** @brief Sets FPCAR to the S0 slot of a reserved lazy frame. */
     void setFpcar(const std::uint32_t address) noexcept { fpcar_ = address & ~7U; }
     /** @brief Sets FPCCR.THREAD (read-only status bit). */

@@ -86,9 +86,7 @@ Result<std::pair<std::string, std::uint8_t>> parsePin(
         return configError(path, "stimulus GPIO pin must use a name from PA0 through PG15");
     }
     auto pin = config::parseUnsigned(name.substr(2U));
-    if (!pin || pin.value() > 15U) {
-        return configError(path, "stimulus GPIO pin number must be from 0 through 15");
-    }
+    if (!pin || pin.value() > 15U) { return configError(path, "stimulus GPIO pin number must be from 0 through 15"); }
     return std::pair<std::string, std::uint8_t>{"GPIO" + std::string(1U, name[1]), static_cast<std::uint8_t>(pin.value())};
 }
 
@@ -167,9 +165,7 @@ Result<StimulusEvent> parseEvent(const JsonValue& value, const std::filesystem::
             level = b.value();
         } else if (const auto* s = std::get_if<std::string>(&vf.value()->storage)) {
             if (*s != "release") return configError(path, "GPIO stimulus value must be true, false, or 'release'");
-        } else {
-            return configError(path, "GPIO stimulus value must be a boolean or 'release'");
-        }
+        } else { return configError(path, "GPIO stimulus value must be a boolean or 'release'"); }
         ev.input = GpioStimulus{std::move(board).value(), std::move(pin.value().first), pin.value().second, level};
     } else if (type.value() == "adc") {
         if (auto u = rejectUnknown(o, path, {"type", "at_ms", "repeat", "board", "instance", "channel", "value"}); !u) return u.error();
@@ -192,9 +188,7 @@ Result<StimulusEvent> parseEvent(const JsonValue& value, const std::filesystem::
         auto bytes = parseBytes(*bf.value(), path, "bytes", maximum_usart_bytes);
         if (!bytes) return bytes.error();
         ev.input = UsartStimulus{std::move(board).value(), std::move(inst).value(), std::move(bytes).value()};
-    } else {
-        return configError(path, "unsupported stimulus event type '" + type.value() + "'");
-    }
+    } else { return configError(path, "unsupported stimulus event type '" + type.value() + "'"); }
     return ev;
 }
 
@@ -456,10 +450,7 @@ void ExpectationEvaluator::advance(const std::uint64_t now_ns) {
         if (st.status != CheckStatus::pending) continue;
         const auto end_ns = (expectationStartMs(st.check.expectation)
             + expectationWindowMs(st.check.expectation)) * ns_per_ms;
-        if (now_ns > end_ns) {
-            transition(st, CheckStatus::fail);
-            emit(st, CheckStatus::fail, now_ns);
-        }
+        if (now_ns > end_ns) { transition(st, CheckStatus::fail); emit(st, CheckStatus::fail, now_ns); }
     }
 }
 

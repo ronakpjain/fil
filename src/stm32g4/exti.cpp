@@ -52,10 +52,7 @@ std::uint32_t SyscfgPeripheral::sram2WriteProtection2() const noexcept { return 
 void SyscfgPeripheral::storeRegister(const std::uint32_t word_offset, const std::uint32_t previous,
                                      const std::uint32_t value, const std::uint32_t write_mask,
                                      const mem::AccessContext&) {
-    if (word_offset >= exticr1 && word_offset <= exticr4) {
-        setRegister(word_offset, value & 0xffffU);
-        return;
-    }
+    if (word_offset >= exticr1 && word_offset <= exticr4) { setRegister(word_offset, value & 0xffffU); return; }
     switch (word_offset) {
     case memrmp: setRegister(memrmp, value & 0x107U); return;
     case cfgr1: setRegister(cfgr1, value & 0xfcff0301U); return;
@@ -70,9 +67,7 @@ void SyscfgPeripheral::storeRegister(const std::uint32_t word_offset, const std:
             setRegister(scsr, 1U);
             traceEvent("syscfg_ccm_erase");
             setRegister(scsr, 0U);
-        } else {
-            setRegister(scsr, previous & 0x3U);
-        }
+        } else { setRegister(scsr, previous & 0x3U); }
         return;
     case swpr: setRegister(swpr, previous | (value & write_mask)); return;
     case reserved_swpr2: setRegister(reserved_swpr2, 0U); return;
@@ -169,10 +164,7 @@ void ExtiPeripheral::notifyLine(const std::uint32_t line, const bool high) {
     if (line >= modeled_line_count) return;
     const std::uint32_t base = line < secondBankFirstLine ? 0U : bank2_base, bit = lineBit(line);
     const std::uint32_t emr = registerValue(base + emr_off);
-    if (!configurableLine(line)) {
-        if ((emr & bit) != 0U) latchEvent(line);
-        return;
-    }
+    if (!configurableLine(line)) { if ((emr & bit) != 0U) latchEvent(line); return; }
     const std::uint32_t trig_reg = high ? (base + rtsr_off) : (base + ftsr_off);
     if ((registerValue(trig_reg) & bit) == 0U) return;
     setRegister(base + pr_off, registerValue(base + pr_off) | bit);

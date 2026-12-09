@@ -17,13 +17,9 @@ class TempConfigs {
 public:
     [[nodiscard]] std::filesystem::path write(
         const std::filesystem::path& relative, const std::string_view contents
-    ) const {
-        return directory_.write(relative, contents);
-    }
+    ) const { return directory_.write(relative, contents); }
 
-    [[nodiscard]] const std::filesystem::path& root() const noexcept {
-        return directory_.root();
-    }
+    [[nodiscard]] const std::filesystem::path& root() const noexcept { return directory_.root(); }
 
 private:
     fil::test::TemporaryDirectory directory_{"fil-config-tests"};

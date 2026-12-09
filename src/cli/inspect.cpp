@@ -22,10 +22,7 @@ ExitCode inspectElfCommand(
         return ExitCode::usage_error;
     }
     auto image = elf::load(args[1]);
-    if (!image) {
-        err << "fil: " << formatError(image.error()) << '\n';
-        return ExitCode::runtime_error;
-    }
+    if (!image) { err << "fil: " << formatError(image.error()) << '\n'; return ExitCode::runtime_error; }
     out << elf::inspect(image.value(), args[1]);
     return ExitCode::success;
 }
@@ -38,28 +35,16 @@ ExitCode inspectConfigCommand(
     }
 
     auto board = config::loadBoardConfig(args[1]);
-    if (board) {
-        out << config::normalize(board.value());
-        return ExitCode::success;
-    }
+    if (board) { out << config::normalize(board.value()); return ExitCode::success; }
 
     auto mcu = config::loadMcuConfig(args[1]);
-    if (mcu) {
-        out << config::normalize(mcu.value());
-        return ExitCode::success;
-    }
+    if (mcu) { out << config::normalize(mcu.value()); return ExitCode::success; }
 
     auto network = config::loadNetworkConfig(args[1]);
-    if (network) {
-        out << config::normalize(network.value());
-        return ExitCode::success;
-    }
+    if (network) { out << config::normalize(network.value()); return ExitCode::success; }
 
     auto stimulus = sim::loadStimulusScript(args[1]);
-    if (stimulus) {
-        out << sim::normalizeStimulusScript(stimulus.value());
-        return ExitCode::success;
-    }
+    if (stimulus) { out << sim::normalizeStimulusScript(stimulus.value()); return ExitCode::success; }
 
     err << "fil: input is not a valid board, MCU, network, or stimulus script\n"
         << "  board: " << formatError(board.error()) << '\n' << "  mcu: " << formatError(mcu.error()) << '\n'
@@ -70,10 +55,7 @@ ExitCode inspectConfigCommand(
 
 ExitCode disassembleWindowCommand(
     const std::span<const std::string_view> args, std::ostream& out, std::ostream& err ) {
-    if (args.size() < 2U) {
-        err << "fil: disasm-window requires a firmware path\n";
-        return ExitCode::usage_error;
-    }
+    if (args.size() < 2U) { err << "fil: disasm-window requires a firmware path\n"; return ExitCode::usage_error; }
     std::optional<std::uint32_t> address;
     std::uint64_t count = 32U;
     for (std::size_t index = 2U; index < args.size(); ++index) {
@@ -82,10 +64,7 @@ ExitCode disassembleWindowCommand(
             err << "fil: unknown disasm-window option: " << option << '\n';
             return ExitCode::usage_error;
         }
-        if (++index >= args.size()) {
-            err << "fil: " << option << " requires a value\n";
-            return ExitCode::usage_error;
-        }
+        if (++index >= args.size()) { err << "fil: " << option << " requires a value\n"; return ExitCode::usage_error; }
         auto parsed = config::parseUnsigned(args[index]);
         if (!parsed) {
             err << "fil: invalid value for " << option << ": " << parsed.error().message << '\n';
@@ -97,20 +76,12 @@ ExitCode disassembleWindowCommand(
                 return ExitCode::usage_error;
             }
             address = static_cast<std::uint32_t>(parsed.value());
-        } else {
-            count = parsed.value();
-        }
+        } else { count = parsed.value(); }
     }
     auto image = elf::load(args[1]);
-    if (!image) {
-        err << "fil: " << formatError(image.error()) << '\n';
-        return ExitCode::runtime_error;
-    }
+    if (!image) { err << "fil: " << formatError(image.error()) << '\n'; return ExitCode::runtime_error; }
     std::uint32_t pc = address.value_or(image.value().entryPoint() & ~1U);
-    if ((pc & 1U) != 0U) {
-        err << "fil: disassembly address must be halfword aligned\n";
-        return ExitCode::usage_error;
-    }
+    if ((pc & 1U) != 0U) { err << "fil: disassembly address must be halfword aligned\n"; return ExitCode::usage_error; }
     for (std::uint64_t index = 0U; index < count; ++index) {
         auto first_bytes = image.value().readLoadImage(pc, 2U);
         if (!first_bytes) {

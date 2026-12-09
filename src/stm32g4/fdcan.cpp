@@ -492,13 +492,8 @@ bool FdcanPeripheral::transmitBuffer(const std::uint32_t idx) {
     if (sim::EventLoop* const loop = eventLoop()) {
         auto shared_scope = loop->useOwner(sim::shared_event_owner);
         sent = bus_->send(bus_node_id_, frame, request_time, completion, start);
-    } else {
-        sent = bus_->send(bus_node_id_, frame, request_time, completion, start);
-    }
-    if (!sent) {
-        if (failTransmission(idx, gen)) setInterruptFlags(interruptProtocolArbitrationError);
-        return false;
-    }
+    } else { sent = bus_->send(bus_node_id_, frame, request_time, completion, start); }
+    if (!sent) { if (failTransmission(idx, gen)) setInterruptFlags(interruptProtocolArbitrationError); return false; }
     return true;
 }
 

@@ -13,34 +13,22 @@ uint32_t hard_float_data_anchor = 0x48464c54U;
 
 /* Float arguments and the return value use s0-s2 under the hard-float ABI. */
 __attribute__((noinline))
-float hard_mix(float left, float right, float scale) {
-    return (left + right) * scale;
-}
+float hard_mix(float left, float right, float scale) { return (left + right) * scale; }
 
 __attribute__((noinline))
-float hard_divide(float numerator, float denominator) {
-    return numerator / denominator;
-}
+float hard_divide(float numerator, float denominator) { return numerator / denominator; }
 
 __attribute__((noinline))
-float hard_signed_to_float(int32_t value) {
-    return (float)value;
-}
+float hard_signed_to_float(int32_t value) { return (float)value; }
 
 __attribute__((noinline))
-float hard_unsigned_to_float(uint32_t value) {
-    return (float)value;
-}
+float hard_unsigned_to_float(uint32_t value) { return (float)value; }
 
 __attribute__((noinline))
-int32_t hard_float_to_signed(float value) {
-    return (int32_t)value;
-}
+int32_t hard_float_to_signed(float value) { return (int32_t)value; }
 
 __attribute__((noinline))
-uint32_t hard_float_to_unsigned(float value) {
-    return (uint32_t)value;
-}
+uint32_t hard_float_to_unsigned(float value) { return (uint32_t)value; }
 
 int main(void) {
     hard_float_results[0] = hard_mix(1.5f, 2.25f, 4.0f);

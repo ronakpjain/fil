@@ -70,13 +70,9 @@ MmioDomain MmioRouter::domain(
 UnknownMmioAccess& MmioRouter::record(const std::uint32_t absolute_address) {
     const auto found = std::lower_bound(
         unknown_.begin(), unknown_.end(), absolute_address,
-        [](const UnknownMmioAccess& access, const std::uint32_t address) {
-            return access.address < address;
-        }
+        [](const UnknownMmioAccess& access, const std::uint32_t address) { return access.address < address; }
     );
-    if (found != unknown_.end() && found->address == absolute_address) {
-        return *found;
-    }
+    if (found != unknown_.end() && found->address == absolute_address) { return *found; }
     return *unknown_.insert(found, UnknownMmioAccess{absolute_address, 0, 0});
 }
 
@@ -101,14 +97,10 @@ MemoryResult<std::uint64_t> MmioRouter::read(
     }
     if (const Route* route = find(offset, width)) {
         auto result = route->device->read(offset - route->offset, size, context);
-        if (!result && result.fault().region.empty()) {
-            result.fault().region = route->name;
-        }
+        if (!result && result.fault().region.empty()) { result.fault().region = route->name; }
         return result;
     }
-    if (!lenient_) {
-        return fault(offset, size, context, "read from unknown MMIO register");
-    }
+    if (!lenient_) { return fault(offset, size, context, "read from unknown MMIO register"); }
     ++record(absolute_base_ + offset).reads;
     return unknown_read_value_;
 }
@@ -122,20 +114,14 @@ MemoryResult<std::uint64_t> MmioRouter::write(
     }
     if (const Route* route = find(offset, width)) {
         auto result = route->device->write(offset - route->offset, size, value, context);
-        if (!result && result.fault().region.empty()) {
-            result.fault().region = route->name;
-        }
+        if (!result && result.fault().region.empty()) { result.fault().region = route->name; }
         return result;
     }
-    if (!lenient_) {
-        return fault(offset, size, context, "write to unknown MMIO register");
-    }
+    if (!lenient_) { return fault(offset, size, context, "write to unknown MMIO register"); }
     ++record(absolute_base_ + offset).writes;
     return std::uint64_t{0};
 }
 
-std::vector<UnknownMmioAccess> MmioRouter::unknownAccesses() const {
-    return unknown_;
-}
+std::vector<UnknownMmioAccess> MmioRouter::unknownAccesses() const { return unknown_; }
 
 } // namespace fil::mem

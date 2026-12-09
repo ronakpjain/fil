@@ -96,9 +96,7 @@ SpiPeripheral::SpiPeripheral(
 
 mem::MemoryResult<std::uint64_t> SpiPeripheral::read(
     const std::uint32_t offset, const mem::AccessSize size, const mem::AccessContext& context ) {
-    if (offset != dr || mem::byteCount(size) > 4U) {
-        return RegisterPeripheral::read(offset, size, context);
-    }
+    if (offset != dr || mem::byteCount(size) > 4U) { return RegisterPeripheral::read(offset, size, context); }
     const std::uint32_t width = mem::byteCount(size);
     std::uint64_t value = 0U;
     for (std::uint32_t i = 0U; i < width && !receive_bytes_.empty(); ++i) {
@@ -157,9 +155,7 @@ bool SpiPeripheral::timingEnabled() const noexcept {
     return timing_override_.has_value() ? *timing_override_ : (registerValue(cr1) & spe) != 0U;
 }
 
-std::uint32_t SpiPeripheral::sckDivider() const noexcept {
-    return 2U << ((registerValue(cr1) >> 3U) & 0x7U);
-}
+std::uint32_t SpiPeripheral::sckDivider() const noexcept { return 2U << ((registerValue(cr1) >> 3U) & 0x7U); }
 
 sim::SimTimeNs SpiPeripheral::sckPeriodNs() const noexcept {
     const std::uint32_t div = sckDivider();
@@ -210,9 +206,7 @@ void SpiPeripheral::storeRegister(
             tx_frames_.push_back(QueuedFrame{encodeFrameBytes(registerValue(cr2), value, write_mask)});
             signalRequests();
             if (!shift_active_) startNextFrame(currentTime());
-        } else {
-            transferWord(value, write_mask);
-        }
+        } else { transferWord(value, write_mask); }
         break;
     case sr: {
         constexpr std::uint32_t clear_on_zero = crcerr | ovr | modf;
@@ -318,9 +312,7 @@ void SpiPeripheral::edgeEvent(const sim::SimTimeNs now) {
         const std::uint32_t bit_i = sample_bit_ % 8U;
         const std::uint8_t in = byte_i < shift_response_.size() ? shift_response_[byte_i] : 0U;
         const std::uint32_t src_bit = (c1 & lsb_first) != 0U ? bit_i : (7U - bit_i);
-        if (((in >> src_bit) & 1U) != 0U) {
-            shift_rx_[byte_i] |= static_cast<std::uint8_t>(1U << src_bit);
-        }
+        if (((in >> src_bit) & 1U) != 0U) { shift_rx_[byte_i] |= static_cast<std::uint8_t>(1U << src_bit); }
         ++sample_bit_;
     }
     ++shift_edge_;

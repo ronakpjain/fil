@@ -2238,10 +2238,7 @@ TEST(PeripheralTest, DmaQueuedRequestsArbitrateByPriorityThenChannelIndex) {
     round.setRoundRobinArbitration(true);
     bool rearmed = false;
     round.setBeatCallback([&](const std::uint32_t channel) {
-        if (channel == 1U && !rearmed) {
-            rearmed = true;
-            ASSERT_TRUE(round.request(1U));
-        }
+        if (channel == 1U && !rearmed) { rearmed = true; ASSERT_TRUE(round.request(1U)); }
     });
     const auto configure_round = [&](const std::uint32_t channel, const std::uint32_t count) {
         configureDmaChannel(round, count, 0x20000080U + channel * 4U,

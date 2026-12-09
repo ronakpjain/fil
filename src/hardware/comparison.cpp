@@ -47,9 +47,7 @@ Error error(const ErrorCategory category, std::string message) {
     return Error{category, std::move(message), std::nullopt};
 }
 
-std::string hex32(const std::uint32_t value) {
-    return fil::hexValue(value, 8U);
-}
+std::string hex32(const std::uint32_t value) { return fil::hexValue(value, 8U); }
 
 const RegisterValue* findRegister(const Snapshot& snapshot, const std::string_view name) {
     const auto match = std::find_if(
@@ -70,9 +68,7 @@ const MemoryValue* findMemory(const Snapshot& snapshot, const MemoryRange range)
 
 bool rangeIsInspectable(
     const std::span<const mem::MemoryRegionInfo> regions, const MemoryRange range ) {
-    if (range.size == 0U || !fil::rangeFits(range.address, range.size, std::uint64_t{1U} << 32U)) {
-        return false;
-    }
+    if (range.size == 0U || !fil::rangeFits(range.address, range.size, std::uint64_t{1U} << 32U)) { return false; }
     const std::uint64_t end = static_cast<std::uint64_t>(range.address) + range.size;
     std::uint64_t cursor = range.address;
     while (cursor < end) {
@@ -102,9 +98,7 @@ struct ProcessOutput {
 Result<ProcessOutput> runProcess(
     const std::vector<std::string>& arguments, const std::chrono::milliseconds timeout ) {
 #if defined(__APPLE__) || defined(__unix__)
-    if (arguments.empty()) {
-        return error(ErrorCategory::invalid_argument, "process argument list is empty");
-    }
+    if (arguments.empty()) { return error(ErrorCategory::invalid_argument, "process argument list is empty"); }
 
     std::int32_t output_pipe[2]{};
     if (::pipe(output_pipe) != 0) {
@@ -125,9 +119,7 @@ Result<ProcessOutput> runProcess(
 
     std::vector<char*> argv;
     argv.reserve(arguments.size() + 1U);
-    for (const std::string& argument : arguments) {
-        argv.push_back(const_cast<char*>(argument.c_str()));
-    }
+    for (const std::string& argument : arguments) { argv.push_back(const_cast<char*>(argument.c_str())); }
     argv.push_back(nullptr);
 
     pid_t pid = 0;
@@ -165,10 +157,7 @@ Result<ProcessOutput> runProcess(
         case DrainState::child_exited:
             while (true) {
                 const ssize_t count = ::read(output_pipe[0], buffer.data(), buffer.size());
-                if (count > 0) {
-                    output.text.append(buffer.data(), static_cast<std::size_t>(count));
-                    continue;
-                }
+                if (count > 0) { output.text.append(buffer.data(), static_cast<std::size_t>(count)); continue; }
                 if (count == 0 || (errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR)) {
                     drain = drain == DrainState::child_exited ? DrainState::complete : DrainState::pipe_closed;
                 }
@@ -229,10 +218,7 @@ public:
         path_ = std::filesystem::temp_directory_path() / ("fil-stlink-" + suffix);
         std::filesystem::create_directory(path_);
     }
-    ~TemporaryDirectory() {
-        std::error_code ignored;
-        std::filesystem::remove_all(path_, ignored);
-    }
+    ~TemporaryDirectory() { std::error_code ignored; std::filesystem::remove_all(path_, ignored); }
     TemporaryDirectory(const TemporaryDirectory&) = delete;
     TemporaryDirectory& operator=(const TemporaryDirectory&) = delete;
 
@@ -291,9 +277,7 @@ Result<std::uint32_t> parseMarker(
 Result<std::vector<std::uint8_t>> readBinaryFile(
     const std::filesystem::path& path, const std::uint32_t expected_size ) {
     std::ifstream input(path, std::ios::binary);
-    if (!input) {
-        return error(ErrorCategory::io, "OpenOCD did not create memory dump: " + path.string());
-    }
+    if (!input) { return error(ErrorCategory::io, "OpenOCD did not create memory dump: " + path.string()); }
     const std::vector<char> raw{
         std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>()
     };
@@ -311,9 +295,7 @@ Result<std::vector<std::uint8_t>> readBinaryFile(
 
 } // namespace
 
-std::span<const std::string_view> comparableRegisterNames() noexcept {
-    return register_names;
-}
+std::span<const std::string_view> comparableRegisterNames() noexcept { return register_names; }
 
 Result<MemoryRange> parseMemoryRange(const std::string_view text) {
     const std::size_t separator = text.find(':');
@@ -405,9 +387,7 @@ Result<Snapshot> captureStlink(
     if (!elf_word) return elf_word.error();
     const auto script_path = temporary.path() / "capture.cfg";
     std::ofstream script(script_path, std::ios::binary | std::ios::trunc);
-    if (!script) {
-        return error(ErrorCategory::io, "unable to create temporary OpenOCD script");
-    }
+    if (!script) { return error(ErrorCategory::io, "unable to create temporary OpenOCD script"); }
     script << "source [find " << options.interface_config << "]\n" << "source [find " << options.target_config << "]\n"
            << "gdb_port disabled\n" << "tcl_port disabled\n" << "telnet_port disabled\n";
     if (options.serial) script << "adapter serial " << *options.serial << "\n";
@@ -418,9 +398,7 @@ Result<Snapshot> captureStlink(
         script << "flash write_image erase " << elf_word.value() << "\n" << "verify_image " << elf_word.value() << "\n";
     }
     script << "reset halt\n";
-    if (options.stop_address) {
-        script << "bp " << hex32(*options.stop_address) << " 2 hw\n";
-    }
+    if (options.stop_address) { script << "bp " << hex32(*options.stop_address) << " 2 hw\n"; }
     script << "resume\n" << "wait_halt " << options.timeout.count() << "\n";
     for (const std::string_view name : register_names) {
         script << "echo FIL_REG_" << name << "=[reg " << openOcdRegisterName(name) << "]\n";
@@ -433,9 +411,7 @@ Result<Snapshot> captureStlink(
     }
     script << "reset halt\nshutdown\n";
     script.close();
-    if (!script) {
-        return error(ErrorCategory::io, "failed while writing temporary OpenOCD script");
-    }
+    if (!script) { return error(ErrorCategory::io, "failed while writing temporary OpenOCD script"); }
 
     const auto process = runProcess(
         {options.openocd.string(), "-f", script_path.string()}, options.timeout + std::chrono::seconds(5) );
@@ -548,24 +524,18 @@ void writeJson(const Comparison& comparison, std::ostream& output) {
             output << '"';
             writeJsonEscaped(output, hex32(*difference.emulator));
             output << '"';
-        } else {
-            output << "null";
-        }
+        } else { output << "null"; }
         output << ", \"hardware\": ";
         if (difference.hardware) {
             output << '"';
             writeJsonEscaped(output, hex32(*difference.hardware));
             output << '"';
-        } else {
-            output << "null";
-        }
+        } else { output << "null"; }
         output << '}';
     }
     if (comparison.register_differences.empty()) {
         output << "],\n  \"memory_differences\": [";
-    } else {
-        output << "\n  ],\n  \"memory_differences\": [";
-    }
+    } else { output << "\n  ],\n  \"memory_differences\": ["; }
     for (std::size_t index = 0U; index < comparison.memory_differences.size(); ++index) {
         const MemoryDifference& difference = comparison.memory_differences[index];
         output << (index == 0U ? "\n    " : ",\n    ") << "{\"address\": ";

@@ -36,9 +36,7 @@ struct AccessCost {
     std::uint32_t bridge_cycles{0};
     bool posted{false};
 
-    [[nodiscard]] constexpr std::uint32_t busCycles() const noexcept {
-        return 1U + wait_states + bridge_cycles;
-    }
+    [[nodiscard]] constexpr std::uint32_t busCycles() const noexcept { return 1U + wait_states + bridge_cycles; }
 };
 
 /** @brief Reason a memory bus access could not complete. */
@@ -95,9 +93,7 @@ struct BusFault {
 /** @brief Returns a low-bit mask for an access width. */
 [[nodiscard]] constexpr std::uint64_t accessWidthMask(
     const AccessSize size ) noexcept {
-    if (size == AccessSize::doubleword) {
-        return std::numeric_limits<std::uint64_t>::max();
-    }
+    if (size == AccessSize::doubleword) { return std::numeric_limits<std::uint64_t>::max(); }
     return validAccessSize(size) ? (std::uint64_t{1} << (byteCount(size) * 8U)) - 1U : 0U;
 }
 

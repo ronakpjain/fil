@@ -13,9 +13,7 @@
 
 namespace {
 
-fil::config::BoardConfig fixtureBoard() {
-    return fil::test::fixtureBoardConfig();
-}
+fil::config::BoardConfig fixtureBoard() { return fil::test::fixtureBoardConfig(); }
 
 TEST(BoardTest, RunsBoardToBreakpoint) {
     auto board = fil::sim::Board::load(fixtureBoard());
@@ -86,9 +84,7 @@ TEST(BoardTest, StopsAtRequestedBreakpointInsidePreparedBlock) {
     auto board = fil::sim::Board::load(fixtureBoard());
     EXPECT_TRUE(board.hasValue()) << "loads integrated fixture board";
     if (!board) return;
-    if (!installAndWarmJitLoop(*board.value())) {
-        GTEST_SKIP() << "micro-JIT block is unavailable on this host";
-    }
+    if (!installAndWarmJitLoop(*board.value())) { GTEST_SKIP() << "micro-JIT block is unavailable on this host"; }
     const std::uint32_t start = board.value()->cpu().state().r[15];
     const std::uint32_t stop = start + 4U; // Third instruction of the warmed block.
     const std::uint32_t base = board.value()->cpu().state().r[0];
@@ -184,9 +180,7 @@ TEST(BoardTest, OwnerNativeProgramsRebuildAfterExecutableWrites) {
     EXPECT_EQ(changed.value().cycles, changed_reference.value().cycles);
     EXPECT_EQ(hinted_board->cpu().state().r[0], initial_r0 + 128U);
     EXPECT_TRUE(fil::cpu::bitwiseEqual(hinted_board->cpu().state(), reference_board->cpu().state()));
-    if (fil::cpu::NativeJit::hostSupported()) {
-        EXPECT_GT(hinted_board->cpu().jitStats().native_instructions, 0U);
-    }
+    if (fil::cpu::NativeJit::hostSupported()) { EXPECT_GT(hinted_board->cpu().jitStats().native_instructions, 0U); }
 }
 
 
@@ -349,10 +343,7 @@ TEST(BoardTest, LoopBatchingMatchesExactBoardExecution) {
 
 TEST(BoardTest, SpinDetectionTakesPriorityOverBatching) {
     auto board = fil::sim::Board::load(fixtureBoard());
-    if (!board) {
-        EXPECT_TRUE(false) << "loads board for spin detection";
-        return;
-    }
+    if (!board) { EXPECT_TRUE(false) << "loads board for spin detection"; return; }
     EXPECT_TRUE(installIdleLoop(*board.value())) << "installs idle loop for spin detection";
     board.value()->trace().setEnabled(false);
 
@@ -369,10 +360,7 @@ TEST(BoardTest, SpinDetectionTakesPriorityOverBatching) {
 
 TEST(BoardTest, StopsAtRequestedAddress) {
     auto board = fil::sim::Board::load(fixtureBoard());
-    if (!board) {
-        EXPECT_TRUE(false) << "loads board for stop-address test";
-        return;
-    }
+    if (!board) { EXPECT_TRUE(false) << "loads board for stop-address test"; return; }
     fil::sim::BoardRunOptions options;
     options.max_instructions = 20;
     options.duration_ns = 0;

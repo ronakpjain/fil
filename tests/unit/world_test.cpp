@@ -127,10 +127,7 @@ public:
         while (written < input.size()) {
             const ssize_t result = ::write(descriptors[1], input.data() + written,
                                           input.size() - written);
-            if (result <= 0) {
-                static_cast<void>(::close(descriptors[1]));
-                return false;
-            }
+            if (result <= 0) { static_cast<void>(::close(descriptors[1])); return false; }
             written += static_cast<std::size_t>(result);
         }
         static_cast<void>(::close(descriptors[1]));
@@ -482,10 +479,7 @@ TEST(WorldTest, DispatchesBoardsInFixedOrder) {
         files.writeBoard("beta.json", "beta"),
     });
     auto world = fil::sim::World::load(network);
-    if (!world) {
-        EXPECT_TRUE(false) << "loads world for scheduler test";
-        return;
-    }
+    if (!world) { EXPECT_TRUE(false) << "loads world for scheduler test"; return; }
 
     fil::sim::WorldRunOptions options;
     options.cross_board_window_ns = 0U;
@@ -556,10 +550,7 @@ TEST(WorldTest, EnforcesBudgetsAndValidatesTopology) {
     const std::filesystem::path alpha = files.writeBoard("alpha.json", "alpha");
     auto network = files.network({alpha});
     auto world = fil::sim::World::load(network);
-    if (!world) {
-        EXPECT_TRUE(false) << "loads world for budget test";
-        return;
-    }
+    if (!world) { EXPECT_TRUE(false) << "loads world for budget test"; return; }
 
     fil::sim::WorldRunOptions options;
     options.cross_board_window_ns = 0U;

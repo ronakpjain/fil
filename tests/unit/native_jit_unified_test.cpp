@@ -97,10 +97,7 @@ RunTotals runInterpreter(
         const auto step = m.cpu->stepFast();
         if (step.reason != StopReason::step_complete) break;
         const std::uint64_t total_cyc = static_cast<std::uint64_t>(step.cycles) + stall;
-        if (t.cycles + total_cyc > cyc_budget) {
-            m.cpu->state() = saved;
-            break;
-        }
+        if (t.cycles + total_cyc > cyc_budget) { m.cpu->state() = saved; break; }
         t.instructions += step.instructions;
         t.cycles += total_cyc;
         t.have_fetch = true;
@@ -138,10 +135,7 @@ RunTotals runWithJit(
         const auto step = m.cpu->stepFast();
         if (step.reason != StopReason::step_complete) break;
         const std::uint64_t total_cyc = static_cast<std::uint64_t>(step.cycles) + stall;
-        if (t.cycles + total_cyc > cyc_budget) {
-            m.cpu->state() = saved;
-            break;
-        }
+        if (t.cycles + total_cyc > cyc_budget) { m.cpu->state() = saved; break; }
         t.instructions += step.instructions;
         t.cycles += total_cyc;
         t.have_fetch = true;
@@ -370,9 +364,7 @@ TEST(NativeJitUnifiedTest, ShiftsBitfieldsAndFlagsMatchInterpreterAcrossSeeds) {
         const auto rt = runInterpreter(ref, 100U, 10000U, 0U, 1U);
         const auto gt = runWithJit(got, jit, 100U, 10000U, 0U, 1U);
         expectIdentical(ref, rt, got, gt);
-        if (NativeJit::hostSupported() && kAdvancedNativeOps) {
-            EXPECT_GT(jit.stats().instructions, 20U);
-        }
+        if (NativeJit::hostSupported() && kAdvancedNativeOps) { EXPECT_GT(jit.stats().instructions, 20U); }
     }
 }
 
@@ -444,9 +436,7 @@ TEST(NativeJitUnifiedTest, LdmStmCbzConditionsAndPspBankingMatchInterpreter) {
         const auto rt = runInterpreter(ref, 100U, 10000U, 0U, 1U);
         const auto gt = runWithJit(got, jit, 100U, 10000U, 0U, 1U);
         expectIdentical(ref, rt, got, gt);
-        if (NativeJit::hostSupported()) {
-            EXPECT_GT(jit.stats().instructions, kAdvancedNativeOps ? 5U : 0U);
-        }
+        if (NativeJit::hostSupported()) { EXPECT_GT(jit.stats().instructions, kAdvancedNativeOps ? 5U : 0U); }
     }
 }
 
@@ -663,9 +653,7 @@ TEST(NativeJitUnifiedTest, GuardedMemoryAccessRetiresExactPrefix) {
         Machine native(code);
         prepare(native, test.target);
         PrefixMmio device;
-        if (test.mmio) {
-            ASSERT_TRUE(native.bus.mapMmio(kMmioBase, 0x100U, device, "prefix-mmio").hasValue());
-        }
+        if (test.mmio) { ASSERT_TRUE(native.bus.mapMmio(kMmioBase, 0x100U, device, "prefix-mmio").hasValue()); }
         NativeJit jit;
         const auto result = jit.execute(
             native.cpu->state(), native.bus, 100U, 10000U, 1U, 2U, 5U, false, 0U);
@@ -682,10 +670,7 @@ TEST(NativeJitUnifiedTest, GuardedMemoryAccessRetiresExactPrefix) {
         const auto stored = native.bus.read32(kSramBase + 0x100U, {});
         ASSERT_TRUE(static_cast<bool>(stored));
         EXPECT_EQ(stored.value(), 0x11U);
-        if (test.mmio) {
-            EXPECT_EQ(device.reads, 0U);
-            EXPECT_EQ(device.writes, 0U);
-        }
+        if (test.mmio) { EXPECT_EQ(device.reads, 0U); EXPECT_EQ(device.writes, 0U); }
 
         Machine ref(code);
         prepare(ref, test.target);
@@ -931,9 +916,7 @@ TEST(NativeJitUnifiedTest, NonSramStackAccessFallsBackWithExactPrefix) {
     // Continue differentially from reset: both the push and pop go through the
     // checked interpreter tail after a zero-retirement native fallback.
     Machine native(push_pop_code, true), ref(push_pop_code, true);
-    for (Machine* machine : {&native, &ref}) {
-        machine->cpu->state().msp = machine->cpu->state().r[13] = kCcmSp;
-    }
+    for (Machine* machine : {&native, &ref}) { machine->cpu->state().msp = machine->cpu->state().r[13] = kCcmSp; }
     NativeJit jit;
     const auto rt = runInterpreter(ref, 100U, 10000U, 0U, 1U);
     const auto gt = runWithJit(native, jit, 100U, 10000U, 0U, 1U);
@@ -995,9 +978,7 @@ TEST(NativeJitUnifiedTest, PopPcSequentialTargetAvoidsTakenPenalty) {
     constexpr std::uint32_t kSp = kSramBase + 0x1000U;
 
     Machine native(code), ref(code);
-    for (Machine* machine : {&native, &ref}) {
-        machine->cpu->state().msp = machine->cpu->state().r[13] = kSp;
-    }
+    for (Machine* machine : {&native, &ref}) { machine->cpu->state().msp = machine->cpu->state().r[13] = kSp; }
     NativeJit jit;
     const auto result = jit.execute(
         native.cpu->state(), native.bus, 100U, 10000U, 1U, 2U, 5U, false, 0U);

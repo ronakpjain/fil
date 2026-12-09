@@ -179,9 +179,7 @@ public:
     [[nodiscard]] RunResult run(std::uint64_t instruction_budget);
 
     /** @brief Gets the diagnostic captured by the most recent failed fast step. */
-    [[nodiscard]] const DiagnosticSnapshot& lastDiagnostic() const noexcept {
-        return last_diagnostic_;
-    }
+    [[nodiscard]] const DiagnosticSnapshot& lastDiagnostic() const noexcept { return last_diagnostic_; }
 
     /** @brief Copies current architectural state into a diagnostic snapshot. */
     void captureDiagnostic(DiagnosticSnapshot& diagnostic) const;

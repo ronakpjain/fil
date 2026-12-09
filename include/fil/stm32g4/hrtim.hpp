@@ -149,14 +149,10 @@ public:
     void injectUpdateEnableInput(std::uint32_t input);
 
     /** @brief Overrides the deterministic DLL calibration completion delay. */
-    void setDllCalibrationDelay(sim::SimTimeNs delay_ns) noexcept {
-        dll_calibration_delay_ns_ = delay_ns;
-    }
+    void setDllCalibrationDelay(sim::SimTimeNs delay_ns) noexcept { dll_calibration_delay_ns_ = delay_ns; }
 
     void setRetainEventHistory(bool retain) noexcept { retain_event_history_ = retain; }
-    [[nodiscard]] const std::vector<HrtimEventRecord>& eventHistory() const noexcept {
-        return event_history_;
-    }
+    [[nodiscard]] const std::vector<HrtimEventRecord>& eventHistory() const noexcept { return event_history_; }
     void clearEventHistory() noexcept { event_history_.clear(); }
 
     /** @brief Reads the live counter of timer A..F at the current simulated time. */

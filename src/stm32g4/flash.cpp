@@ -64,9 +64,7 @@ std::uint32_t minimumWaitStates(
     };
     const std::span<const std::uint64_t> table = range2 ? std::span<const std::uint64_t>(r2)
         : (range1_normal ? std::span<const std::uint64_t>(r1n) : std::span<const std::uint64_t>(r1b));
-    for (std::size_t i = 0U; i < table.size(); ++i) {
-        if (hclk_hz <= table[i]) return static_cast<std::uint32_t>(i);
-    }
+    for (std::size_t i = 0U; i < table.size(); ++i) { if (hclk_hz <= table[i]) return static_cast<std::uint32_t>(i); }
     return 15U;
 }
 
@@ -101,15 +99,9 @@ FlashPeripheral::FlashPeripheral(sim::EventLoop* const event_loop, sim::TraceRec
     reset();
 }
 
-void FlashPeripheral::setPageEraseCallback(PageEraseCallback cb) {
-    page_erase_callback_ = std::move(cb);
-}
-void FlashPeripheral::setOptionReloadCallback(OptionReloadCallback cb) {
-    option_reload_callback_ = std::move(cb);
-}
-void FlashPeripheral::setProgramCallback(ProgramCallback cb) {
-    program_callback_ = std::move(cb);
-}
+void FlashPeripheral::setPageEraseCallback(PageEraseCallback cb) { page_erase_callback_ = std::move(cb); }
+void FlashPeripheral::setOptionReloadCallback(OptionReloadCallback cb) { option_reload_callback_ = std::move(cb); }
+void FlashPeripheral::setProgramCallback(ProgramCallback cb) { program_callback_ = std::move(cb); }
 
 void FlashPeripheral::clearProgramStage() noexcept {
     program_stage_ = ProgramStage::idle;
@@ -148,9 +140,7 @@ void FlashPeripheral::programData(
     }
     if ((registerValue(cr) & lock) != 0U) return rejectProgram(wrperr, "locked", address);
     if (detail::operatingRange2()) return rejectProgram(pgserr, "vos_range2", address);
-    if ((registerValue(sr) & sequence_error_mask) != 0U) {
-        return rejectProgram(pgserr, "previous_error", address);
-    }
+    if ((registerValue(sr) & sequence_error_mask) != 0U) { return rejectProgram(pgserr, "previous_error", address); }
     if ((registerValue(cr) & (pg | fstpg)) == 0U) return rejectProgram(pgserr, "pg_clear", address);
 
     if (size == mem::AccessSize::word) {
@@ -158,9 +148,7 @@ void FlashPeripheral::programData(
         const std::uint32_t dw_addr = address & ~7U;
         const std::uint32_t offset = address & 7U;
         if (offset == 0U) {
-            if (program_stage_ != ProgramStage::idle) {
-                return rejectProgram(pgserr, "duplicate_low_word", address);
-            }
+            if (program_stage_ != ProgramStage::idle) { return rejectProgram(pgserr, "duplicate_low_word", address); }
             program_stage_ = ProgramStage::low_word;
             staged_program_address_ = dw_addr;
             staged_low_word_ = static_cast<std::uint32_t>(value);
@@ -275,19 +263,14 @@ void FlashPeripheral::storeRegister(
         };
         const auto env_ok = [&]() {
             if (detail::operatingRange2()) { reject("vos_range2"); return false; }
-            if ((registerValue(sr) & sequence_error_mask) != 0U) {
-                reject("previous_error");
-                return false;
-            }
+            if ((registerValue(sr) & sequence_error_mask) != 0U) { reject("previous_error"); return false; }
             return true;
         };
 
         if ((next & strt) != 0U && operation_ == Operation::none) {
             if (const char* err = eraseSequenceError(next, (option_bits_ & optr_dbank) != 0U)) {
                 reject(err);
-            } else if (env_ok() && (next & erase_select) != 0U) {
-                startOperation(Operation::erase, next);
-            }
+            } else if (env_ok() && (next & erase_select) != 0U) { startOperation(Operation::erase, next); }
         }
         if ((next & optstrt) != 0U && (registerValue(cr) & option_lock) == 0U
             && operation_ == Operation::none && env_ok()) {
@@ -297,13 +280,9 @@ void FlashPeripheral::storeRegister(
             if ((registerValue(cr) & option_lock) == 0U) {
                 setRegister(cr, registerValue(cr) & ~obl_launch);
                 applyOptionBytes();
-            } else {
-                reject("obl_launch_locked");
-            }
+            } else { reject("obl_launch_locked"); }
         }
-        if (!busy() && operation_ == Operation::none) {
-            setRegister(cr, registerValue(cr) & ~self_clearing_control);
-        }
+        if (!busy() && operation_ == Operation::none) { setRegister(cr, registerValue(cr) & ~self_clearing_control); }
         updateInterruptLevel();
         break;
     }
@@ -324,10 +303,7 @@ void FlashPeripheral::startOperation(const Operation operation, const std::uint3
         {"operation", name}, {"bank", (control & bker) != 0U ? "1" : "0"},
         {"page", std::to_string(pageNumber(control))},
     });
-    if (eventLoop() == nullptr || operation_duration_ns_ == 0U) {
-        completeOperation();
-        return;
-    }
+    if (eventLoop() == nullptr || operation_duration_ns_ == 0U) { completeOperation(); return; }
     static_cast<void>(operation_event_.scheduleAfter(
         operation_duration_ns_, [this]() { completeOperation(); }));
 }
@@ -387,9 +363,7 @@ void FlashPeripheral::completeOperation() {
         traceEvent("flash_program_complete", {
             {"address", hexValue(prog_addr)}, {"data", hexValue(prog_data)}, {"success", ok_str},
         });
-    } else {
-        traceEvent("flash_operation_complete", {{"operation", "option_program"}, {"success", ok_str}});
-    }
+    } else { traceEvent("flash_operation_complete", {{"operation", "option_program"}, {"success", ok_str}}); }
     updateInterruptLevel();
 }
 
@@ -416,10 +390,7 @@ void FlashPeripheral::updateInterruptLevel() {
 bool FlashPeripheral::advanceKeySequence(
     KeySequence& sequence, const std::uint32_t value, const std::uint32_t first_key, const std::uint32_t second_key
 ) noexcept {
-    if (sequence == KeySequence::first_key_seen && value == second_key) {
-        sequence = KeySequence::idle;
-        return true;
-    }
+    if (sequence == KeySequence::first_key_seen && value == second_key) { sequence = KeySequence::idle; return true; }
     sequence = value == first_key ? KeySequence::first_key_seen : KeySequence::idle;
     return false;
 }

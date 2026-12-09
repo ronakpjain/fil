@@ -44,10 +44,7 @@ public:
     [[nodiscard]] const std::string& output() const noexcept { return output_; }
 
     std::optional<std::uint8_t> readByte() override {
-        if (pending_acks_ > 0U) {
-            --pending_acks_;
-            return static_cast<std::uint8_t>('+');
-        }
+        if (pending_acks_ > 0U) { --pending_acks_; return static_cast<std::uint8_t>('+'); }
         if (input_.empty()) return std::nullopt;
         const auto byte = input_.front();
         input_.pop_front();
@@ -77,10 +74,7 @@ std::vector<std::string> repliesOf(const std::string& output) {
     std::vector<std::string> replies;
     std::size_t position = 0U;
     while (position < output.size()) {
-        if (output[position] != '$') {
-            ++position;
-            continue;
-        }
+        if (output[position] != '$') { ++position; continue; }
         const auto hash = output.find('#', position);
         if (hash == std::string::npos) break;
         replies.push_back(output.substr(position + 1U, hash - position - 1U));

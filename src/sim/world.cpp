@@ -51,9 +51,7 @@ void stopBoard(
 
 /** @brief Debugger stop message for @p pc, if it hits the selected stop set. */
 std::optional<std::string> debugStopMessage(const BoardRunOptions& run, const std::uint32_t pc) {
-    if (run.stop_address && pc == (*run.stop_address & ~1U)) {
-        return "target address reached at " + hex32(pc);
-    }
+    if (run.stop_address && pc == (*run.stop_address & ~1U)) { return "target address reached at " + hex32(pc); }
     if (std::find(run.breakpoints.begin(), run.breakpoints.end(), pc) != run.breakpoints.end()) {
         return "breakpoint address reached at " + hex32(pc);
     }
@@ -112,9 +110,7 @@ struct World::BoardEntry {
     std::unique_ptr<Board> board;
 };
 
-bool WorldRunResult::succeeded() const noexcept {
-    return reason != WorldStopReason::board_failure;
-}
+bool WorldRunResult::succeeded() const noexcept { return reason != WorldStopReason::board_failure; }
 
 World::World(config::NetworkConfig config) : config_(std::move(config)) {}
 World::~World() = default;
@@ -131,18 +127,14 @@ Result<void> World::initialize(const bool strict_mmio) {
     if (config_.schema_version != config::current_schema_version) {
         return configError("unsupported network schema version", config_.source_path);
     }
-    if (config_.name.empty()) {
-        return configError("network name is empty", config_.source_path);
-    }
+    if (config_.name.empty()) { return configError("network name is empty", config_.source_path); }
     if (config_.board_paths.empty()) {
         return configError("network must contain at least one board", config_.source_path);
     }
 
     buses_.reserve(config_.buses.size());
     for (const config::CanBusConfig& bus_config : config_.buses) {
-        if (bus_config.name.empty()) {
-            return configError("CAN bus name is empty", config_.source_path);
-        }
+        if (bus_config.name.empty()) { return configError("CAN bus name is empty", config_.source_path); }
         if (bus_config.bitrate == 0U) {
             return configError("CAN bus '" + bus_config.name + "' has a zero bitrate", config_.source_path);
         }
@@ -339,9 +331,7 @@ Result<WorldRunResult> World::runIndependent(const WorldRunOptions& options) {
     for (;;) {
         if (!runnable.any()) {
             if (!debug_held || deadline == 0U || now >= deadline) break;
-        } else if (deadline != 0U && now >= deadline) {
-            break;
-        }
+        } else if (deadline != 0U && now >= deadline) { break; }
         end = saturatingAdd(now, options.cross_board_window_ns);
         // When no buses exist or every runnable board is parked in a pure-idle loop,
         // no cross-board interaction can occur before the earliest wake/shared event,
@@ -351,10 +341,7 @@ Result<WorldRunResult> World::runIndependent(const WorldRunOptions& options) {
             if (!all_idle && options.enable_jit) {
                 all_idle = true;
                 for (std::size_t i = 0U; i < boards_.size(); ++i) {
-                    if (runnable[i] && !boards_[i]->board->isAtPureIdleLoop()) {
-                        all_idle = false;
-                        break;
-                    }
+                    if (runnable[i] && !boards_[i]->board->isAtPureIdleLoop()) { all_idle = false; break; }
                 }
             }
             if (all_idle) {
@@ -397,10 +384,7 @@ Result<WorldRunResult> World::runIndependent(const WorldRunOptions& options) {
         }
         failed = std::any_of(output.boards.begin(), output.boards.end(),
             [](const auto& b) { return !b.result.succeeded(); });
-        for (auto& outbox : outboxes) {
-            for (auto& cmd : outbox) pending.push_back(std::move(cmd));
-            outbox.clear();
-        }
+        for (auto& outbox : outboxes) { for (auto& cmd : outbox) pending.push_back(std::move(cmd)); outbox.clear(); }
         std::stable_sort(pending.begin(), pending.end(), [](const auto& a, const auto& b) {
             return std::tie(a.timestamp, a.board_index, a.lane_sequence)
                 < std::tie(b.timestamp, b.board_index, b.lane_sequence);
@@ -422,10 +406,7 @@ Result<WorldRunResult> World::runIndependent(const WorldRunOptions& options) {
         if (debug_index != boards_.size() && !debug_held
             && output.boards[debug_index].result.reason != BoardStopReason::time_budget) break;
         if (failed && options.stop_on_board_failure) break;
-        if (options.window_control && !options.window_control(now)) {
-            control_yield = true;
-            break;
-        }
+        if (options.window_control && !options.window_control(now)) { control_yield = true; break; }
     }
 
     if (domains) domains->close();
@@ -470,12 +451,8 @@ Result<WorldRunResult> World::run(const WorldRunOptions& options) {
         })) {
         return argumentError("debug board does not belong to this world");
     }
-    if (options.debug_run && !options.debug_board) {
-        return argumentError("debug run requires a selected board");
-    }
-    if (options.instruction_quantum == 0U) {
-        return argumentError("world instruction quantum must be nonzero");
-    }
+    if (options.debug_run && !options.debug_board) { return argumentError("debug run requires a selected board"); }
+    if (options.instruction_quantum == 0U) { return argumentError("world instruction quantum must be nonzero"); }
     if (options.detect_spin && options.spin_threshold == 0U) {
         return argumentError("world spin threshold must be nonzero when spin detection is enabled");
     }
@@ -591,10 +568,7 @@ Result<WorldRunResult> World::run(const WorldRunOptions& options) {
         const SimTimeNs now = event_loop_.now();
         bool any_runnable = false;
         bool any_in_flight = false;
-        for (const auto& st : states) {
-            if (st.runnable) any_runnable = true;
-            if (st.in_flight) any_in_flight = true;
-        }
+        for (const auto& st : states) { if (st.runnable) any_runnable = true; if (st.in_flight) any_in_flight = true; }
         const bool time_exhausted = (deadline != 0U && now >= deadline);
         if (!any_in_flight && (!any_runnable || time_exhausted)) {
             if (!any_runnable && !time_exhausted && debug_index != boards_.size()
@@ -622,10 +596,7 @@ Result<WorldRunResult> World::run(const WorldRunOptions& options) {
                 all_eligible = true;
                 for (std::size_t i = 0U; i < boards_.size(); ++i) {
                     if (!states[i].runnable) continue;
-                    if (!boards_[i]->board->isAtPureIdleLoop()) {
-                        all_eligible = false;
-                        break;
-                    }
+                    if (!boards_[i]->board->isAtPureIdleLoop()) { all_eligible = false; break; }
                     if (states[i].in_flight && states[i].step.cpu_result.reason != cpu::StopReason::step_complete) {
                         all_eligible = false;
                         break;
@@ -681,9 +652,7 @@ Result<WorldRunResult> World::run(const WorldRunOptions& options) {
                                 latest_stopped = std::max(latest_stopped, states[i].ready_time_ns);
                             }
                         }
-                        if (states[i].runnable) {
-                            earliest_after = std::min(earliest_after, states[i].ready_time_ns);
-                        }
+                        if (states[i].runnable) { earliest_after = std::min(earliest_after, states[i].ready_time_ns); }
                     }
                     if (advanced_any) {
                         ++output.rounds;
@@ -793,9 +762,7 @@ Result<WorldRunResult> World::run(const WorldRunOptions& options) {
             // Same-timestamp quantum rollover: drain any newly scheduled events and reset counts.
             const auto ev = event_loop_.runDueEvents(now);
             output.event_callbacks = saturatingAdd(output.event_callbacks, ev.events_executed);
-            if (!started_any) {
-                for (auto& st : states) st.same_time_dispatches = 0U;
-            }
+            if (!started_any) { for (auto& st : states) st.same_time_dispatches = 0U; }
         }
 
         const SimTimeNs settled_now = event_loop_.now();
@@ -852,9 +819,7 @@ Result<WorldRunResult> World::run(const WorldRunOptions& options) {
 
 void World::setDiagnosticsEnabled(const bool enabled, const bool retain_adc_history) {
     trace_.setEnabled(enabled);
-    for (auto& entry : boards_) {
-        entry->board->peripherals().setAdcDiagnosticsEnabled(enabled && retain_adc_history);
-    }
+    for (auto& entry : boards_) { entry->board->peripherals().setAdcDiagnosticsEnabled(enabled && retain_adc_history); }
 }
 
 void World::enableStreamingDiagnostics() {

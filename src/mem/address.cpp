@@ -27,9 +27,7 @@ std::string formatBusFault(const BusFault& fault) {
     if (fault.context.pc != 0) {
         output << ", pc=0x" << std::hex << std::setfill('0') << std::setw(8) << fault.context.pc;
     }
-    if (!fault.region.empty()) {
-        output << ", region=" << fault.region;
-    }
+    if (!fault.region.empty()) { output << ", region=" << fault.region; }
     output << ')';
     return output.str();
 }

@@ -14,16 +14,9 @@ constexpr std::string_view version = "0.1.0";
 
 ExitCode runCommand(
     const std::span<const std::string_view> args, std::ostream& out, std::ostream& err ) {
-    if (args.size() < 2U) {
-        err << "fil: run requires a config path\n";
-        return ExitCode::usage_error;
-    }
-    if (config::loadBoardConfig(args[1])) {
-        return detail::runBoardCommand(args, out, err);
-    }
-    if (config::loadNetworkConfig(args[1])) {
-        return detail::runNetworkCommand(args, out, err);
-    }
+    if (args.size() < 2U) { err << "fil: run requires a config path\n"; return ExitCode::usage_error; }
+    if (config::loadBoardConfig(args[1])) { return detail::runBoardCommand(args, out, err); }
+    if (config::loadNetworkConfig(args[1])) { return detail::runNetworkCommand(args, out, err); }
     // Neither kind loads. Route through the board parser so option errors keep
     // precedence over the configuration diagnostic.
     return detail::runBoardCommand(args, out, err);
@@ -87,47 +80,25 @@ void printHelp(std::ostream& out) {
 
 ExitCode run(
     const std::span<const std::string_view> args, std::ostream& out, std::ostream& err ) {
-    if (args.empty() || args.front() == "--help" || args.front() == "-h") {
-        printHelp(out);
-        return ExitCode::success;
-    }
+    if (args.empty() || args.front() == "--help" || args.front() == "-h") { printHelp(out); return ExitCode::success; }
 
-    if (args.front() == "--version") {
-        out << "fil " << version << '\n';
-        return ExitCode::success;
-    }
+    if (args.front() == "--version") { out << "fil " << version << '\n'; return ExitCode::success; }
 
-    if (args.front() == "inspect-elf") {
-        return detail::inspectElfCommand(args, out, err);
-    }
+    if (args.front() == "inspect-elf") { return detail::inspectElfCommand(args, out, err); }
 
-    if (args.front() == "disasm-window") {
-        return detail::disassembleWindowCommand(args, out, err);
-    }
+    if (args.front() == "disasm-window") { return detail::disassembleWindowCommand(args, out, err); }
 
-    if (args.front() == "inspect-config") {
-        return detail::inspectConfigCommand(args, out, err);
-    }
+    if (args.front() == "inspect-config") { return detail::inspectConfigCommand(args, out, err); }
 
-    if (args.front() == "run") {
-        return runCommand(args, out, err);
-    }
+    if (args.front() == "run") { return runCommand(args, out, err); }
 
-    if (args.front() == "watch") {
-        return detail::watchNetworkCommand(args, out, err);
-    }
+    if (args.front() == "watch") { return detail::watchNetworkCommand(args, out, err); }
 
-    if (args.front() == "serve") {
-        return detail::serveNetworkCommand(args, out, err);
-    }
+    if (args.front() == "serve") { return detail::serveNetworkCommand(args, out, err); }
 
-    if (args.front() == "debug") {
-        return detail::debugBoardCommand(args, out, err);
-    }
+    if (args.front() == "debug") { return detail::debugBoardCommand(args, out, err); }
 
-    if (args.front() == "compare-stlink") {
-        return detail::compareStlinkCommand(args, out, err);
-    }
+    if (args.front() == "compare-stlink") { return detail::compareStlinkCommand(args, out, err); }
 
     err << "fil: unknown command or option: " << args.front() << '\n' << "Try 'fil --help' for usage.\n";
     return ExitCode::usage_error;

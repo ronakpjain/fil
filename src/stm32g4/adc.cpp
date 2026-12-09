@@ -262,10 +262,7 @@ void AdcPeripheral::notifyGroupTrigger(const bool injected, const std::uint8_t s
         const std::uint32_t pol = (cfg >> 10U) & 0x3U;
         if (pol == 0U || ((cfg >> 5U) & 0x1fU) != selection || !edgeMatches(pol, level)
             || (control & adstart) == 0U) return;
-        if (injected_active_) {
-            if (!regular_preempted_) pending_regular_trigger_ = true;
-            return;
-        }
+        if (injected_active_) { if (!regular_preempted_) pending_regular_trigger_ = true; return; }
         if (!regularBusy()) beginRegularSequence(time_ns);
         return;
     }
@@ -417,10 +414,7 @@ void AdcPeripheral::storeRegister(const std::uint32_t word_offset, const std::ui
             st.queue_pending = value;
             st.queue_pending_valid = true;
             setRegister(jsqr, previous);
-        } else {
-            setRegister(jsqr, previous);
-            setStatusFlag(jqovf);
-        }
+        } else { setRegister(jsqr, previous); setStatusFlag(jqovf); }
         return;
     case cr:
         break;
@@ -550,10 +544,7 @@ void AdcPeripheral::calibrationEventThunk(void* const context) {
     if ((adc->registerValue(cr) & aden) != 0U) {
         if (adc->enable_delay_ns_ == 0U || adc->eventLoop() == nullptr) {
             adc->completeEnable();
-        } else {
-            adc->ready_pending_ = true;
-            adc->scheduleReadyEvent(adc->currentTime() + adc->enable_delay_ns_);
-        }
+        } else { adc->ready_pending_ = true; adc->scheduleReadyEvent(adc->currentTime() + adc->enable_delay_ns_); }
     }
 }
 
@@ -790,10 +781,7 @@ void AdcPeripheral::completeInjectedConversion() {
             setRegister(jsqr, st.queue_pending);
             st.queue_pending_valid = false;
             st.queue_active_valid = true;
-        } else if ((registerValue(cfgr) & jm) != 0U) {
-            setRegister(jsqr, 0U);
-            st.queue_active_valid = false;
-        }
+        } else if ((registerValue(cfgr) & jm) != 0U) { setRegister(jsqr, 0U); st.queue_active_valid = false; }
     }
     if (regular_preempted_) {
         resumeRegular(now);
@@ -867,9 +855,7 @@ void AdcPeripheral::evaluateWatchdogs(const std::uint32_t ch, const std::uint32_
         if (st.awd1_last_channel != ch) { st.awd1_last_channel = ch; st.awd1_consecutive = 0U; }
         if (violation) {
             if (++st.awd1_consecutive >= required) { setStatusFlag(awd1_flag); st.awd1_consecutive = 0U; }
-        } else {
-            st.awd1_consecutive = 0U;
-        }
+        } else { st.awd1_consecutive = 0U; }
     }
     const std::uint32_t cmp8 = (value & 0xfffU) >> 4U;
     static constexpr std::array<std::array<std::uint32_t, 3>, 2> awd23{{
@@ -921,10 +907,7 @@ void AdcPeripheral::completeConversion() {
     if ((registerValue(cr) & adstart) != 0U) {
         armNextConversion(checkedAddTime(currentTime(), conversionDelayForRank(sequence_rank_),
                                          "ADC conversion time overflow"));
-    } else {
-        setRegister(cr, registerValue(cr) & ~adstart);
-        conversion_state_ = ConversionState::idle;
-    }
+    } else { setRegister(cr, registerValue(cr) & ~adstart); conversion_state_ = ConversionState::idle; }
 }
 
 void AdcPeripheral::completeSkippedScans(const std::uint32_t skipped) {
@@ -968,10 +951,7 @@ void AdcPeripheral::armSkippedScans(const std::uint32_t count) {
         period += d;
     }
     ok = ok && period > 0U && count <= max_t / period && count * period <= max_t - now;
-    if (!ok || eventLoop() == nullptr) {
-        armNextConversion(now + conversionDelayForRank(0U));
-        return;
-    }
+    if (!ok || eventLoop() == nullptr) { armNextConversion(now + conversionDelayForRank(0U)); return; }
     next_conversion_ns_ = now + count * period;
     conversion_state_ = ConversionState::skipped_gap;
     skipped_scan_count_ = count;
@@ -1033,9 +1013,7 @@ void AdcPeripheral::synchronizeLazyConversions() {
     if (latest > std::numeric_limits<sim::SimTimeNs>::max() - delay) {
         next_conversion_ns_.reset();
         conversion_state_ = ConversionState::idle;
-    } else {
-        next_conversion_ns_ = latest + delay;
-    }
+    } else { next_conversion_ns_ = latest + delay; }
 }
 
 void AdcPeripheral::refreshConversionScheduling() {

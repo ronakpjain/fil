@@ -65,10 +65,7 @@ public:
 
     void emit(const std::uint32_t word) { words.push_back(word); }
 
-    std::size_t makeLabel() {
-        labels.push_back(static_cast<std::size_t>(-1));
-        return labels.size() - 1U;
-    }
+    std::size_t makeLabel() { labels.push_back(static_cast<std::size_t>(-1)); return labels.size() - 1U; }
 
     void bind(const std::size_t label) { labels[label] = words.size(); }
 
@@ -228,10 +225,7 @@ public:
     }
 
     // Branches
-    void b(const std::size_t label) {
-        fixups.push_back({words.size(), label, 0U});
-        emit(0x14000000U);
-    }
+    void b(const std::size_t label) { fixups.push_back({words.size(), label, 0U}); emit(0x14000000U); }
     void bCond(const std::uint32_t cond, const std::size_t label) {
         fixups.push_back({words.size(), label, 1U});
         emit(0x54000000U | (cond & 0xFU));
@@ -279,19 +273,13 @@ inline void updateNZConstCarry(Assembler& a, const std::uint32_t res, const bool
     a.movImm32(1U, 0xC0000000U);
     a.logicReg32(0U, false, 0U, 0U, 1U);
     a.logicReg32(1U, false, kNzcv, kNzcv, 0U);
-    if (carry) {
-        a.movImm32(1U, 0x20000000U);
-        a.logicReg32(1U, false, kNzcv, kNzcv, 1U);
-    }
+    if (carry) { a.movImm32(1U, 0x20000000U); a.logicReg32(1U, false, kNzcv, kNzcv, 1U); }
 }
 
 // Compute shifted Rm into w16; if `need_carry`, sets w1 bit 0 = shifter carry.
 inline void emitShiftedOperand(Assembler& a, const DecodedInstruction& d, const bool need_carry) {
     const auto rm = guestReg(d.rm);
-    if (d.shift_amount == 0U && d.shift_type != ShiftType::rrx) {
-        a.movW(16U, rm);
-        return;
-    }
+    if (d.shift_amount == 0U && d.shift_type != ShiftType::rrx) { a.movW(16U, rm); return; }
     const auto amt = static_cast<std::uint32_t>(d.shift_amount);
     switch (d.shift_type) {
     case ShiftType::lsl:
@@ -302,19 +290,13 @@ inline void emitShiftedOperand(Assembler& a, const DecodedInstruction& d, const 
         if (amt == 32U) {
             if (need_carry) a.ubfm32(1U, rm, 31U, 31U);
             a.movImm32(16U, 0U);
-        } else {
-            if (need_carry) a.ubfm32(1U, rm, amt - 1U, amt - 1U);
-            a.ubfm32(16U, rm, amt, 31U);
-        }
+        } else { if (need_carry) a.ubfm32(1U, rm, amt - 1U, amt - 1U); a.ubfm32(16U, rm, amt, 31U); }
         break;
     case ShiftType::asr:
         if (amt == 32U) {
             if (need_carry) a.ubfm32(1U, rm, 31U, 31U);
             a.sbfm32(16U, rm, 31U, 31U);
-        } else {
-            if (need_carry) a.ubfm32(1U, rm, amt - 1U, amt - 1U);
-            a.sbfm32(16U, rm, amt, 31U);
-        }
+        } else { if (need_carry) a.ubfm32(1U, rm, amt - 1U, amt - 1U); a.sbfm32(16U, rm, amt, 31U); }
         break;
     case ShiftType::ror:
         a.extr32(16U, rm, rm, amt);
@@ -331,10 +313,7 @@ inline void emitShiftedOperand(Assembler& a, const DecodedInstruction& d, const 
 }
 
 inline void emitMarkSpDirty(Assembler& a, const std::uint8_t reg) {
-    if (reg == 13U) {
-        a.movImm32(16U, 1U);
-        a.str32(16U, 31U, kSlotSpDirty);
-    }
+    if (reg == 13U) { a.movImm32(16U, 1U); a.str32(16U, 31U, kSlotSpDirty); }
 }
 
 inline void emitAluOp(Assembler& a, const JitBlockOp& op, bool& host_flags_live) {
@@ -409,10 +388,7 @@ inline void emitAluOp(Assembler& a, const JitBlockOp& op, bool& host_flags_live)
                    && d.shift_amount < 32U) {
             const std::uint32_t st = d.shift_type == ShiftType::lsl ? 0U : d.shift_type == ShiftType::lsr ? 1U : 2U;
             a.addSubReg32(op_code, rd, rn, rm, st, d.shift_amount);
-        } else {
-            const auto rhs = loadRhs(false);
-            a.addSubReg32(op_code, rd, rn, rhs);
-        }
+        } else { const auto rhs = loadRhs(false); a.addSubReg32(op_code, rd, rn, rhs); }
         emitMarkSpDirty(a, d.rd);
         if (d.set_flags) { a.mrsNzcv(kNzcv); host_flags_live = true; }
         return;
@@ -437,10 +413,7 @@ inline void emitAluOp(Assembler& a, const JitBlockOp& op, bool& host_flags_live)
     case InstrKind::cmn: {
         const std::uint32_t op_code = d.kind == InstrKind::cmp ? 3U : 1U;
         if (imm && d.imm <= 0xFFFU) a.addSubImm32(op_code, 31U, rn, d.imm);
-        else {
-            const auto rhs = loadRhs(false);
-            a.addSubReg32(op_code, 31U, rn, rhs);
-        }
+        else { const auto rhs = loadRhs(false); a.addSubReg32(op_code, 31U, rn, rhs); }
         a.mrsNzcv(kNzcv);
         host_flags_live = true;
         return;
@@ -463,10 +436,7 @@ inline void emitAluOp(Assembler& a, const JitBlockOp& op, bool& host_flags_live)
             const std::uint32_t st = d.shift_type == ShiftType::lsl ? 0U : d.shift_type == ShiftType::lsr ? 1U
                 : d.shift_type == ShiftType::asr ? 2U : 3U;
             a.logicReg32(opc, inv, dst, rn, rm, st, d.shift_amount);
-        } else {
-            const auto rhs = loadRhs(need_carry);
-            a.logicReg32(opc, inv, dst, rn, rhs);
-        }
+        } else { const auto rhs = loadRhs(need_carry); a.logicReg32(opc, inv, dst, rn, rhs); }
         if (!is_test) emitMarkSpDirty(a, d.rd);
         if (flags) {
             if (imm && d.immediate_carry_valid) updateNZConstCarry(a, dst, d.immediate_carry);
@@ -490,10 +460,7 @@ inline void emitAluOp(Assembler& a, const JitBlockOp& op, bool& host_flags_live)
             emitShiftedOperand(a, synth, need_carry);
             a.movW(rd, 16U);
             emitMarkSpDirty(a, d.rd);
-            if (d.set_flags) {
-                if (need_carry) updateNZ(a, rd, true, 1U);
-                else updateNZ(a, rd);
-            }
+            if (d.set_flags) { if (need_carry) updateNZ(a, rd, true, 1U); else updateNZ(a, rd); }
         } else {
             // Register-count shift: Thumb uses Rm & 0xFF (not masked to 31!).
             a.ubfm32(0U, rm, 0U, 7U); // shift count in w0 (0..255)
@@ -636,10 +603,7 @@ inline bool emitRegion(
 
     std::vector<std::size_t> L_block(blocks.size());
     std::vector<std::size_t> L_budget(blocks.size());
-    for (std::size_t i = 0U; i < blocks.size(); ++i) {
-        L_block[i] = a.makeLabel();
-        L_budget[i] = a.makeLabel();
-    }
+    for (std::size_t i = 0U; i < blocks.size(); ++i) { L_block[i] = a.makeLabel(); L_budget[i] = a.makeLabel(); }
 
     // Region exits leave the resumed pc in w0 and the exit reason in w1, then
     // converge on L_publish, which stores both back to the run context.
@@ -706,9 +670,7 @@ inline bool emitRegion(
             if (ins_count <= 0xFFFU) a.addSubImm64(2U, kRemIns, kRemIns, ins_count);
             else { a.movImm32(16U, ins_count); a.addSubReg64(2U, kRemIns, kRemIns, 16U); }
         }
-        if (add_delta && nonseq_delta != 0U) {
-            a.addSubReg64(2U, kRemCyc, kRemCyc, kDelta);
-        }
+        if (add_delta && nonseq_delta != 0U) { a.addSubReg64(2U, kRemCyc, kRemCyc, kDelta); }
         if (base_cyc != 0U) {
             if (base_cyc <= 0xFFFU) a.addSubImm64(2U, kRemCyc, kRemCyc, base_cyc);
             else { a.movImm32(16U, base_cyc); a.addSubReg64(2U, kRemCyc, kRemCyc, 16U); }
@@ -724,10 +686,7 @@ inline bool emitRegion(
         const auto& blk = blocks[bi];
         a.bind(L_block[bi]);
 
-        if (blk.ops.empty()) {
-            publish(blk.start_pc, NativeExitReason::fallback);
-            continue;
-        }
+        if (blk.ops.empty()) { publish(blk.start_pc, NativeExitReason::fallback); continue; }
 
         const auto n_ops = static_cast<std::uint32_t>(blk.ops.size());
         const auto& last_op = blk.ops.back();
@@ -786,10 +745,7 @@ inline bool emitRegion(
             a.cmpX(kRemCyc, 16U);
         } else if (max_cyc <= 0xFFFU) {
             a.cmpImmX(kRemCyc, max_cyc);
-        } else {
-            a.movImm32(16U, max_cyc);
-            a.cmpX(kRemCyc, 16U);
-        }
+        } else { a.movImm32(16U, max_cyc); a.cmpX(kRemCyc, 16U); }
         a.bCond(3U, L_budget[bi]); // b.lo
 
         // --- Emit body instructions ---
@@ -833,9 +789,7 @@ inline bool emitRegion(
                         if (d.imm == 0U) a.movW(0U, rn);
                         else if (d.imm <= 0xFFFU) a.addSubImm32(d.add ? 0U : 2U, 0U, rn, d.imm);
                         else { a.movImm32(16U, d.imm); a.addSubReg32(d.add ? 0U : 2U, 0U, rn, 16U); }
-                    } else {
-                        a.movW(0U, rn);
-                    }
+                    } else { a.movW(0U, rn); }
 
                     // Fast SRAM bounds check: x16 = w0 - sram_base; x1 = x16 + width <= sram_size
                     const auto slow_mem = a.makeLabel();
@@ -854,10 +808,7 @@ inline bool emitRegion(
                             a.movW(rn, 0U);
                         } else if (d.imm <= 0xFFFU) {
                             a.addSubImm32(d.add ? 0U : 2U, rn, rn, d.imm);
-                        } else {
-                            a.movImm32(16U, d.imm);
-                            a.addSubReg32(d.add ? 0U : 2U, rn, rn, 16U);
-                        }
+                        } else { a.movImm32(16U, d.imm); a.addSubReg32(d.add ? 0U : 2U, rn, rn, 16U); }
                         emitMarkSpDirty(a, d.rn);
                     }
                     if (is_load) emitMarkSpDirty(a, d.rd);
@@ -868,9 +819,7 @@ inline bool emitRegion(
                     const bool loads_pc = !is_push && ((d.register_list & (1U << 15U)) != 0U);
                     if (is_push) {
                         a.addSubImm32(2U, 0U, kSp, bytes);
-                    } else {
-                        a.movW(0U, kSp);
-                    }
+                    } else { a.movW(0U, kSp); }
                     a.ubfm32(1U, 0U, 0U, 1U);
                     a.cbnzW(1U, fb); // A3.2.1: PUSH/POP require word alignment
                     a.addSubReg32(2U, 16U, 0U, kSramBase);
@@ -897,9 +846,7 @@ inline bool emitRegion(
                         if ((d.register_list & (1U << r)) == 0U) continue;
                         if (is_push) {
                             a.str32(guestReg(r), 16U, slot * 4U);
-                        } else if (r != 15U) {
-                            a.ldr32(guestReg(r), 16U, slot * 4U);
-                        }
+                        } else if (r != 15U) { a.ldr32(guestReg(r), 16U, slot * 4U); }
                         ++slot;
                     }
                     if (is_push) a.addSubImm32(2U, kSp, kSp, bytes);
@@ -946,13 +893,9 @@ inline bool emitRegion(
                         a.addSubImm32(d.add ? 0U : 2U, rn, rn, bytes);
                         emitMarkSpDirty(a, d.rn);
                     }
-                    if (d.kind == InstrKind::ldm && (d.register_list & (1U << 13U)) != 0U) {
-                        emitMarkSpDirty(a, 13U);
-                    }
+                    if (d.kind == InstrKind::ldm && (d.register_list & (1U << 13U)) != 0U) { emitMarkSpDirty(a, 13U); }
                 }
-            } else {
-                emitAluOp(a, op, host_flags_live);
-            }
+            } else { emitAluOp(a, op, host_flags_live); }
             prefix_cycles += op.base_cycles + seq_stall;
         }
 
@@ -962,10 +905,7 @@ inline bool emitRegion(
             if (nonseq_delta != 0U) a.movImm32(kDelta, sequential_edge ? 0U : nonseq_delta);
             if (target_idx >= 0) {
                 a.b(L_block[static_cast<std::size_t>(target_idx)]);
-            } else {
-                a.movImm32(0U, target_pc);
-                a.b(L_dispatch);
-            }
+            } else { a.movImm32(0U, target_pc); a.b(L_dispatch); }
         };
 
         switch (blk.end) {
@@ -1167,9 +1107,7 @@ inline bool emitRegion(
     if (!a.patch()) return false;
     out_words = std::move(a.words);
     out_block_word_offsets.resize(blocks.size());
-    for (std::size_t i = 0U; i < blocks.size(); ++i) {
-        out_block_word_offsets[i] = a.labels[L_block[i]];
-    }
+    for (std::size_t i = 0U; i < blocks.size(); ++i) { out_block_word_offsets[i] = a.labels[L_block[i]]; }
     return true;
 }
 

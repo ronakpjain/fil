@@ -62,13 +62,9 @@ std::vector<std::string_view> tokenize(const std::string_view line) {
     std::vector<std::string_view> tokens;
     std::size_t index = 0U;
     while (index < line.size()) {
-        while (index < line.size() && std::isspace(static_cast<unsigned char>(line[index])) != 0) {
-            ++index;
-        }
+        while (index < line.size() && std::isspace(static_cast<unsigned char>(line[index])) != 0) { ++index; }
         const std::size_t start = index;
-        while (index < line.size() && std::isspace(static_cast<unsigned char>(line[index])) == 0) {
-            ++index;
-        }
+        while (index < line.size() && std::isspace(static_cast<unsigned char>(line[index])) == 0) { ++index; }
         if (index > start) tokens.push_back(line.substr(start, index - start));
     }
     return tokens;
@@ -133,9 +129,7 @@ std::optional<std::uint64_t> registerByName(
         const auto conversion = std::from_chars(
             name.data() + static_cast<std::ptrdiff_t>(prefix),
             name.data() + static_cast<std::ptrdiff_t>(name.size()), value );
-        if (conversion.ec != std::errc{} || conversion.ptr != name.data() + name.size()) {
-            return std::nullopt;
-        }
+        if (conversion.ec != std::errc{} || conversion.ptr != name.data() + name.size()) { return std::nullopt; }
         if (value >= limit) return std::nullopt;
         return value;
     };
@@ -212,9 +206,7 @@ std::string memoryText(
     sim::Board& board, const std::string_view command,
     const std::span<const std::string_view> tokens, const bool running ) {
     const std::uint32_t width = command == "mdw" ? 4U : command == "mdh" ? 2U : 1U;
-    if (tokens.size() < 2U) {
-        return "error: " + std::string(command) + " requires an address\n";
-    }
+    if (tokens.size() < 2U) { return "error: " + std::string(command) + " requires an address\n"; }
     const auto parsed_address = config::parseUnsigned(tokens[1]);
     if (!parsed_address || parsed_address.value() > std::numeric_limits<std::uint32_t>::max()) {
         return "error: invalid address '" + std::string(tokens[1]) + "'\n";
@@ -247,10 +239,7 @@ std::string memoryText(
             const auto item_address = static_cast<std::uint32_t>(row_address + item * width);
             std::uint32_t value = 0U;
             std::string error;
-            if (!readItem(board, item_address, width, running, value, error)) {
-                text += error;
-                return text;
-            }
+            if (!readItem(board, item_address, width, running, value, error)) { text += error; return text; }
             hex_part += " " + hexValue(value, width * 2U).substr(2U);
             for (std::uint32_t byte = 0U; byte < width; ++byte) {
                 const auto character = static_cast<std::uint8_t>(
@@ -285,21 +274,11 @@ public:
 
     void service(const bool running) override {
         acceptClients();
-        for (Client& client : clients_) {
-            if (client.closed) continue;
-            readClient(client, running);
-        }
-        for (Client& client : clients_) {
-            if (!client.closed) flushClient(client);
-        }
+        for (Client& client : clients_) { if (client.closed) continue; readClient(client, running); }
+        for (Client& client : clients_) { if (!client.closed) flushClient(client); }
         for (std::size_t index = 0U; index < clients_.size();) {
-            if (!clients_[index].closed) {
-                ++index;
-                continue;
-            }
-            if (clients_[index].descriptor >= 0) {
-                static_cast<void>(::close(clients_[index].descriptor));
-            }
+            if (!clients_[index].closed) { ++index; continue; }
+            if (clients_[index].descriptor >= 0) { static_cast<void>(::close(clients_[index].descriptor)); }
             clients_.erase(clients_.begin() + static_cast<std::ptrdiff_t>(index));
         }
     }
@@ -321,10 +300,7 @@ private:
         for (;;) {
             const int descriptor = ::accept(listener_.descriptor(), nullptr, nullptr);
             if (descriptor < 0) return;
-            if (!net::setNonBlocking(descriptor)) {
-                static_cast<void>(::close(descriptor));
-                continue;
-            }
+            if (!net::setNonBlocking(descriptor)) { static_cast<void>(::close(descriptor)); continue; }
             net::setNoSigPipe(descriptor);
             Client client;
             client.descriptor = descriptor;
@@ -344,10 +320,7 @@ private:
                 if (client.closed) return;
                 continue;
             }
-            if (received == 0) {
-                client.closed = true;
-                return;
-            }
+            if (received == 0) { client.closed = true; return; }
             if (errno == EINTR) continue;
             if (errno == EAGAIN || errno == EWOULDBLOCK) return;
             client.closed = true;
@@ -359,18 +332,12 @@ private:
         for (std::size_t index = 0U; index < bytes.size() && !client.closed; ++index) {
             const auto byte = static_cast<std::uint8_t>(bytes[index]);
             if (client.iac_state == 0U) {
-                if (byte == telnet_iac) {
-                    client.iac_state = 1U;
-                    continue;
-                }
+                if (byte == telnet_iac) { client.iac_state = 1U; continue; }
                 handleDataByte(client, byte, running);
                 continue;
             }
             if (client.iac_state == 1U) {
-                if (byte == telnet_iac) {
-                    client.iac_state = 0U;
-                    continue;
-                }
+                if (byte == telnet_iac) { client.iac_state = 0U; continue; }
                 if (byte == telnet_will || byte == telnet_wont || byte == telnet_do || byte == telnet_dont) {
                     client.iac_command = byte;
                     client.iac_state = 2U;
@@ -396,13 +363,8 @@ private:
             queueNegotiation(client, telnet_wont, telnet_echo);
             return;
         }
-        if (command == telnet_do) {
-            queueNegotiation(client, telnet_wont, option);
-            return;
-        }
-        if (command == telnet_will || command == telnet_wont) {
-            queueNegotiation(client, telnet_dont, option);
-        }
+        if (command == telnet_do) { queueNegotiation(client, telnet_wont, option); return; }
+        if (command == telnet_will || command == telnet_wont) { queueNegotiation(client, telnet_dont, option); }
     }
 
     void handleDataByte(Client& client, const std::uint8_t byte, const bool running) {
@@ -412,19 +374,13 @@ private:
             return;
         }
         if (byte == static_cast<std::uint8_t>('\n')) {
-            if (client.skip_line_feed) {
-                client.skip_line_feed = false;
-                return;
-            }
+            if (client.skip_line_feed) { client.skip_line_feed = false; return; }
             executeLine(client, running);
             return;
         }
         client.skip_line_feed = false;
         if (byte == 0x08U || byte == 0x7fU) {
-            if (!client.line.empty()) {
-                client.line.pop_back();
-                if (client.echo) queueText(client, "\b \b");
-            }
+            if (!client.line.empty()) { client.line.pop_back(); if (client.echo) queueText(client, "\b \b"); }
             return;
         }
         if (byte == 0x03U) {
@@ -448,16 +404,11 @@ private:
         if (client.echo) queueText(client, "\r\n");
         const MonitorReply reply = executeMonitorCommand(board_, line, running);
         if (!reply.output.empty()) queueText(client, toCrlf(reply.output));
-        if (reply.close) {
-            client.closed = true;
-            return;
-        }
+        if (reply.close) { client.closed = true; return; }
         queueText(client, "> ");
     }
 
-    void queueText(Client& client, const std::string_view text) {
-        client.outbox.append(text);
-    }
+    void queueText(Client& client, const std::string_view text) { client.outbox.append(text); }
 
     void queueNegotiation(
         Client& client, const std::uint8_t command, const std::uint8_t option ) {
@@ -473,10 +424,7 @@ private:
         while (!client.outbox.empty()) {
             const auto sent = ::send(
                 client.descriptor, client.outbox.data(), client.outbox.size(), net::socketSendFlags() );
-            if (sent > 0) {
-                client.outbox.erase(0U, static_cast<std::size_t>(sent));
-                continue;
-            }
+            if (sent > 0) { client.outbox.erase(0U, static_cast<std::size_t>(sent)); continue; }
             if (sent < 0 && errno == EINTR) continue;
             if (sent < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) return;
             client.closed = true;
@@ -522,9 +470,7 @@ MonitorReply executeMonitorCommand(
     }
     if (command == "mww" || command == "mwh" || command == "mwb") {
         if (running) return {"error: target is running; writes require a stopped target\n"};
-        if (tokens.size() < 3U) {
-            return {"error: " + std::string(command) + " requires an address and a value\n"};
-        }
+        if (tokens.size() < 3U) { return {"error: " + std::string(command) + " requires an address and a value\n"}; }
         const auto parsed_address = config::parseUnsigned(tokens[1]);
         const auto parsed_value = config::parseUnsigned(tokens[2]);
         if (!parsed_address || parsed_address.value() > std::numeric_limits<std::uint32_t>::max() || !parsed_value) {
@@ -557,9 +503,7 @@ MonitorReply executeMonitorCommand(
         }
         if (running) return {"error: target is running; reset requires a stopped target\n"};
         const auto result = board.reset();
-        if (!result) {
-            return {"error: reset failed: " + formatError(result.error()) + "\n"};
-        }
+        if (!result) { return {"error: reset failed: " + formatError(result.error()) + "\n"}; }
         return {"reset complete\n"};
     }
     return {"error: unknown command '" + std::string(command) + "'; type 'help'\n"};

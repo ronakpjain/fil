@@ -303,9 +303,7 @@ void TimerPeripheral::storeRegister(const std::uint32_t word_offset, const std::
             forceOutputsIdle(now);
         };
         if ((pulses & 1U) != 0U) processUpdate(true, now);
-        for (std::uint32_t ch = 0U; ch < 4U; ++ch) {
-            if ((pulses & (1U << (ch + 1U))) != 0U) processCompare(ch, now);
-        }
+        for (std::uint32_t ch = 0U; ch < 4U; ++ch) { if ((pulses & (1U << (ch + 1U))) != 0U) processCompare(ch, now); }
         if ((pulses & (1U << 5U)) != 0U) {
             extra.dm_index = 0U;
             setRegister(sr, registerValue(sr) | (1U << 5U));
@@ -453,10 +451,7 @@ void TimerPeripheral::applyControl(const std::uint32_t control, const sim::SimTi
         else if (sms == 6U || sms == 8U) enabled_ = false;
     }
     if (!enabled_) { timer_event_.cancel(); pending_update_ = false; pending_compare_mask_ = 0U; return; }
-    if (!was_enabled) {
-        for (auto& ch : channels_) ch.compare_armed = true;
-        if (mms_ == 1U) emitTrigger(1U, now);
-    }
+    if (!was_enabled) { for (auto& ch : channels_) ch.compare_armed = true; if (mms_ == 1U) emitTrigger(1U, now); }
 }
 
 void TimerPeripheral::applyBdtr(const std::uint32_t value, const sim::SimTimeNs) {
@@ -534,9 +529,7 @@ std::uint64_t TimerPeripheral::counterTicksSinceEpoch(const sim::SimTimeNs now) 
 }
 
 std::uint32_t TimerPeripheral::liveCounterAt(const sim::SimTimeNs now) const noexcept {
-    if (!enabled_ || input_clock_hz_ == 0U || encoderMode() || slaveMode(smcr_) == 7U) {
-        return counter_epoch_value_;
-    }
+    if (!enabled_ || input_clock_hz_ == 0U || encoderMode() || slaveMode(smcr_) == 7U) { return counter_epoch_value_; }
     if (center_aligned_ && arr_ > 0U) {
         const std::uint64_t period2 = static_cast<std::uint64_t>(arr_) * 2U;
         const std::uint64_t phase = counting_up_ ? static_cast<std::uint64_t>(counter_epoch_value_)
@@ -790,10 +783,7 @@ void TimerPeripheral::applyDeadTime(const std::uint32_t ch, const bool desired_m
         settle(want_main, want_comp);
         return;
     }
-    if (want_main == st.output_active && want_comp == st.complementary_active) {
-        publishOutput(ch, now);
-        return;
-    }
+    if (want_main == st.output_active && want_comp == st.complementary_active) { publishOutput(ch, now); return; }
 
     ++st.dead_time_generation;
     dead_time_events_[ch]->cancel();
@@ -829,9 +819,7 @@ void TimerPeripheral::publishOutput(const std::uint32_t ch, const sim::SimTimeNs
             const std::uint32_t cr2_val = registerValue(cr2);
             main_high = (cr2_val & outputIdleBit(ch, false)) != 0U;
             comp_high = st.complementary && (cr2_val & outputIdleBit(ch, true)) != 0U;
-        } else {
-            high_z = true;
-        }
+        } else { high_z = true; }
     } else {
         if (st.enabled) main_high = activeLevel(st.output_active, st.polarity);
         else if (advanced_timer_ && ossr_) main_high = offLevel(st.polarity);

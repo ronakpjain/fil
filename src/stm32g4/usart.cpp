@@ -62,9 +62,7 @@ std::uint32_t errorFlag(const UsartRxError error) noexcept {
     return flags[static_cast<std::size_t>(error)];
 }
 
-std::uint32_t dataMask(const std::uint32_t count) noexcept {
-    return count >= 32U ? UINT32_MAX : (1U << count) - 1U;
-}
+std::uint32_t dataMask(const std::uint32_t count) noexcept { return count >= 32U ? UINT32_MAX : (1U << count) - 1U; }
 
 bool parityBit(
     const std::uint32_t data, const std::uint32_t count, const bool extra, const bool even ) noexcept {
@@ -110,26 +108,18 @@ void UsartPeripheral::injectRx(const std::span<const std::uint8_t> bytes) {
         for (const std::uint8_t b : bytes) enqueueTimedRx(b, 0U, false);
         return;
     }
-    for (const std::uint8_t b : bytes) {
-        rx_queue_.push_back(b);
-        traceEvent("uart_rx", {{"byte", std::to_string(b)}});
-    }
+    for (const std::uint8_t b : bytes) { rx_queue_.push_back(b); traceEvent("uart_rx", {{"byte", std::to_string(b)}}); }
     updateStatus();
     scheduleIdle();
     signalInterruptIfEnabled();
     signalDmaRequests();
 }
 
-void UsartPeripheral::injectRx(const std::uint8_t byte) {
-    injectRx(std::array<std::uint8_t, 1>{byte});
-}
+void UsartPeripheral::injectRx(const std::uint8_t byte) { injectRx(std::array<std::uint8_t, 1>{byte}); }
 
 void UsartPeripheral::injectRxWithError(const std::uint8_t byte, const UsartRxError error) {
     const std::uint32_t flag = errorFlag(error);
-    if (baudTimingEnabled() && eventLoop() != nullptr) {
-        enqueueTimedRx(byte, flag, false);
-        return;
-    }
+    if (baudTimingEnabled() && eventLoop() != nullptr) { enqueueTimedRx(byte, flag, false); return; }
     rx_queue_.push_back(byte);
     setRegister(isr, registerValue(isr) | flag);
     traceEvent("uart_rx", {{"byte", std::to_string(byte)}});
@@ -140,10 +130,7 @@ void UsartPeripheral::injectRxWithError(const std::uint8_t byte, const UsartRxEr
 }
 
 void UsartPeripheral::injectBreak() {
-    if (baudTimingEnabled() && eventLoop() != nullptr) {
-        enqueueTimedRx(0U, framing_error, true);
-        return;
-    }
+    if (baudTimingEnabled() && eventLoop() != nullptr) { enqueueTimedRx(0U, framing_error, true); return; }
     rx_queue_.push_back(0U);
     setRegister(isr, registerValue(isr) | framing_error);
     traceEvent("uart_break_rx");
@@ -169,10 +156,7 @@ void UsartPeripheral::setRtsCallback(RtsCallback cb) {
 }
 
 void UsartPeripheral::setInputClockHz(const std::uint64_t frequency_hz) noexcept {
-    if (frequency_hz == 0U) {
-        setClockEnabled(false);
-        return;
-    }
+    if (frequency_hz == 0U) { setClockEnabled(false); return; }
     const bool was_gated = !clock_enabled_;
     input_clock_hz_ = frequency_hz;
     if (was_gated) setClockEnabled(true);
@@ -268,9 +252,7 @@ sim::SimTimeNs UsartPeripheral::frameDurationNs() const noexcept {
     return durationForTenths(10U + dataBits() * 10U + parity + stop);
 }
 
-bool UsartPeripheral::canTransmit() const noexcept {
-    return (registerValue(cr3) & ctse) == 0U || cts_high_;
-}
+bool UsartPeripheral::canTransmit() const noexcept { return (registerValue(cr3) & ctse) == 0U || cts_high_; }
 
 std::uint32_t UsartPeripheral::loadRegister(
     const std::uint32_t word_offset, const mem::AccessContext& ) {
@@ -288,10 +270,7 @@ std::uint32_t UsartPeripheral::loadRegister(
         }
         std::uint32_t value = 0U;
         if (word_offset == rdr) {
-            if (!rx_queue_.empty()) {
-                value = rx_queue_.front();
-                rx_queue_.pop_front();
-            }
+            if (!rx_queue_.empty()) { value = rx_queue_.front(); rx_queue_.pop_front(); }
             setRegister(rdr, value);
         }
         updateStatus();
@@ -324,9 +303,7 @@ void UsartPeripheral::storeRegister(
                 setRegister(isr, registerValue(isr) & ~(tc_flag | txfe_flag));
                 if (!tx_shift_active_ && tx_queue_.empty() && canTransmit() && clock_enabled_) {
                     beginTimedTx(byte, currentTime());
-                } else {
-                    tx_queue_.push_back(byte);
-                }
+                } else { tx_queue_.push_back(byte); }
             }
             updateStatus();
             signalInterruptIfEnabled();
@@ -361,10 +338,7 @@ void UsartPeripheral::storeRegister(
             if (baudTimingEnabled() && eventLoop() != nullptr) {
                 break_pending_ = true;
                 if (clock_enabled_ && !tx_shift_active_) startNextTimedTx(currentTime());
-            } else {
-                traceEvent("uart_break_tx");
-                setRegister(isr, registerValue(isr) | tc_flag);
-            }
+            } else { traceEvent("uart_break_tx"); setRegister(isr, registerValue(isr) | tc_flag); }
         }
         setRegister(rqr, 0U);
         updateStatus();
@@ -394,9 +368,7 @@ void UsartPeripheral::storeRegister(
         updateStatus();
         signalInterruptIfEnabled();
         if (word_offset == cr3) signalDmaRequests();
-        if (canTransmit() && !tx_shift_active_ && !tx_queue_.empty()) {
-            startNextTimedTx(currentTime());
-        }
+        if (canTransmit() && !tx_shift_active_ && !tx_queue_.empty()) { startNextTimedTx(currentTime()); }
         break;
     case rdr:
     case isr:
@@ -453,10 +425,7 @@ void UsartPeripheral::deliverDueRx(const sim::SimTimeNs now) {
             setRegister(isr, registerValue(isr) | in.error_flags);
             if (in.is_break) traceEvent("uart_break_rx");
             else traceEvent("uart_rx", {{"byte", std::to_string(in.value)}});
-        } else {
-            setRegister(isr, registerValue(isr) | overrun_error);
-            traceEvent("uart_overrun");
-        }
+        } else { setRegister(isr, registerValue(isr) | overrun_error); traceEvent("uart_overrun"); }
     }
     scheduleTimedRx();
     updateStatus();
@@ -476,10 +445,7 @@ void UsartPeripheral::updateStatus() {
         status = setBitIf(status, txe_flag, fifo ? tx_level < fifo_capacity : tx_queue_.empty());
         if (!fifo) status &= ~txfe_flag;
         status = setBitIf(status, busy_flag, tx_shift_active_);
-    } else {
-        status = (status | txe_flag) & ~busy_flag;
-        if (!fifo) status &= ~(txfe_flag | txft_flag);
-    }
+    } else { status = (status | txe_flag) & ~busy_flag; if (!fifo) status &= ~(txfe_flag | txft_flag); }
 
     status = setBitIf(status, rxne_flag, !rx_queue_.empty());
     if (fifo) {
@@ -488,9 +454,7 @@ void UsartPeripheral::updateStatus() {
         status = setBitIf(status, rxff_flag, rx_queue_.size() >= fifo_capacity);
         status = setBitIf(status, rxft_flag, rx_queue_.size() >= fifoThreshold(c3, rxtcfg_shift));
         status = setBitIf(status, txft_flag, empty == fifoThreshold(c3, txtcfg_shift));
-    } else {
-        status &= ~(rxff_flag | rxft_flag | txft_flag);
-    }
+    } else { status &= ~(rxff_flag | rxft_flag | txft_flag); }
 
     const bool enabled = (control & ue) != 0U;
     status = setBitIf(status, teack_flag, enabled && (control & te) != 0U);
@@ -735,10 +699,7 @@ void UsartPeripheral::txLineEvent(const sim::SimTimeNs now) {
 }
 
 void UsartPeripheral::scheduleRxLineSample(const std::uint64_t at_ns) {
-    if (!clock_enabled_ || eventLoop() == nullptr) {
-        rx_line_paused_ = true;
-        return;
-    }
+    if (!clock_enabled_ || eventLoop() == nullptr) { rx_line_paused_ = true; return; }
     static_cast<void>(rx_line_event_.scheduleAt(at_ns, [this]() {
         rx_line_event_.retireInvocation();
         rxLineEvent(currentTime());
@@ -774,10 +735,7 @@ void UsartPeripheral::rxLineEvent(const sim::SimTimeNs) {
             rx_queue_.push_back(static_cast<std::uint8_t>(data & 0xffU));
             setRegister(isr, registerValue(isr) | errors);
             traceEvent("uart_rx", {{"byte", std::to_string(data & 0xffU)}});
-        } else {
-            setRegister(isr, registerValue(isr) | overrun_error);
-            traceEvent("uart_overrun");
-        }
+        } else { setRegister(isr, registerValue(isr) | overrun_error); traceEvent("uart_overrun"); }
         updateStatus();
         if (!rx_queue_.empty()) scheduleIdle();
         signalInterruptIfEnabled();

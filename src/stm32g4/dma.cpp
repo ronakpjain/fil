@@ -66,10 +66,7 @@ void DmaPeripheral::initializeChannel(const std::uint32_t ch) {
 void DmaPeripheral::setTiming(const DmaTiming timing) {
     const bool was_enabled = timingEnabled();
     timing_ = timing;
-    if (timing_.hclk_hz != 0U) {
-        if (was_enabled || pending_requests_ != 0U) reschedulePendingBeats();
-        return;
-    }
+    if (timing_.hclk_hz != 0U) { if (was_enabled || pending_requests_ != 0U) reschedulePendingBeats(); return; }
     // Immediate mode must not strand requests that were queued while timed.
     cancelPendingBeats();
     for (std::uint32_t ch = selectPendingChannel(); ch != 0U; ch = selectPendingChannel()) {
@@ -309,9 +306,7 @@ void DmaPeripheral::runChannelRequest(const std::uint32_t channel) {
         setRegister(base, registerValue(base) & ~ch_en);
         channel_state_[idx] = done ? ChannelState::completed : ChannelState::failed;
         setup_pending_ &= static_cast<std::uint16_t>(~bit);
-    } else {
-        channel_state_[idx] = ChannelState::active;
-    }
+    } else { channel_state_[idx] = ChannelState::active; }
 
     if (transfer_history_enabled_) transfers_.push_back({dmaTime(), channel, 1U, beat.mem_to_periph, ok});
     if (tracePasses("dma_transfer")) {

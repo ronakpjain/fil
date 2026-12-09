@@ -21,10 +21,7 @@ struct OperatingLimits {
     bool range1_normal{true};
 };
 
-OperatingLimits& operatingLimits() noexcept {
-    static OperatingLimits limits;
-    return limits;
-}
+OperatingLimits& operatingLimits() noexcept { static OperatingLimits limits; return limits; }
 
 std::uint64_t operatingLimitHz() noexcept {
     const auto& l = operatingLimits();
@@ -114,9 +111,7 @@ constexpr std::uint32_t setBitIf(
 std::string normalizedName(const std::string_view name) {
     std::string out;
     out.reserve(name.size());
-    for (const char ch : name) {
-        out.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(ch))));
-    }
+    for (const char ch : name) { out.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(ch)))); }
     return out;
 }
 
@@ -159,15 +154,11 @@ RccPeripheral::RccPeripheral(
     setReadOnlyMask(cifr, 0xffffffffU);  // CIFR flags are hardware-owned.
 
     for (std::size_t i = 0U; i < node_count; ++i) clock_nodes_[i].name = std::string(node_names[i]);
-    for (const auto [src, dst] : node_edges) {
-        clock_nodes_[src].consumers.push_back(&clock_nodes_[dst]);
-    }
+    for (const auto [src, dst] : node_edges) { clock_nodes_[src].consumers.push_back(&clock_nodes_[dst]); }
     reset();
 }
 
-void RccPeripheral::setClockChangedCallback(std::function<void(std::uint64_t)> cb) {
-    clock_changed_ = std::move(cb);
-}
+void RccPeripheral::setClockChangedCallback(std::function<void(std::uint64_t)> cb) { clock_changed_ = std::move(cb); }
 
 void RccPeripheral::forceSystemClockHz(const std::uint64_t hz) {
     system_clock_hz_ = hclk_hz_ = hz;
@@ -192,9 +183,7 @@ void RccPeripheral::setAdcResetChangedCallback(std::function<void(bool, bool)> c
     if (adc_reset_changed_) updateAdcResets();
 }
 
-void RccPeripheral::setClockDomainChangedCallback(ClockDomainCallback cb) {
-    clock_domain_changed_ = std::move(cb);
-}
+void RccPeripheral::setClockDomainChangedCallback(ClockDomainCallback cb) { clock_domain_changed_ = std::move(cb); }
 
 void RccPeripheral::subscribeClockDomain(const std::string_view name, ClockDomainCallback cb) {
     if (!cb) return;
@@ -217,9 +206,7 @@ ClockDomain RccPeripheral::clockDomain(const std::string_view name) const {
 
 const ClockNode* RccPeripheral::clockNode(const std::string_view name) const noexcept {
     const auto normalized = normalizedName(name);
-    for (const ClockNode& node : clock_nodes_) {
-        if (normalizedName(node.name) == normalized) return &node;
-    }
+    for (const ClockNode& node : clock_nodes_) { if (normalizedName(node.name) == normalized) return &node; }
     return nullptr;
 }
 
@@ -265,9 +252,7 @@ void RccPeripheral::setResetCause(const ResetCause cause) {
     traceEvent("reset_cause", {{"flag", std::to_string(bit)}});
 }
 
-std::uint32_t RccPeripheral::resetCauseFlags() const noexcept {
-    return registerValue(csr) & reset_cause_mask;
-}
+std::uint32_t RccPeripheral::resetCauseFlags() const noexcept { return registerValue(csr) & reset_cause_mask; }
 
 void RccPeripheral::setHsePresent(const bool present) {
     if (hse_present_ == present) return;
@@ -303,10 +288,7 @@ void RccPeripheral::storeRegister(
 
     if (word_offset == cr || word_offset == bdcr || word_offset == csr || word_offset == crrcr) {
         updateClockReadyBits();
-    } else if (word_offset == cicr) {
-        setRegister(cifr, registerValue(cifr) & ~current);
-        setRegister(cicr, 0U);
-    }
+    } else if (word_offset == cicr) { setRegister(cifr, registerValue(cifr) & ~current); setRegister(cicr, 0U); }
 
     const bool core_reg = word_offset == cr || word_offset == cfgr || word_offset == pllcfgr;
     if (core_reg) updateSystemClock();
@@ -316,9 +298,7 @@ void RccPeripheral::storeRegister(
         for (std::size_t i = 0U; i < reset_subscriptions_.size(); ++i) {
             const auto& sub = reset_subscriptions_[i];
             const std::uint32_t bit = 1U << sub.reset_bit;
-            if (sub.reset_register != word_offset || (current & bit) == 0U || (previous & bit) != 0U) {
-                continue;
-            }
+            if (sub.reset_register != word_offset || (current & bit) == 0U || (previous & bit) != 0U) { continue; }
             traceEvent("peripheral_reset", {{"name", sub.name}});
             const auto cb = sub.callback;
             cb();
@@ -423,10 +403,7 @@ void RccPeripheral::setOscillatorEnabled(const Oscillator osc, const bool enable
         &OscillatorStartupDelays::lse, &OscillatorStartupDelays::hsi48,
     };
     const sim::SimTimeNs delay = startup_delays_.*delay_fields[idx];
-    if (delay == 0U || eventLoop() == nullptr) {
-        setOscillatorReady(osc, true);
-        return;
-    }
+    if (delay == 0U || eventLoop() == nullptr) { setOscillatorReady(osc, true); return; }
     auto& ev = oscillatorEvent(osc);
     ev.cancel();
     static_cast<void>(ev.scheduleAfter(delay, [this, osc] { setOscillatorReady(osc, true); }));
@@ -610,16 +587,10 @@ void RccPeripheral::updateSystemClock() {
     };
 
     if (selected == 1U) {
-        if (hsi_ready_ || startup_delays_.hsi == 0U) {
-            next_clock = hsi_hz;
-            actual_source = 1U;
-        }
+        if (hsi_ready_ || startup_delays_.hsi == 0U) { next_clock = hsi_hz; actual_source = 1U; }
     } else if (selected == 2U) {
         if (hse_present_ && (hse_ready_ || startup_delays_.hse == 0U)) {
-            if (accept(hse_hz_, "HSE")) {
-                next_clock = hse_hz_;
-                actual_source = 2U;
-            }
+            if (accept(hse_hz_, "HSE")) { next_clock = hse_hz_; actual_source = 2U; }
         } else if (!hse_present_) {
             if ((registerValue(cr) & csson) != 0U) {
                 setRegister(cifr, registerValue(cifr) | cssf);
@@ -635,13 +606,8 @@ void RccPeripheral::updateSystemClock() {
             diagnoseClock(pllcfgr, pll_cfg, "PLLREN is clear; PLLR cannot feed SYSCLK");
         } else if (pllConfigurationValid(reason) && (pll_ready_ || startup_delays_.pll == 0U)) {
             const std::uint64_t pll_hz = pllClockHz();
-            if (pll_hz != 0U && accept(pll_hz, "PLL")) {
-                next_clock = pll_hz;
-                actual_source = 3U;
-            }
-        } else if (!reason.empty()) {
-            diagnoseClock(pllcfgr, pll_cfg, std::move(reason));
-        }
+            if (pll_hz != 0U && accept(pll_hz, "PLL")) { next_clock = pll_hz; actual_source = 3U; }
+        } else if (!reason.empty()) { diagnoseClock(pllcfgr, pll_cfg, std::move(reason)); }
     }
 
     setRegister(cfgr, (registerValue(cfgr) & ~0x0cU) | (actual_source << 2U));
@@ -709,10 +675,7 @@ void RccPeripheral::recomputeClockGraph() {
         system_clock_hz_, hclk_hz_, apb1_hz, apb2_hz,
         adc12_clock_hz_, adc345_clock_hz_, fdcan_hz, usb_hz, rtc_hz,
     };
-    for (std::size_t i = 0U; i < node_count; ++i) {
-        clock_nodes_[i].hz = hz[i];
-        clock_nodes_[i].enabled = hz[i] != 0U;
-    }
+    for (std::size_t i = 0U; i < node_count; ++i) { clock_nodes_[i].hz = hz[i]; clock_nodes_[i].enabled = hz[i] != 0U; }
 
     const std::array<std::pair<std::string_view, std::uint64_t>, 27> domains{{
         {"hsi", hz[node_hsi]}, {"hse", hz[node_hse]}, {"lsi", hz[node_lsi]},
@@ -727,18 +690,14 @@ void RccPeripheral::recomputeClockGraph() {
     }};
     std::vector<ClockDomain> next;
     next.reserve(domains.size());
-    for (const auto [name, rate] : domains) {
-        next.push_back(ClockDomain{std::string(name), rate, rate != 0U});
-    }
+    for (const auto [name, rate] : domains) { next.push_back(ClockDomain{std::string(name), rate, rate != 0U}); }
 
     auto previous = std::move(clock_domains_);
     clock_domains_ = std::move(next);
     for (const ClockDomain& domain : clock_domains_) {
         const auto old = std::find_if(previous.begin(), previous.end(),
             [&domain](const ClockDomain& c) { return c.name == domain.name; });
-        if (old != previous.end() && old->hz == domain.hz && old->enabled == domain.enabled) {
-            continue;
-        }
+        if (old != previous.end() && old->hz == domain.hz && old->enabled == domain.enabled) { continue; }
         for (std::size_t i = 0U; i < clock_subscriptions_.size(); ++i) {
             const auto& sub = clock_subscriptions_[i];
             if (sub.name != domain.name) continue;

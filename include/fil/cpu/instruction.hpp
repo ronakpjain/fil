@@ -286,9 +286,7 @@ struct ShiftResult {
 [[nodiscard]] bool conditionPasses(Condition condition, std::uint32_t xpsr) noexcept;
 
 /** @brief Returns whether an IT state denotes an active block. */
-[[nodiscard]] constexpr bool inItBlock(const std::uint8_t it_state) noexcept {
-    return (it_state & 0x0fU) != 0;
-}
+[[nodiscard]] constexpr bool inItBlock(const std::uint8_t it_state) noexcept { return (it_state & 0x0fU) != 0; }
 
 /** @brief Gets the condition applying to the current IT-block slot. */
 [[nodiscard]] constexpr Condition currentItCondition(const std::uint8_t it_state) noexcept {

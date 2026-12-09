@@ -77,9 +77,7 @@ struct Comparison {
     std::vector<MemoryDifference> memory_differences;     ///< Requested memory mismatches.
 
     /** @brief Whether every selected register and memory byte matched. */
-    [[nodiscard]] bool matches() const noexcept {
-        return register_differences.empty() && memory_differences.empty();
-    }
+    [[nodiscard]] bool matches() const noexcept { return register_differences.empty() && memory_differences.empty(); }
 };
 
 /** @brief Canonical register names emitted by both capture backends. */

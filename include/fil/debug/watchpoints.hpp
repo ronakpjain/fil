@@ -121,10 +121,7 @@ public:
     }
 
     /** @brief Removes every specification and clears the stopped state. */
-    void clear() noexcept {
-        specs_.clear();
-        stopped_ = false;
-    }
+    void clear() noexcept { specs_.clear(); stopped_ = false; }
 
     /** @brief Whether no watchpoints are installed. */
     [[nodiscard]] bool empty() const noexcept { return specs_.empty(); }
@@ -133,9 +130,7 @@ public:
     [[nodiscard]] std::size_t size() const noexcept { return specs_.size(); }
 
     /** @brief Reads one installed specification. */
-    [[nodiscard]] const WatchpointSpec& spec(const std::size_t index) const {
-        return specs_.at(index).spec;
-    }
+    [[nodiscard]] const WatchpointSpec& spec(const std::size_t index) const { return specs_.at(index).spec; }
 
     /** @brief Whether a stop condition is currently latched. */
     [[nodiscard]] bool stopped() const noexcept { return stopped_; }

@@ -58,9 +58,7 @@ TEST(TraceRecorderTest, LaneCaptureMergesWorkerRecordsInTimeOrder) {
     ASSERT_EQ(observed.size(), trace.records().size());
     for (std::size_t index = 0U; index < trace.records().size(); ++index) {
         EXPECT_EQ(trace.records()[index].sequence, index);
-        if (index != 0U) {
-            EXPECT_LE(trace.records()[index - 1U].time_ns, trace.records()[index].time_ns);
-        }
+        if (index != 0U) { EXPECT_LE(trace.records()[index - 1U].time_ns, trace.records()[index].time_ns); }
     }
     // Equal timestamps keep lane order (lane 0 before lane 2), deterministically.
     EXPECT_EQ(trace.records().front().source, "lane0");

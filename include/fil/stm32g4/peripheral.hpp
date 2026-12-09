@@ -146,17 +146,12 @@ public:
     void clearRegisterReadHook(std::uint32_t word_offset) noexcept;
 
     /** @brief Number of writes that touched reserved bits since the last reset of diagnostics. */
-    [[nodiscard]] std::uint64_t reservedWriteCount() const noexcept {
-        return reserved_write_count_;
-    }
+    [[nodiscard]] std::uint64_t reservedWriteCount() const noexcept { return reserved_write_count_; }
     /** @brief Most recent reserved-bit write diagnostic, when one has occurred. */
     [[nodiscard]] const std::optional<ReservedRegisterWrite>& lastReservedWrite() const noexcept {
         return last_reserved_write_;
     }
-    void clearReservedWriteDiagnostics() noexcept {
-        reserved_write_count_ = 0U;
-        last_reserved_write_.reset();
-    }
+    void clearReservedWriteDiagnostics() noexcept { reserved_write_count_ = 0U; last_reserved_write_.reset(); }
 
     /** @brief Replaces the recorder used by future side-effect traces. */
     void setTraceRecorder(sim::TraceRecorder* trace) noexcept { trace_ = trace; }
@@ -203,13 +198,9 @@ protected:
     [[nodiscard]] const std::uint32_t* registerStorage(std::uint32_t word_offset) const noexcept;
     [[nodiscard]] sim::SimTimeNs currentTime() const noexcept;
     [[nodiscard]] sim::EventLoop* eventLoop() const noexcept { return event_loop_; }
-    [[nodiscard]] bool traceEnabled() const noexcept {
-        return trace_ != nullptr && trace_->enabled();
-    }
+    [[nodiscard]] bool traceEnabled() const noexcept { return trace_ != nullptr && trace_->enabled(); }
 
-    [[nodiscard]] bool traceObserverActive() const noexcept {
-        return traceEnabled() && trace_->hasObserver();
-    }
+    [[nodiscard]] bool traceObserverActive() const noexcept { return traceEnabled() && trace_->hasObserver(); }
 
     /// Reports whether a trace type would be recorded (enabled and allowlisted).
     /// Producers of hot event types must check this before building fields.
@@ -370,15 +361,11 @@ public:
     void subscribeClockDomain(std::string_view name, ClockDomainCallback callback);
     /** @brief Looks up a computed domain; unknown names report a disabled zero rate. */
     [[nodiscard]] ClockDomain clockDomain(std::string_view name) const;
-    [[nodiscard]] const std::vector<ClockDomain>& clockDomains() const noexcept {
-        return clock_domains_;
-    }
+    [[nodiscard]] const std::vector<ClockDomain>& clockDomains() const noexcept { return clock_domains_; }
 
     /** @brief Looks up one graph node (case-insensitive) or null when unknown. */
     [[nodiscard]] const ClockNode* clockNode(std::string_view name) const noexcept;
-    [[nodiscard]] const std::array<ClockNode, 15>& clockNodes() const noexcept {
-        return clock_nodes_;
-    }
+    [[nodiscard]] const std::array<ClockNode, 15>& clockNodes() const noexcept { return clock_nodes_; }
 
     /**
      * @brief Observes one RCC gate bit and immediately reports its current state.
@@ -409,12 +396,8 @@ public:
     /** @brief Reads the modeled CSR reset-cause flag mask. */
     [[nodiscard]] std::uint32_t resetCauseFlags() const noexcept;
 
-    void setOscillatorStartupDelays(const OscillatorStartupDelays& delays) noexcept {
-        startup_delays_ = delays;
-    }
-    [[nodiscard]] const OscillatorStartupDelays& oscillatorStartupDelays() const noexcept {
-        return startup_delays_;
-    }
+    void setOscillatorStartupDelays(const OscillatorStartupDelays& delays) noexcept { startup_delays_ = delays; }
+    [[nodiscard]] const OscillatorStartupDelays& oscillatorStartupDelays() const noexcept { return startup_delays_; }
 
     /** @brief Simulates HSE loss for CSS tests and board-level fault injection. */
     void setHsePresent(bool present);
@@ -546,20 +529,14 @@ public:
     explicit FlashPeripheral(sim::EventLoop* event_loop = nullptr, sim::TraceRecorder* trace = nullptr);
 
     /** @brief Busy interval used for erase/program operations (default 1 ms). */
-    void setOperationDuration(sim::SimTimeNs duration_ns) noexcept {
-        operation_duration_ns_ = duration_ns;
-    }
-    [[nodiscard]] sim::SimTimeNs operationDuration() const noexcept {
-        return operation_duration_ns_;
-    }
+    void setOperationDuration(sim::SimTimeNs duration_ns) noexcept { operation_duration_ns_ = duration_ns; }
+    [[nodiscard]] sim::SimTimeNs operationDuration() const noexcept { return operation_duration_ns_; }
     /** @brief True while FLASH_SR.BSY is set. */
     [[nodiscard]] bool busy() const noexcept;
 
     /** @brief Last option image applied by an option-byte reload. */
     [[nodiscard]] std::uint32_t optionBytes() const noexcept { return option_bits_; }
-    [[nodiscard]] std::uint64_t optionReloadCount() const noexcept {
-        return option_reload_count_;
-    }
+    [[nodiscard]] std::uint64_t optionReloadCount() const noexcept { return option_reload_count_; }
     /** @brief Installs a callback invoked whenever OBL applies an option image. */
     void setOptionReloadCallback(OptionReloadCallback callback);
 
@@ -593,9 +570,7 @@ public:
      */
     [[nodiscard]] std::uint32_t waitStates() const noexcept { return acr_ & 0xfU; }
     [[nodiscard]] bool prefetchEnabled() const noexcept { return (acr_ & (1U << 8U)) != 0U; }
-    [[nodiscard]] bool instructionCacheEnabled() const noexcept {
-        return (acr_ & (1U << 9U)) != 0U;
-    }
+    [[nodiscard]] bool instructionCacheEnabled() const noexcept { return (acr_ & (1U << 9U)) != 0U; }
     [[nodiscard]] std::uint32_t flashAcr() const noexcept { return acr_; }
     /** @brief Generation for timing-proof invalidation on ACR changes. */
     [[nodiscard]] std::uint64_t acrGeneration() const noexcept { return acr_generation_; }
@@ -733,13 +708,9 @@ public:
     explicit PwrPeripheral(sim::EventLoop* event_loop = nullptr, sim::TraceRecorder* trace = nullptr);
 
     /** @brief Voltage-scaling completion delay used with a connected event loop. */
-    void setVoltageScalingDelay(sim::SimTimeNs delay_ns) noexcept {
-        voltage_scaling_delay_ns_ = delay_ns;
-    }
+    void setVoltageScalingDelay(sim::SimTimeNs delay_ns) noexcept { voltage_scaling_delay_ns_ = delay_ns; }
     /** @brief Low-power regulator wakeup delay used with a connected event loop. */
-    void setRegulatorWakeupDelay(sim::SimTimeNs delay_ns) noexcept {
-        regulator_wakeup_delay_ns_ = delay_ns;
-    }
+    void setRegulatorWakeupDelay(sim::SimTimeNs delay_ns) noexcept { regulator_wakeup_delay_ns_ = delay_ns; }
 
     [[nodiscard]] LowPowerMode configuredLowPowerMode() const noexcept;
     [[nodiscard]] bool inLowPower() const noexcept { return low_power_; }
@@ -752,12 +723,8 @@ public:
     /** @brief Sets the internal wakeup line (RTC, USART, EXTI aggregation, ...). */
     bool setInternalWakeup(bool asserted);
 
-    void setWakeupCallback(WakeupCallback callback) {
-        wakeup_callback_ = std::move(callback);
-    }
-    void setPowerModeCallback(PowerModeCallback callback) {
-        power_mode_callback_ = std::move(callback);
-    }
+    void setWakeupCallback(WakeupCallback callback) { wakeup_callback_ = std::move(callback); }
+    void setPowerModeCallback(PowerModeCallback callback) { power_mode_callback_ = std::move(callback); }
 
     [[nodiscard]] bool standbyFlag() const noexcept;
     [[nodiscard]] std::uint32_t wakeupFlags() const noexcept;
@@ -1278,9 +1245,7 @@ public:
     [[nodiscard]] bool channelOutput(std::uint32_t channel) const noexcept;
     /** @brief Published complementary output electrical level. */
     [[nodiscard]] bool complementaryOutput(std::uint32_t channel) const noexcept;
-    [[nodiscard]] bool outputEnabled() const noexcept {
-        return advanced_timer_ ? moe_ : true;
-    }
+    [[nodiscard]] bool outputEnabled() const noexcept { return advanced_timer_ ? moe_ : true; }
     [[nodiscard]] bool breakActive() const noexcept { return break_state_; }
     [[nodiscard]] bool isAdvancedTimer() const noexcept { return advanced_timer_; }
 
@@ -1482,9 +1447,7 @@ public:
      * suppress DR/ISR, DMA, interrupt, history, and trace effects. Single shots
      * are never skipped; factor 1 preserves normal behavior.
      */
-    void setDecimation(std::uint32_t factor) noexcept {
-        decimation_ = factor == 0U ? 1U : factor;
-    }
+    void setDecimation(std::uint32_t factor) noexcept { decimation_ = factor == 0U ? 1U : factor; }
     [[nodiscard]] std::uint32_t decimation() const noexcept { return decimation_; }
     void setInputClockHz(std::uint64_t frequency_hz);
     void setResetHeld(bool asserted);
@@ -1969,9 +1932,7 @@ public:
     [[nodiscard]] DmaTiming timing() const noexcept { return timing_; }
     [[nodiscard]] bool timingEnabled() const noexcept { return timing_.hclk_hz != 0U; }
     /** @brief Earliest pending beat timestamp, if timed mode has queued work. */
-    [[nodiscard]] std::optional<sim::SimTimeNs> nextDeadline() const noexcept {
-        return next_deadline_;
-    }
+    [[nodiscard]] std::optional<sim::SimTimeNs> nextDeadline() const noexcept { return next_deadline_; }
     /** @brief Services every pending beat whose deadline is at or before @p now. */
     void runDue(sim::SimTimeNs now);
     [[nodiscard]] std::uint32_t pendingRequests() const noexcept { return pending_requests_; }
@@ -2085,13 +2046,9 @@ public:
     [[nodiscard]] bool running() const noexcept { return state_ == State::running; }
     /** @brief Live down-counter value derived from the reload epoch. */
     [[nodiscard]] std::uint32_t counterValue() const noexcept;
-    [[nodiscard]] std::uint32_t window() const noexcept {
-        return registerValue(0x10U) & 0x0fffU;
-    }
+    [[nodiscard]] std::uint32_t window() const noexcept { return registerValue(0x10U) & 0x0fffU; }
     /** @brief Counter latched when the most recent reset request was generated. */
-    [[nodiscard]] std::uint32_t lastResetCounter() const noexcept {
-        return last_reset_counter_;
-    }
+    [[nodiscard]] std::uint32_t lastResetCounter() const noexcept { return last_reset_counter_; }
 
 protected:
     FIL_REGISTER_HOOKS;
@@ -2140,15 +2097,11 @@ public:
     void setResetCallback(ResetCallback callback) { reset_callback_ = std::move(callback); }
     void setResetEnabled(bool enabled);
     /** @brief Installs the EWI observer (also reflected on interrupt line 0). */
-    void setEarlyWakeupCallback(EarlyWakeupCallback callback) {
-        early_wakeup_callback_ = std::move(callback);
-    }
+    void setEarlyWakeupCallback(EarlyWakeupCallback callback) { early_wakeup_callback_ = std::move(callback); }
     /** @brief Live counter value T[6:0]. */
     [[nodiscard]] std::uint32_t counterValue() const noexcept;
     [[nodiscard]] bool running() const noexcept { return state_ == State::running; }
-    [[nodiscard]] std::uint32_t lastResetCounter() const noexcept {
-        return last_reset_counter_;
-    }
+    [[nodiscard]] std::uint32_t lastResetCounter() const noexcept { return last_reset_counter_; }
 
 protected:
     FIL_REGISTER_HOOKS;
@@ -2170,9 +2123,7 @@ private:
     void updateInterruptLevel();
     void cancelTimeout() noexcept;
     [[nodiscard]] sim::SimTimeNs tickPeriod() const noexcept;
-    [[nodiscard]] std::uint32_t window() const noexcept {
-        return registerValue(0x04U) & 0x7fU;
-    }
+    [[nodiscard]] std::uint32_t window() const noexcept { return registerValue(0x04U) & 0x7fU; }
 
     bool reset_enabled_{false};
     State state_{State::stopped};

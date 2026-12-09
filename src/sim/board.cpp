@@ -39,9 +39,7 @@ struct AccessWatchGuard {
     AccessWatchGuard& operator=(const AccessWatchGuard&) = delete;
 };
 
-Error runtimeError(std::string message) {
-    return Error{ErrorCategory::runtime, std::move(message), std::nullopt};
-}
+Error runtimeError(std::string message) { return Error{ErrorCategory::runtime, std::move(message), std::nullopt}; }
 
 } // namespace
 
@@ -57,15 +55,11 @@ Board::Board(
     if (shared_event_loop == nullptr) {
         owned_event_loop_ = std::make_unique<EventLoop>();
         event_loop_ = owned_event_loop_.get();
-    } else {
-        event_loop_ = shared_event_loop;
-    }
+    } else { event_loop_ = shared_event_loop; }
     if (shared_trace == nullptr) {
         owned_trace_ = std::make_unique<TraceRecorder>();
         trace_ = owned_trace_.get();
-    } else {
-        trace_ = shared_trace;
-    }
+    } else { trace_ = shared_trace; }
 }
 
 Board::~Board() = default;
@@ -141,10 +135,7 @@ Result<void> Board::resetCore(const bool use_live_vectors) {
 SimTimeNs Board::accountCycles(const std::uint64_t cycles) {
     system_->advanceCycles(cycles);
     const std::uint64_t frequency = peripherals_->rcc().systemClockHz();
-    if (frequency == 0U) {
-        time_fraction_ = 0U;
-        return 0U;
-    }
+    if (frequency == 0U) { time_fraction_ = 0U; return 0U; }
     if (cycles <= (std::numeric_limits<std::uint64_t>::max() - time_fraction_) / nanoseconds_per_second) {
         const std::uint64_t numerator = cycles * nanoseconds_per_second + time_fraction_;
         const SimTimeNs elapsed = cycleTimeQuotient(numerator, frequency);
@@ -167,9 +158,7 @@ SimTimeNs Board::advanceTime(const std::uint64_t cycles) {
         const auto summary = owner_slice_active_ ? event_loop_->runOwnedEvents(
                 event_loop_->activeOwner(), saturatingAdd(event_loop_->now(), elapsed))
             : event_loop_->advanceBy(elapsed);
-        if (summary.same_time_limit_hit) {
-            throw std::runtime_error("event loop exceeded same-time callback limit");
-        }
+        if (summary.same_time_limit_hit) { throw std::runtime_error("event loop exceeded same-time callback limit"); }
     }
     return elapsed;
 }
@@ -328,9 +317,7 @@ std::optional<Board::BoundaryStop> Board::settleInstructionBoundarySlow() {
         const std::uint32_t exc_return = *cpu_->state().pending_exc_return;
         cpu_->state().pending_exc_return.reset();
         auto returned = exceptions_->exceptionReturn(cpu_->state(), exc_return);
-        if (!returned) {
-            return BoundaryStop{BoardStopReason::architectural_fault, returned.error().message};
-        }
+        if (!returned) { return BoundaryStop{BoardStopReason::architectural_fault, returned.error().message}; }
         if (trace_->records("exception_return")) {
             trace_->record(event_loop_->now(), config_.name, "exception_return",
                 {{"exc_return", hex32(exc_return)}});
@@ -342,9 +329,7 @@ std::optional<Board::BoundaryStop> Board::settleInstructionBoundarySlow() {
         const std::uint16_t exception_number = *cpu_->state().pending_exception;
         cpu_->state().pending_exception.reset();
         auto entered = exceptions_->enter(cpu_->state(), exception_number);
-        if (!entered) {
-            return BoundaryStop{BoardStopReason::architectural_fault, entered.error().message};
-        }
+        if (!entered) { return BoundaryStop{BoardStopReason::architectural_fault, entered.error().message}; }
         if (trace_->records("exception_enter")) {
             trace_->record(event_loop_->now(), config_.name, "exception_enter",
                 {{"exception", std::to_string(exception_number)}});
@@ -354,9 +339,7 @@ std::optional<Board::BoundaryStop> Board::settleInstructionBoundarySlow() {
 
     if (system_->hasEnabledPending()) {
         auto pending = exceptions_->enterPending(cpu_->state());
-        if (!pending) {
-            return BoundaryStop{BoardStopReason::architectural_fault, pending.error().message};
-        }
+        if (!pending) { return BoundaryStop{BoardStopReason::architectural_fault, pending.error().message}; }
         if (pending.value()) {
             if (trace_->records("exception_enter")) {
                 trace_->record(event_loop_->now(), config_.name, "exception_enter",
@@ -409,10 +392,7 @@ std::optional<Board::ProvenLoop> Board::observeLoopBoundary(
 
 void Board::invalidateLoopObservations() noexcept {
     ++loop_observation_generation_;
-    if (loop_observation_generation_ == 0U) {
-        loop_observations_.reset();
-        loop_observation_generation_ = 1U;
-    }
+    if (loop_observation_generation_ == 0U) { loop_observations_.reset(); loop_observation_generation_ = 1U; }
 }
 
 BoardRunResult Board::cpuFailure(const cpu::FastStepResult& result) const {
@@ -601,10 +581,7 @@ BoardRunResult Board::run(const BoardRunOptions& options) {
         if (!loop) continue;
         if (proven_spin_pc && *proven_spin_pc == loop->boundary_pc) {
             proven_spin_instructions += loop->instructions_per_iteration;
-        } else {
-            proven_spin_pc = loop->boundary_pc;
-            proven_spin_instructions = loop->instructions_per_iteration;
-        }
+        } else { proven_spin_pc = loop->boundary_pc; proven_spin_instructions = loop->instructions_per_iteration; }
         if (proven_spin_instructions < options.spin_threshold) continue;
         aggregate.reason = BoardStopReason::spin_detected;
         aggregate.message = "exact-state loop at " + hex32(loop->boundary_pc)

@@ -106,9 +106,7 @@ public:
      * front ends that select a few types from a hot event stream should set
      * this; batch trace artifacts always need the full record set.
      */
-    void setTypeAllowlist(std::vector<std::string> allowlist) {
-        allowlist_ = std::move(allowlist);
-    }
+    void setTypeAllowlist(std::vector<std::string> allowlist) { allowlist_ = std::move(allowlist); }
 
     /** @brief Reports whether a record type passes the allowlist (or none is set). */
     [[nodiscard]] bool passesFilter(std::string_view type) const noexcept;

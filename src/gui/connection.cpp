@@ -56,10 +56,7 @@ Connection::Connection(const char* host, const char* port) {
         bool refused = false;
         for (const auto* address = addresses; address != nullptr; address = address->ai_next) {
             const int fd = ::socket(address->ai_family, address->ai_socktype, address->ai_protocol);
-            if (fd < 0) {
-                failure = std::strerror(errno);
-                continue;
-            }
+            if (fd < 0) { failure = std::strerror(errno); continue; }
             const int error = connectSocket(fd, *address, deadline);
             if (error == 0) {
                 net::setNoSigPipe(fd);
@@ -79,22 +76,16 @@ Connection::Connection(const char* host, const char* port) {
     throw std::runtime_error(std::string("connect to ") + host + ':' + port + ": " + failure);
 }
 
-Connection::~Connection() {
-    close();
-}
+Connection::~Connection() { close(); }
 
-void Connection::close() noexcept {
-    if (descriptor_ >= 0) static_cast<void>(::close(std::exchange(descriptor_, -1)));
-}
+void Connection::close() noexcept { if (descriptor_ >= 0) static_cast<void>(::close(std::exchange(descriptor_, -1))); }
 
 void Connection::send(const cli::network_protocol::Frame& frame) {
     std::ostringstream output;
     const auto encoded = cli::network_protocol::writeFrame(output, frame);
     if (!encoded) throw std::runtime_error(encoded.error().message);
     auto bytes = std::move(output).str();
-    if (bytes.size() + pending_.size() > 64U * 1024U) {
-        throw std::runtime_error("Outgoing queue is full");
-    }
+    if (bytes.size() + pending_.size() > 64U * 1024U) { throw std::runtime_error("Outgoing queue is full"); }
     pending_ += bytes;
 }
 

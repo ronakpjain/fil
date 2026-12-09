@@ -52,17 +52,12 @@ public:
     }
 
     /** @brief Reports a pending interrupt once the predicate turns true. */
-    void stopWhen(std::function<bool()> predicate) {
-        pending_predicate_ = std::move(predicate);
-    }
+    void stopWhen(std::function<bool()> predicate) { pending_predicate_ = std::move(predicate); }
 
     [[nodiscard]] const std::string& output() const noexcept { return output_; }
 
     std::optional<std::uint8_t> readByte() override {
-        if (pending_acks_ > 0U) {
-            --pending_acks_;
-            return static_cast<std::uint8_t>('+');
-        }
+        if (pending_acks_ > 0U) { --pending_acks_; return static_cast<std::uint8_t>('+'); }
         if (input_.empty()) return std::nullopt;
         const auto byte = input_.front();
         input_.pop_front();
@@ -97,10 +92,7 @@ std::vector<std::string> repliesOf(const std::string& output) {
     std::vector<std::string> replies;
     std::size_t position = 0U;
     while (position < output.size()) {
-        if (output[position] != '$') {
-            ++position;
-            continue;
-        }
+        if (output[position] != '$') { ++position; continue; }
         const auto hash = output.find('#', position);
         if (hash == std::string::npos) break;
         replies.push_back(output.substr(position + 1U, hash - position - 1U));
@@ -123,9 +115,7 @@ std::string decodeMonitorOutput(const std::string& payload) {
 std::string hexWord(const std::uint32_t value) {
     std::string text(8U, '0');
     constexpr char digits[] = "0123456789abcdef";
-    for (std::size_t index = 0U; index < 8U; ++index) {
-        text[7U - index] = digits[(value >> (index * 4U)) & 0x0fU];
-    }
+    for (std::size_t index = 0U; index < 8U; ++index) { text[7U - index] = digits[(value >> (index * 4U)) & 0x0fU]; }
     return text;
 }
 
@@ -208,9 +198,7 @@ private:
 /** @brief Stand-in live endpoint that counts servicing while the target runs. */
 class FakeLiveEndpoint final : public fil::debug::DebugEndpoint {
 public:
-    void service(const bool running) override {
-        if (running) ++running_services;
-    }
+    void service(const bool running) override { if (running) ++running_services; }
 
     int running_services{0};
 };

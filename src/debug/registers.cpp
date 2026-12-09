@@ -65,15 +65,11 @@ bool wideRegisterIndex(const std::uint32_t index) noexcept {
     return index >= double_register_base && index < double_register_base + double_register_count;
 }
 
-void refreshActiveSpMirror(cpu::CpuState& state) noexcept {
-    state.r[sp_register_index] = state.activeSp();
-}
+void refreshActiveSpMirror(cpu::CpuState& state) noexcept { state.r[sp_register_index] = state.activeSp(); }
 
 } // namespace
 
-std::string_view targetDescription() noexcept {
-    return target_description;
-}
+std::string_view targetDescription() noexcept { return target_description; }
 
 /** @brief Frames one `qXfer` chunk reply (`m`/`l` plus the requested slice) for `range`. */
 [[nodiscard]] std::string chunkedXferReply(std::string_view contents, std::string_view range) {
@@ -148,10 +144,7 @@ bool writeSingleRegister(
     const std::uint64_t value ) {
     cpu::CpuState& state = board.cpu().state();
     const auto word = static_cast<std::uint32_t>(value);
-    if (index < sp_register_index) {
-        state.r[index] = word;
-        return true;
-    }
+    if (index < sp_register_index) { state.r[index] = word; return true; }
     switch (index) {
     case sp_register_index:
         state.writeRegister(static_cast<std::uint8_t>(index), word);

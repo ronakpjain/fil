@@ -37,9 +37,7 @@ void writeU32(std::span<std::uint8_t> bytes, const std::size_t offset, const std
     }
 }
 
-Error parseError(std::string message) {
-    return Error{ErrorCategory::parse, std::move(message), std::nullopt};
-}
+Error parseError(std::string message) { return Error{ErrorCategory::parse, std::move(message), std::nullopt}; }
 
 } // namespace
 
@@ -61,9 +59,7 @@ Result<std::optional<Frame>> FrameDecoder::next() {
             if (view[index] != magic[index]) return parseError("invalid stdio protocol magic");
         }
         if (view[4U] != protocol_version) return parseError("unsupported stdio protocol version");
-        if (readU16(view, 6U) != 0U) {
-            return parseError("stdio protocol flags must be zero in version 1");
-        }
+        if (readU16(view, 6U) != 0U) { return parseError("stdio protocol flags must be zero in version 1"); }
 
         payload_size_ = readU32(view, 8U);
         if (payload_size_ > maximum_payload_size) {
@@ -123,9 +119,7 @@ Result<void> writeFrame(std::ostream& output, const Frame& frame) {
                      static_cast<std::streamsize>(frame.payload.size()));
     }
     output.flush();
-    if (!output) {
-        return Error{ErrorCategory::io, "failed to write stdio protocol frame", std::nullopt};
-    }
+    if (!output) { return Error{ErrorCategory::io, "failed to write stdio protocol frame", std::nullopt}; }
     return {};
 }
 

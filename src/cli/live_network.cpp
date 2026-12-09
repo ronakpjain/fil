@@ -58,10 +58,7 @@ Result<int> acceptServeClient(const ServeEndpoint& endpoint, std::ostream& err) 
 
     pollfd pending{listener.value().descriptor(), POLLIN, 0};
     for (;;) {
-        if (::poll(&pending, 1, -1) < 0) {
-            if (errno == EINTR) continue;
-            break;
-        }
+        if (::poll(&pending, 1, -1) < 0) { if (errno == EINTR) continue; break; }
         if ((pending.revents & POLLIN) == 0) {
             return Error{ErrorCategory::io, "TCP listener is no longer readable", std::nullopt};
         }
@@ -111,9 +108,7 @@ void printLiveTraceRecord(std::ostream& out, const sim::TraceRecord& record,
                           const BusDecoders& decoders) {
     out << '[' << std::fixed << std::setprecision(3) << static_cast<double>(record.time_ns) / 1'000'000.0
         << " ms] " << record.source << ' ' << record.type;
-    for (const auto& [key, value] : record.fields) {
-        out << ' ' << key << '=' << value;
-    }
+    for (const auto& [key, value] : record.fields) { out << ' ' << key << '=' << value; }
     if (!decoders.empty() && (record.type == "can_tx" || record.type == "can_rx")) {
         const auto bus = std::ranges::find(record.fields, "bus", &sim::TraceField::first);
         if (bus != record.fields.end()) {
@@ -147,22 +142,13 @@ void printLiveTraceRecord(std::ostream& out, const sim::TraceRecord& record,
  for (std::size_t index = 2U; index < args.size(); ++index) {
         const std::string_view option = args[index];
         const auto consumed = run.consume(args, index, RunMode::live);
-        if (!consumed) {
-            err << "fil: " << consumed.error().message << '\n';
-            return ExitCode::usage_error;
-        }
+        if (!consumed) { err << "fil: " << consumed.error().message << '\n'; return ExitCode::usage_error; }
         if (consumed.value()) continue;
         if (option == "--refresh-ms" || option == "--refresh-us") {
             const auto value = requireOptionValue(args, index);
-            if (!value) {
-                err << "fil: " << value.error().message << '\n';
-                return ExitCode::usage_error;
-            }
+            if (!value) { err << "fil: " << value.error().message << '\n'; return ExitCode::usage_error; }
             const auto parsed = parseUnsignedOption(option, value.value());
-            if (!parsed) {
-                err << "fil: " << parsed.error().message << '\n';
-                return ExitCode::usage_error;
-            }
+            if (!parsed) { err << "fil: " << parsed.error().message << '\n'; return ExitCode::usage_error; }
             if (parsed.value() == 0U
                 || parsed.value() > static_cast<std::uint64_t>(std::numeric_limits<std::int32_t>::max())) {
                 err << "fil: " << option << " must be between 1 and "
@@ -176,10 +162,7 @@ void printLiveTraceRecord(std::ostream& out, const sim::TraceRecord& record,
                 err << "fil: --live-filter requires a value\n";
                 return ExitCode::usage_error;
             }
-            if (!custom_live_filters) {
-                live_filters.clear();
-                custom_live_filters = true;
-            }
+            if (!custom_live_filters) { live_filters.clear(); custom_live_filters = true; }
             live_filters.emplace_back(*value);
         } else if (option == "--dbc" && !binary_protocol) {
             const auto value = nextOptionValue(args, index);
@@ -292,15 +275,9 @@ void printLiveTraceRecord(std::ostream& out, const sim::TraceRecord& record,
     };
     const auto closeProtocolInput = [&]() -> bool {
         const auto complete = protocol_decoder.finish();
-        if (!complete) {
-            err << "fil: " << complete.error().message << '\n';
-            return false;
-        }
+        if (!complete) { err << "fil: " << complete.error().message << '\n'; return false; }
         stdin_eof = true;
-        if (!duration_ns) {
-            end_reason = ProtocolEndReason::input_eof;
-            stop_requested = true;
-        }
+        if (!duration_ns) { end_reason = ProtocolEndReason::input_eof; stop_requested = true; }
         return true;
     };
     const auto readProtocolInput = [&]() -> bool {
@@ -318,16 +295,10 @@ void printLiveTraceRecord(std::ostream& out, const sim::TraceRecord& record,
         const auto appended = protocol_decoder.append(std::span<const std::uint8_t>{
             input_bytes.data(), static_cast<std::size_t>(count)
         });
-        if (!appended) {
-            err << "fil: " << appended.error().message << '\n';
-            return false;
-        }
+        if (!appended) { err << "fil: " << appended.error().message << '\n'; return false; }
         while (!stop_requested) {
             auto frame = protocol_decoder.next();
-            if (!frame) {
-                err << "fil: " << frame.error().message << '\n';
-                return false;
-            }
+            if (!frame) { err << "fil: " << frame.error().message << '\n'; return false; }
             if (!frame.value()) break;
             switch (handleProtocolRequest(*frame.value(), *world, out, err, protocol_output_failed)) {
             case ProtocolRequestOutcome::continue_session: break;
@@ -372,18 +343,13 @@ void printLiveTraceRecord(std::ostream& out, const sim::TraceRecord& record,
         } else if (ready > 0) {
             if ((input.revents & (POLLERR | POLLNVAL)) != 0 && (input.revents & (POLLIN | POLLHUP)) == 0) {
                 window_controls_ok = closeProtocolInput();
-            } else if ((input.revents & (POLLIN | POLLHUP)) != 0) {
-                window_controls_ok = readProtocolInput();
-            }
+            } else if ((input.revents & (POLLIN | POLLHUP)) != 0) { window_controls_ok = readProtocolInput(); }
         }
         return window_controls_ok && !stop_requested;
     };
     while (!stop_requested) {
         const sim::SimTimeNs elapsed = world->eventLoop().now() - started_at;
-        if (duration_ns && elapsed >= *duration_ns) {
-            duration_reached = true;
-            break;
-        }
+        if (duration_ns && elapsed >= *duration_ns) { duration_reached = true; break; }
  auto options = run_options;
         // Control checks stay at refresh boundaries inside the independent
         // scheduler, amortizing domain setup over a longer host invocation.
@@ -462,10 +428,7 @@ void printLiveTraceRecord(std::ostream& out, const sim::TraceRecord& record,
             if (!duration_ns) break;
             continue;
         }
-        if (line == "quit" || line == "exit") {
-            stop_requested = true;
-            continue;
-        }
+        if (line == "quit" || line == "exit") { stop_requested = true; continue; }
  const std::size_t command_end = line.find_first_of(" \t");
         const std::string_view command = std::string_view{line}.substr(0U, command_end);
         if (command == "adc") {
@@ -504,9 +467,7 @@ void printLiveTraceRecord(std::ostream& out, const sim::TraceRecord& record,
             }
             if (injection.value().level.has_value()) {
                 port->setInput(injection.value().pin, injection.value().level.value());
-            } else {
-                port->releaseInput(injection.value().pin);
-            }
+            } else { port->releaseInput(injection.value().pin); }
         } else {
             auto injection = parseCanInjection(line);
             if (!injection) {
@@ -540,9 +501,7 @@ void printLiveTraceRecord(std::ostream& out, const sim::TraceRecord& record,
 }
  class ScopedSigpipeIgnore {
 public: ScopedSigpipeIgnore() : previous_(std::signal(SIGPIPE, SIG_IGN)) {}
-    ~ScopedSigpipeIgnore() {
-        if (previous_ != SIG_ERR) static_cast<void>(std::signal(SIGPIPE, previous_));
-    }
+    ~ScopedSigpipeIgnore() { if (previous_ != SIG_ERR) static_cast<void>(std::signal(SIGPIPE, previous_)); }
     ScopedSigpipeIgnore(const ScopedSigpipeIgnore&) = delete;
     ScopedSigpipeIgnore& operator=(const ScopedSigpipeIgnore&) = delete;
  private: using SignalHandler = void (*)(std::int32_t);
@@ -556,10 +515,7 @@ public: ScopedSigpipeIgnore() : previous_(std::signal(SIGPIPE, SIG_IGN)) {}
 }
  ExitCode serveNetworkCommand( const std::span<const std::string_view> args, std::ostream& out,
     std::ostream& err ) {
-    if (args.size() < 2U) {
-        err << "fil: serve requires a network config path\n";
-        return ExitCode::usage_error;
-    }
+    if (args.size() < 2U) { err << "fil: serve requires a network config path\n"; return ExitCode::usage_error; }
  std::vector<std::string_view> monitor_args{"serve", args[1]};
     ServeEndpoint endpoint;
     bool use_tcp = false;

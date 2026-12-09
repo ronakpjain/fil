@@ -23,15 +23,11 @@ void SignalHistory::add(PlotPoint point) {
             return;
         }
     }
-    while (!buckets_.empty() && point.time_ns - buckets_.front().last.time_ns > span_ns) {
-        buckets_.pop_front();
-    }
+    while (!buckets_.empty() && point.time_ns - buckets_.front().last.time_ns > span_ns) { buckets_.pop_front(); }
     buckets_.push_back({point, point, point, point});
 }
 
-const PlotPoint* SignalHistory::latest() const {
-    return buckets_.empty() ? nullptr : &buckets_.back().last;
-}
+const PlotPoint* SignalHistory::latest() const { return buckets_.empty() ? nullptr : &buckets_.back().last; }
 
 std::vector<PlotPoint> SignalHistory::slice(std::uint64_t start_ns, std::uint64_t end_ns) const {
     std::vector<PlotPoint> points;
