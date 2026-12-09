@@ -239,6 +239,13 @@ inline bool emitRegion(
         L_budget[i] = a.makeLabel();
     }
 
+    // L_publish reads the resumed PC from eax and the exit reason from edx.
+    auto publish = [&](const std::uint32_t pc, const NativeExitReason reason) {
+        a.movImm32(kRax, pc);
+        a.movImm32(kRdx, static_cast<std::uint32_t>(reason));
+        a.jmp(L_publish);
+    };
+
     auto loadGuest = [&](const std::uint8_t dst, const std::uint8_t reg) {
         if (reg == 13U) a.movRR(false, dst, kR8);
         else a.load32(dst, kR13, r_off + static_cast<std::int32_t>(reg) * 4);
@@ -269,19 +276,28 @@ inline bool emitRegion(
         a.bind(done);
     };
 
+    // Merge one x86 EFLAGS bit into NZCV in r9d: setcc materialises the flag as
+    // 0/1 in ecx, and the shift and OR merge it into r9d (31=N, 30=Z, 29=C, 28=V).
+    auto insertFlag = [&](const std::uint8_t cc, const std::uint8_t bit) {
+        a.movImm32(kRcx, 0U);
+        a.setcc(cc, kRcx);
+        a.shiftImm32(4U, kRcx, bit);
+        a.aluRR(false, 0x09U, kR9, kRcx);
+    };
+
     // Capture x86 EFLAGS into ARM NZCV in r9d (invert_c=true for SUB/CMP since x86 CF is borrow)
     auto captureAllFlags = [&](const bool invert_c) {
         a.movImm32(kR9, 0U);
-        a.movImm32(kRcx, 0U); a.setcc(0x98U, kRcx); a.shiftImm32(4U, kRcx, 31U); a.aluRR(false, 0x09U, kR9, kRcx);
-        a.movImm32(kRcx, 0U); a.setcc(0x94U, kRcx); a.shiftImm32(4U, kRcx, 30U); a.aluRR(false, 0x09U, kR9, kRcx);
-        a.movImm32(kRcx, 0U); a.setcc(invert_c ? 0x93U : 0x92U, kRcx); a.shiftImm32(4U, kRcx, 29U); a.aluRR(false, 0x09U, kR9, kRcx);
-        a.movImm32(kRcx, 0U); a.setcc(0x90U, kRcx); a.shiftImm32(4U, kRcx, 28U); a.aluRR(false, 0x09U, kR9, kRcx);
+        insertFlag(0x98U, 31U);
+        insertFlag(0x94U, 30U);
+        insertFlag(invert_c ? 0x93U : 0x92U, 29U);
+        insertFlag(0x90U, 28U);
     };
     auto updateNZ = [&](const std::uint8_t val) {
         a.aluRI(false, 4U, kR9, 0x30000000);
         a.testRR(val, val);
-        a.movImm32(kRcx, 0U); a.setcc(0x98U, kRcx); a.shiftImm32(4U, kRcx, 31U); a.aluRR(false, 0x09U, kR9, kRcx);
-        a.movImm32(kRcx, 0U); a.setcc(0x94U, kRcx); a.shiftImm32(4U, kRcx, 30U); a.aluRR(false, 0x09U, kR9, kRcx);
+        insertFlag(0x98U, 31U);
+        insertFlag(0x94U, 30U);
     };
 
     // Prologue
@@ -323,14 +339,19 @@ inline bool emitRegion(
         const auto& blk = blocks[bi];
         a.bind(L_block[bi]);
         if (blk.ops.empty()) {
-            a.movImm32(kRax, blk.start_pc);
-            a.movImm32(kRdx, static_cast<std::uint32_t>(NativeExitReason::fallback));
-            a.jmp(L_publish);
+            publish(blk.start_pc, NativeExitReason::fallback);
             continue;
         }
         const auto n_ops = static_cast<std::uint32_t>(blk.ops.size());
         const auto& last_op = blk.ops.back();
         const std::uint32_t last_packed = last_op.pc | (last_op.size == 4U ? 1U : 0U);
+
+        // Charge this block's cycles plus the entry fetch delta and record
+        // the last fetch so the exit can report the exact retired boundary.
+        auto retire = [&](const std::uint32_t cycles) {
+            emitSubBudget(n_ops, cycles, true);
+            a.movImm32(kR15, last_packed);
+        };
 
         // O(1) pure-idle self-loop fast-forward
         if (blk.pure_idle_loop) {
@@ -346,8 +367,7 @@ inline bool emitRegion(
                 a.aluRI(true, 0U, kRcx, static_cast<std::int32_t>(blk.taken_cycles));
                 a.aluRR(true, 0x39U, kRbp, kRcx);
                 a.jcc(0x82U, L_budget[bi]);
-                emitSubBudget(n_ops, blk.taken_cycles, true);
-                a.movImm32(kR15, last_packed);
+                retire(blk.taken_cycles);
                 a.movImm32(kR10, loop_delta);
                 a.bind(L_steady);
             }
@@ -365,9 +385,7 @@ inline bool emitRegion(
             a.movRR(true, kRax, kRsi); a.movImm32(kRcx, loop_cycles); a.imul64(kRax, kRcx); a.aluRR(true, 0x29U, kRbp, kRax);
             a.movImm32(kR15, last_packed);
             a.bind(L_budget[bi]);
-            a.movImm32(kRax, blk.start_pc);
-            a.movImm32(kRdx, static_cast<std::uint32_t>(NativeExitReason::budget));
-            a.jmp(L_publish);
+            publish(blk.start_pc, NativeExitReason::budget);
             continue;
         }
 
@@ -393,9 +411,7 @@ inline bool emitRegion(
             }
         }
         if (!x86_ok) {
-            a.movImm32(kRax, blk.start_pc);
-            a.movImm32(kRdx, static_cast<std::uint32_t>(NativeExitReason::fallback));
-            a.jmp(L_publish);
+            publish(blk.start_pc, NativeExitReason::fallback);
             continue;
         }
 
@@ -479,24 +495,18 @@ inline bool emitRegion(
         switch (blk.end) {
         case JitBlockEnd::fallthrough:
         case JitBlockEnd::fallback:
-            emitSubBudget(n_ops, blk.seq_cycles, true);
-            a.movImm32(kR15, last_packed);
-            if (blk.end == JitBlockEnd::fallback) {
-                a.movImm32(kRax, blk.end_pc);
-                a.movImm32(kRdx, static_cast<std::uint32_t>(NativeExitReason::fallback));
-                a.jmp(L_publish);
-            } else emitJump(blk.fall_block, blk.end_pc, true);
+            retire(blk.seq_cycles);
+            if (blk.end == JitBlockEnd::fallback) publish(blk.end_pc, NativeExitReason::fallback);
+            else emitJump(blk.fall_block, blk.end_pc, true);
             break;
         case JitBlockEnd::jump:
-            emitSubBudget(n_ops, blk.taken_cycles, true);
-            a.movImm32(kR15, last_packed);
+            retire(blk.taken_cycles);
             emitJump(blk.target_block, blk.target_pc, blk.target_pc == blk.end_pc);
             break;
         case JitBlockEnd::call:
             a.movImm32(kRax, blk.end_pc | 1U);
             storeGuest(14U, kRax);
-            emitSubBudget(n_ops, blk.taken_cycles, true);
-            a.movImm32(kR15, last_packed);
+            retire(blk.taken_cycles);
             emitJump(blk.target_block, blk.target_pc, blk.target_pc == blk.end_pc);
             break;
         case JitBlockEnd::conditional: {
@@ -550,12 +560,10 @@ inline bool emitRegion(
                 default: a.jmp(L_taken); break;
                 }
             }
-            emitSubBudget(n_ops, blk.seq_cycles, true);
-            a.movImm32(kR15, last_packed);
+            retire(blk.seq_cycles);
             emitJump(blk.fall_block, blk.end_pc, true);
             a.bind(L_taken);
-            emitSubBudget(n_ops, blk.taken_cycles, true);
-            a.movImm32(kR15, last_packed);
+            retire(blk.taken_cycles);
             emitJump(blk.target_block, blk.target_pc, blk.target_pc == blk.end_pc);
             break;
         }
@@ -570,13 +578,11 @@ inline bool emitRegion(
             const auto L_ns_ind = a.makeLabel();
             a.aluRI(false, 7U, kRax, static_cast<std::int32_t>(blk.end_pc));
             a.jcc(0x85U, L_ns_ind);
-            emitSubBudget(n_ops, blk.seq_cycles, true);
-            a.movImm32(kR15, last_packed);
+            retire(blk.seq_cycles);
             if (nonseq_delta != 0U) a.movImm32(kR10, 0U);
             a.jmp(L_dispatch);
             a.bind(L_ns_ind);
-            emitSubBudget(n_ops, blk.taken_cycles, true);
-            a.movImm32(kR15, last_packed);
+            retire(blk.taken_cycles);
             if (nonseq_delta != 0U) a.movImm32(kR10, nonseq_delta);
             a.jmp(L_dispatch);
             a.bind(L_fb);
@@ -589,17 +595,13 @@ inline bool emitRegion(
                 emitSubBudget(n_ops - 1U, pre_cyc, true);
                 a.movImm32(kR15, blk.ops[n_ops - 2U].pc | (blk.ops[n_ops - 2U].size == 4U ? 1U : 0U));
             }
-            a.movImm32(kRax, last_op.pc);
-            a.movImm32(kRdx, static_cast<std::uint32_t>(NativeExitReason::fallback));
-            a.jmp(L_publish);
+            publish(last_op.pc, NativeExitReason::fallback);
             break;
         }
         }
 
         a.bind(L_budget[bi]);
-        a.movImm32(kRax, blk.start_pc);
-        a.movImm32(kRdx, static_cast<std::uint32_t>(NativeExitReason::budget));
-        a.jmp(L_publish);
+        publish(blk.start_pc, NativeExitReason::budget);
     }
 
     // O(1) indirect dispatch

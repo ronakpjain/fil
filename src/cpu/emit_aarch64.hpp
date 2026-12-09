@@ -661,6 +661,14 @@ inline bool emitRegion(
         L_budget[i] = a.makeLabel();
     }
 
+    // Region exits leave the resumed pc in w0 and the exit reason in w1, then
+    // converge on L_publish, which stores both back to the run context.
+    auto publish = [&](const std::uint32_t pc, const NativeExitReason reason) {
+        a.movImm32(0U, pc);
+        a.movImm32(1U, static_cast<std::uint32_t>(reason));
+        a.b(L_publish);
+    };
+
     auto emitBankSp = [&](const bool store) {
         const auto msp = a.makeLabel();
         const auto done = a.makeLabel();
@@ -737,15 +745,20 @@ inline bool emitRegion(
         a.bind(L_block[bi]);
 
         if (blk.ops.empty()) {
-            a.movImm32(0U, blk.start_pc);
-            a.movImm32(1U, static_cast<std::uint32_t>(NativeExitReason::fallback));
-            a.b(L_publish);
+            publish(blk.start_pc, NativeExitReason::fallback);
             continue;
         }
 
         const auto n_ops = static_cast<std::uint32_t>(blk.ops.size());
         const auto& last_op = blk.ops.back();
         const std::uint32_t last_packed = last_op.pc | (last_op.size == 4U ? 1U : 0U);
+
+        // Charge this block's cycles plus the entry fetch delta and record
+        // the last fetch so the exit can report the exact retired boundary.
+        auto retire = [&](const std::uint32_t cycles) {
+            emitSubBudget(n_ops, cycles, true);
+            emitPackFetch(last_op);
+        };
 
         // --- O(1) pure-idle self-loop fast-forward ---
         if (blk.pure_idle_loop) {
@@ -761,8 +774,7 @@ inline bool emitRegion(
                 a.addSubImm64(0U, 16U, kDelta, blk.taken_cycles);
                 a.cmpX(kRemCyc, 16U);
                 a.bCond(3U, L_budget[bi]);
-                emitSubBudget(n_ops, blk.taken_cycles, true);
-                a.movImm32(kLastFetch, last_packed);
+                retire(blk.taken_cycles);
                 a.movImm32(kDelta, loop_delta);
                 a.bind(L_steady);
             }
@@ -780,9 +792,7 @@ inline bool emitRegion(
             a.movImm32(kLastFetch, last_packed);
             a.b(L_budget[bi]);
             a.bind(L_budget[bi]);
-            a.movImm32(0U, blk.start_pc);
-            a.movImm32(1U, static_cast<std::uint32_t>(NativeExitReason::budget));
-            a.b(L_publish);
+            publish(blk.start_pc, NativeExitReason::budget);
             continue;
         }
 
@@ -929,13 +939,11 @@ inline bool emitRegion(
                         a.movImm32(16U, blk.end_pc);
                         a.cmpW(0U, 16U);
                         a.bCond(1U, L_nonseq_pop);
-                        emitSubBudget(n_ops, blk.seq_cycles, true);
-                        a.movImm32(kLastFetch, last_packed);
+                        retire(blk.seq_cycles);
                         if (nonseq_delta != 0U) a.movImm32(kDelta, 0U);
                         a.b(L_dispatch);
                         a.bind(L_nonseq_pop);
-                        emitSubBudget(n_ops, blk.taken_cycles, true);
-                        a.movImm32(kLastFetch, last_packed);
+                        retire(blk.taken_cycles);
                         if (nonseq_delta != 0U) a.movImm32(kDelta, nonseq_delta);
                         a.b(L_dispatch);
                     }
@@ -1010,27 +1018,19 @@ inline bool emitRegion(
         switch (blk.end) {
         case JitBlockEnd::fallthrough:
         case JitBlockEnd::fallback:
-            emitSubBudget(n_ops, blk.seq_cycles, true);
-            emitPackFetch(last_op);
-            if (blk.end == JitBlockEnd::fallback) {
-                a.movImm32(0U, blk.end_pc);
-                a.movImm32(1U, static_cast<std::uint32_t>(NativeExitReason::fallback));
-                a.b(L_publish);
-            } else {
-                emitDirectJump(blk.fall_block, blk.end_pc, true);
-            }
+            retire(blk.seq_cycles);
+            if (blk.end == JitBlockEnd::fallback) publish(blk.end_pc, NativeExitReason::fallback);
+            else emitDirectJump(blk.fall_block, blk.end_pc, true);
             break;
 
         case JitBlockEnd::jump:
-            emitSubBudget(n_ops, blk.taken_cycles, true);
-            emitPackFetch(last_op);
+            retire(blk.taken_cycles);
             emitDirectJump(blk.target_block, blk.target_pc, blk.target_pc == blk.end_pc);
             break;
 
         case JitBlockEnd::call:
             a.movImm32(15U, blk.end_pc | 1U); // LR = return_pc | 1
-            emitSubBudget(n_ops, blk.taken_cycles, true);
-            emitPackFetch(last_op);
+            retire(blk.taken_cycles);
             emitDirectJump(blk.target_block, blk.target_pc, blk.target_pc == blk.end_pc);
             break;
 
@@ -1046,13 +1046,11 @@ inline bool emitRegion(
                 a.bCond(static_cast<std::uint32_t>(term.condition), L_taken);
             }
             // Not-taken path
-            emitSubBudget(n_ops, blk.seq_cycles, true);
-            emitPackFetch(last_op);
+            retire(blk.seq_cycles);
             emitDirectJump(blk.fall_block, blk.end_pc, true);
             // Taken path
             a.bind(L_taken);
-            emitSubBudget(n_ops, blk.taken_cycles, true);
-            emitPackFetch(last_op);
+            retire(blk.taken_cycles);
             emitDirectJump(blk.target_block, blk.target_pc, blk.target_pc == blk.end_pc);
             break;
         }
@@ -1091,13 +1089,11 @@ inline bool emitRegion(
             a.movImm32(16U, blk.end_pc);
             a.cmpW(0U, 16U);
             a.bCond(1U, L_nonseq_ind); // ne -> taken penalty
-            emitSubBudget(n_ops, blk.seq_cycles, true);
-            emitPackFetch(last_op);
+            retire(blk.seq_cycles);
             if (nonseq_delta != 0U) a.movImm32(kDelta, 0U);
             a.b(L_dispatch);
             a.bind(L_nonseq_ind);
-            emitSubBudget(n_ops, blk.taken_cycles, true);
-            emitPackFetch(last_op);
+            retire(blk.taken_cycles);
             if (nonseq_delta != 0U) a.movImm32(kDelta, nonseq_delta);
             a.b(L_dispatch);
             break;
@@ -1106,9 +1102,7 @@ inline bool emitRegion(
 
         // Budget exit stub for this block
         a.bind(L_budget[bi]);
-        a.movImm32(0U, blk.start_pc);
-        a.movImm32(1U, static_cast<std::uint32_t>(NativeExitReason::budget));
-        a.b(L_publish);
+        publish(blk.start_pc, NativeExitReason::budget);
     }
 
     // --- Cold out-of-line Flash / CCM memory stubs ---
@@ -1152,9 +1146,7 @@ inline bool emitRegion(
             emitSubBudget(f.prefix_count, f.prefix_cycles, true);
             a.movImm32(kLastFetch, f.last_packed);
         }
-        a.movImm32(0U, f.exit_pc);
-        a.movImm32(1U, static_cast<std::uint32_t>(NativeExitReason::fallback));
-        a.b(L_publish);
+        publish(f.exit_pc, NativeExitReason::fallback);
     }
 
     // --- O(1) Indirect dispatch via flat dispatch_table[(w0 - code_base) >> 1] ---
