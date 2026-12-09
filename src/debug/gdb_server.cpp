@@ -57,6 +57,68 @@ constexpr std::size_t maximum_memory_request = 32U * 1024U;
 
 } // namespace
 
+namespace detail {
+
+/** @brief Answers one `m` packet in hex; `refuse_unbacked` refuses unbacked bytes untouched. */
+[[nodiscard]] std::optional<std::string> readMemoryHexPacket(
+    const sim::Board& board, const std::string_view packet, const bool refuse_unbacked
+) {
+    const auto comma = packet.find(',');
+    if (comma == std::string_view::npos) return std::nullopt;
+    const auto address = parseHex32(packet.substr(1U, comma - 1U));
+    const auto length = parseHex(packet.substr(comma + 1U));
+    if (!address || !length || *length > maximum_memory_request) return std::nullopt;
+    if (*length > static_cast<std::uint64_t>(std::numeric_limits<std::uint32_t>::max())
+            - *address) {
+        return std::nullopt;
+    }
+    std::string text;
+    text.reserve(static_cast<std::size_t>(*length) * 2U);
+    for (std::uint64_t offset = 0U; offset < *length; ++offset) {
+        const std::uint32_t current = static_cast<std::uint32_t>(*address + offset);
+        if (refuse_unbacked && !board.memory().isBackedRange(current, 1U, false)) {
+            return std::nullopt;
+        }
+        const auto byte = board.memory().read8(
+            current, mem::AccessContext{mem::AccessType::debug, 0U}
+        );
+        if (!byte) return std::nullopt;
+        text += hexValue(byte.value(), 1U);
+    }
+    return text;
+}
+
+/** @brief Answers the `q` packets shared by both sessions; `extra_supported` extends qSupported. */
+[[nodiscard]] std::optional<std::string> sharedQueryReply(
+    const sim::Board& board, const std::string_view packet, const std::string_view extra_supported
+) {
+    if (packet == "qSupported" || packet.starts_with("qSupported:")) {
+        return std::string{
+            "PacketSize=4000;qXfer:features:read+;qXfer:memory-map:read+;QStartNoAckMode+"
+        } + std::string{extra_supported};
+    }
+    if (packet.starts_with("qXfer:features:read:")) return readFeaturePacket(packet);
+    if (const auto memory_map = readMemoryMapPacket(board, packet)) return memory_map;
+    if (packet == "qfThreadInfo") return std::string("m1");
+    if (packet == "qsThreadInfo") return std::string("l");
+    if (packet.starts_with("qC")) return std::string("QC1");
+    if (packet == "qAttached" || packet.starts_with("qAttached:")) return std::string("1");
+    if (packet == "qOffsets") return std::string("Text=0;Data=0;Bss=0");
+    return std::nullopt;
+}
+
+/** @brief Applies `QStartNoAckMode`; nothing when not requested, else the send result. */
+[[nodiscard]] std::optional<bool> startNoAckMode(
+    RspConnection& connection, const std::string_view packet
+) {
+    if (packet != "QStartNoAckMode") return std::nullopt;
+    if (!connection.sendPacket("OK")) return false;
+    connection.setNoAck(true);
+    return true;
+}
+
+} // namespace detail
+
 std::string_view gdbSessionEndName(const GdbSessionEnd end) noexcept {
     switch (end) {
     case GdbSessionEnd::detached: return "detached";
@@ -191,26 +253,9 @@ bool GdbSession::Implementation::handleRegisterWrite(const std::string_view text
 }
 
 bool GdbSession::Implementation::handleMemoryRead(const std::string_view packet) {
-    const auto comma = packet.find(',');
-    if (comma == std::string_view::npos) return replyError();
-    const auto address = parseHex32(packet.substr(1U, comma - 1U));
-    const auto length = parseHex(packet.substr(comma + 1U));
-    if (!address || !length || *length > maximum_memory_request) return replyError();
-    if (*length > static_cast<std::uint64_t>(std::numeric_limits<std::uint32_t>::max())
-            - *address) {
-        return replyError();
-    }
-    std::string text;
-    text.reserve(static_cast<std::size_t>(*length) * 2U);
-    for (std::uint64_t offset = 0U; offset < *length; ++offset) {
-        const auto byte = board.memory().read8(
-            static_cast<std::uint32_t>(*address + offset),
-            mem::AccessContext{mem::AccessType::debug, 0U}
-        );
-        if (!byte) return replyError();
-        text += detail::hexValue(byte.value(), 1U);
-    }
-    return sendPacket(text);
+    // The primary session may read MMIO, so unbacked bytes are not refused.
+    const auto text = detail::readMemoryHexPacket(board, packet, false);
+    return text ? sendPacket(*text) : replyError();
 }
 
 bool GdbSession::Implementation::handleMemoryWrite(
@@ -560,35 +605,15 @@ bool GdbSession::Implementation::handleMonitor(const std::string_view hex) {
 }
 
 bool GdbSession::Implementation::handleQuery(const std::string_view packet) {
-    if (packet == "qSupported" || packet.starts_with("qSupported:")) {
-        return sendPacket(
-            "PacketSize=4000;qXfer:features:read+;qXfer:memory-map:read+;"
-            "QStartNoAckMode+;swbreak+;hwbreak+;vContSupported+"
-        );
-    }
-    constexpr std::string_view feature_prefix = "qXfer:features:read:";
-    if (packet.starts_with(feature_prefix)) {
-        const auto feature = detail::readFeaturePacket(packet);
-        return feature ? sendPacket(*feature) : replyUnsupported();
-    }
-    if (const auto memory_map = detail::readMemoryMapPacket(board, packet)) {
-        return sendPacket(*memory_map);
-    }
-    if (packet == "qfThreadInfo") return sendPacket("m1");
-    if (packet == "qsThreadInfo") return sendPacket("l");
-    if (packet == "qC" || packet.starts_with("qC")) return sendPacket("QC1");
-    if (packet == "qAttached" || packet.starts_with("qAttached:")) return sendPacket("1");
-    if (packet == "qOffsets") return sendPacket("Text=0;Data=0;Bss=0");
+    const auto shared = detail::sharedQueryReply(
+        board, packet, ";swbreak+;hwbreak+;vContSupported+");
+    if (shared) return sendPacket(*shared);
     if (packet.starts_with("qRcmd,")) return handleMonitor(packet.substr(6U));
     return replyUnsupported();
 }
 
 bool GdbSession::Implementation::handleSet(const std::string_view packet) {
-    if (packet == "QStartNoAckMode") {
-        if (!sendPacket("OK")) return false;
-        connection.setNoAck(true);
-        return true;
-    }
+    if (const auto started = detail::startNoAckMode(connection, packet)) return *started;
     return replyUnsupported();
 }
 

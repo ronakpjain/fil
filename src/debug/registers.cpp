@@ -75,6 +75,23 @@ std::string_view targetDescription() noexcept {
     return target_description;
 }
 
+/** @brief Frames one `qXfer` chunk reply (`m`/`l` plus the requested slice) for `range`. */
+[[nodiscard]] std::string chunkedXferReply(std::string_view contents, std::string_view range) {
+    const auto comma = range.find(',');
+    if (comma == std::string_view::npos) return "E01";
+    const auto offset = parseHex(range.substr(0U, comma));
+    const auto length = parseHex(range.substr(comma + 1U));
+    if (!offset || !length) return "E01";
+    if (*offset >= contents.size()) return "l";
+    const std::size_t available = contents.size() - static_cast<std::size_t>(*offset);
+    const std::size_t count = std::min<std::size_t>(static_cast<std::size_t>(*length), available);
+    std::string reply;
+    reply.reserve(count + 1U);
+    reply.push_back(count < available ? 'm' : 'l');
+    reply.append(contents.substr(static_cast<std::size_t>(*offset), count));
+    return reply;
+}
+
 std::optional<std::string> readFeaturePacket(const std::string_view packet) {
     constexpr std::string_view feature_prefix = "qXfer:features:read:";
     if (!packet.starts_with(feature_prefix)) return std::nullopt;
@@ -82,49 +99,15 @@ std::optional<std::string> readFeaturePacket(const std::string_view packet) {
     const auto colon = spec.rfind(':');
     if (colon == std::string_view::npos) return std::nullopt;
     if (spec.substr(0U, colon) != "target.xml") return std::nullopt;
-    const std::string_view range = spec.substr(colon + 1U);
-    const auto comma = range.find(',');
-    if (comma == std::string_view::npos) return std::string("E01");
-    const auto offset = parseHex(range.substr(0U, comma));
-    const auto length = parseHex(range.substr(comma + 1U));
-    if (!offset || !length) return std::string("E01");
-    if (*offset >= target_description.size()) return std::string("l");
-    const std::size_t available = target_description.size() - static_cast<std::size_t>(*offset);
-    const std::size_t count = std::min<std::size_t>(
-        static_cast<std::size_t>(*length), available
-    );
-    std::string reply;
-    reply.reserve(count + 1U);
-    reply.push_back(count < available ? 'm' : 'l');
-    reply.append(target_description.substr(static_cast<std::size_t>(*offset), count));
-    return reply;
+    return chunkedXferReply(target_description, spec.substr(colon + 1U));
 }
 
 std::string readAllRegisters(const sim::Board& board) {
-    const cpu::CpuState& state = board.cpu().state();
     std::string text;
     text.reserve(register_count * single_register_nibbles);
-    for (std::size_t index = 0U; index < sp_register_index; ++index) {
-        text += hexValue(state.r[index], 4U);
+    for (std::uint32_t index = 0U; index < register_count; ++index) {
+        if (const auto value = readSingleRegister(board, index)) text += *value;
     }
-    text += hexValue(state.readRegister(static_cast<std::uint8_t>(sp_register_index)), 4U);
-    text += hexValue(state.r[lr_register_index], 4U);
-    text += hexValue(state.r[pc_register_index] & ~std::uint32_t{1U}, 4U);
-    text += hexValue(state.xpsr, 4U);
-    text += hexValue(state.msp, 4U);
-    text += hexValue(state.psp, 4U);
-    text += hexValue(state.control, 4U);
-    text += hexValue(state.primask, 4U);
-    text += hexValue(state.basepri, 4U);
-    text += hexValue(state.faultmask, 4U);
-    for (std::size_t index = 0U; index < double_register_count; ++index) {
-        const std::uint32_t low = std::bit_cast<std::uint32_t>(state.s[index * 2U]);
-        const std::uint32_t high = std::bit_cast<std::uint32_t>(state.s[index * 2U + 1U]);
-        text += hexValue(
-            static_cast<std::uint64_t>(low) | (static_cast<std::uint64_t>(high) << 32U), 8U
-        );
-    }
-    text += hexValue(state.fpscr, 4U);
     return text;
 }
 

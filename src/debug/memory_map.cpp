@@ -3,7 +3,6 @@
 #include "fil/common/format.hpp"
 #include "fil/mem/memory_bus.hpp"
 #include "fil/sim/board.hpp"
-#include "rsp.hpp"
 
 #include <algorithm>
 #include <cstdint>
@@ -53,6 +52,9 @@ std::optional<std::string> memoryMapXml(const sim::Board& board) {
 
 } // namespace
 
+/** @brief Shared `qXfer` chunk framing; defined with the target description in registers.cpp. */
+[[nodiscard]] std::string chunkedXferReply(std::string_view contents, std::string_view range);
+
 std::optional<std::string> readMemoryMapPacket(
     const sim::Board& board,
     const std::string_view packet
@@ -62,23 +64,8 @@ std::optional<std::string> readMemoryMapPacket(
     const std::string_view spec = packet.substr(prefix.size());
     // The memory map has an empty annex: `qXfer:memory-map:read::OFFSET,LENGTH`.
     if (spec.empty() || spec.front() != ':') return std::string("E01");
-    const std::string_view range = spec.substr(1U);
-    const auto comma = range.find(',');
-    if (comma == std::string_view::npos) return std::string("E01");
-    const auto offset = parseHex(range.substr(0U, comma));
-    const auto length = parseHex(range.substr(comma + 1U));
-    if (!offset || !length) return std::string("E01");
     const std::string xml = *memoryMapXml(board);
-    if (*offset >= xml.size()) return std::string("l");
-    const std::size_t available = xml.size() - static_cast<std::size_t>(*offset);
-    const std::size_t count = std::min<std::size_t>(
-        static_cast<std::size_t>(*length), available
-    );
-    std::string reply;
-    reply.reserve(count + 1U);
-    reply.push_back(count < available ? 'm' : 'l');
-    reply.append(xml.substr(static_cast<std::size_t>(*offset), count));
-    return reply;
+    return chunkedXferReply(xml, spec.substr(1U));
 }
 
 } // namespace fil::debug::detail

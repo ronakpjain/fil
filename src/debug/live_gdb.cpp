@@ -1,16 +1,13 @@
 #include "fil/debug/live_gdb.hpp"
 
 #include "fil/debug/gdb_server.hpp"
-#include "fil/mem/memory_bus.hpp"
 #include "fil/sim/board.hpp"
-#include "memory_map.hpp"
 #include "registers.hpp"
 #include "net/tcp_listener.hpp"
 #include "rsp.hpp"
 
 #include <algorithm>
 #include <cstdint>
-#include <limits>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -23,27 +20,20 @@ namespace fil::debug {
 namespace {
 
 using detail::parseHex;
-using detail::parseHex32;
-
-constexpr std::size_t maximum_memory_request = 32U * 1024U;
-
-/** @brief Reads one memory byte, refusing side-effecting MMIO while running. */
-bool readItem(
-    sim::Board& board,
-    const std::uint32_t address,
-    const bool running,
-    std::uint8_t& value
-) {
-    if (running && !board.memory().isBackedRange(address, 1U, false)) return false;
-    const auto byte = board.memory().read8(
-        address, mem::AccessContext{mem::AccessType::debug, 0U}
-    );
-    if (!byte) return false;
-    value = byte.value();
-    return true;
-}
 
 } // namespace
+
+namespace detail {
+
+/** @brief Shared GDB helpers defined in gdb_server.cpp for the primary session. */
+[[nodiscard]] std::optional<std::string> readMemoryHexPacket(
+    const sim::Board& board, std::string_view packet, bool refuse_unbacked);
+[[nodiscard]] std::optional<std::string> sharedQueryReply(
+    const sim::Board& board, std::string_view packet, std::string_view extra_supported);
+[[nodiscard]] std::optional<bool> startNoAckMode(
+    RspConnection& connection, std::string_view packet);
+
+} // namespace detail
 
 struct LiveGdbSession::Implementation {
     Implementation(sim::Board& board_value, RspTransport& transport_value)
@@ -112,33 +102,13 @@ bool LiveGdbSession::Implementation::handle(
 }
 
 bool LiveGdbSession::Implementation::handleQuery(const std::string_view packet) {
-    if (packet == "qSupported" || packet.starts_with("qSupported:")) {
-        return reply(
-            "PacketSize=4000;qXfer:features:read+;qXfer:memory-map:read+;"
-            "QStartNoAckMode+"
-        );
-    }
-    if (packet.starts_with("qXfer:features:read:")) {
-        const auto feature = detail::readFeaturePacket(packet);
-        return reply(feature ? *feature : "");
-    }
-    if (const auto memory_map = detail::readMemoryMapPacket(board, packet)) {
-        return reply(*memory_map);
-    }
-    if (packet == "qfThreadInfo") return reply("m1");
-    if (packet == "qsThreadInfo") return reply("l");
-    if (packet == "qC" || packet.starts_with("qC")) return reply("QC1");
-    if (packet == "qAttached" || packet.starts_with("qAttached:")) return reply("1");
-    if (packet == "qOffsets") return reply("Text=0;Data=0;Bss=0");
+    const auto shared = detail::sharedQueryReply(board, packet, "");
+    if (shared) return reply(*shared);
     return reply("");
 }
 
 bool LiveGdbSession::Implementation::handleSet(const std::string_view packet) {
-    if (packet == "QStartNoAckMode") {
-        if (!reply("OK")) return false;
-        connection.setNoAck(true);
-        return true;
-    }
+    if (const auto started = detail::startNoAckMode(connection, packet)) return *started;
     return reply("");
 }
 
@@ -152,25 +122,9 @@ bool LiveGdbSession::Implementation::handleMemoryRead(
     const std::string_view packet,
     const bool running
 ) {
-    const auto comma = packet.find(',');
-    if (comma == std::string_view::npos) return reply("E01");
-    const auto address = parseHex32(packet.substr(1U, comma - 1U));
-    const auto length = parseHex(packet.substr(comma + 1U));
-    if (!address || !length || *length > maximum_memory_request) return reply("E01");
-    if (*length > static_cast<std::uint64_t>(std::numeric_limits<std::uint32_t>::max())
-            - *address) {
-        return reply("E01");
-    }
-    std::string text;
-    text.reserve(static_cast<std::size_t>(*length) * 2U);
-    for (std::uint64_t offset = 0U; offset < *length; ++offset) {
-        std::uint8_t byte = 0U;
-        if (!readItem(board, static_cast<std::uint32_t>(*address + offset), running, byte)) {
-            return reply("E01");
-        }
-        text += detail::hexValue(byte, 1U);
-    }
-    return reply(text);
+    // While running, refuse unbacked (side-effecting MMIO) bytes untouched.
+    const auto text = detail::readMemoryHexPacket(board, packet, running);
+    return text ? reply(*text) : reply("E01");
 }
 
 namespace {
