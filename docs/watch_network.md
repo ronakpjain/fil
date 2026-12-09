@@ -97,17 +97,14 @@ error and ignored without stopping the simulation.
 | `--instruction-budget N` | Set the per-board instruction budget used for each run slice; default and `0` are unlimited. |
 | `--quantum N` | Set the deterministic network scheduling quantum; defaults to `1024`. |
 | `--adc-decimation N` | Keep one of every `N` continuous ADC scans; factor 1–1024, default 1. |
-| `--trace-instr` | Emit instruction trace events; add `--live-filter instr` to print them. This diagnostic safely disables eligible RAM capsules. |
-| `--detect-spin` | Enable spin-loop detection; off by default. This diagnostic safely disables eligible RAM capsules. |
+| `--trace-instr` | Emit instruction trace events; add `--live-filter instr` to print them. Uses checked execution. |
+| `--detect-spin` | Enable spin-loop detection; off by default. Uses checked execution. |
 | `--strict-mmio` | Treat accesses outside modeled MMIO blocks as faults. |
 | `--lenient-mmio` | Use lenient MMIO handling; this is the default. |
 | `--control-stdin` | Accepted compatibility marker; standard input is always monitored. |
 
-See [CLI options](options.md) for the command reference and defaults. JIT and eligible guarded RAM capsules are
-automatic. Capsule guards preserve event and observation ordering; custom
-callbacks and unsupported DMA paths remain barriers.
-Tracing and spin diagnostics safely disable capsules rather than failing because
-of their automatic availability.
+See [CLI options](options.md) for the command reference and defaults. Native
+execution is automatic when eligible.
 `watch` prints selected events as human-readable lines; the companion
 [`serve`](serve_network.md) uses a documented binary
 protocol instead.

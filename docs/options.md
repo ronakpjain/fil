@@ -83,7 +83,7 @@ Network-only controls:
   a receiving board observes the effect at its next instruction boundary.
   Communication delay is bounded by one window plus ordinary in-flight
   instruction latency. Larger values increase allowed cross-board skew.
-  `0` selects the exact reference scheduler with eligible guarded RAM capsules.
+  `0` selects the exact reference scheduler.
 - `--inject-can BUS[@TIME_MS]:ID:HEXDATA`: repeatable CAN injection; omitted
   time means time zero.
 
@@ -196,9 +196,8 @@ Behavior and boundaries:
 - A debugger stop is reported at the next window boundary, after every lane
   parks, so peers can be at most one window ahead — the same bounded-skew
   observation the default network scheduler already provides. Pass
-  `--cross-board-window-ns 0` for the exact serial scheduler, which also
-  disables RAM capsules; it stops every board at the same frontier and is the
-  reference for comparing traces.
+   `--cross-board-window-ns 0` for the exact serial scheduler, the reference
+   for comparing cross-board timing in traces.
 - There is no modeled hardware debug-freeze policy: scheduled peripherals
   continue and pending CPU-boundary work settles when execution resumes. This
   is not an emulation of STM32 DBGMCU freeze registers.

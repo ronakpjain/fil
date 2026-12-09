@@ -168,16 +168,13 @@ observers run on the coordinator.
 ### Execution paths
 
 The bounded-window scheduler calls `Board::runOwnerSlice`. Where supported,
-linked native programs retire work with credit bounded by the window deadline,
-board-local events, and SysTick. Checked services consume the retired prefix
-before performing operations that need the interpreter or device model.
+`NativeJit` retires work within credit bounded by the window deadline,
+board-local events, and SysTick. The board accounts for the retired prefix
+before processing instruction-boundary work or taking a checked step.
 
-The exact scheduler also supports guarded reversible private-RAM prefixes when
-JIT is enabled and diagnostics permit them. Recurring RAM-neutral periods can
-reuse phase certificates guarded by execution, timing, memory, and restoration
-state. Observation barriers materialize admitted work before callbacks can
-observe it. Instruction tracing and spin detection disable these prefixes. See
-[Performance](performance.md) for the execution paths and their limits.
+The exact scheduler can also use native code for eligible single-board and
+pure-idle work. Instruction tracing and spin detection select checked steps.
+See [Performance](performance.md) for the execution paths and their limits.
 
 ## Traces
 

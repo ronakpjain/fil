@@ -30,18 +30,12 @@ into the existing bank. Interrupt and override flags use bitsets.
 
 ## Native execution bindings
 
-`directReadWindow()` borrows readable RAM/ROM/flash backing when read-footprint
-tracking is off. `directWriteWindow()` borrows writable, non-executable RAM
-when read/store-footprint tracking and write journaling are off. Both decline
-without changing their outputs for ineligible mappings. Native instructions
-check the complete access width against each binding, including unaligned
-accesses and tiny regions. MMIO and alias mappings require checked execution.
+`directReadWindow()` borrows readable RAM, ROM, or flash backing.
+`directWriteWindow()` borrows writable, non-executable RAM on little-endian
+hosts. Both decline while access watch logging is enabled. Native accesses
+check their width against the borrowed windows; MMIO and alias mappings
+require checked execution.
 
-Bindings are valid while bus identity, mappings and tracking modes remain
-fixed; callers release them before changing these or resetting the board.
-Native stores preserve exact changed-byte mutation and side-effect counts,
-including unchanged stores. A committed region can accumulate these counts
-and publish them before returning to checked execution or invoking observers.
-Callers must bound a region before event/interrupt boundaries and must not
-invoke observers within it, so accounting is published before callbacks can
-observe native effects.
+`NativeJit` resolves the windows for each call. Stores update live backing
+memory directly, and the board accounts for retired work before dispatching
+events or interrupts.
