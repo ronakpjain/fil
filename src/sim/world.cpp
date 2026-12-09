@@ -29,22 +29,44 @@ Error argumentError(std::string message) {
     return Error{ErrorCategory::invalid_argument, std::move(message), std::nullopt};
 }
 
-void initializeSnapshot(WorldBoardRunResult& output, const Board& board, const SimTimeNs now) {
+void initializeSnapshot(
+    WorldBoardRunResult& output, Board& board, const SimTimeNs now, const std::uint32_t adc_decimation
+) {
     output.name = board.config().name;
     output.result.reason = BoardStopReason::instruction_budget;
     output.result.time_ns = now;
     board.cpu().captureDiagnostic(output.result.diagnostic);
+    board.peripherals().setAdcDecimation(adc_decimation);
 }
 
+/** @param terminal Whether this stop is a boundary of the board itself. */
 void stopBoard(
-    WorldBoardRunResult& output, const Board& board,
-    const BoardStopReason reason, std::string message, const SimTimeNs now
+    WorldBoardRunResult& output, const Board& board, const BoardStopReason reason,
+    std::string message, const SimTimeNs now, const bool terminal = true
 ) {
     output.result.reason = reason;
     output.result.time_ns = now;
     output.result.message = std::move(message);
     board.cpu().captureDiagnostic(output.result.diagnostic);
-    output.terminal = true;
+    output.terminal = terminal;
+}
+
+/** @brief Debugger stop message for @p pc, if it hits the selected stop set. */
+std::optional<std::string> debugStopMessage(const BoardRunOptions& run, const std::uint32_t pc) {
+    if (run.stop_address && pc == (*run.stop_address & ~1U)) {
+        return "target address reached at " + hex32(pc);
+    }
+    if (std::find(run.breakpoints.begin(), run.breakpoints.end(), pc) != run.breakpoints.end()) {
+        return "breakpoint address reached at " + hex32(pc);
+    }
+    return std::nullopt;
+}
+
+/** @brief Position of @p target in board-entry storage, or its size when absent. */
+template <typename Entries>
+std::size_t boardIndex(const Entries& entries, const Board* target) {
+    for (std::size_t i = 0U; i < entries.size(); ++i) if (entries[i]->board.get() == target) return i;
+    return entries.size();
 }
 
 class DebugAccessWatchScope {
@@ -249,26 +271,16 @@ Result<WorldRunResult> World::runIndependent(const WorldRunOptions& options) {
         && !event_loop_.hasObservationBarrier();
 
     for (std::size_t i = 0U; i < boards_.size(); ++i) {
-        initializeSnapshot(output.boards[i], *boards_[i]->board, output.start_time_ns);
-        boards_[i]->board->peripherals().setAdcDecimation(options.adc_decimation);
+        initializeSnapshot(output.boards[i], *boards_[i]->board, output.start_time_ns,
+            options.adc_decimation);
     }
 
-    std::size_t debug_index = boards_.size();
-    for (std::size_t i = 0U; i < boards_.size(); ++i) {
-        if (boards_[i]->board.get() == options.debug_board) {
-            debug_index = i;
-            break;
-        }
-    }
+    std::size_t debug_index = boardIndex(boards_, options.debug_board);
     const bool debug_held = debug_index != boards_.size() && options.debug_run == nullptr;
     if (debug_held) {
         runnable.set(debug_index, false);
-        auto& held = output.boards[debug_index];
-        held.result.reason = BoardStopReason::halted;
-        held.result.message = "CPU held by debugger";
-        held.result.time_ns = output.start_time_ns;
-        boards_[debug_index]->board->cpu().captureDiagnostic(held.result.diagnostic);
-        held.terminal = false;
+        stopBoard(output.boards[debug_index], *boards_[debug_index]->board,
+            BoardStopReason::halted, "CPU held by debugger", output.start_time_ns, false);
     }
 
     const SimTimeNs deadline = options.duration_ns == 0U
@@ -502,21 +514,18 @@ Result<WorldRunResult> World::run(const WorldRunOptions& options) {
         std::uint64_t spin_instructions{0};
     };
     std::vector<LaneState> states(boards_.size());
-    std::size_t debug_index = boards_.size();
+    const std::size_t debug_index = boardIndex(boards_, options.debug_board);
     for (std::size_t i = 0U; i < boards_.size(); ++i) {
         auto& board = *boards_[i]->board;
-        initializeSnapshot(output.boards[i], board, output.start_time_ns);
-        board.peripherals().setAdcDecimation(options.adc_decimation);
+        initializeSnapshot(output.boards[i], board, output.start_time_ns, options.adc_decimation);
         states[i].ready_time_ns = output.start_time_ns;
-        if (&board == options.debug_board) debug_index = i;
         const bool debug_held = i == debug_index && options.debug_run == nullptr;
         if (options.max_instructions_per_board == 0U || debug_held) {
             states[i].runnable = false;
             stopBoard(output.boards[i], board,
                 debug_held ? BoardStopReason::halted : BoardStopReason::instruction_budget,
                 debug_held ? "CPU held by debugger" : "instruction budget exhausted",
-                output.start_time_ns);
-            if (debug_held) output.boards[i].terminal = false;
+                output.start_time_ns, !debug_held);
         }
     }
 
@@ -566,8 +575,7 @@ Result<WorldRunResult> World::run(const WorldRunOptions& options) {
         const std::uint64_t limit = (i == debug_index && options.debug_run != nullptr)
             ? options.debug_run->max_instructions : options.max_instructions_per_board;
         if (out.result.instructions >= limit) {
-            stopBoard(out, board, BoardStopReason::instruction_budget, "instruction budget exhausted", at);
-            out.terminal = false;
+            stopBoard(out, board, BoardStopReason::instruction_budget, "instruction budget exhausted", at, false);
             state.runnable = false;
             if (i == debug_index) stop_for_debug = true;
             return false;
@@ -683,8 +691,7 @@ Result<WorldRunResult> World::run(const WorldRunOptions& options) {
                             out.result.time_ns = states[i].ready_time_ns;
                             if (out.result.instructions >= options.max_instructions_per_board) {
                                 stopBoard(out, board, BoardStopReason::instruction_budget,
-                                    "instruction budget exhausted", states[i].ready_time_ns);
-                                out.terminal = false;
+                                    "instruction budget exhausted", states[i].ready_time_ns, false);
                                 states[i].runnable = false;
                                 latest_stopped = std::max(latest_stopped, states[i].ready_time_ns);
                             }
@@ -721,18 +728,9 @@ Result<WorldRunResult> World::run(const WorldRunOptions& options) {
                 auto& board = *boards_[i]->board;
                 auto& out = output.boards[i];
                 if (i == debug_index && options.debug_run != nullptr) {
-                    const std::uint32_t pc = board.cpu().state().r[15];
-                    const auto& dr = *options.debug_run;
-                    if (dr.stop_address && pc == (*dr.stop_address & ~1U)) {
-                        stopBoard(out, board, BoardStopReason::target_reached,
-                            "target address reached at " + hex32(pc), now);
-                        state.runnable = false;
-                        stop_for_debug = true;
-                        break;
-                    }
-                    if (std::find(dr.breakpoints.begin(), dr.breakpoints.end(), pc) != dr.breakpoints.end()) {
-                        stopBoard(out, board, BoardStopReason::target_reached,
-                            "breakpoint address reached at " + hex32(pc), now);
+                    if (const auto message =
+                            debugStopMessage(*options.debug_run, board.cpu().state().r[15])) {
+                        stopBoard(out, board, BoardStopReason::target_reached, *message, now);
                         state.runnable = false;
                         stop_for_debug = true;
                         break;
