@@ -41,9 +41,9 @@ public:
 };
 
 // Both native emitters handle integer/control-flow blocks, folded literal
-// loads, checked scalar RAM/CCM/Flash accesses, and the simple Thumb shifts.
-// The AArch64 emitter additionally handles stack/multi-register transfers and
-// the wider set of Thumb ALU operations.
+// loads, checked scalar RAM/CCM/Flash accesses, stack/multi-register transfers
+// and the simple Thumb shifts.  The AArch64 emitter additionally handles the
+// wider set of Thumb ALU operations.
 #if defined(__aarch64__) || defined(_M_ARM64)
 constexpr bool kAdvancedNativeOps = true;
 #else
@@ -706,6 +706,333 @@ TEST(NativeJitUnifiedTest, GuardedMemoryAccessRetiresExactPrefix) {
             result.instructions, result.cycles, true, result.last_fetch_end};
         expectIdentical(ref, ref_totals, native, native_totals);
     }
+}
+
+// PUSH/POP: low-to-high store order, SP-relative scalar accesses around the
+// save area, high registers (r8/r9) and LR in a 32-bit STMDB/LDMIA pair.
+TEST(NativeJitUnifiedTest, PushPopRoundTripHitsHighRegistersAndSpRelativeSlots) {
+    if (!NativeJit::hostSupported()) GTEST_SKIP() << "native emitter unavailable";
+    const std::vector<std::uint16_t> code = {
+        0x2011U,          // 0x00: movs r0, #0x11
+        0x2122U,          // 0x02: movs r1, #0x22
+        0x2233U,          // 0x04: movs r2, #0x33
+        0x2444U,          // 0x06: movs r4, #0x44
+        0x9200U,          // 0x08: str r2, [sp, #0]
+        0x9B00U,          // 0x0A: ldr r3, [sp, #0]
+        0xE92DU, 0x4310U, // 0x0C: stmdb sp!, {r4, r8, r9, lr}
+        0x4680U,          // 0x10: mov r8, r0
+        0x4689U,          // 0x12: mov r9, r1
+        0xE8BDU, 0x4310U, // 0x14: ldmia sp!, {r4, r8, r9, lr}
+        0xBE00U,          // 0x18: bkpt #0
+    };
+    constexpr std::uint32_t kSp = kSramBase + 0x1000U;
+    constexpr std::uint32_t kHigh8 = 0x88888888U;
+    constexpr std::uint32_t kHigh9 = 0x99999999U;
+    constexpr std::uint32_t kLr = 0x12345678U;
+    constexpr std::uint64_t kNative = 10U; // everything before BKPT
+
+    const auto prepare = [&](Machine& machine) {
+        auto& state = machine.cpu->state();
+        state.msp = state.r[13] = kSp;
+        state.r[8] = kHigh8;
+        state.r[9] = kHigh9;
+        state.r[14] = kLr;
+    };
+    for (const auto [seq_s, nonseq_s] : std::array<std::pair<std::uint32_t, std::uint32_t>, 2>{
+             {{0U, 1U}, {0U, 4U}}}) {
+        SCOPED_TRACE(nonseq_s);
+        Machine native(code), ref(code);
+        prepare(native);
+        prepare(ref);
+        NativeJit jit;
+        const auto result = jit.execute(
+            native.cpu->state(), native.bus, 100U, 10000U, 1U, seq_s, nonseq_s,
+            false, 0U);
+        EXPECT_EQ(result.reason, NativeExitReason::fallback);
+        EXPECT_EQ(result.instructions, kNative);
+        EXPECT_EQ(result.last_instr_addr, kFlashBase + 0x14U);
+        EXPECT_EQ(result.last_fetch_end, kFlashBase + 0x18U);
+        EXPECT_EQ(native.cpu->state().r[15], kFlashBase + 0x18U);
+        EXPECT_EQ(jit.stats().instructions, kNative);
+        EXPECT_EQ(native.cpu->state().r[3], 0x33U);
+        EXPECT_EQ(native.cpu->state().r[4], 0x44U);
+        EXPECT_EQ(native.cpu->state().r[8], kHigh8); // reloaded from stack
+        EXPECT_EQ(native.cpu->state().r[9], kHigh9);
+        EXPECT_EQ(native.cpu->state().r[13], kSp);
+        EXPECT_EQ(native.cpu->state().msp, kSp);
+        // Inspect the save area that the push left behind (low-to-high order).
+        const auto slot0 = native.bus.read32(kSp - 16U, {});
+        const auto slot1 = native.bus.read32(kSp - 12U, {});
+        const auto slot2 = native.bus.read32(kSp - 8U, {});
+        const auto slot3 = native.bus.read32(kSp - 4U, {});
+        ASSERT_TRUE(static_cast<bool>(slot0) && static_cast<bool>(slot1)
+            && static_cast<bool>(slot2) && static_cast<bool>(slot3));
+        EXPECT_EQ(slot0.value(), 0x44U);
+        EXPECT_EQ(slot1.value(), kHigh8);
+        EXPECT_EQ(slot2.value(), kHigh9);
+        EXPECT_EQ(slot3.value(), kLr);
+
+        const auto ref_totals = runInterpreter(ref, kNative, 10000U, seq_s, nonseq_s);
+        const RunTotals native_totals{
+            result.instructions, result.cycles, true, result.last_fetch_end};
+        expectIdentical(ref, ref_totals, native, native_totals);
+    }
+}
+
+// LDM/STM: IA with and without writeback, plus a DB store/load pair, all in
+// the direct SRAM window.
+TEST(NativeJitUnifiedTest, LdmStmWritebackOnOffMatchesInterpreter) {
+    if (!NativeJit::hostSupported()) GTEST_SKIP() << "native emitter unavailable";
+    const std::vector<std::uint16_t> code = {
+        0xC00EU,          // 0x00: stmia r0!, {r1, r2, r3}  (writeback)
+        0x380CU,          // 0x02: subs r0, #12
+        0xE880U, 0x000EU, // 0x04: stm r0, {r1, r2, r3}     (no writeback)
+        0xC870U,          // 0x08: ldmia r0!, {r4, r5, r6}  (writeback)
+        0x380CU,          // 0x0A: subs r0, #12
+        0xE890U, 0x0070U, // 0x0C: ldm r0, {r4, r5, r6}     (no writeback)
+        0xE920U, 0x000EU, // 0x10: stmdb r0!, {r1, r2, r3}  (writeback)
+        0x300CU,          // 0x14: adds r0, #12
+        0xE930U, 0x0070U, // 0x16: ldmdb r0!, {r4, r5, r6}  (writeback)
+        0xBE00U,          // 0x1A: bkpt #0
+    };
+    constexpr std::uint32_t kBase = kSramBase + 0x200U;
+    constexpr std::uint64_t kNative = 9U; // everything before BKPT
+
+    Machine native(code), ref(code);
+    const auto prepare = [](Machine& machine) {
+        auto& state = machine.cpu->state();
+        state.r[0] = kBase;
+        state.r[1] = 0x11111111U;
+        state.r[2] = 0x22222222U;
+        state.r[3] = 0x33333333U;
+    };
+    prepare(native);
+    prepare(ref);
+    NativeJit jit;
+    const auto result = jit.execute(
+        native.cpu->state(), native.bus, 100U, 10000U, 1U, 0U, 1U, false, 0U);
+    EXPECT_EQ(result.reason, NativeExitReason::fallback);
+    EXPECT_EQ(result.instructions, kNative);
+    EXPECT_EQ(result.last_instr_addr, kFlashBase + 0x16U);
+    EXPECT_EQ(result.last_fetch_end, kFlashBase + 0x1AU);
+    EXPECT_EQ(native.cpu->state().r[15], kFlashBase + 0x1AU);
+    EXPECT_EQ(jit.stats().instructions, kNative);
+    // Writeback tracks the start address for DB forms: r0 ends at base - 12.
+    EXPECT_EQ(native.cpu->state().r[0], kBase - 12U);
+    EXPECT_EQ(native.cpu->state().r[4], 0x11111111U);
+    EXPECT_EQ(native.cpu->state().r[5], 0x22222222U);
+    EXPECT_EQ(native.cpu->state().r[6], 0x33333333U);
+    const auto db_slot = native.bus.read32(kBase - 12U, {});
+    const auto ia_slot = native.bus.read32(kBase, {});
+    ASSERT_TRUE(static_cast<bool>(db_slot) && static_cast<bool>(ia_slot));
+    EXPECT_EQ(db_slot.value(), 0x11111111U);
+    EXPECT_EQ(ia_slot.value(), 0x11111111U);
+
+    const auto ref_totals = runInterpreter(ref, kNative, 10000U, 0U, 1U);
+    const RunTotals native_totals{
+        result.instructions, result.cycles, true, result.last_fetch_end};
+    expectIdentical(ref, ref_totals, native, native_totals);
+}
+
+// A BL into a function whose epilogue is POP {r4, pc}, returning to the caller.
+// This exercises native BL, PUSH, POP-PC validation/dispatch and the taken
+// (target != fallthrough) cycle penalty across the indirect return.
+TEST(NativeJitUnifiedTest, PopPcCallReturnCrossesBlWithExactCycles) {
+    if (!NativeJit::hostSupported()) GTEST_SKIP() << "native emitter unavailable";
+    const std::vector<std::uint16_t> code = {
+        0x2105U,          // 0x00: movs r1, #5
+        0xF000U, 0xF803U, // 0x02: bl 0x0C
+        0x2277U,          // 0x06: movs r2, #0x77  (return site)
+        0xBE00U,          // 0x08: bkpt #0
+        0xBF00U,          // 0x0A: nop
+        0xB510U,          // 0x0C: push {r4, lr}
+        0x2333U,          // 0x0E: movs r3, #0x33
+        0x3101U,          // 0x10: adds r1, #1
+        0xBD10U,          // 0x12: pop {r4, pc}
+    };
+    constexpr std::uint32_t kSp = kSramBase + 0x1000U;
+    constexpr std::uint64_t kNative = 7U; // movs, bl, push, movs, adds, pop, movs
+    const auto prepare = [&](Machine& machine) {
+        auto& state = machine.cpu->state();
+        state.msp = state.r[13] = kSp;
+        state.r[4] = 0x44444444U;
+    };
+    for (const auto [seq_s, nonseq_s] : std::array<std::pair<std::uint32_t, std::uint32_t>, 3>{
+             {{0U, 0U}, {0U, 1U}, {0U, 4U}}}) {
+        SCOPED_TRACE(nonseq_s);
+        Machine native(code), ref(code);
+        prepare(native);
+        prepare(ref);
+        NativeJit jit;
+        const auto result = jit.execute(
+            native.cpu->state(), native.bus, 100U, 10000U, 1U, seq_s, nonseq_s,
+            false, 0U);
+        EXPECT_EQ(result.reason, NativeExitReason::fallback);
+        EXPECT_EQ(result.instructions, kNative);
+        EXPECT_EQ(result.last_instr_addr, kFlashBase + 0x06U);
+        EXPECT_EQ(result.last_fetch_end, kFlashBase + 0x08U);
+        EXPECT_EQ(native.cpu->state().r[15], kFlashBase + 0x08U);
+        EXPECT_EQ(jit.stats().instructions, kNative);
+        EXPECT_EQ(native.cpu->state().r[1], 6U);
+        EXPECT_EQ(native.cpu->state().r[2], 0x77U);
+        EXPECT_EQ(native.cpu->state().r[3], 0x33U);
+        EXPECT_EQ(native.cpu->state().r[4], 0x44444444U);
+        EXPECT_EQ(native.cpu->state().r[14], kFlashBase + 0x07U); // BL set LR, pop kept it
+        EXPECT_EQ(native.cpu->state().r[13], kSp);
+        EXPECT_EQ(native.cpu->state().msp, kSp);
+
+        const auto ref_totals = runInterpreter(ref, kNative, 10000U, seq_s, nonseq_s);
+        const RunTotals native_totals{
+            result.instructions, result.cycles, true, result.last_fetch_end};
+        expectIdentical(ref, ref_totals, native, native_totals);
+    }
+}
+
+// An unaligned SP must exit at the stack op with the supported prefix retired
+// and no architectural side effect (A3.2.1 alignment is checked first).
+TEST(NativeJitUnifiedTest, UnalignedSpFallsBackWithExactPrefix) {
+    if (!NativeJit::hostSupported()) GTEST_SKIP() << "native emitter unavailable";
+    const std::vector<std::uint16_t> code = {
+        0x3001U, // 0x00: adds r0, #1
+        0xB401U, // 0x02: push {r0}
+        0x3001U, // 0x04: adds r0, #1 (must not run natively)
+        0xBE00U, // 0x06: bkpt #0
+    };
+    constexpr std::uint32_t kUnalignedSp = kSramBase + 0x1001U;
+    Machine native(code);
+    native.cpu->state().msp = native.cpu->state().r[13] = kUnalignedSp;
+    NativeJit jit;
+    const auto result = jit.execute(
+        native.cpu->state(), native.bus, 100U, 10000U, 1U, 0U, 1U, false, 0U);
+    EXPECT_EQ(result.reason, NativeExitReason::fallback);
+    EXPECT_EQ(result.instructions, 1U);
+    EXPECT_EQ(result.last_instr_addr, kFlashBase);
+    EXPECT_EQ(result.last_fetch_end, kFlashBase + 0x02U);
+    EXPECT_EQ(native.cpu->state().r[15], kFlashBase + 0x02U);
+    EXPECT_EQ(native.cpu->state().r[0], 1U);
+    EXPECT_EQ(native.cpu->state().r[13], kUnalignedSp);
+    EXPECT_EQ(native.cpu->state().msp, kUnalignedSp);
+    EXPECT_EQ(jit.stats().instructions, 1U);
+}
+
+// Stack accesses outside the direct SRAM window (CCM here, Flash in the
+// pop-only case) must fall back to the checked interpreter per instruction
+// after retiring exactly the supported prefix.
+TEST(NativeJitUnifiedTest, NonSramStackAccessFallsBackWithExactPrefix) {
+    if (!NativeJit::hostSupported()) GTEST_SKIP() << "native emitter unavailable";
+    const std::vector<std::uint16_t> push_pop_code = {
+        0x2007U, // 0x00: movs r0, #7
+        0xB401U, // 0x02: push {r0}   (CCM-backed SP)
+        0xBC02U, // 0x04: pop {r1}
+        0xBE00U, // 0x06: bkpt #0
+    };
+    constexpr std::uint32_t kCcmSp = kCcmBase + 0x800U;
+    {
+        Machine prefix_native(push_pop_code, true);
+        prefix_native.cpu->state().msp = prefix_native.cpu->state().r[13] = kCcmSp;
+        NativeJit prefix_jit;
+        const auto first = prefix_jit.execute(
+            prefix_native.cpu->state(), prefix_native.bus, 100U, 10000U, 1U, 0U, 1U,
+            false, 0U);
+        EXPECT_EQ(first.reason, NativeExitReason::fallback);
+        EXPECT_EQ(first.instructions, 1U);
+        EXPECT_EQ(first.last_instr_addr, kFlashBase);
+        EXPECT_EQ(first.last_fetch_end, kFlashBase + 0x02U);
+        EXPECT_EQ(prefix_native.cpu->state().r[15], kFlashBase + 0x02U);
+        EXPECT_EQ(prefix_native.cpu->state().r[13], kCcmSp);
+        EXPECT_EQ(prefix_jit.stats().instructions, 1U);
+    }
+
+    // Continue differentially from reset: both the push and pop go through the
+    // checked interpreter tail after a zero-retirement native fallback.
+    Machine native(push_pop_code, true), ref(push_pop_code, true);
+    for (Machine* machine : {&native, &ref}) {
+        machine->cpu->state().msp = machine->cpu->state().r[13] = kCcmSp;
+    }
+    NativeJit jit;
+    const auto rt = runInterpreter(ref, 100U, 10000U, 0U, 1U);
+    const auto gt = runWithJit(native, jit, 100U, 10000U, 0U, 1U);
+    expectIdentical(ref, rt, native, gt);
+    EXPECT_EQ(native.cpu->state().r[1], 7U);
+    EXPECT_EQ(native.cpu->state().r[13], kCcmSp);
+    const auto ccm_slot = native.bus.read32(kCcmSp - 4U, {});
+    ASSERT_TRUE(static_cast<bool>(ccm_slot));
+    EXPECT_EQ(ccm_slot.value(), 7U);
+
+    // POP from a Flash-side SP: legal read, still a native fallback.
+    const std::vector<std::uint16_t> pop_code = {
+        0x2007U, // 0x00: movs r0, #7
+        0xBC02U, // 0x02: pop {r1}  (Flash-backed SP)
+        0xBE00U, // 0x04: bkpt #0
+    };
+    constexpr std::uint32_t kFlashSp = kFlashBase + 0x400U;
+    {
+        Machine prefix_native(pop_code);
+        prefix_native.cpu->state().msp = prefix_native.cpu->state().r[13] = kFlashSp;
+        NativeJit prefix_jit;
+        const auto flash_first = prefix_jit.execute(
+            prefix_native.cpu->state(), prefix_native.bus, 100U, 10000U, 1U, 0U, 1U,
+            false, 0U);
+        EXPECT_EQ(flash_first.reason, NativeExitReason::fallback);
+        EXPECT_EQ(flash_first.instructions, 1U);
+        EXPECT_EQ(flash_first.last_instr_addr, kFlashBase);
+        EXPECT_EQ(flash_first.last_fetch_end, kFlashBase + 0x02U);
+        EXPECT_EQ(prefix_native.cpu->state().r[15], kFlashBase + 0x02U);
+        EXPECT_EQ(prefix_jit.stats().instructions, 1U);
+    }
+
+    Machine flash_native(pop_code), flash_ref(pop_code);
+    for (Machine* machine : {&flash_native, &flash_ref}) {
+        machine->cpu->state().msp = machine->cpu->state().r[13] = kFlashSp;
+    }
+    NativeJit flash_jit;
+    const auto frt = runInterpreter(flash_ref, 100U, 10000U, 0U, 1U);
+    const auto fgt = runWithJit(flash_native, flash_jit, 100U, 10000U, 0U, 1U);
+    expectIdentical(flash_ref, frt, flash_native, fgt);
+    EXPECT_EQ(flash_native.cpu->state().r[13], kFlashSp + 4U);
+}
+
+// A POP-PC whose loaded target is the instruction after the pop is the
+// sequential (no branch-penalty) dispatch path.  The target block is not
+// compiled (no static edge), so the exit is `uncompiled` after three exact
+// native retirements.
+TEST(NativeJitUnifiedTest, PopPcSequentialTargetAvoidsTakenPenalty) {
+    if (!NativeJit::hostSupported()) GTEST_SKIP() << "native emitter unavailable";
+    const std::vector<std::uint16_t> code = {
+        0x4802U,          // 0x00: ldr r0, [pc, #8] -> 0x0C
+        0xB401U,          // 0x02: push {r0}
+        0xBD00U,          // 0x04: pop {pc}   (target == 0x06 -> sequential)
+        0x2109U,          // 0x06: movs r1, #9 (not compiled into this region)
+        0xBE00U,          // 0x08: bkpt #0
+        0xBF00U,          // 0x0A: nop
+        static_cast<std::uint16_t>(((kFlashBase + 0x06U) | 1U) & 0xFFFFU), // 0x0C
+        static_cast<std::uint16_t>(((kFlashBase + 0x06U) | 1U) >> 16U),    // 0x0E
+    };
+    constexpr std::uint32_t kSp = kSramBase + 0x1000U;
+
+    Machine native(code), ref(code);
+    for (Machine* machine : {&native, &ref}) {
+        machine->cpu->state().msp = machine->cpu->state().r[13] = kSp;
+    }
+    NativeJit jit;
+    const auto result = jit.execute(
+        native.cpu->state(), native.bus, 100U, 10000U, 1U, 2U, 5U, false, 0U);
+    EXPECT_EQ(result.reason, NativeExitReason::uncompiled);
+    EXPECT_EQ(result.instructions, 3U);
+    EXPECT_EQ(result.last_instr_addr, kFlashBase + 0x04U);
+    EXPECT_EQ(result.last_fetch_end, kFlashBase + 0x06U);
+    EXPECT_EQ(native.cpu->state().r[15], kFlashBase + 0x06U);
+    EXPECT_EQ(native.cpu->state().r[0], kFlashBase + 0x07U);
+    EXPECT_EQ(native.cpu->state().r[13], kSp);
+    EXPECT_EQ(jit.stats().instructions, 3U);
+
+    const auto ref_totals = runInterpreter(ref, 3U, 10000U, 2U, 5U);
+    EXPECT_EQ(result.instructions, ref_totals.instructions);
+    EXPECT_EQ(result.cycles, ref_totals.cycles);
+    EXPECT_EQ(native.cpu->state().r, ref.cpu->state().r);
+    EXPECT_EQ(native.cpu->state().xpsr, ref.cpu->state().xpsr);
+    EXPECT_EQ(native.cpu->state().msp, ref.cpu->state().msp);
+    EXPECT_EQ(native.cpu->state().psp, ref.cpu->state().psp);
 }
 
 } // namespace

@@ -293,6 +293,15 @@ public:
     case InstrKind::mul:
         if (d.form == OperandForm::register_value) return supportsShiftedOperand(d);
         return !d.set_flags || !d.immediate_carry_valid;
+    case InstrKind::push:
+        return d.register_list != 0U
+            && (d.register_list & ((1U << 13U) | (1U << 15U))) == 0U;
+    case InstrKind::pop:
+        return d.register_list != 0U && (d.register_list & (1U << 13U)) == 0U;
+    case InstrKind::ldm: case InstrKind::stm:
+        return d.register_list != 0U && d.rn < 15U
+            && (d.register_list & (1U << 15U)) == 0U
+            && !(d.writeback && (d.register_list & (1U << d.rn)) != 0U);
     default:
         return false;
     }
@@ -617,6 +626,18 @@ inline bool emitRegion(
     };
     std::vector<MemorySlowPath> memory_slow_paths;
 
+    // Stack/multi-register accesses only take the direct SRAM window; an
+    // out-of-window address (CCM, Flash area, fault, MMIO) resumes in the
+    // checked interpreter after the exact retired prefix.
+    struct StackFallback {
+        std::size_t label;
+        std::uint32_t pc;
+        std::uint32_t prefix_count;
+        std::uint32_t prefix_cycles;
+        std::uint32_t last_fetch;
+    };
+    std::vector<StackFallback> stack_fallbacks;
+
     // eax holds the guest address; ecx receives the offset. Subtracting the
     // base in 32 bits and adding the width in 64 bits rejects both an address
     // below the window and an access whose last byte would cross its end.
@@ -752,6 +773,126 @@ inline bool emitRegion(
                 storeGuest(d.rd, kRax);
                 continue;
             }
+
+            // PUSH/POP and LDM/STM share one SRAM fast path.  Word alignment
+            // and the full [start, start + bytes) span are verified before any
+            // guest register or memory is touched; anything outside the direct
+            // SRAM window (CCM, Flash area, faults, MMIO) exits through an
+            // exact-prefix fallback stub so the checked interpreter retries
+            // this instruction.  Stack ops never update r9d.
+            if (d.kind == InstrKind::push || d.kind == InstrKind::pop) {
+                const auto fb = a.makeLabel();
+                const std::uint32_t reg_count = static_cast<std::uint32_t>(
+                    std::popcount(d.register_list));
+                const std::uint32_t bytes = reg_count * 4U;
+                const bool is_push = d.kind == InstrKind::push;
+                const bool loads_pc = !is_push
+                    && (d.register_list & (1U << 15U)) != 0U;
+                stack_fallbacks.push_back({fb, op.pc, static_cast<std::uint32_t>(oi),
+                    completed_cycles, completed_fetch});
+
+                if (is_push) {
+                    // new_sp = SP - bytes (PUSH stores low-to-high from there)
+                    a.movRR(false, kRsi, kR8);
+                    a.aluRI(false, 5U, kRsi, static_cast<std::int32_t>(bytes));
+                    a.movRR(false, kRax, kRsi);
+                } else {
+                    a.movRR(false, kRax, kR8);
+                }
+                a.movRR(false, kRcx, kRax);
+                a.aluRI(false, 4U, kRcx, 3U);
+                a.jcc(0x85U, fb); // A3.2.1: unaligned SP -> fallback
+                checkWindow(sram, bytes, fb);
+                a.movRR(true, kRdx, kR14);
+                a.aluRR(true, 0x01U, kRdx, kRcx); // host ptr = sram_bytes + offset
+
+                if (loads_pc) {
+                    // Validate the PC word before mutating any guest register.
+                    a.load32(kRsi, kRdx,
+                        static_cast<std::int32_t>((reg_count - 1U) * 4U));
+                    a.movRR(false, kRax, kRsi);
+                    a.aluRI(false, 4U, kRax, 1U);
+                    a.jcc(0x84U, fb); // Thumb bit must be set
+                    a.movRR(false, kRax, kRsi);
+                    a.aluRI(false, 4U, kRax, -32);
+                    a.aluRI(false, 7U, kRax, -32);
+                    a.jcc(0x84U, fb); // all-ones [31:5]: EXC_RETURN/reserved
+                }
+
+                std::uint32_t slot = 0U;
+                for (std::uint8_t r = 0U; r < 16U; ++r) {
+                    if ((d.register_list & (1U << r)) == 0U) continue;
+                    if (is_push) {
+                        loadGuest(kRax, r);
+                        a.store32(kRdx, static_cast<std::int32_t>(slot * 4U), kRax);
+                    } else if (r != 15U) {
+                        a.load32(kRax, kRdx, static_cast<std::int32_t>(slot * 4U));
+                        storeGuest(r, kRax);
+                    }
+                    ++slot;
+                }
+                if (is_push) {
+                    storeGuest(13U, kRsi); // commit SP + sp_dirty
+                } else {
+                    a.movRR(false, kRax, kR8);
+                    a.aluRI(false, 0U, kRax, static_cast<std::int32_t>(bytes));
+                    storeGuest(13U, kRax); // commit SP + sp_dirty
+                }
+                if (loads_pc) {
+                    // Dispatch like the indirect terminator: seq vs taken.
+                    a.movRR(false, kRax, kRsi);
+                    a.aluRI(false, 4U, kRax, -2); // clear the Thumb bit
+                    const auto L_nonseq_pop = a.makeLabel();
+                    a.movImm32(kRdx, blk.end_pc);
+                    a.aluRR(false, 0x39U, kRax, kRdx);
+                    a.jcc(0x85U, L_nonseq_pop);
+                    retire(blk.seq_cycles);
+                    if (nonseq_delta != 0U) a.movImm32(kR10, 0U);
+                    a.jmp(L_dispatch);
+                    a.bind(L_nonseq_pop);
+                    retire(blk.taken_cycles);
+                    if (nonseq_delta != 0U) a.movImm32(kR10, nonseq_delta);
+                    a.jmp(L_dispatch);
+                }
+                continue;
+            }
+            if (d.kind == InstrKind::ldm || d.kind == InstrKind::stm) {
+                const auto fb = a.makeLabel();
+                const std::uint32_t reg_count = static_cast<std::uint32_t>(
+                    std::popcount(d.register_list));
+                const std::uint32_t bytes = reg_count * 4U;
+                stack_fallbacks.push_back({fb, op.pc, static_cast<std::uint32_t>(oi),
+                    completed_cycles, completed_fetch});
+
+                loadGuest(kRax, d.rn);
+                if (!d.add) a.aluRI(false, 5U, kRax, static_cast<std::int32_t>(bytes));
+                a.movRR(false, kRcx, kRax);
+                a.aluRI(false, 4U, kRcx, 3U);
+                a.jcc(0x85U, fb); // unaligned base -> fallback
+                checkWindow(sram, bytes, fb);
+                a.movRR(false, kRsi, kRax); // keep start for writeback
+                a.movRR(true, kRdx, kR14);
+                a.aluRR(true, 0x01U, kRdx, kRcx);
+
+                std::uint32_t slot = 0U;
+                for (std::uint8_t r = 0U; r < 15U; ++r) {
+                    if ((d.register_list & (1U << r)) == 0U) continue;
+                    if (d.kind == InstrKind::stm) {
+                        loadGuest(kRax, r);
+                        a.store32(kRdx, static_cast<std::int32_t>(slot * 4U), kRax);
+                    } else {
+                        a.load32(kRax, kRdx, static_cast<std::int32_t>(slot * 4U));
+                        storeGuest(r, kRax); // r == 13 updates SP and marks dirty
+                    }
+                    ++slot;
+                }
+                if (d.writeback) {
+                    if (d.add) a.aluRI(false, 0U, kRsi, static_cast<std::int32_t>(bytes));
+                    storeGuest(d.rn, kRsi);
+                }
+                continue;
+            }
+
             const bool imm = d.form == OperandForm::immediate;
             const bool has_shift = !imm && (d.shift_amount != 0U || d.shift_type == ShiftType::rrx);
             switch (d.kind) {
@@ -907,6 +1048,7 @@ inline bool emitRegion(
         }
         case JitBlockEnd::indirect: {
             const auto& term = last_op.decoded;
+            if (term.kind == InstrKind::pop) break; // emitted in the body above
             const auto L_fb = a.makeLabel();
             loadGuest(kRax, term.rm);
             a.movRR(false, kRcx, kRax); a.aluRI(false, 4U, kRcx, 1); a.jcc(0x84U, L_fb);
@@ -954,6 +1096,14 @@ inline bool emitRegion(
         a.bind(fallback);
         retirePrefix(path.prefix_count, path.prefix_cycles, path.last_fetch);
         publish(path.pc, NativeExitReason::fallback);
+    }
+
+    // Stack/multi-register accesses outside the direct SRAM window resume in
+    // the checked interpreter after the exact retired prefix.
+    for (const auto& stub : stack_fallbacks) {
+        a.bind(stub.label);
+        retirePrefix(stub.prefix_count, stub.prefix_cycles, stub.last_fetch);
+        publish(stub.pc, NativeExitReason::fallback);
     }
 
     // O(1) indirect dispatch
