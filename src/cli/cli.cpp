@@ -49,7 +49,7 @@ void printHelp(std::ostream& out) {
         << "  debug <config.json> [options]  Serve GDB; networks require --board NAME\n"
         << "  compare-stlink <board.json>    Compare emulator state with STM32G4 hardware\n\n"
         << "Defaults: unlimited simulated time and instruction budget (runs to completion),\n"
-        << "JIT on, network RAM capsules on, ADC decimation 1.\n"
+        << "JIT on, ADC decimation 1.\n"
         << "A bare --duration number is seconds; us, ms, s, and m suffixes select other units.\n"
         << "ADC decimation above 1 trades fidelity for speed; diagnostics retain safe fallbacks.\n\n"
         << "Run options:\n"

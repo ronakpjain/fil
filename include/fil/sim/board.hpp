@@ -91,8 +91,6 @@ struct BoardRunResult {
     SimTimeNs time_ns{0};
     cpu::DiagnosticSnapshot diagnostic;
     std::string message;
-    std::uint64_t memoized_prefixes{0};
-    std::uint64_t memoized_instructions{0};
 
     [[nodiscard]] bool succeeded() const noexcept;
 };

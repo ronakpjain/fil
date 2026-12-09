@@ -133,7 +133,7 @@ bool configureSysTickIdleLoop(
         && board->memory().write32(0xe000e010U, 7U).hasValue();
 }
 
-TEST(WorldTimeTest, CapsuleFailedConditionalPreservesInstructionBudgetCuts) {
+TEST(WorldTimeTest, FailedConditionalPreservesInstructionBudgetCuts) {
     TempWorldTimeConfigs files;
     const auto alpha = files.writeBoard("alpha.json", "alpha");
     // CMP; failed BEQ; five independent increments; B back to CMP. The
@@ -145,9 +145,9 @@ TEST(WorldTimeTest, CapsuleFailedConditionalPreservesInstructionBudgetCuts) {
     for (const std::uint64_t tail : {1U, 2U, 3U, 4U, 5U, 6U, 7U}) {
         SCOPED_TRACE(tail);
         auto exact = fil::sim::World::load(files.network({alpha}));
-        auto capsules = fil::sim::World::load(files.network({alpha}));
-        ASSERT_TRUE(exact && capsules);
-        for (auto* world : {exact.value().get(), capsules.value().get()}) {
+        auto candidate = fil::sim::World::load(files.network({alpha}));
+        ASSERT_TRUE(exact && candidate);
+        for (auto* world : {exact.value().get(), candidate.value().get()}) {
             ASSERT_TRUE(configureZeroWaitFixture(*world));
             auto& board = *world->board("alpha");
             const auto start = board.cpu().state().r[15];
@@ -156,17 +156,15 @@ TEST(WorldTimeTest, CapsuleFailedConditionalPreservesInstructionBudgetCuts) {
         }
         auto options = runOptions(1'000'000U);
         options.max_instructions_per_board = 2'000U + tail;
-        options.enable_ram_capsules = false;
         const auto reference = exact.value()->run(options);
-        options.enable_ram_capsules = true;
-        const auto actual = capsules.value()->run(options);
+        const auto actual = candidate.value()->run(options);
         ASSERT_TRUE(reference && actual);
         EXPECT_EQ(actual.value().instructions, reference.value().instructions);
         EXPECT_EQ(actual.value().cycles, reference.value().cycles);
         EXPECT_EQ(actual.value().end_time_ns, reference.value().end_time_ns);
-        EXPECT_TRUE(fil::cpu::bitwiseEqual(capsules.value()->board("alpha")->cpu().state(),
+        EXPECT_TRUE(fil::cpu::bitwiseEqual(candidate.value()->board("alpha")->cpu().state(),
                                          exact.value()->board("alpha")->cpu().state()));
-        EXPECT_EQ(capsules.value()->trace().jsonLines(), exact.value()->trace().jsonLines());
+        EXPECT_EQ(candidate.value()->trace().jsonLines(), exact.value()->trace().jsonLines());
     }
 }
 
@@ -590,7 +588,6 @@ TEST(WorldTimeTest, SynchronizedPureJitBlocksMatchInterpreter) {
     auto options = runOptions(1'000'000U);
     options.max_instructions_per_board = 5'003U;
     options.enable_jit = false;
-    options.enable_ram_capsules = false;
     const auto reference = exact.value()->run(options);
     options.enable_jit = true;
     const auto result = jit.value()->run(options);
@@ -624,7 +621,6 @@ TEST(WorldTimeTest, SynchronizedJitAdmitsDifferentPurePrefixLengths) {
     auto options = runOptions(0U);
     options.max_instructions_per_board = 100U;
     options.enable_jit = false;
-    options.enable_ram_capsules = false;
     const auto reference = exact.value()->run(options);
     options.enable_jit = true;
     const auto result = jit.value()->run(options);
@@ -667,7 +663,6 @@ TEST(WorldTimeTest, SynchronizedJitMatchesMemoryStepToPureBatch) {
     auto options = runOptions(0U);
     options.max_instructions_per_board = 100U;
     options.enable_jit = false;
-    options.enable_ram_capsules = false;
     const auto reference = exact.value()->run(options);
     options.enable_jit = true;
     const auto result = jit.value()->run(options);
@@ -832,7 +827,6 @@ TEST(WorldTimeTest, CompactExactSchedulerMatchesGeneralWithEventsAndZeroTimeStep
             options.max_instructions_per_board = 5'000U;
             options.instruction_quantum = 1U;
             options.enable_jit = jit;
-            options.enable_ram_capsules = false;
             const auto candidate = exact.value()->run(options);
             // Spin observation selects the original general scheduler, with
             // batching disabled and an unreachable spin-stop threshold.
@@ -1382,9 +1376,8 @@ TEST(WorldTimeTest, IndependentWindowsPreserveLocalInterruptsAndInstructionBudge
             EXPECT_TRUE(fil::cpu::bitwiseEqual(independent.value()->board(name)->cpu().state(),
                                               lanes_reference.value()->board(name)->cpu().state()));
         }
-        // The window-0, capsules-disabled world is a different scheduler: it
-        // offers the memoized idle-loop certificates at every instruction
-        // boundary, so it fast-forwards idle time that the batched committed-span
+        // The window-0 world is a different scheduler: it fast-forwards idle
+        // time at every instruction boundary that the batched committed-span
         // executor in the independent path reaches later. Byte equality with it is
         // not an invariant of this path; the vectors above that do require exact
         // parity are ParallelOwnerWindowsMatchSerialOwnerExecution and
@@ -1393,7 +1386,6 @@ TEST(WorldTimeTest, IndependentWindowsPreserveLocalInterruptsAndInstructionBudge
         // instruction budget, only stops on a normal budget reason, makes
         // progress on every board, and reports the sum of its board results.
         options.cross_board_window_ns = 0U;
-        options.enable_ram_capsules = false;
         const auto baseline = lockstep.value()->run(options);
         ASSERT_TRUE(baseline);
         for (const auto* result : {&actual.value(), &baseline.value()}) {

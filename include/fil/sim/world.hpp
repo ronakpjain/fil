@@ -42,7 +42,6 @@ struct WorldRunOptions {
     bool detect_spin{false}; ///< Stop a lane on a repeatedly proven exact-state loop.
     std::uint64_t spin_threshold{1'000'000}; ///< Logical loop instructions required before stopping.
     bool enable_jit{true}; ///< Native compilation; preserves lane boundaries.
-    bool enable_ram_capsules{true}; ///< Guarded reversible RAM prefixes; incompatible modes fall back automatically.
     bool stop_on_board_failure{true}; ///< Stop on failure; parallel lanes finish their current window before stopping.
     std::uint32_t adc_decimation{1}; ///< Keep 1 of N continuous ADC scans on every board.
     SimTimeNs cross_board_window_ns{100'000}; ///< Bounded-skew owner slices; zero selects exact reference scheduling.
@@ -66,8 +65,6 @@ struct WorldBoardRunResult {
     std::string name; ///< Stable board name from its board configuration.
     BoardRunResult result; ///< Aggregate counters and latest board diagnostic.
     bool terminal{false}; ///< Whether this board itself reached a terminal boundary.
-    std::uint64_t memoized_prefixes{0}; ///< RAM-period certificate admissions for this board.
-    std::uint64_t memoized_instructions{0}; ///< Logical instructions admitted by those certificates (before cuts).
 };
 
 /** @brief Aggregate outcome of one deterministic virtual-time world run. */
@@ -82,12 +79,6 @@ struct WorldRunResult {
     std::uint64_t dispatches{0}; ///< Total instruction dispatches.
     std::uint64_t exact_dispatches{0}; ///< Target instructions executed by the interpreter.
     std::uint64_t event_callbacks{0}; ///< Shared event callbacks executed during the run.
-    std::uint64_t lockstep_bursts{0}; ///< Tight exact multi-board dispatch loops entered.
-    std::uint64_t deferred_prefixes{0}; ///< Certified pure prefixes admitted without eager execution.
-    std::uint64_t deferred_instructions{0}; ///< Instructions evaluated by deferred materialization.
-    std::uint64_t memoized_prefixes{0}; ///< Admissions served by a validated RAM-period certificate.
-    std::uint64_t memoized_instructions{0}; ///< Logical instructions admitted by RAM-period certificates (before cuts).
-    std::uint64_t deferred_truncations{0}; ///< Prefixes shortened by an observation barrier.
     std::vector<WorldBoardRunResult> boards; ///< Outcomes in network configuration order.
     std::string message;
 

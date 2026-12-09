@@ -141,11 +141,9 @@ TEST(BoardTest, OwnerNativeProgramsRebuildAfterExecutableWrites) {
     options.cross_board_window_ns = 100'000U;
     options.instruction_quantum = 2U;
     options.max_instructions_per_board = 2U;
-    options.enable_ram_capsules = true;
     const auto run_checked = [&] {
         auto checked_options = options;
         checked_options.enable_jit = false;
-        checked_options.enable_ram_capsules = false;
         return reference.value()->run(checked_options);
     };
     for (unsigned i = 0U; i < 8U; ++i) {
@@ -173,7 +171,6 @@ TEST(BoardTest, OwnerNativeProgramsRebuildAfterExecutableWrites) {
     const auto exact_result = run_checked();
     ASSERT_TRUE(hinted_result && exact_result);
     ASSERT_EQ(hinted_result.value().boards.size(), 1U);
-    EXPECT_EQ(hinted_result.value().boards[0].memoized_instructions, 0U);
     EXPECT_EQ(hinted_result.value().instructions, exact_result.value().instructions);
     EXPECT_EQ(hinted_result.value().boards[0].result.cycles,
               exact_result.value().boards[0].result.cycles);

@@ -305,18 +305,6 @@ ExitCode runNetworkCommand(
     summary.push_back({"dispatches", std::to_string(result.value().dispatches)});
     summary.push_back({"exact_dispatches", std::to_string(result.value().exact_dispatches)});
     summary.push_back({"event_callbacks", std::to_string(result.value().event_callbacks)});
-    summary.push_back({"lockstep_bursts", std::to_string(result.value().lockstep_bursts)});
-    if (options.enable_ram_capsules
-        && (result.value().deferred_prefixes != 0U || result.value().memoized_prefixes != 0U
-            || result.value().memoized_instructions != 0U
-            || result.value().deferred_instructions != 0U
-            || result.value().deferred_truncations != 0U)) {
-        summary.push_back({"deferred_prefixes", std::to_string(result.value().deferred_prefixes)});
-        summary.push_back({"memoized_prefixes", std::to_string(result.value().memoized_prefixes)});
-        summary.push_back({"memoized_instructions", std::to_string(result.value().memoized_instructions)});
-        summary.push_back({"deferred_instructions", std::to_string(result.value().deferred_instructions)});
-        summary.push_back({"deferred_truncations", std::to_string(result.value().deferred_truncations)});
-    }
     if (!expectation_rows.empty()) {
         summary.push_back({"expectations", summarizeExpectationRows(expectation_rows), {},
             expectationSummaryColor(expectation_rows, style)});
@@ -347,11 +335,6 @@ ExitCode runNetworkCommand(
         out << "  instructions: " << board.result.instructions
             << "  pc: " << style.cyan() << formatHexWord(board.result.diagnostic.next_pc)
             << style.reset();
-        if (options.enable_ram_capsules
-            && (board.memoized_prefixes != 0U || board.memoized_instructions != 0U)) {
-            out << "  memoized_ram: prefixes=" << board.memoized_prefixes
-                << " admitted_instructions=" << board.memoized_instructions;
-        }
         sim::Board* instance = world->board(board.name);
         std::vector<mem::UnknownMmioAccess> unknown;
         if (instance != nullptr) {
