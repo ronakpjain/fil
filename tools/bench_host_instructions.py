@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Measure dynamic JIT host instructions per JIT-executed guest instruction.
 
-Includes generated code, its transitive helper calls and amortized MicroJit
-compilation API costs. Excludes surrounding dispatch, scheduling and interpreter
+Includes generated code, its transitive helper calls and amortized JIT
+compilation costs. Excludes surrounding dispatch, scheduling and interpreter
 work. Use matched portable Release builds (FIL_ENABLE_NATIVE=OFF) with symbols
 retained so Callgrind can identify the kernel callers and compilation APIs.
 """
@@ -17,7 +17,12 @@ import subprocess
 import sys
 
 
-COMPILE_API = re.compile(r"^fil::cpu::MicroJit::(?:compile|compileNative|compileNativeTrace)\(")
+# Keep the old roots for --baseline and --analyze-only profiles.
+COMPILE_API = re.compile(
+    r"^fil::cpu::(?:NativeJit::Impl::compileFor|"
+    r"MicroJit::(?:compile|compileNative|compileNativeTrace))\("
+)
+KERNEL_CALLER = re.compile(r"^fil::cpu::(?:NativeJit::execute\(|CortexM4::)")
 ADDRESS_NAME = re.compile(r"^0x[0-9a-fA-F]+$")
 METRIC = "(dynamic JIT kernel inclusive Ir + compilation API inclusive Ir) / JIT-executed guests"
 
@@ -104,7 +109,7 @@ def parse_callgrind(data):
         return COMPILE_API.match(value) and "::{" not in value
 
     kernel_edges = {edge for edge in costs
-                    if "fil::cpu::CortexM4::" in name(edge[0]) and is_kernel(edge[1])}
+                    if KERNEL_CALLER.match(name(edge[0])) and is_kernel(edge[1])}
     compiler_edges = {edge for edge in costs if is_compiler(edge[1]) and not is_compiler(edge[0])}
     if not kernel_edges or not compiler_edges:
         raise ValueError("missing JIT entry or compilation call edges; retain symbols and profile from startup")

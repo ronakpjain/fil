@@ -15,7 +15,7 @@ PROFILE = """positions: line
 events: Ir
 summary: 1000
 ob=(1) fil
-fn=(1) fil::cpu::CortexM4::executeNativeTrace()
+fn=(1) fil::cpu::NativeJit::execute()
 cob=(2) ???
 cfn=(2) 0x1000
 calls=2 0
@@ -25,7 +25,7 @@ fn=(2)
 0 80
 ob=(1)
 fn=(3) driver()
-cfn=(4) fil::cpu::MicroJit::compileNativeTrace()
+cfn=(4) fil::cpu::NativeJit::Impl::compileFor()
 calls=1 0
 0 100
 fn=(4)
@@ -65,6 +65,11 @@ class GuestCounterParsingTest(unittest.TestCase):
 
 
 class HostInstructionAccountingTest(unittest.TestCase):
+    def test_legacy_baseline_has_equivalent_accounting(self):
+        legacy = PROFILE.replace("NativeJit::execute()", "CortexM4::executeNativeTrace()")
+        legacy = legacy.replace("NativeJit::Impl::compileFor()", "MicroJit::compileNativeTrace()")
+        self.assertEqual(BENCH.parse_callgrind(legacy), BENCH.parse_callgrind(PROFILE))
+
     def test_object_dictionary_can_be_defined_by_callee(self):
         result = BENCH.parse_callgrind(PROFILE)
         self.assertEqual(result["kernel_and_helpers_host_instructions"], 200)
