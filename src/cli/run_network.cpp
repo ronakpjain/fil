@@ -152,8 +152,7 @@ std::string summarizeExpectationRows(const std::vector<ExpectationRow>& rows) {
 }
 
 } // namespace
- ExitCode runNetworkCommand(
-    const std::span<const std::string_view> args, std::ostream& out, std::ostream& err ) {
+ ExitCode runNetworkCommand( const std::span<const std::string_view> args, std::ostream& out, std::ostream& err ) {
     if (args.size() < 2) { err << "fil: run requires a config path\n"; return ExitCode::usage_error; }
  RunArguments run;
     std::vector<PendingCanInjection> injections;
@@ -219,15 +218,13 @@ std::string summarizeExpectationRows(const std::vector<ExpectationRow>& rows) {
             }
         ));
     }
- if (!expectations.empty()) expectation_evaluator.begin(
-        world->eventLoop().now(), world->eventLoop() );
+ if (!expectations.empty()) expectation_evaluator.begin( world->eventLoop().now(), world->eventLoop() );
  const auto options = run.worldOptions();
     auto result = world->run(options);
     if (!result) {
         if (!expectations.empty()) expectation_evaluator.finish(world->eventLoop().now());
         err << "fil: " << formatError(result.error()) << '\n';
-        return result.error().category == ErrorCategory::invalid_argument
-            ? ExitCode::usage_error : ExitCode::runtime_error;
+        return result.error().category == ErrorCategory::invalid_argument ? ExitCode::usage_error : ExitCode::runtime_error;
     }
  if (!expectations.empty()) expectation_evaluator.finish(result.value().end_time_ns);
  const ReportStyle style = detectReportStyle(out);
@@ -269,8 +266,7 @@ std::string summarizeExpectationRows(const std::vector<ExpectationRow>& rows) {
     if (!result.value().boards.empty()) out << '\n';
     for (const auto& board : result.value().boards) {
         const bool board_breakpoint = board.result.reason == sim::BoardStopReason::breakpoint && !run.allow_breakpoint;
-        const std::string_view stop_color = !board.result.succeeded()
-            ? style.red() : (board_breakpoint ? style.yellow() : style.green());
+        const std::string_view stop_color = !board.result.succeeded() ? style.red() : (board_breakpoint ? style.yellow() : style.green());
         out << "  " << style.bold() << "board: " << board.name << style.reset()
             << std::string(board_name_width - board.name.size(), ' ') << "  stop: " << stop_color
             << sim::boardStopReasonName(board.result.reason) << style.reset();

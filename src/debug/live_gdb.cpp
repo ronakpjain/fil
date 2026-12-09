@@ -36,8 +36,7 @@ namespace detail {
 } // namespace detail
 
 struct LiveGdbSession::Implementation {
-    Implementation(sim::Board& board_value, RspTransport& transport_value)
-        : board(board_value), connection(transport_value) {}
+    Implementation(sim::Board& board_value, RspTransport& transport_value) : board(board_value), connection(transport_value) {}
 
     sim::Board& board;
     detail::RspConnection connection;
@@ -132,8 +131,7 @@ public:
         acceptClients();
         for (Client& client : clients_) { if (client.session->closed()) continue; client.session->service(running); }
         clients_.erase(
-            std::remove_if( clients_.begin(), clients_.end(),
-                [](const Client& client) { return client.session->closed(); }
+            std::remove_if( clients_.begin(), clients_.end(), [](const Client& client) { return client.session->closed(); }
             ), clients_.end() );
     }
 

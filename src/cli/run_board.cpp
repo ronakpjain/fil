@@ -94,8 +94,7 @@ ExitCode runBoardCommand(
         result.reason == sim::BoardStopReason::breakpoint && !run.allow_breakpoint;
     const bool run_succeeded = result.succeeded() && !unexpected_breakpoint;
     const auto unknown = board.value()->peripherals().router().unknownAccesses();
-    const std::vector<ReportLine> jit_groups = run.show_jit_stats
-        ? jitReportLines(board.value()->cpu(), style) : std::vector<ReportLine>{};
+    const std::vector<ReportLine> jit_groups = run.show_jit_stats ? jitReportLines(board.value()->cpu(), style) : std::vector<ReportLine>{};
     const std::string_view unknown_color = unknown.empty() ? std::string_view{} : style.red();
     std::vector<ReportLine> summary;
     summary.push_back({"stop", std::string(sim::boardStopReasonName(result.reason)), {},

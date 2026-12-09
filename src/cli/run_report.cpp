@@ -45,8 +45,7 @@ bool writeRunTrace(const std::filesystem::path& path, const sim::TraceRecorder& 
 }
 
 void printReportLines(
-    std::ostream& out, const std::size_t indent, const std::vector<ReportLine>& lines, const ReportStyle& style
-) {
+    std::ostream& out, const std::size_t indent, const std::vector<ReportLine>& lines, const ReportStyle& style ) {
     std::size_t width = 0U;
     for (const ReportLine& line : lines) width = std::max(width, line.key.size());
     for (const ReportLine& line : lines) {
@@ -97,8 +96,7 @@ std::vector<ReportLine> jitReportLines(const cpu::CortexM4& cpu, const ReportSty
     };
     add("native", std::array{
         JitCounter{"compilations", stats.native_compilations}, JitCounter{"executions", stats.native_executions},
-        JitCounter{"instructions", stats.native_instructions},
-        JitCounter{"folded_idle", stats.folded_idle_instructions},
+        JitCounter{"instructions", stats.native_instructions}, JitCounter{"folded_idle", stats.folded_idle_instructions},
     });
     if (stats.single_generic != 0U || stats.native_instructions != 0U) {
         groups.push_back(ReportLine{

@@ -279,8 +279,7 @@ struct ShiftResult {
 
 /** @brief Performs an ARM shift and returns the resulting carry bit. */
 [[nodiscard]] ShiftResult shiftC(
-    std::uint32_t value, ShiftType type, std::uint32_t amount, bool old_carry
-) noexcept;
+    std::uint32_t value, ShiftType type, std::uint32_t amount, bool old_carry ) noexcept;
 
 /** @brief Evaluates one ARM condition against an xPSR value. */
 [[nodiscard]] bool conditionPasses(Condition condition, std::uint32_t xpsr) noexcept;

@@ -201,8 +201,7 @@ private:
     void enterLockup() noexcept;
     [[nodiscard]] bool faultCanPreempt(std::uint16_t exception_number) const noexcept;
     [[nodiscard]] bool escalateStopReason(
-        StopReason reason, std::uint32_t pc, std::uint32_t instruction_size,
-        const DiagnosticSnapshot& diagnostic) noexcept;
+        StopReason reason, std::uint32_t pc, std::uint32_t instruction_size, const DiagnosticSnapshot& diagnostic) noexcept;
     void capture(DiagnosticSnapshot& diagnostic) const;
 
     mem::MemoryBus& memory_;

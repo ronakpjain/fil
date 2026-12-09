@@ -10,8 +10,7 @@
 namespace {
 
 std::optional<std::uint32_t> symbolAddress(
-    const fil::elf::ElfImage& image, const std::string_view name
-) {
+    const fil::elf::ElfImage& image, const std::string_view name ) {
     for (const auto& symbol : image.symbols()) { if (symbol.name == name) return symbol.address; }
     return std::nullopt;
 }
@@ -35,11 +34,9 @@ TEST(StartupRuntimeTest, CopiesDataZerosBssAndCallsMain) {
     if (!data || !bss || !sentinel) return;
 
     const auto initial_data = board.value()->memory().read32(*data);
-    EXPECT_TRUE(initial_data && initial_data.value() == 0U)
-        << "runtime .data begins at reset value before startup copy";
+    EXPECT_TRUE(initial_data && initial_data.value() == 0U) << "runtime .data begins at reset value before startup copy";
     for (std::uint32_t offset = 0; offset < 16U; offset += 4U) {
-        EXPECT_TRUE(board.value()->memory().write32(*bss + offset, 0xa5a5a5a5U).hasValue())
-            << "pre-dirties startup .bss";
+        EXPECT_TRUE(board.value()->memory().write32(*bss + offset, 0xa5a5a5a5U).hasValue()) << "pre-dirties startup .bss";
     }
     EXPECT_TRUE(board.value()->memory().write32(*sentinel, 0x11111111U).hasValue()) << "pre-dirties startup sentinel";
 
@@ -48,14 +45,12 @@ TEST(StartupRuntimeTest, CopiesDataZerosBssAndCallsMain) {
     options.duration_ns = 0U;
     options.detect_spin = false;
     const auto result = board.value()->run(options);
-    EXPECT_TRUE(result.reason == fil::sim::BoardStopReason::breakpoint)
-        << "synthetic startup reaches main and stops at BKPT";
+    EXPECT_TRUE(result.reason == fil::sim::BoardStopReason::breakpoint) << "synthetic startup reaches main and stops at BKPT";
     EXPECT_TRUE(result.instructions == 61U) << "synthetic startup executes the exact expected loop path";
     const std::uint32_t expected_data[]{0x12345678U, 0xa5a55a5aU, 0x0badc0deU};
     for (std::uint32_t index = 0; index < 3U; ++index) {
         const auto value = board.value()->memory().read32(*data + index * 4U);
-        EXPECT_TRUE(value && value.value() == expected_data[index])
-            << "startup copies one .data initializer from its flash LMA";
+        EXPECT_TRUE(value && value.value() == expected_data[index]) << "startup copies one .data initializer from its flash LMA";
     }
     for (std::uint32_t offset = 0; offset < 16U; offset += 4U) {
         const auto value = board.value()->memory().read32(*bss + offset);

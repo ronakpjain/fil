@@ -101,8 +101,7 @@ mem::MemoryResult<std::uint64_t> RegisterPeripheral::read(const std::uint32_t of
 }
 
 mem::MemoryResult<std::uint64_t> RegisterPeripheral::write(const std::uint32_t offset, const mem::AccessSize size,
-                                                           const std::uint64_t value,
-                                                           const mem::AccessContext& context) {
+                                                           const std::uint64_t value, const mem::AccessContext& context) {
     const std::uint32_t width = mem::byteCount(size);
     if (!mem::validAccessSize(size) || !rangeFits(offset, width, block_size_)) {
         return accessFault(offset, size, context, "peripheral register write is outside the register block");
@@ -140,8 +139,7 @@ mem::MemoryResult<std::uint64_t> RegisterPeripheral::write(const std::uint32_t o
     }
     forEachWordSlice(offset, width, [&](const std::uint32_t word_off, const std::uint32_t shift,
                                         const std::uint32_t consumed, const std::uint64_t mask) {
-        store(word_off, static_cast<std::uint32_t>((value >> (consumed * 8U)) & mask) << shift,
-              static_cast<std::uint32_t>(mask) << shift);
+        store(word_off, static_cast<std::uint32_t>((value >> (consumed * 8U)) & mask) << shift, static_cast<std::uint32_t>(mask) << shift);
     });
     return std::uint64_t{0U};
 }
@@ -246,8 +244,7 @@ mem::MemoryResult<std::uint64_t> UnknownMmioDevice::read(const std::uint32_t off
     std::uint64_t value = 0U;
     for (std::uint32_t i = 0U; i < width; ++i) {
         const auto it = bytes_.find(offset + i);
-        const std::uint8_t byte = it == bytes_.end()
-            ? static_cast<std::uint8_t>((default_read_value_ >> (i * 8U)) & 0xffU) : it->second;
+        const std::uint8_t byte = it == bytes_.end() ? static_cast<std::uint8_t>((default_read_value_ >> (i * 8U)) & 0xffU) : it->second;
         value |= static_cast<std::uint64_t>(byte) << (i * 8U);
     }
     const PeripheralAccess access{currentTime(), false, offset, size, value, context.pc};
@@ -258,8 +255,7 @@ mem::MemoryResult<std::uint64_t> UnknownMmioDevice::read(const std::uint32_t off
 }
 
 mem::MemoryResult<std::uint64_t> UnknownMmioDevice::write(const std::uint32_t offset, const mem::AccessSize size,
-                                                          const std::uint64_t value,
-                                                          const mem::AccessContext& context) {
+                                                          const std::uint64_t value, const mem::AccessContext& context) {
     if (const char* err = unknownAccessError(offset, size, true)) return fault(offset, size, context, err);
     const PeripheralAccess access{currentTime(), true, offset, size, value & mem::accessWidthMask(size), context.pc};
     accesses_.push_back(access);

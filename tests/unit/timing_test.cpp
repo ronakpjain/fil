@@ -57,8 +57,7 @@ TEST(RealTimingTest, DivideCyclesTerminateEarlyOnSmallDivisors) {
     EXPECT_EQ(fil::cpu::divideCycles(0U), 2U);
     EXPECT_EQ(fil::cpu::divideCycles(1U), 3U);
     EXPECT_EQ(fil::cpu::divideCycles(0x80000000U), 12U);
-    EXPECT_TRUE(fil::cpu::divideCycles(0xffU) < fil::cpu::divideCycles(0xffffff00U))
-        << "wider divisors cost more cycles";
+    EXPECT_TRUE(fil::cpu::divideCycles(0xffU) < fil::cpu::divideCycles(0xffffff00U)) << "wider divisors cost more cycles";
 }
 
 TEST(RealTimingTest, TakenBranchPenaltyMatchesRefillModel) {
@@ -113,8 +112,7 @@ TEST(RealTimingTest, FlashAcrProgramsLatencyAndPrefetch) {
 TEST(RealTimingTest, FlashStallWithoutArtHitsEveryFetch) {
     fil::stm32g4::FlashPeripheral flash;
     ASSERT_TRUE(flash.write(0x00U, fil::mem::AccessSize::word, 0x2U, write_context).hasValue());
-    EXPECT_EQ(flash.fetchStallCycles(0x08000000U, true), 2U)
-        << "sequential fetch without prefetch/cache still pays LATENCY";
+    EXPECT_EQ(flash.fetchStallCycles(0x08000000U, true), 2U) << "sequential fetch without prefetch/cache still pays LATENCY";
 }
 
 TEST(RealTimingTest, SplitImageCostsFiveCyclesForThreeInstructions) {

@@ -37,8 +37,7 @@ bool suppressImplicitFlagsInIt(const InstrKind k) noexcept {
 std::string undefinedMessage(const std::uint32_t pc, const std::uint32_t raw, const std::uint8_t size) {
     std::ostringstream out;
     out << "unimplemented instruction pc=0x" << std::hex << std::setw(8) << std::setfill('0') << pc
-        << " raw" << std::dec << static_cast<std::uint32_t>(size * 8U)
-        << "=0x" << std::hex << std::setw(size == 2U ? 4 : 8) << raw;
+        << " raw" << std::dec << static_cast<std::uint32_t>(size * 8U) << "=0x" << std::hex << std::setw(size == 2U ? 4 : 8) << raw;
     return out.str();
 }
 
@@ -95,8 +94,7 @@ void CpuState::advanceIt() noexcept { setItState(advanceItState(it_state)); }
 bool bitwiseEqual(const CpuState& a, const CpuState& b) noexcept {
     return a.r == b.r && a.xpsr == b.xpsr && a.msp == b.msp && a.psp == b.psp
         && a.primask == b.primask && a.basepri == b.basepri && a.faultmask == b.faultmask
-        && a.control == b.control && a.thumb == b.thumb && a.halted == b.halted
-        && a.fpscr == b.fpscr && a.it_state == b.it_state
+        && a.control == b.control && a.thumb == b.thumb && a.halted == b.halted && a.fpscr == b.fpscr && a.it_state == b.it_state
         && a.fp_lazy_active == b.fp_lazy_active && a.fp_lazy_base == b.fp_lazy_base
         && a.exclusive_valid == b.exclusive_valid && a.exclusive_address == b.exclusive_address
         && a.exclusive_size == b.exclusive_size && a.event_register == b.event_register
@@ -105,8 +103,7 @@ bool bitwiseEqual(const CpuState& a, const CpuState& b) noexcept {
 }
 
 bool RunResult::succeeded() const noexcept {
-    return reason != StopReason::bus_fault && reason != StopReason::undefined_instruction
-        && reason != StopReason::invalid_state;
+    return reason != StopReason::bus_fault && reason != StopReason::undefined_instruction && reason != StopReason::invalid_state;
 }
 
 CortexM4::CortexM4(mem::MemoryBus& memory) : memory_(memory) {}
@@ -156,8 +153,7 @@ void CortexM4::raiseUsageFault(const std::uint32_t cfsr, const std::uint32_t sta
 }
 
 bool CortexM4::escalateStopReason(
-    const StopReason reason, const std::uint32_t pc,
-    const std::uint32_t /*size*/, const DiagnosticSnapshot& diag) noexcept {
+    const StopReason reason, const std::uint32_t pc, const std::uint32_t /*size*/, const DiagnosticSnapshot& diag) noexcept {
     if (!system_) return false;
     if (reason == StopReason::undefined_instruction) {
         raiseUsageFault(cortexm::SystemControl::cfsr_undefinstr, pc);
@@ -184,8 +180,7 @@ bool CortexM4::escalateStopReason(
 FastStepResult CortexM4::stepFast() {
     FastStepResult res;
     auto failDiag = [&](const StopReason reason, const std::uint32_t pc, const std::uint32_t raw,
-                        const std::uint8_t sz, std::string msg, std::optional<mem::BusFault> bf,
-                        const bool try_escalate) {
+                        const std::uint8_t sz, std::string msg, std::optional<mem::BusFault> bf, const bool try_escalate) {
         res.reason = reason; res.raw = raw; res.instruction_size = sz;
         last_diagnostic_.instruction_address = pc; last_diagnostic_.raw = raw;
         last_diagnostic_.instruction_size = sz; last_diagnostic_.message = std::move(msg);
@@ -251,13 +246,11 @@ FastStepResult CortexM4::stepFast() {
 
     const bool div_op = dec->kind == InstrKind::udiv || dec->kind == InstrKind::sdiv;
     res.suppress_loop_observation = dec->kind == InstrKind::bl || dec->kind == InstrKind::blx
-        || (dec->kind == InstrKind::bx && dec->rm == 14U)
-        || (dec->kind == InstrKind::mov && dec->rd == 15U && dec->rm == 14U)
+        || (dec->kind == InstrKind::bx && dec->rm == 14U) || (dec->kind == InstrKind::mov && dec->rd == 15U && dec->rm == 14U)
         || ((dec->kind == InstrKind::pop || dec->kind == InstrKind::ldm) && (dec->register_list & (1U << 15U)) != 0U);
 
     const bool was_in_it = inItBlock(state_.it_state);
-    const Condition cond = dec->kind == InstrKind::it ? Condition::al
-        : (was_in_it ? currentItCondition(state_.it_state) : dec->condition);
+    const Condition cond = dec->kind == InstrKind::it ? Condition::al : (was_in_it ? currentItCondition(state_.it_state) : dec->condition);
     const bool passed = cond == Condition::al || conditionPasses(cond, state_.xpsr);
     const std::uint16_t base_cyc = !passed ? std::uint16_t{1U}
         : (div_op ? divideCycles(state_.readRegister(dec->rm)) : basePipelineCycles(*dec));
@@ -276,8 +269,7 @@ FastStepResult CortexM4::stepFast() {
         ++single_generic_;
     }
 
-    const bool precise_fault = !had_exc && state_.pending_exception
-        && *state_.pending_exception >= 3U && *state_.pending_exception <= 6U;
+    const bool precise_fault = !had_exc && state_.pending_exception && *state_.pending_exception >= 3U && *state_.pending_exception <= 6U;
     res.reason = stop;
     res.instructions = 1U;
     res.cycles = base_cyc;

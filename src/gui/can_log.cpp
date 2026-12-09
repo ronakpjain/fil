@@ -39,8 +39,7 @@ void appendCsvField(std::string& output, std::string_view field) {
  std::vector<const CanTraffic*> filterCanLog(
     const std::deque<CanTraffic>& frames, CanDirection direction, std::string_view query, const devices::Dbc* decoder) {
     const auto first = query.find_first_not_of(" \t");
-    query = first == std::string_view::npos
-        ? std::string_view{} : query.substr(first, query.find_last_not_of(" \t") - first + 1U);
+    query = first == std::string_view::npos ? std::string_view{} : query.substr(first, query.find_last_not_of(" \t") - first + 1U);
     const auto id = hexId(query);
     std::vector<const CanTraffic*> rows;
     rows.reserve(frames.size());
@@ -49,8 +48,7 @@ void appendCsvField(std::string& output, std::string_view field) {
         if (query.empty() || (id && frame.payload && frame.payload->id == *id)
             || contains(frame.id, query) || contains(frame.source, query)) {
             rows.push_back(&frame);
-        } else if (decoder != nullptr && frame.payload
-                   && contains(decoder->messageName(frame.payload->id, frame.payload->extended,
+        } else if (decoder != nullptr && frame.payload && contains(decoder->messageName(frame.payload->id, frame.payload->extended,
                                                     frame.payload->data.size()), query)) {
             rows.push_back(&frame);
         }
@@ -72,8 +70,7 @@ void appendCsvField(std::string& output, std::string_view field) {
         }
         const std::array<std::string_view, 10> fields{
             time, bus, frame->transmit ? "TX" : "RX", frame->source, frame->id,
-            frame->payload ? (frame->payload->extended ? "true" : "false") : "",
-            frame->fd ? "true" : "false", frame->data,
+            frame->payload ? (frame->payload->extended ? "true" : "false") : "", frame->fd ? "true" : "false", frame->data,
             decoded ? std::string_view(decoded->name) : std::string_view{}, signals
         };
         for (std::size_t index = 0; index < fields.size(); ++index) {

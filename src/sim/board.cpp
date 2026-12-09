@@ -65,8 +65,7 @@ Board::Board(
 Board::~Board() = default;
 
 Result<std::unique_ptr<Board>> Board::load(
-    const config::BoardConfig& config, const bool strict_mmio, EventLoop* shared_event_loop, TraceRecorder* shared_trace
-) {
+    const config::BoardConfig& config, const bool strict_mmio, EventLoop* shared_event_loop, TraceRecorder* shared_trace ) {
     auto mcu = config::loadMcuConfig(config.mcu_path);
     if (!mcu) return mcu.error();
     auto image = elf::load(config.elf_path, config.vector_base);
@@ -156,8 +155,7 @@ SimTimeNs Board::advanceTime(const std::uint64_t cycles) {
     const SimTimeNs elapsed = accountCycles(cycles);
     if (elapsed != 0U) {
         const auto summary = owner_slice_active_ ? event_loop_->runOwnedEvents(
-                event_loop_->activeOwner(), saturatingAdd(event_loop_->now(), elapsed))
-            : event_loop_->advanceBy(elapsed);
+                event_loop_->activeOwner(), saturatingAdd(event_loop_->now(), elapsed)) : event_loop_->advanceBy(elapsed);
         if (summary.same_time_limit_hit) { throw std::runtime_error("event loop exceeded same-time callback limit"); }
     }
     return elapsed;
@@ -189,8 +187,7 @@ std::uint64_t Board::cyclesBeforeHorizon(
         const std::uint64_t delta_ns = *horizon - now;
         if (delta_ns <= std::numeric_limits<std::uint64_t>::max() / frequency) {
             const std::uint64_t numerator = delta_ns * frequency - 1U;
-            credit = std::min(credit, numerator >= time_fraction_
-                ? (numerator - time_fraction_) / nanoseconds_per_second : 0U);
+            credit = std::min(credit, numerator >= time_fraction_ ? (numerator - time_fraction_) / nanoseconds_per_second : 0U);
         } else {
             const auto q = wideMulDiv(delta_ns, frequency, nanoseconds_per_second);
             if (q.high == 0U) credit = std::min(credit, q.low > 0U ? q.low - 1U : 0U);
@@ -202,8 +199,7 @@ std::uint64_t Board::cyclesBeforeHorizon(
 bool Board::isAtPureIdleLoop() const noexcept {
     if (boundaryWorkPending() || data_bus_timing_enabled_) return false;
     const auto& state = cpu_->state();
-    if (state.halted || !state.thumb || state.it_state != 0U
-        || state.exclusive_valid || (system_->ccr() & (1U << 3U)) != 0U) {
+    if (state.halted || !state.thumb || state.it_state != 0U || state.exclusive_valid || (system_->ccr() & (1U << 3U)) != 0U) {
         return false;
     }
     const auto& flash = peripherals_->flash();
@@ -224,8 +220,7 @@ std::optional<SimTimeNs> Board::nextLocalWakeTime(
 
 std::optional<cpu::NativeRunResult> Board::runNativeSpan(
     const std::uint64_t max_instructions, const SimTimeNs now, const std::optional<SimTimeNs> horizon ) {
-    if (data_bus_timing_enabled_ || max_instructions == 0U || boundaryWorkPending()
-        || (system_->ccr() & (1U << 3U)) != 0U) {
+    if (data_bus_timing_enabled_ || max_instructions == 0U || boundaryWorkPending() || (system_->ccr() & (1U << 3U)) != 0U) {
         return std::nullopt;
     }
     const std::uint64_t cycle_credit = cyclesBeforeHorizon(now, horizon);
@@ -271,16 +266,14 @@ Board::ConcurrentStepResult Board::beginConcurrentStep(const bool trace_instruct
 
 bool Board::boundaryWorkPending() const noexcept {
     const auto& state = cpu_->state();
-    if (state.pending_exc_return || state.pending_exception
-        || system_->resetRequested() || peripherals_->resetRequested()) {
+    if (state.pending_exc_return || state.pending_exception || system_->resetRequested() || peripherals_->resetRequested()) {
         return true;
     }
     return system_->hasTakablePending(state.primask, state.basepri, state.faultmask);
 }
 
 std::optional<WatchpointStop> Board::watchpointHit(
-    const std::span<const Watchpoint> watchpoints, const std::span<const mem::MemoryBus::AccessWatchEntry> accesses
-) const {
+    const std::span<const Watchpoint> watchpoints, const std::span<const mem::MemoryBus::AccessWatchEntry> accesses ) const {
     for (const auto& access : accesses) {
         const std::uint64_t access_end = static_cast<std::uint64_t>(access.address) + access.width;
         for (const auto& wp : watchpoints) {
@@ -358,8 +351,7 @@ std::optional<Board::BoundaryStop> Board::settleInstructionBoundarySlow() {
 std::optional<Board::ProvenLoop> Board::observeLoopBoundary(
     const cpu::FastStepResult& step, const std::uint64_t logical_instructions, const std::uint64_t logical_cycles ) {
     const std::uint32_t boundary_pc = cpu_->state().r[15];
-    if (step.reason != cpu::StopReason::step_complete || step.suppress_loop_observation
-        || boundary_pc > step.instruction_address) {
+    if (step.reason != cpu::StopReason::step_complete || step.suppress_loop_observation || boundary_pc > step.instruction_address) {
         return std::nullopt;
     }
     if (!loop_observations_) loop_observations_ = std::make_unique<std::array<LoopObservation, 64>>();
@@ -367,10 +359,8 @@ std::optional<Board::ProvenLoop> Board::observeLoopBoundary(
     const std::uint64_t side_gen = memory_.sideEffectGeneration();
     const std::uint64_t clock_hz = peripherals_->rcc().systemClockHz();
     const std::uint64_t flash_gen = peripherals_->flash().acrGeneration();
-    if (obs.valid && obs.generation == loop_observation_generation_
-        && obs.boundary_pc == boundary_pc && obs.clock_hz == clock_hz
-        && obs.flash_acr_generation == flash_gen && obs.side_effect_generation == side_gen
-        && cpu::bitwiseEqual(obs.state, cpu_->state())
+    if (obs.valid && obs.generation == loop_observation_generation_ && obs.boundary_pc == boundary_pc && obs.clock_hz == clock_hz
+        && obs.flash_acr_generation == flash_gen && obs.side_effect_generation == side_gen && cpu::bitwiseEqual(obs.state, cpu_->state())
         && logical_instructions > obs.instructions && logical_cycles > obs.cycles) {
         ProvenLoop loop{
             boundary_pc, logical_instructions - obs.instructions, logical_cycles - obs.cycles};
@@ -558,8 +548,7 @@ BoardRunResult Board::run(const BoardRunOptions& options) {
             if (watchpoint_controller != nullptr) {
                 for (const auto& access : accesses) {
                     const auto trigger = watchpoint_controller->observe({
-                        event_loop_->now(), access.pc, access.address, access.width, access.write,
-                        access.old_value, access.value});
+                        event_loop_->now(), access.pc, access.address, access.width, access.write, access.old_value, access.value});
                     if (!trigger) continue;
                     debug::recordWatchpoint(*trace_, config_.name, *trigger);
                     if (!trigger->stopped) continue;
@@ -588,8 +577,7 @@ BoardRunResult Board::run(const BoardRunOptions& options) {
             + " period_instructions=" + std::to_string(loop->instructions_per_iteration)
             + " period_cycles=" + std::to_string(loop->cycles_per_iteration);
         trace_->record(event_loop_->now(), config_.name, "spin_detected",
-            {{"pc", hex32(loop->boundary_pc)},
-             {"period_instructions", std::to_string(loop->instructions_per_iteration)},
+            {{"pc", hex32(loop->boundary_pc)}, {"period_instructions", std::to_string(loop->instructions_per_iteration)},
              {"period_cycles", std::to_string(loop->cycles_per_iteration)}});
         break;
     }

@@ -95,20 +95,15 @@ static_assert(FdcanMessageRam::standardFilterOffset
                   + FdcanMessageRam::standardFilterCount * FdcanMessageRam::standardFilterElementSize
               == FdcanMessageRam::extendedFilterOffset);
 static_assert(FdcanMessageRam::extendedFilterOffset
-                  + FdcanMessageRam::extendedFilterCount * FdcanMessageRam::extendedFilterElementSize
-              == FdcanMessageRam::rxFifo0Offset);
+                  + FdcanMessageRam::extendedFilterCount * FdcanMessageRam::extendedFilterElementSize == FdcanMessageRam::rxFifo0Offset);
 static_assert(FdcanMessageRam::rxFifo0Offset
-                  + FdcanMessageRam::rxFifoElementCount * FdcanMessageRam::rxFifoElementSize
-              == FdcanMessageRam::rxFifo1Offset);
+                  + FdcanMessageRam::rxFifoElementCount * FdcanMessageRam::rxFifoElementSize == FdcanMessageRam::rxFifo1Offset);
 static_assert(FdcanMessageRam::rxFifo1Offset
-                  + FdcanMessageRam::rxFifoElementCount * FdcanMessageRam::rxFifoElementSize
-              == FdcanMessageRam::txEventFifoOffset);
+                  + FdcanMessageRam::rxFifoElementCount * FdcanMessageRam::rxFifoElementSize == FdcanMessageRam::txEventFifoOffset);
 static_assert(FdcanMessageRam::txEventFifoOffset
-                  + FdcanMessageRam::txEventElementCount * FdcanMessageRam::txEventElementSize
-              == FdcanMessageRam::txFifoOffset);
+                  + FdcanMessageRam::txEventElementCount * FdcanMessageRam::txEventElementSize == FdcanMessageRam::txFifoOffset);
 static_assert(FdcanMessageRam::txFifoOffset
-                  + FdcanMessageRam::txFifoElementCount * FdcanMessageRam::txFifoElementSize
-              == FdcanMessageRam::controllerStride);
+                  + FdcanMessageRam::txFifoElementCount * FdcanMessageRam::txFifoElementSize == FdcanMessageRam::controllerStride);
 
 /** @brief Register-level model of one of the three STM32G4 FDCAN cores. */
 class FdcanPeripheral final : public RegisterPeripheral {

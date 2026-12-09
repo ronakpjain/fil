@@ -47,8 +47,7 @@ struct ConfigDocument {
 [[nodiscard]] Result<const JsonValue*> requireField(
     const JsonValue::Object& object, const std::filesystem::path& path, std::string_view key );
 [[nodiscard]] Result<void> rejectUnknown(
-    const JsonValue::Object& object, const std::filesystem::path& path,
-    std::initializer_list<std::string_view> allowed );
+    const JsonValue::Object& object, const std::filesystem::path& path, std::initializer_list<std::string_view> allowed );
 [[nodiscard]] Result<std::string> requireString(
     const JsonValue::Object& object, const std::filesystem::path& path, std::string_view key );
 [[nodiscard]] Result<std::string> stringValue(

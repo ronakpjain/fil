@@ -169,8 +169,7 @@ bool button(int x, int y, int width, const std::string& label, bool enabled = tr
     if (style == ButtonStyle::selected) fill = Fade(peach, 0.10F);
     DrawRectangleRec(bounds, fill);
     if (style != ButtonStyle::quiet) {
-        const Color border = style == ButtonStyle::selected ? peach
-            : style == ButtonStyle::primary && enabled ? Fade(ink, 0.65F) : surface;
+        const Color border = style == ButtonStyle::selected ? peach : style == ButtonStyle::primary && enabled ? Fade(ink, 0.65F) : surface;
         DrawRectangleLinesEx(bounds, 1.0F, border);
     }
     const Color label_color = !enabled ? overlay : style == ButtonStyle::selected ? peach : ink;
@@ -221,12 +220,10 @@ void editText(TextFocus& focus, std::string& value, std::size_t limit, bool digi
         if (!extend) focus.anchor = target;
     };
     if (keyPressed(KEY_LEFT)) {
-        move(!extend && focus.caret != focus.anchor ? std::min(focus.caret, focus.anchor)
-                                                    : glyphBoundary(value, focus.caret, -1));
+        move(!extend && focus.caret != focus.anchor ? std::min(focus.caret, focus.anchor) : glyphBoundary(value, focus.caret, -1));
     }
     if (keyPressed(KEY_RIGHT)) {
-        move(!extend && focus.caret != focus.anchor ? std::max(focus.caret, focus.anchor)
-                                                    : glyphBoundary(value, focus.caret, 1));
+        move(!extend && focus.caret != focus.anchor ? std::max(focus.caret, focus.anchor) : glyphBoundary(value, focus.caret, 1));
     }
     if (keyPressed(KEY_HOME)) move(0U);
     if (keyPressed(KEY_END)) move(value.size());
@@ -764,8 +761,7 @@ private:
             if (input_focus_.field == field) input_focus_ = {};
         }
         textEntry(x, y, 246, field, input_focus_, editor.draft, 120U, "Label");
-        if (button(x + 254, y, 57, "Save", true, mauve, ButtonStyle::quiet)
-            || (input_focus_.field == field && enterPressed())) {
+        if (button(x + 254, y, 57, "Save", true, mauve, ButtonStyle::quiet) || (input_focus_.field == field && enterPressed())) {
             try {
                 annotations_.set(editor.key, editor.draft);
                 status_ = editor.draft.empty() ? "Label cleared" : "Label saved: " + editor.draft;
@@ -785,8 +781,7 @@ private:
                                      "CAN FD / 11-bit", "CAN FD / 29-bit"};
         text("Frame format", x, 202, 13, muted);
         choices(x, 223, width, formats[format_], format_, formats.size());
-        if (button(x, 259, width, brs_ && format_ >= 2U ? "Bit-rate switching: on"
-                                                        : "Bit-rate switching: off", format_ >= 2U)) {
+        if (button(x, 259, width, brs_ && format_ >= 2U ? "Bit-rate switching: on" : "Bit-rate switching: off", format_ >= 2U)) {
             brs_ = !brs_;
         }
         text("Identifier · hex", x, 307, 13, muted);
@@ -1046,8 +1041,7 @@ private:
             text(name, tile_x + 16, tile_y + (tile_height - 12) / 2, 12, snapshot ? foreground : overlay);
             if (external) DrawRectangle(tile_x + tile_width - 8, tile_y + 5, 3, 3, peach);
         }
-        std::string details = gpio_unavailable_ ? "GPIO snapshots unavailable on this server"
-                                               : "Waiting for port state";
+        std::string details = gpio_unavailable_ ? "GPIO snapshots unavailable on this server" : "Waiting for port state";
         if (snapshot) {
             constexpr std::array modes{"Input", "Output", "Alternate", "Analog"};
             const auto bit = 1U << pin_;
@@ -1138,8 +1132,7 @@ private:
             const int line = first_row + row * row_height;
             const auto bounds = rect(x + 12, line, width - 24, row_height - 1);
             const bool hover = CheckCollisionPointRec(mouse, bounds);
-            const bool selected = inspected_can_ && inspected_can_->first == bus
-                && inspected_can_->second.sequence == frame.sequence;
+            const bool selected = inspected_can_ && inspected_can_->first == bus && inspected_can_->second.sequence == frame.sequence;
             DrawRectangleRec(bounds, hover || selected ? surface : row % 2 == 0 ? crust : base);
             if (selected) DrawRectangle(x + 12, line, 2, row_height - 1, peach);
             const auto direction_color = frame.transmit ? peach : teal;

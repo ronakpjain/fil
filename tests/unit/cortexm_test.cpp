@@ -59,8 +59,7 @@ TEST(CortexMTest, ModelsSysTick) {
     EXPECT_TRUE(!system.nextPending(0, 0, 0).has_value()) << "SysTick does not pend before LOAD+1 cycles";
     system.advanceCycles(1);
     const auto next = system.nextPending(0, 0, 0);
-    EXPECT_TRUE(next == static_cast<std::uint16_t>(fil::cortexm::ExceptionNumber::sys_tick))
-        << "pends SysTick deterministically on wrap";
+    EXPECT_TRUE(next == static_cast<std::uint16_t>(fil::cortexm::ExceptionNumber::sys_tick)) << "pends SysTick deterministically on wrap";
     const auto ctrl = system.read(0xe010U, fil::mem::AccessSize::word, {});
     const auto ctrl_again = system.read(0xe010U, fil::mem::AccessSize::word, {});
     EXPECT_TRUE(ctrl && (ctrl.value() & (1U << 16U)) != 0) << "reports SysTick COUNTFLAG";
@@ -187,8 +186,7 @@ TEST(CortexMTest, BasepriArbitrationUsesOnlyImplementedPriorityBits) {
 TEST(CortexMTest, ModelsNvicAndScb) {
     fil::cortexm::SystemControl system(0x08000000U);
     EXPECT_TRUE(system.write(0xe100U, fil::mem::AccessSize::word, 1U << 5U, {}).hasValue()) << "enables external IRQ";
-    EXPECT_TRUE(system.write(0xe405U, fil::mem::AccessSize::byte, 0x80U, {}).hasValue())
-        << "programs IRQ priority byte";
+    EXPECT_TRUE(system.write(0xe405U, fil::mem::AccessSize::byte, 0x80U, {}).hasValue()) << "programs IRQ priority byte";
     system.pend(21U);
     EXPECT_TRUE(system.nextPending(0, 0, 0) == 21U) << "selects enabled external IRQ";
     EXPECT_TRUE(!system.nextPending(1, 0, 0)) << "PRIMASK masks external IRQ";
@@ -199,19 +197,16 @@ TEST(CortexMTest, ModelsNvicAndScb) {
     system.pend(21U);
     EXPECT_TRUE(system.write(0xe406U, fil::mem::AccessSize::byte, 0xffU, {}).hasValue()) << "writes all priority bits";
     const auto priority_word = system.read(0xe404U, fil::mem::AccessSize::word, {});
-    EXPECT_TRUE(priority_word && ((priority_word.value() >> 16U) & 0xffU) == 0xf0U)
-        << "implements four NVIC priority bits";
+    EXPECT_TRUE(priority_word && ((priority_word.value() >> 16U) & 0xffU) == 0xf0U) << "implements four NVIC priority bits";
 
-    EXPECT_TRUE(system.write(0xed04U, fil::mem::AccessSize::word, 1U << 28U, {}).hasValue())
-        << "pends PendSV through ICSR";
+    EXPECT_TRUE(system.write(0xed04U, fil::mem::AccessSize::word, 1U << 28U, {}).hasValue()) << "pends PendSV through ICSR";
     EXPECT_TRUE(system.nextPending(0, 0, 0) == 14U) << "lower exception number wins equal-priority tie";
     system.enter(11U);
     EXPECT_TRUE(!system.nextPending(0, 0, 0)) << "equal-priority PendSV cannot preempt an active SVC";
     system.leave(11U);
     EXPECT_TRUE(system.write(0xed88U, fil::mem::AccessSize::word, 0x00f00000U, {}).hasValue()) << "writes CPACR";
     EXPECT_TRUE(system.fpuEnabled()) << "recognizes full CP10/CP11 access";
-    EXPECT_TRUE(system.write(0xed0cU, fil::mem::AccessSize::word, 0x05fa0004U, {}).hasValue())
-        << "writes keyed AIRCR reset request";
+    EXPECT_TRUE(system.write(0xed0cU, fil::mem::AccessSize::word, 0x05fa0004U, {}).hasValue()) << "writes keyed AIRCR reset request";
     EXPECT_TRUE(system.consumeResetRequest() && !system.consumeResetRequest()) << "consumes reset request once";
 }
 
@@ -345,8 +340,7 @@ TEST(CortexMTest, ReportsFpuDebugAndInterruptControllerRegisters) {
     EXPECT_EQ(system.read(0x0e04U, word, {}).value(), 3U) << "ICTR INTLINESNUM";
     EXPECT_EQ(system.read(0xed30U, word, {}).value(), 0U) << "DFSR present";
     EXPECT_EQ(system.read(0x1000U, word, {}).value(), 0x40000000U) << "DWT_CTRL resets with NUMCOMP=4";
-    EXPECT_EQ(system.read(0x2000U, word, {}).value(), 0x150U)
-        << "FPB_CTRL reports six code and two literal comparators";
+    EXPECT_EQ(system.read(0x2000U, word, {}).value(), 0x150U) << "FPB_CTRL reports six code and two literal comparators";
 }
 
 // MODEL CONTRACT (spec-undefined): ARMv7-M does not define sub-word
@@ -367,8 +361,7 @@ TEST(CortexMTest, PendsAndTakesNmiAtFixedHighestPriority) {
     constexpr auto word = fil::mem::AccessSize::word;
     system.pend(2U);
     EXPECT_EQ(system.nextPending(1U, 0xf0U, 0U), 2U) << "NMI is not masked by PRIMASK/BASEPRI";
-    EXPECT_TRUE((system.read(0xed04U, word, {}).value() & (1U << 31U)) != 0U)
-        << "ICSR.NMIPENDSET reflects the pending NMI";
+    EXPECT_TRUE((system.read(0xed04U, word, {}).value() & (1U << 31U)) != 0U) << "ICSR.NMIPENDSET reflects the pending NMI";
     system.enter(2U);
     EXPECT_FALSE(system.nextPending(0U, 0U, 0U).has_value()) << "NMI cannot preempt itself";
     system.pend(16U);

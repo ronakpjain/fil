@@ -241,8 +241,7 @@ TEST(CanBusTest, TimedArbitrationOrdersSenderHeadsBeforeNextFrames) {
         auto& bus = rig.bus;
         std::vector<std::uint32_t> transmitted;
         bus.setTraceCallback([&](const auto& record) {
-            if (record.direction == fil::devices::CanTraceRecord::Direction::transmit)
-                transmitted.push_back(record.frame.id);
+            if (record.direction == fil::devices::CanTraceRecord::Direction::transmit) transmitted.push_back(record.frame.id);
         });
         const auto head = makeFrame(0x300U);
         const auto next = makeFrame(0x001U);
@@ -278,8 +277,7 @@ TEST(CanBusTest, TimedArbitrationPrefersStandardFormatOverExtended) {
     const auto extended = attachSilent(bus, "extended");
     ASSERT_TRUE(standard && extended);
     bus.setTraceCallback([&](const auto& record) {
-        if (record.direction == fil::devices::CanTraceRecord::Direction::transmit)
-            format_winners.push_back(record.node);
+        if (record.direction == fil::devices::CanTraceRecord::Direction::transmit) format_winners.push_back(record.node);
     });
     auto ext = makeFrame(0x123U << 18U);
     ext.extended = true;
@@ -358,8 +356,7 @@ TEST(CanBusTest, NewlyEligibleSenderAdvancesFutureArbitrationFrontier) {
     ASSERT_TRUE(future_sender && ready_sender);
     std::vector<std::uint32_t> transmitted;
     bus.setTraceCallback([&](const auto& record) {
-        if (record.direction == fil::devices::CanTraceRecord::Direction::transmit)
-            transmitted.push_back(record.frame.id);
+        if (record.direction == fil::devices::CanTraceRecord::Direction::transmit) transmitted.push_back(record.frame.id);
     });
     const auto future = makeFrame(1U);
     const auto ready = makeFrame(2U);
@@ -418,8 +415,7 @@ TEST(CanBusTest, DeferredCommandsStageOnWorkersAndReplayInDeterministicOrder) {
                 std::make_move_iterator(outbox_b.end()));
   ASSERT_EQ(outbox.size(), 2U);
   std::sort(outbox.begin(), outbox.end(), [](const auto &lhs, const auto &rhs) {
-    return std::tie(lhs.timestamp, lhs.board_index, lhs.lane_sequence) <
-           std::tie(rhs.timestamp, rhs.board_index, rhs.lane_sequence);
+    return std::tie(lhs.timestamp, lhs.board_index, lhs.lane_sequence) < std::tie(rhs.timestamp, rhs.board_index, rhs.lane_sequence);
   });
   for (auto &command : outbox)
     ASSERT_TRUE(command.replay());

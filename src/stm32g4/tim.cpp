@@ -244,8 +244,7 @@ std::uint32_t TimerPeripheral::loadRegister(const std::uint32_t word_offset,
 }
 
 void TimerPeripheral::storeRegister(const std::uint32_t word_offset, const std::uint32_t previous,
-                                    const std::uint32_t value, const std::uint32_t write_mask,
-                                    const mem::AccessContext& context) {
+                                    const std::uint32_t value, const std::uint32_t write_mask, const mem::AccessContext& context) {
     const auto now = currentTime();
     const auto lockLevel = [&] { return (registerValue(bdtr) >> bdtr_lock_shift) & bdtr_lock_mask; };
     auto& extra = extrasFor(this);
@@ -523,8 +522,7 @@ void TimerPeripheral::refreshInterruptLevel() {
 std::uint64_t TimerPeripheral::counterTicksSinceEpoch(const sim::SimTimeNs now) const noexcept {
     if (input_clock_hz_ == 0U) return 0U;
     const auto adv = advancePrescalerPhase(
-        now > counter_epoch_ns_ ? now - counter_epoch_ns_ : 0U,
-        input_clock_hz_, counter_epoch_phase_, prescaler_remainder_, psc_);
+        now > counter_epoch_ns_ ? now - counter_epoch_ns_ : 0U, input_clock_hz_, counter_epoch_phase_, prescaler_remainder_, psc_);
     return adv.overflow ? std::numeric_limits<std::uint64_t>::max() : adv.ticks;
 }
 
@@ -545,8 +543,7 @@ std::uint32_t TimerPeripheral::liveCounterAt(const sim::SimTimeNs now) const noe
 
 void TimerPeripheral::rephase(const sim::SimTimeNs now, const std::uint32_t value) {
     const auto adv = advancePrescalerPhase(
-        now > counter_epoch_ns_ ? now - counter_epoch_ns_ : 0U,
-        input_clock_hz_, counter_epoch_phase_, prescaler_remainder_, psc_);
+        now > counter_epoch_ns_ ? now - counter_epoch_ns_ : 0U, input_clock_hz_, counter_epoch_phase_, prescaler_remainder_, psc_);
     counter_epoch_phase_ = adv.epoch_phase;
     prescaler_remainder_ = adv.prescaler_rem;
     counter_epoch_ns_ = now;
@@ -665,8 +662,7 @@ void TimerPeripheral::processUpdate(const bool forced, const sim::SimTimeNs now,
     if (preload_allowed) {
         if (registerValue(psc) != psc_) {
             const auto adv = advancePrescalerPhase(
-                now > counter_epoch_ns_ ? now - counter_epoch_ns_ : 0U,
-                input_clock_hz_, counter_epoch_phase_, prescaler_remainder_, psc_);
+                now > counter_epoch_ns_ ? now - counter_epoch_ns_ : 0U, input_clock_hz_, counter_epoch_phase_, prescaler_remainder_, psc_);
             prescaler_remainder_ = adv.prescaler_rem;
             counter_epoch_phase_ = adv.epoch_phase;
         }
@@ -787,8 +783,7 @@ void TimerPeripheral::applyDeadTime(const std::uint32_t ch, const bool desired_m
 
     ++st.dead_time_generation;
     dead_time_events_[ch]->cancel();
-    const std::uint32_t ticks = (want_main || (registerValue(dtr2) & dtr2_dtae) == 0U)
-        ? dead_time_ticks_ : extra.dtgf_ticks;
+    const std::uint32_t ticks = (want_main || (registerValue(dtr2) & dtr2_dtae) == 0U) ? dead_time_ticks_ : extra.dtgf_ticks;
     const sim::SimTimeNs delay = durationForTicks(
         ticks, std::max<std::uint64_t>(1U, input_clock_hz_ / clockDivision(registerValue(cr1))));
     if (want_main && st.complementary_active) { st.complementary_active = false; publishOutput(ch, now); }
@@ -877,8 +872,7 @@ void TimerPeripheral::updateBreakState(const sim::SimTimeNs now) {
     auto& extra = extrasFor(this);
     const std::uint32_t bdtr_val = registerValue(bdtr);
     const bool active1 = break_enabled_ && breakArmed(bdtr_val, bdtr_bkbid, bdtr_bkdsrm) && extra.break1_filtered;
-    const bool active2 = (bdtr_val & bdtr_bk2e) != 0U
-        && breakArmed(bdtr_val, bdtr_bk2bid, bdtr_bk2dsrm) && extra.break2_filtered;
+    const bool active2 = (bdtr_val & bdtr_bk2e) != 0U && breakArmed(bdtr_val, bdtr_bk2bid, bdtr_bk2dsrm) && extra.break2_filtered;
     const bool rising1 = active1 && !extra.break1_previous, rising2 = active2 && !extra.break2_previous;
     extra.break1_previous = active1;
     extra.break2_previous = active2;
@@ -920,8 +914,7 @@ void TimerPeripheral::doCapture(const std::uint32_t ch, const sim::SimTimeNs now
     refreshInterruptLevel();
     if (capture_callback_) capture_callback_(TimerCaptureEvent{now, ch, captured, st.overcapture});
     traceEvent("timer_capture", {
-        {"channel", std::to_string(ch)}, {"captured", std::to_string(captured)},
-        {"overcapture", st.overcapture ? "true" : "false"},
+        {"channel", std::to_string(ch)}, {"captured", std::to_string(captured)}, {"overcapture", st.overcapture ? "true" : "false"},
     });
     const std::uint32_t dier_val = registerValue(dier);
     if ((dier_val & (dier_ccie << ch)) != 0U && interrupt_callback_) interrupt_callback_();

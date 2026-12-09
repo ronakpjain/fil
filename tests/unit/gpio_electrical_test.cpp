@@ -186,8 +186,7 @@ TEST(GpioElectricalTest, ResetElectricalStateAndOtyperMask) {
     EXPECT_EQ(port_c.read(0x0cU, word, read_context).value(), 0U);
 
     ASSERT_TRUE(port_c.write(0x04U, word, 0xffffffffU, write_context));
-    EXPECT_EQ(port_c.read(0x04U, word, read_context).value(), 0x0000ffffU)
-        << "OTYPER bits 31:16 are reserved and read zero";
+    EXPECT_EQ(port_c.read(0x04U, word, read_context).value(), 0x0000ffffU) << "OTYPER bits 31:16 are reserved and read zero";
     port_a.reset();
     EXPECT_EQ(port_a.read(0x08U, word, read_context).value(), 0x0c000000U);
 }

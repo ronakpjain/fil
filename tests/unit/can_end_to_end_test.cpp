@@ -51,13 +51,11 @@ std::uint32_t readRegister(fil::stm32g4::FdcanPeripheral& controller,
 
 void writeRegister(fil::stm32g4::FdcanPeripheral& controller, const std::uint32_t offset,
                    const std::uint32_t value) {
-    EXPECT_TRUE(controller.write(offset, fil::mem::AccessSize::word, value, {}).hasValue())
-        << "writes an FDCAN register";
+    EXPECT_TRUE(controller.write(offset, fil::mem::AccessSize::word, value, {}).hasValue()) << "writes an FDCAN register";
 }
 
 bool hasTraceField(
-    const fil::sim::TraceRecord& record, const std::string_view key,
-    const std::string_view value ) {
+    const fil::sim::TraceRecord& record, const std::string_view key, const std::string_view value ) {
     for (const auto& [field_key, field_value] : record.fields) {
         if (field_key == key && field_value == value) return true;
     }
@@ -110,11 +108,9 @@ TEST(CanEndToEndTest, ScheduledExternalFrameReachesMessageRamAndNvic) {
 
     const std::uint32_t status =
         readRegister(*receiver, fil::stm32g4::FdcanPeripheral::rxf0sOffset);
-    EXPECT_TRUE((status & 0x0fU) == 1U && ((status >> 16U) & 0x3U) == 1U)
-        << "advances the operational receiver's RX FIFO 0 state";
+    EXPECT_TRUE((status & 0x0fU) == 1U && ((status >> 16U) & 0x3U) == 1U) << "advances the operational receiver's RX FIFO 0 state";
     EXPECT_TRUE((readRegister(*receiver, fil::stm32g4::FdcanPeripheral::irOffset) &
-                    fil::stm32g4::FdcanPeripheral::interruptRxFifo0New) != 0U)
-        << "raises the FDCAN RX FIFO 0 new-message interrupt flag";
+                    fil::stm32g4::FdcanPeripheral::interruptRxFifo0New) != 0U) << "raises the FDCAN RX FIFO 0 new-message interrupt flag";
 
     constexpr std::uint32_t element =
         fil::stm32g4::FdcanMessageRam::baseAddress
@@ -132,16 +128,14 @@ TEST(CanEndToEndTest, ScheduledExternalFrameReachesMessageRamAndNvic) {
                     (header1.value() & (1U << 20U)) != 0U && (header1.value() & (1U << 21U)) != 0U)
             << "stores the injected identifier, encoded DLC, BRS, and FD flags in the RX header";
         EXPECT_TRUE(payload0.value() == 0x03020100U && payload1.value() == 0x07060504U &&
-                    payload2.value() == 0x0b0a0908U)
-            << "stores all 12 bytes of the injected CAN-FD payload in message RAM";
+                    payload2.value() == 0x0b0a0908U) << "stores all 12 bytes of the injected CAN-FD payload in message RAM";
     }
 
     // FDCAN1 interrupt line 0 is STM32G4 external IRQ 21. It remains pending
     // because this test deliberately leaves the NVIC enable bit clear, so no
     // firmware exception entry can consume it while inspecting the result.
     const auto nvic_pending = board->memory().read32(0xe000e200U);
-    EXPECT_TRUE(nvic_pending && (nvic_pending.value() & (1U << 21U)) != 0U)
-        << "propagates FDCAN1 line 0 into the NVIC pending register";
+    EXPECT_TRUE(nvic_pending && (nvic_pending.value() & (1U << 21U)) != 0U) << "propagates FDCAN1 line 0 into the NVIC pending register";
 
     bool traced_external_transmit = false;
     bool traced_receiver_delivery = false;

@@ -129,8 +129,7 @@ Result<std::uint64_t> parseDurationNs(
 
 Result<PendingCanInjection> parseCanInjection(const std::string_view text) {
     const std::size_t first_colon = text.find(':');
-    const std::size_t second_colon = first_colon == std::string_view::npos
-        ? std::string_view::npos : text.find(':', first_colon + 1U);
+    const std::size_t second_colon = first_colon == std::string_view::npos ? std::string_view::npos : text.find(':', first_colon + 1U);
     if (first_colon == 0U || first_colon == std::string_view::npos || second_colon == std::string_view::npos) {
         return Error{ErrorCategory::invalid_argument,
                      "CAN injection must be BUS[@TIME_MS]:ID:HEXDATA", std::nullopt};

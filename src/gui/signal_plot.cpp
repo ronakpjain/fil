@@ -37,8 +37,7 @@ std::vector<PlotPoint> SignalHistory::slice(std::uint64_t start_ns, std::uint64_
         std::array envelope{bucket.first, bucket.minimum, bucket.maximum, bucket.last};
         std::ranges::sort(envelope, {}, &PlotPoint::sequence);
         for (const auto& point : envelope) {
-            if (point.time_ns >= start_ns && point.time_ns <= end_ns
-                && (points.empty() || point.sequence != points.back().sequence)) {
+            if (point.time_ns >= start_ns && point.time_ns <= end_ns && (points.empty() || point.sequence != points.back().sequence)) {
                 points.push_back(point);
             }
         }

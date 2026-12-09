@@ -27,8 +27,7 @@ std::vector<std::uint8_t> fixtureBytes() {
 
 /// @brief Writes a mutated ELF image for a negative parser test.
 std::filesystem::path writeTemporaryElf(
-    const fil::test::TemporaryDirectory& directory, const std::string& name,
-    const std::vector<std::uint8_t>& bytes ) {
+    const fil::test::TemporaryDirectory& directory, const std::string& name, const std::vector<std::uint8_t>& bytes ) {
     const auto* data = reinterpret_cast<const char*>(bytes.data());
     return directory.write(name, std::string_view(data, bytes.size()));
 }
@@ -60,8 +59,7 @@ TEST(ElfLoaderTest, LoadsSplitAddressImage) {
     EXPECT_TRUE(
         initializer && initializer.value() == std::vector<std::uint8_t>({0x78, 0x56, 0x34, 0x12}))
         << "reads .data initializer from flash load address";
-    EXPECT_TRUE(!image.value().readLoadImage(0x20000000U, 4))
-        << "does not confuse .data runtime address with load address";
+    EXPECT_TRUE(!image.value().readLoadImage(0x20000000U, 4)) << "does not confuse .data runtime address with load address";
 }
 
 /// @brief Verifies symbol and ARM build-attribute parsing.
@@ -72,10 +70,8 @@ TEST(ElfLoaderTest, LoadsSymbolsAndAttributes) {
     const fil::elf::ElfSymbol* reset = image.value().symbolAtOrBefore(0x0800000aU);
     EXPECT_TRUE(reset != nullptr && reset->name == "Reset_Handler") << "finds nearest function symbol";
     EXPECT_TRUE(reset != nullptr && reset->function) << "preserves function symbol type";
-    EXPECT_TRUE(reset != nullptr && reset->address == 0x08000008U)
-        << "normalizes the Thumb bit in function symbol addresses";
-    EXPECT_TRUE(image.value().armAttributes().cpu_name == std::optional<std::string>("Cortex-M4"))
-        << "reads ARM CPU name attribute";
+    EXPECT_TRUE(reset != nullptr && reset->address == 0x08000008U) << "normalizes the Thumb bit in function symbol addresses";
+    EXPECT_TRUE(image.value().armAttributes().cpu_name == std::optional<std::string>("Cortex-M4")) << "reads ARM CPU name attribute";
     EXPECT_TRUE(image.value().armAttributes().thumb_isa_use == 2U) << "reads Thumb-2 attribute";
     EXPECT_TRUE(image.value().armAttributes().fp_arch == 6U) << "reads FPv4-D16 attribute";
     EXPECT_TRUE(image.value().armAttributes().vfp_args == 1U) << "reads VFP argument attribute";
@@ -115,14 +111,10 @@ TEST(ElfLoaderTest, RejectsMalformedImages) {
     const auto bad_vector = fil::elf::load(fixture_path, 0x08010000U);
 
     EXPECT_TRUE(!bad_magic && bad_magic.error().message.find("magic") != std::string::npos) << "rejects bad ELF magic";
-    EXPECT_TRUE(!bad_sizes && bad_sizes.error().message.find("p_filesz") != std::string::npos)
-        << "rejects p_filesz greater than p_memsz";
-    EXPECT_TRUE(!overlap && overlap.error().message.find("overlap") != std::string::npos)
-        << "rejects conflicting load-address overlap";
-    EXPECT_TRUE(!wrap && wrap.error().message.find("wraps") != std::string::npos)
-        << "rejects target address wraparound";
-    EXPECT_TRUE(!short_file && short_file.error().message.find("smaller") != std::string::npos)
-        << "rejects truncated ELF headers";
+    EXPECT_TRUE(!bad_sizes && bad_sizes.error().message.find("p_filesz") != std::string::npos) << "rejects p_filesz greater than p_memsz";
+    EXPECT_TRUE(!overlap && overlap.error().message.find("overlap") != std::string::npos) << "rejects conflicting load-address overlap";
+    EXPECT_TRUE(!wrap && wrap.error().message.find("wraps") != std::string::npos) << "rejects target address wraparound";
+    EXPECT_TRUE(!short_file && short_file.error().message.find("smaller") != std::string::npos) << "rejects truncated ELF headers";
     EXPECT_TRUE(!bad_vector && bad_vector.error().message.find("vector table") != std::string::npos)
         << "rejects vector bases outside load memory";
 }

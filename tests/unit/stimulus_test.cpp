@@ -28,8 +28,7 @@ namespace {
 class TempStimulusFiles {
 public:
     [[nodiscard]] std::filesystem::path write(
-        const std::filesystem::path& relative, const std::string_view contents
-    ) const { return directory_.write(relative, contents); }
+        const std::filesystem::path& relative, const std::string_view contents ) const { return directory_.write(relative, contents); }
 
     [[nodiscard]] std::filesystem::path writeBoard(const std::string_view name) const {
         const auto fixture = fil::test::fixtureBoardConfig(name);
@@ -343,8 +342,7 @@ TEST(StimulusTest, EvaluatorValidatesTimeAndDirectWindowOverflow) {
     fil::sim::ExpectationEvaluator evaluator(trace, {});
     EXPECT_THROW(evaluator.begin(1U, loop), std::invalid_argument);
     EXPECT_THROW((fil::sim::ExpectationEvaluator(trace, {{
-        "overflow", 0U, fil::sim::CanExpectation{"vehicle", 1U, false, {},
-            std::numeric_limits<std::uint64_t>::max(), 0U}
+        "overflow", 0U, fil::sim::CanExpectation{"vehicle", 1U, false, {}, std::numeric_limits<std::uint64_t>::max(), 0U}
     }})), std::invalid_argument);
 }
 

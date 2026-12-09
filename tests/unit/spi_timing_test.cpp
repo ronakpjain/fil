@@ -127,8 +127,7 @@ TEST(SpiTimingTest, Cr2DsSelectsFrameSizeIndependentlyOfAccessWidth) {
     ASSERT_EQ(loop.runDueEvents(frame).events_executed, 32U);
     ASSERT_EQ(spi.transferLog().size(), 1U);
     EXPECT_EQ(spi.transferLog().front().transmitted,
-              (std::vector<std::uint8_t>{0x34U, 0x00U}))
-        << "a byte access supplies only the low 8 bits of a 16-bit frame";
+              (std::vector<std::uint8_t>{0x34U, 0x00U})) << "a byte access supplies only the low 8 bits of a 16-bit frame";
     const auto first = spi.read(dr, word, read_context);
     ASSERT_TRUE(first);
     EXPECT_EQ(first.value() & 0xffffU, 0x0034U);

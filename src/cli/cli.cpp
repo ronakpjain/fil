@@ -25,8 +25,7 @@ ExitCode runCommand(
 } // namespace
 
 void printHelp(std::ostream& out) {
-    out << "fil - deterministic STM32G4 firmware emulator\n\n" << "Usage:\n"
-        << "  fil --help\n" << "  fil --version\n\n" << "Commands:\n"
+    out << "fil - deterministic STM32G4 firmware emulator\n\n" << "Usage:\n" << "  fil --help\n" << "  fil --version\n\n" << "Commands:\n"
         << "  inspect-config <config.json>  Validate and normalize an MCU, board, network, or stimulus input\n"
         << "  inspect-elf <firmware.elf>     Inspect an ELF32 ARM firmware image\n"
         << "  disasm-window <firmware.elf>   Decode a bounded Thumb instruction window\n"
@@ -35,8 +34,7 @@ void printHelp(std::ostream& out) {
         << "  serve <config.json> [options]  Serve binary control and traces over stdio or TCP\n"
         << "  debug <config.json> [options]  Serve GDB; networks require --board NAME\n"
         << "  compare-stlink <board.json>    Compare emulator state with STM32G4 hardware\n\n"
-        << "Defaults: unlimited simulated time and instruction budget (runs to completion),\n"
-        << "JIT on, ADC decimation 1.\n"
+        << "Defaults: unlimited simulated time and instruction budget (runs to completion),\n" << "JIT on, ADC decimation 1.\n"
         << "A bare --duration number is seconds; us, ms, s, and m suffixes select other units.\n"
         << "ADC decimation above 1 trades fidelity for speed; diagnostics retain safe fallbacks.\n\n"
         << "Run options:\n" << "  --duration D --instruction-budget N --trace FILE --trace-instr\n"
@@ -64,8 +62,7 @@ void printHelp(std::ostream& out) {
         << "  0 selects exact serial single-instruction debugging).\n"
         << "  Unlimited execution while debugging; --gdb-port N (default 3333; 0 = ephemeral),\n"
         << "  --gdb-address ADDR (default 127.0.0.1), --strict-mmio | --lenient-mmio.\n"
-        << "  Connect with 'target remote HOST:PORT'; breakpoints, stepping, registers,\n"
-        << "  and memory access are supported.\n"
+        << "  Connect with 'target remote HOST:PORT'; breakpoints, stepping, registers,\n" << "  and memory access are supported.\n"
         << "  --telnet-port N (default 4444; 0 = ephemeral) | --no-telnet enables a\n"
         << "  telnet monitor: mdw/mdh/mdb, regs, info; reads never halt the target,\n"
         << "  and only RAM/ROM/flash is readable while it runs.\n"

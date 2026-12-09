@@ -39,8 +39,7 @@ public:
 
     /** @brief Adds a caller-owned child device at a byte offset in the window. */
     [[nodiscard]] Result<void> map(
-        std::uint32_t offset, std::uint32_t size, MmioDevice& device, std::string name
-    );
+        std::uint32_t offset, std::uint32_t size, MmioDevice& device, std::string name );
 
     /** @brief Switches between fallback reads/writes and strict device faults. */
     void setLenient(bool value) noexcept { lenient_ = value; }
@@ -58,8 +57,7 @@ public:
         std::uint32_t offset, AccessSize size, const AccessContext& context ) override;
 
     [[nodiscard]] MemoryResult<std::uint64_t> write(
-        std::uint32_t offset, AccessSize size, std::uint64_t value, const AccessContext& context
-    ) override;
+        std::uint32_t offset, AccessSize size, std::uint64_t value, const AccessContext& context ) override;
 
     [[nodiscard]] std::string_view name() const noexcept override { return name_; }
 
@@ -77,8 +75,7 @@ private:
     [[nodiscard]] const Route* find(std::uint32_t offset, std::uint32_t width) const;
     [[nodiscard]] UnknownMmioAccess& record(std::uint32_t absolute_address);
     [[nodiscard]] BusFault fault(
-        std::uint32_t offset, AccessSize size, const AccessContext& context, std::string message
-    ) const;
+        std::uint32_t offset, AccessSize size, const AccessContext& context, std::string message ) const;
 
     std::uint32_t absolute_base_{0};
     std::uint32_t window_size_{0};

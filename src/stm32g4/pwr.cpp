@@ -171,8 +171,7 @@ bool PwrPeripheral::enterLowPower() {
 bool PwrPeripheral::wake(const WakeupSource source) {
     const auto index = static_cast<std::size_t>(source);
     const bool is_pin = index < 5U;
-    if (is_pin ? !wakeupPinEnabled(static_cast<std::uint32_t>(index + 1U))
-               : (registerValue(cr3) & eiwul) == 0U) return false;
+    if (is_pin ? !wakeupPinEnabled(static_cast<std::uint32_t>(index + 1U)) : (registerValue(cr3) & eiwul) == 0U) return false;
     setRegister(sr1, registerValue(sr1) | (is_pin ? (1U << index) : wuf_internal));
     if (!low_power_) return false;
 

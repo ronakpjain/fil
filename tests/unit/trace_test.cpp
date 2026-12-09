@@ -213,12 +213,9 @@ TEST(ItmTest, MmioPortsEmitAccessWidthBytesAndFaultUnsupportedOffsets) {
     EXPECT_EQ(runs[2].port, 2U);
     EXPECT_EQ(runs[2].bytes, (std::vector<std::uint8_t>{0x41U, 0x42U, 0x43U, 0x44U}));
 
-    EXPECT_FALSE(ports.write(0x80U, fil::mem::AccessSize::word, 1U, context).hasValue())
-        << "unsupported ITM registers fault explicitly";
-    EXPECT_FALSE(ports.write(3U, fil::mem::AccessSize::halfword, 1U, context).hasValue())
-        << "an access may not cross a stimulus-port word";
-    EXPECT_FALSE(ports.write(0U, fil::mem::AccessSize::doubleword, 1U, context).hasValue())
-        << "ITM ports accept at most one 32-bit word";
+    EXPECT_FALSE(ports.write(0x80U, fil::mem::AccessSize::word, 1U, context).hasValue()) << "unsupported ITM registers fault explicitly";
+    EXPECT_FALSE(ports.write(3U, fil::mem::AccessSize::halfword, 1U, context).hasValue()) << "an access may not cross a stimulus-port word";
+    EXPECT_FALSE(ports.write(0U, fil::mem::AccessSize::doubleword, 1U, context).hasValue()) << "ITM ports accept at most one 32-bit word";
 }
 
 } // namespace

@@ -110,8 +110,7 @@ TEST(BoardTest, OwnerNativeProgramsRebuildAfterExecutableWrites) {
         const auto fixture = fixtureBoard();
         const auto board_path = directory->write("board.json",
             std::string("{\"schema_version\":1,\"name\":\"hint\",\"mcu\":\"")
-                + fixture.mcu_path.string() + "\",\"elf\":\"" + fixture.elf_path.string()
-                + "\",\"vector_base\":\"0x08000000\"}");
+                + fixture.mcu_path.string() + "\",\"elf\":\"" + fixture.elf_path.string() + "\",\"vector_base\":\"0x08000000\"}");
         fil::config::NetworkConfig config;
         config.name = "hint-network";
         config.source_path = directory->root() / "network.json";
@@ -315,8 +314,7 @@ TEST(BoardTest, LoopBatchingMatchesExactBoardExecution) {
     auto batched = fil::sim::Board::load(fixtureBoard());
     EXPECT_TRUE(exact.hasValue() && batched.hasValue()) << "loads boards for standalone batching equivalence";
     if (!exact || !batched) return;
-    EXPECT_TRUE(installIdleLoop(*exact.value()) && installIdleLoop(*batched.value()))
-        << "installs standalone idle loops";
+    EXPECT_TRUE(installIdleLoop(*exact.value()) && installIdleLoop(*batched.value())) << "installs standalone idle loops";
     exact.value()->trace().setEnabled(false);
     batched.value()->trace().setEnabled(false);
 
@@ -331,13 +329,11 @@ TEST(BoardTest, LoopBatchingMatchesExactBoardExecution) {
     const auto& exact_state = exact.value()->cpu().state();
     const auto& batched_state = batched.value()->cpu().state();
     EXPECT_TRUE(exact_result.reason == fil::sim::BoardStopReason::instruction_budget &&
-                batched_result.reason == exact_result.reason &&
-                batched_result.instructions == exact_result.instructions &&
+                batched_result.reason == exact_result.reason && batched_result.instructions == exact_result.instructions &&
                 batched_result.cycles == exact_result.cycles && batched_result.time_ns == exact_result.time_ns)
         << "standalone batching preserves limits and logical time";
     EXPECT_TRUE(batched_state.r == exact_state.r && batched_state.xpsr == exact_state.xpsr &&
-                batched_state.s == exact_state.s &&
-                batched_state.instruction_address == exact_state.instruction_address)
+                batched_state.s == exact_state.s && batched_state.instruction_address == exact_state.instruction_address)
         << "standalone batching preserves final CPU state";
 }
 
@@ -386,10 +382,8 @@ TEST(BoardTest, ProducesByteIdenticalTraceForRepeatedRuns) {
     first.value()->trace().writeJsonLines(first_trace);
     second.value()->trace().writeJsonLines(second_trace);
     EXPECT_TRUE(first_result.reason == second_result.reason &&
-                first_result.instructions == second_result.instructions)
-        << "repeated fixture runs reach the same boundary";
-    EXPECT_TRUE(first_trace.str() == second_trace.str())
-        << "repeated fixture runs produce byte-identical normalized traces";
+                first_result.instructions == second_result.instructions) << "repeated fixture runs reach the same boundary";
+    EXPECT_TRUE(first_trace.str() == second_trace.str()) << "repeated fixture runs produce byte-identical normalized traces";
 }
 
 } // namespace

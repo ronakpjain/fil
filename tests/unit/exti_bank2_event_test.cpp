@@ -185,10 +185,8 @@ TEST(ExtiEventTest, BankPendingRegistersAreIndependentAndOutOfRangeLinesIgnored)
 // §15.5.1/§15.5.7: direct-line IMR reset values and bank-2 writable masks.
 TEST(ExtiEventTest, ImrResetAndBank2MasksFollowTheLineMap) {
     fil::stm32g4::ExtiPeripheral exti;
-    EXPECT_EQ(exti.read(0x00U, word, read_context).value(), 0x1f840000U)
-        << "IMR1 direct lines 18 and 23-28 are unmasked after reset";
-    EXPECT_EQ(exti.read(0x20U, word, read_context).value(), 0x00000c3cU)
-        << "IMR2 direct lines 34-37, 42 and 43 are unmasked after reset";
+    EXPECT_EQ(exti.read(0x00U, word, read_context).value(), 0x1f840000U) << "IMR1 direct lines 18 and 23-28 are unmasked after reset";
+    EXPECT_EQ(exti.read(0x20U, word, read_context).value(), 0x00000c3cU) << "IMR2 direct lines 34-37, 42 and 43 are unmasked after reset";
 
     ASSERT_TRUE(exti.write(0x20U, word, 0xffffffffU, write_context));
     EXPECT_EQ(exti.read(0x20U, word, read_context).value(), 0x00000f3fU) << "lines 38/39 are reserved";

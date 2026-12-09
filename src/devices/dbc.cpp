@@ -148,8 +148,7 @@ Dbc Dbc::load(const std::filesystem::path& path) {
                 const auto entries = match[3].str();
                 for (auto at = entries.cbegin(); at != entries.cend();) {
                     std::smatch entry;
-                    if (!std::regex_search(at, entries.cend(), entry, choice_pattern,
-                                           std::regex_constants::match_continuous)) {
+                    if (!std::regex_search(at, entries.cend(), entry, choice_pattern, std::regex_constants::match_continuous)) {
                         throw std::runtime_error("Malformed signal value table");
                     }
                     table.values.insert_or_assign(choiceKey(entry[1].str()), unquote(entry[2].str()));
@@ -195,8 +194,7 @@ Dbc Dbc::load(const std::filesystem::path& path) {
     return std::fma(number, factor, offset);
 }
  DecodedSignal Dbc::Signal::decode(std::uint64_t raw) const {
-    DecodedSignal result{name, signed_value ? std::to_string(signedRaw(raw)) : std::to_string(raw),
-                         physical(raw), unit};
+    DecodedSignal result{name, signed_value ? std::to_string(signedRaw(raw)) : std::to_string(raw), physical(raw), unit};
     if (const auto choice = choices.find(result.value); choice != choices.end()) {
         result.value = choice->second;
         return result;
@@ -232,8 +230,7 @@ Dbc Dbc::load(const std::filesystem::path& path) {
     if (signal->multiplex_value && *signal->multiplex_value != message->multiplex(bytes)) return std::nullopt;
     return signal->physical(signal->extract(bytes));
 }
- std::optional<DecodedCanMessage> Dbc::decode(
-    std::uint32_t id, bool extended, std::span<const std::uint8_t> bytes) const {
+ std::optional<DecodedCanMessage> Dbc::decode( std::uint32_t id, bool extended, std::span<const std::uint8_t> bytes) const {
     const auto* message = findMessage(id, extended, bytes.size());
     if (message == nullptr) return std::nullopt;
     DecodedCanMessage decoded{message->name, {}};

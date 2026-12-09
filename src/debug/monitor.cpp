@@ -127,8 +127,7 @@ std::optional<std::uint64_t> registerByName(
         if (name.size() <= prefix) return std::nullopt;
         std::uint32_t value = 0U;
         const auto conversion = std::from_chars(
-            name.data() + static_cast<std::ptrdiff_t>(prefix),
-            name.data() + static_cast<std::ptrdiff_t>(name.size()), value );
+            name.data() + static_cast<std::ptrdiff_t>(prefix), name.data() + static_cast<std::ptrdiff_t>(name.size()), value );
         if (conversion.ec != std::errc{} || conversion.ptr != name.data() + name.size()) { return std::nullopt; }
         if (value >= limit) return std::nullopt;
         return value;
@@ -203,8 +202,7 @@ bool readItem(
 }
 
 std::string memoryText(
-    sim::Board& board, const std::string_view command,
-    const std::span<const std::string_view> tokens, const bool running ) {
+    sim::Board& board, const std::string_view command, const std::span<const std::string_view> tokens, const bool running ) {
     const std::uint32_t width = command == "mdw" ? 4U : command == "mdh" ? 2U : 1U;
     if (tokens.size() < 2U) { return "error: " + std::string(command) + " requires an address\n"; }
     const auto parsed_address = config::parseUnsigned(tokens[1]);
@@ -481,8 +479,7 @@ MonitorReply executeMonitorCommand(
         const bool ok = command == "mww" ? static_cast<bool>(board.memory().write32(
                   address, static_cast<std::uint32_t>(parsed_value.value()), context)) : command == "mwh"
             ? static_cast<bool>(board.memory().write16(
-                  address, static_cast<std::uint16_t>(parsed_value.value()), context))
-            : static_cast<bool>(board.memory().write8(
+                  address, static_cast<std::uint16_t>(parsed_value.value()), context)) : static_cast<bool>(board.memory().write8(
                   address, static_cast<std::uint8_t>(parsed_value.value()), context));
         if (!ok) return {"error: write failed at " + hex32(address) + "\n"};
         return {std::string(command) + " " + hex32(address) + " complete\n"};
@@ -510,8 +507,7 @@ MonitorReply executeMonitorCommand(
 }
 
 Result<std::unique_ptr<MonitorEndpoint>> createTcpMonitorEndpoint(
-    sim::Board& board, const std::string& bind_address, const std::uint16_t port, std::uint16_t& bound_port
-) {
+    sim::Board& board, const std::string& bind_address, const std::uint16_t port, std::uint16_t& bound_port ) {
     auto listener = net::openTcpListener(bind_address, port, bound_port);
     if (!listener) return listener.error();
     return std::unique_ptr<MonitorEndpoint>(

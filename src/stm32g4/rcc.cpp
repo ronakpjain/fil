@@ -136,10 +136,8 @@ std::uint64_t pllPDivider(const std::uint32_t cfg) noexcept {
 } // namespace
 
 RccPeripheral::RccPeripheral(
-    const bool hse_present, const std::uint64_t hse_hz,
-    sim::EventLoop* const event_loop, sim::TraceRecorder* const trace
-) : RegisterPeripheral("RCC", 0xa0, event_loop, trace), hse_present_(hse_present),
-    hse_hz_(hse_hz == 0U ? 8'000'000U : hse_hz),
+    const bool hse_present, const std::uint64_t hse_hz, sim::EventLoop* const event_loop, sim::TraceRecorder* const trace
+) : RegisterPeripheral("RCC", 0xa0, event_loop, trace), hse_present_(hse_present), hse_hz_(hse_hz == 0U ? 8'000'000U : hse_hz),
     hsi_ready_event_(event_loop), hse_ready_event_(event_loop), pll_ready_event_(event_loop),
     lsi_ready_event_(event_loop), lse_ready_event_(event_loop), hsi48_ready_event_(event_loop) {
     setResetValue(cr, hsion | hsirdy);
@@ -211,8 +209,7 @@ const ClockNode* RccPeripheral::clockNode(const std::string_view name) const noe
 }
 
 void RccPeripheral::subscribeClockGate(
-    const std::string_view name, const std::uint32_t enable_register,
-    const std::uint32_t enable_bit, ClockGateCallback cb ) {
+    const std::string_view name, const std::uint32_t enable_register, const std::uint32_t enable_bit, ClockGateCallback cb ) {
     if (!cb || enable_bit >= 32U) return;
     const bool enabled = clockGateEnabled(enable_register, enable_bit);
     gate_subscriptions_.push_back(
@@ -221,8 +218,7 @@ void RccPeripheral::subscribeClockGate(
 }
 
 void RccPeripheral::subscribePeripheralReset(
-    const std::string_view name, const std::uint32_t reset_register,
-    const std::uint32_t reset_bit, PeripheralResetCallback cb ) {
+    const std::string_view name, const std::uint32_t reset_register, const std::uint32_t reset_bit, PeripheralResetCallback cb ) {
     if (!cb || reset_bit >= 32U) return;
     reset_subscriptions_.push_back(
         ResetSubscription{std::string(name), reset_register, reset_bit, std::move(cb)});
@@ -315,8 +311,7 @@ void RccPeripheral::storeRegister(
             cb(enabled);
         }
     }
-    if (core_reg || word_offset == ccipr || word_offset == bdcr || word_offset == csr
-        || word_offset == crrcr || word_offset == ahb2enr) {
+    if (core_reg || word_offset == ccipr || word_offset == bdcr || word_offset == csr || word_offset == crrcr || word_offset == ahb2enr) {
         recomputeClockGraph();
     }
 }
@@ -454,8 +449,7 @@ bool RccPeripheral::pllConfigurationValid(std::string& reason) const {
     const std::uint64_t vco_hz = (src_hz / div_m) * mul_n;
     const bool range2 = detail::operatingRange2();
     if (vco_hz < 96'000'000U || vco_hz > (range2 ? 128'000'000U : 344'000'000U)) {
-        return fail(range2 ? "PLL VCO is outside the 96-128 MHz Range 2 window"
-            : "PLL VCO is outside the 96-344 MHz Range 1 window");
+        return fail(range2 ? "PLL VCO is outside the 96-128 MHz Range 2 window" : "PLL VCO is outside the 96-344 MHz Range 1 window");
     }
 
     const std::uint64_t out_max = detail::operatingLimitHz();
@@ -530,8 +524,7 @@ std::uint64_t RccPeripheral::adcKernelClockHz(const std::uint32_t selector) cons
     const std::uint32_t osc = registerValue(cr);
     if ((cfg & (1U << 16U)) == 0U || (osc & (pllon | pllrdy)) != (pllon | pllrdy)) return 0U;
     const std::uint32_t src = cfg & 0x3U;
-    const std::uint64_t src_hz = (src == 2U && (osc & hsirdy) != 0U) ? hsi_hz
-        : ((src == 3U && (osc & hserdy) != 0U) ? hse_hz_ : 0U);
+    const std::uint64_t src_hz = (src == 2U && (osc & hsirdy) != 0U) ? hsi_hz : ((src == 3U && (osc & hserdy) != 0U) ? hse_hz_ : 0U);
     const std::uint64_t p = pllPDivider(cfg);
     if (src_hz == 0U || p == 0U) return 0U;
     const std::uint64_t m = ((cfg >> 4U) & 0x0fU) + 1U;
@@ -657,8 +650,7 @@ void RccPeripheral::recomputeClockGraph() {
         }
     }();
     const std::uint32_t usb_sel = (ccipr_val >> 26U) & 0x3U;
-    const std::uint64_t usb_hz = usb_sel == 0U ? (hsi48_ready_ ? hsi48_hz : 0U)
-        : (usb_sel == 1U && pll_ready_ ? pllQClockHz() : 0U);
+    const std::uint64_t usb_hz = usb_sel == 0U ? (hsi48_ready_ ? hsi48_hz : 0U) : (usb_sel == 1U && pll_ready_ ? pllQClockHz() : 0U);
     const std::uint32_t rtc_sel = (registerValue(bdcr) >> 8U) & 0x3U;
     const std::uint64_t rtc_hz = rtc_sel == 1U ? (lse_ready_ ? lse_hz : 0U) : rtc_sel == 2U ? (lsi_ready_ ? lsi_hz : 0U)
         : (rtc_sel == 3U && hse_present_ && hse_ready_ ? hse_hz_ / 32U : 0U);

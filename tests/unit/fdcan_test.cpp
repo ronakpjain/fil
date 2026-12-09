@@ -84,8 +84,7 @@ void expectRxFifoFill(fil::stm32g4::FdcanPeripheral& controller, const std::uint
 struct TimedLink {
     explicit TimedLink(std::string name, const std::uint32_t bitrate = 500'000U,
                        const std::uint32_t capacity = 8U) : bus(std::move(name), bitrate,
-              fil::devices::VirtualCanBus::DeliveryMode::timed, capacity), sender(1U, ram, &loop),
-          receiver(2U, ram, &loop) {
+              fil::devices::VirtualCanBus::DeliveryMode::timed, capacity), sender(1U, ram, &loop), receiver(2U, ram, &loop) {
         bus.setEventLoop(&loop);
     }
 
@@ -118,16 +117,14 @@ TEST(FdcanTest, ModelsClockStopAndInitTransitions) {
     const std::uint32_t stopped = readWord(controller, fil::stm32g4::FdcanPeripheral::cccrOffset);
     EXPECT_TRUE((stopped & (fil::stm32g4::FdcanPeripheral::cccrCsr |
                                fil::stm32g4::FdcanPeripheral::cccrCsa | fil::stm32g4::FdcanPeripheral::cccrInit)) ==
-                (fil::stm32g4::FdcanPeripheral::cccrCsr | fil::stm32g4::FdcanPeripheral::cccrCsa |
-                    fil::stm32g4::FdcanPeripheral::cccrInit))
+                (fil::stm32g4::FdcanPeripheral::cccrCsr | fil::stm32g4::FdcanPeripheral::cccrCsa | fil::stm32g4::FdcanPeripheral::cccrInit))
         << "clock-stop request immediately acknowledges and enters INIT";
 
     writeWord(controller, fil::stm32g4::FdcanPeripheral::cccrOffset,
               stopped & ~fil::stm32g4::FdcanPeripheral::cccrCsr);
     const std::uint32_t awakened = readWord(controller, fil::stm32g4::FdcanPeripheral::cccrOffset);
     EXPECT_TRUE((awakened & fil::stm32g4::FdcanPeripheral::cccrCsa) == 0U &&
-                (awakened & fil::stm32g4::FdcanPeripheral::cccrInit) != 0U)
-        << "clearing CSR clears CSA but leaves the core in INIT";
+                (awakened & fil::stm32g4::FdcanPeripheral::cccrInit) != 0U) << "clearing CSR clears CSA but leaves the core in INIT";
 
     writeWord(controller, fil::stm32g4::FdcanPeripheral::cccrOffset,
               fil::stm32g4::FdcanPeripheral::cccrInit | fil::stm32g4::FdcanPeripheral::cccrCce);
@@ -145,8 +142,7 @@ TEST(FdcanTest, ExposesSharedMessageRamAsMmio) {
     const std::uint32_t second_slice_word = fil::stm32g4::FdcanMessageRam::controllerStride +
                                             fil::stm32g4::FdcanMessageRam::txFifoOffset + 8U;
     writeWord(ram, second_slice_word, 0xa1b2c3d4U);
-    EXPECT_TRUE(readWord(ram, second_slice_word) == 0xa1b2c3d4U)
-        << "message RAM MMIO preserves little-endian controller-slice data";
+    EXPECT_TRUE(readWord(ram, second_slice_word) == 0xa1b2c3d4U) << "message RAM MMIO preserves little-endian controller-slice data";
     EXPECT_TRUE(ram.loadWord(1U, fil::stm32g4::FdcanMessageRam::txFifoOffset + 8U) == 0xa1b2c3d4U)
         << "message RAM MMIO and controller view share storage";
     EXPECT_TRUE(!ram.read(fil::stm32g4::FdcanMessageRam::sizeBytes, fil::mem::AccessSize::word, {}))
@@ -195,18 +191,14 @@ TEST(FdcanTest, TransmitsAndReceivesThroughMessageRam) {
     EXPECT_TRUE(sender_interrupts == std::vector<std::uint32_t>({1U})) << "TX-complete interrupt follows ILS to line 1";
 
     const std::uint32_t rx_status = readWord(receiver, fil::stm32g4::FdcanPeripheral::rxf0sOffset);
-    EXPECT_TRUE((rx_status & 0x0fU) == 1U && ((rx_status >> 16U) & 0x3U) == 1U)
-        << "RXF0S exposes fill level and next put index";
+    EXPECT_TRUE((rx_status & 0x0fU) == 1U && ((rx_status >> 16U) & 0x3U) == 1U) << "RXF0S exposes fill level and next put index";
     const std::uint32_t rx_offset = fil::stm32g4::FdcanMessageRam::rxFifo0Offset;
-    EXPECT_TRUE(ram.loadWord(1U, rx_offset) == identifier << 18U)
-        << "received standard identifier is encoded in message RAM";
+    EXPECT_TRUE(ram.loadWord(1U, rx_offset) == identifier << 18U) << "received standard identifier is encoded in message RAM";
     EXPECT_TRUE(ram.loadWord(1U, rx_offset + 8U) == 0x44332211U) << "received payload is copied into message RAM";
 
     const std::uint32_t tx_status = readWord(sender, fil::stm32g4::FdcanPeripheral::txfqsOffset);
-    EXPECT_TRUE((tx_status & 0x7U) == 3U && ((tx_status >> 16U) & 0x3U) == 1U)
-        << "completed TX leaves three slots free and advances TFQPI";
-    EXPECT_TRUE((readWord(sender, fil::stm32g4::FdcanPeripheral::txbtoOffset) & 1U) != 0U)
-        << "TXBTO records the transmitted FIFO element";
+    EXPECT_TRUE((tx_status & 0x7U) == 3U && ((tx_status >> 16U) & 0x3U) == 1U) << "completed TX leaves three slots free and advances TFQPI";
+    EXPECT_TRUE((readWord(sender, fil::stm32g4::FdcanPeripheral::txbtoOffset) & 1U) != 0U) << "TXBTO records the transmitted FIFO element";
 
     writeWord(receiver, fil::stm32g4::FdcanPeripheral::irOffset,
               fil::stm32g4::FdcanPeripheral::interruptRxFifo0New);
@@ -215,8 +207,7 @@ TEST(FdcanTest, TransmitsAndReceivesThroughMessageRam) {
     EXPECT_TRUE((readWord(receiver, fil::stm32g4::FdcanPeripheral::irOffset) &
                     fil::stm32g4::FdcanPeripheral::interruptRxFifo0New) == 0U &&
                 (readWord(sender, fil::stm32g4::FdcanPeripheral::irOffset) &
-                    fil::stm32g4::FdcanPeripheral::interruptTransmissionComplete) == 0U)
-        << "IR implements write-one-to-clear semantics";
+                    fil::stm32g4::FdcanPeripheral::interruptTransmissionComplete) == 0U) << "IR implements write-one-to-clear semantics";
 
     writeWord(receiver, fil::stm32g4::FdcanPeripheral::rxf0aOffset, 0U);
     EXPECT_TRUE((readWord(receiver, fil::stm32g4::FdcanPeripheral::rxf0sOffset) & 0x0fU) == 0U)
@@ -527,8 +518,7 @@ TEST(FdcanTest, FiltersAgainstThePerMessageRamLists) {
 
     fil::devices::CanFrame accepted = rejected;
     accepted.id = accepted_identifier;
-    EXPECT_TRUE(controller.receiveFrame(accepted, 11U))
-        << "classic-mask standard filter accepts its configured identifier";
+    EXPECT_TRUE(controller.receiveFrame(accepted, 11U)) << "classic-mask standard filter accepts its configured identifier";
     EXPECT_TRUE((readWord(controller, fil::stm32g4::FdcanPeripheral::rxf0sOffset) & 0x0fU) == 1U)
         << "accepted filtered frame occupies RX FIFO 0";
 }
@@ -556,8 +546,7 @@ TEST(FdcanTest, GatesPendingEventsThroughInterruptRegisters) {
     writeWord(controller, fil::stm32g4::FdcanPeripheral::ilsOffset, 1U);
     EXPECT_TRUE(interrupts.empty()) << "disabled line suppresses an enabled pending event";
     writeWord(controller, fil::stm32g4::FdcanPeripheral::ileOffset, 1U << 1U);
-    EXPECT_TRUE(interrupts == std::vector<std::uint32_t>({1U}))
-        << "enabling ILE asserts the ILS-selected line for a pending event";
+    EXPECT_TRUE(interrupts == std::vector<std::uint32_t>({1U})) << "enabling ILE asserts the ILS-selected line for a pending event";
 }
 
 // Spec: RM0440 §44.3.11 range filter (SFT=00), §44.4.19 RXGFC LSS/ANFS/
@@ -712,8 +701,7 @@ TEST(FdcanTest, TimedArbitrationRetriesLoserAndKeepsPerSenderOrder) {
 
     std::vector<std::uint32_t> transmitted;
     bus.setTraceCallback([&](const fil::devices::CanTraceRecord& record) {
-        if (record.direction == fil::devices::CanTraceRecord::Direction::transmit)
-            transmitted.push_back(record.frame.id);
+        if (record.direction == fil::devices::CanTraceRecord::Direction::transmit) transmitted.push_back(record.frame.id);
     });
 
     storeTxElement(ram, 0U, 0U, 0x300U, 1U, {0x30U});
@@ -798,8 +786,7 @@ TEST(FdcanTest, MissingAckGrowsTecEntersBusOffAndRecovers) {
         readWord(sender, fil::stm32g4::FdcanPeripheral::psrOffset);
     EXPECT_EQ(psr_at_bus_off & (1U << 7U), 1U << 7U);
     EXPECT_EQ(psr_at_bus_off & 0x7U, 3U) << "LEC=3 (acknowledgement error)";
-    EXPECT_EQ(readWord(sender, fil::stm32g4::FdcanPeripheral::psrOffset) & 0x7U, 7U)
-        << "PSR read clears LEC to 7 (no change)";
+    EXPECT_EQ(readWord(sender, fil::stm32g4::FdcanPeripheral::psrOffset) & 0x7U, 7U) << "PSR read clears LEC to 7 (no change)";
     EXPECT_EQ(readWord(sender, fil::stm32g4::FdcanPeripheral::cccrOffset) &
                   fil::stm32g4::FdcanPeripheral::cccrInit, fil::stm32g4::FdcanPeripheral::cccrInit);
     EXPECT_EQ(readWord(sender, fil::stm32g4::FdcanPeripheral::txbrpOffset) & 0x7U, 0U);
@@ -944,15 +931,13 @@ TEST(FdcanTest, RxFifo0AndFifo1FillOverwriteAndLoseIndependently) {
     EXPECT_NE(fifo1_status & (1U << 25U), 0U);
 
     writeWord(controller, fil::stm32g4::FdcanPeripheral::irOffset,
-              fil::stm32g4::FdcanPeripheral::interruptRxFifo0Lost |
-                  fil::stm32g4::FdcanPeripheral::interruptRxFifo1Lost);
+              fil::stm32g4::FdcanPeripheral::interruptRxFifo0Lost | fil::stm32g4::FdcanPeripheral::interruptRxFifo1Lost);
     EXPECT_EQ(readWord(controller, fil::stm32g4::FdcanPeripheral::rxf0sOffset) & (1U << 25U), 0U);
     EXPECT_EQ(readWord(controller, fil::stm32g4::FdcanPeripheral::rxf1sOffset) & (1U << 25U), 0U);
 
     writeWord(controller, fil::stm32g4::FdcanPeripheral::rxf1aOffset, 0U);
     EXPECT_EQ(readWord(controller, fil::stm32g4::FdcanPeripheral::rxf1sOffset) & 0x0fU, 0U);
-    EXPECT_EQ(readWord(controller, fil::stm32g4::FdcanPeripheral::rxf0sOffset) & 0x0fU, 3U)
-        << "FIFO acknowledgements are independent";
+    EXPECT_EQ(readWord(controller, fil::stm32g4::FdcanPeripheral::rxf0sOffset) & 0x0fU, 3U) << "FIFO acknowledgements are independent";
 }
 
 // Spec: RM0440 §44.3.6 acceptance filtering stops at the first matching
@@ -1011,8 +996,7 @@ TEST(FdcanTest, TransmitBuffersLeaveInPriorityOrder) {
     startController(sender);
     std::vector<std::uint32_t> transmitted;
     bus.setTraceCallback([&](const fil::devices::CanTraceRecord& record) {
-        if (record.direction == fil::devices::CanTraceRecord::Direction::transmit)
-            transmitted.push_back(record.frame.id);
+        if (record.direction == fil::devices::CanTraceRecord::Direction::transmit) transmitted.push_back(record.frame.id);
     });
     storeTxElement(ram, 0U, 0U, 0x300U, 1U, {0x30U});
     storeTxElement(ram, 0U, 1U, 0x100U, 1U, {0x10U});
@@ -1090,8 +1074,7 @@ TEST(FdcanTest, TxEventFifoPacksElementFieldsAndSofTimestamp) {
             event * fil::stm32g4::FdcanMessageRam::txEventElementSize;
         const std::uint32_t word0 = ram.loadWord(0U, offset);
         const std::uint32_t word1 = ram.loadWord(0U, offset + 4U);
-        const std::uint32_t stored_id = (word0 & (1U << 30U)) != 0U ? (word0 & 0x1fffffffU)
-            : ((word0 >> 18U) & 0x7ffU);
+        const std::uint32_t stored_id = (word0 & (1U << 30U)) != 0U ? (word0 & 0x1fffffffU) : ((word0 >> 18U) & 0x7ffU);
         EXPECT_EQ(stored_id, identifiers[event]);
         EXPECT_EQ((word1 >> 24U) & 0xffU, markers[event]) << "MM is copied from T1[31:24] into E1[31:24]";
         EXPECT_EQ((word1 >> 22U) & 0x3U, 1U) << "ET=01 for a normal Tx event";
@@ -1111,8 +1094,7 @@ TEST(FdcanTest, TxEventFifoPacksElementFieldsAndSofTimestamp) {
     EXPECT_NE(readWord(sender, fil::stm32g4::FdcanPeripheral::txefsOffset) & (1U << 25U), 0U)
         << "TXEFS.TEFL (bit 25) reports the lost event";
     EXPECT_NE(readWord(sender, fil::stm32g4::FdcanPeripheral::irOffset) &
-                  fil::stm32g4::FdcanPeripheral::interruptTxEventFifoLost, 0U)
-        << "IR.TEFL is bit 12";
+                  fil::stm32g4::FdcanPeripheral::interruptTxEventFifoLost, 0U) << "IR.TEFL is bit 12";
     writeWord(sender, fil::stm32g4::FdcanPeripheral::irOffset,
               fil::stm32g4::FdcanPeripheral::interruptTxEventFifoLost);
     EXPECT_EQ(readWord(sender, fil::stm32g4::FdcanPeripheral::txefsOffset) & (1U << 25U), 0U);
@@ -1252,8 +1234,7 @@ TEST(FdcanTest, XidamMasksExtendedIdentifiersExceptForRangeWithoutXidam) {
     writeWord(controller, fil::stm32g4::FdcanPeripheral::xidamOffset, 0x1fffff00U);
     EXPECT_EQ(readWord(controller, fil::stm32g4::FdcanPeripheral::xidamOffset), 0x1fffff00U);
     startController(controller);
-    EXPECT_TRUE(controller.receiveFrame(frame, 2U))
-        << "XIDAM=0x1FFFFF00 maps the received ID into the configured range";
+    EXPECT_TRUE(controller.receiveFrame(frame, 2U)) << "XIDAM=0x1FFFFF00 maps the received ID into the configured range";
 
     // Writes outside INIT+CCE are ignored.
     writeWord(controller, fil::stm32g4::FdcanPeripheral::xidamOffset, 0x1fffffffU);
@@ -1369,8 +1350,7 @@ TEST(FdcanTest, DisableAutomaticRetransmissionCancelsFailedFrame) {
     // The receiver stays in INIT, so it does not acknowledge the frame.
     link.attachBoth();
     writeWord(sender, fil::stm32g4::FdcanPeripheral::cccrOffset,
-              fil::stm32g4::FdcanPeripheral::cccrInit | fil::stm32g4::FdcanPeripheral::cccrCce |
-                  fil::stm32g4::FdcanPeripheral::cccrDar);
+              fil::stm32g4::FdcanPeripheral::cccrInit | fil::stm32g4::FdcanPeripheral::cccrCce | fil::stm32g4::FdcanPeripheral::cccrDar);
     writeWord(sender, fil::stm32g4::FdcanPeripheral::cccrOffset,
               fil::stm32g4::FdcanPeripheral::cccrDar);
     writeWord(sender, fil::stm32g4::FdcanPeripheral::txbcieOffset, 1U);
@@ -1392,8 +1372,7 @@ TEST(FdcanTest, DisableAutomaticRetransmissionCancelsFailedFrame) {
         << "unsuccessful DAR transmission is reported as cancelled";
     EXPECT_NE(readWord(sender, fil::stm32g4::FdcanPeripheral::irOffset) &
                   fil::stm32g4::FdcanPeripheral::interruptTransmissionCancellationFinished, 0U);
-    EXPECT_EQ(readWord(sender, fil::stm32g4::FdcanPeripheral::txefsOffset) & 0x7U, 0U)
-        << "a disturbed DAR transmission stores no Tx event";
+    EXPECT_EQ(readWord(sender, fil::stm32g4::FdcanPeripheral::txefsOffset) & 0x7U, 0U) << "a disturbed DAR transmission stores no Tx event";
     EXPECT_EQ(bus.queuedTransmissions(), 0U);
 }
 
@@ -1405,8 +1384,7 @@ TEST(FdcanTest, SuccessfulDarTransmissionUsesEventTypeTen) {
     auto& receiver = link.receiver;
     link.attachBoth();
     writeWord(sender, fil::stm32g4::FdcanPeripheral::cccrOffset,
-              fil::stm32g4::FdcanPeripheral::cccrInit | fil::stm32g4::FdcanPeripheral::cccrCce |
-                  fil::stm32g4::FdcanPeripheral::cccrDar);
+              fil::stm32g4::FdcanPeripheral::cccrInit | fil::stm32g4::FdcanPeripheral::cccrCce | fil::stm32g4::FdcanPeripheral::cccrDar);
     writeWord(sender, fil::stm32g4::FdcanPeripheral::cccrOffset,
               fil::stm32g4::FdcanPeripheral::cccrDar);
     startController(receiver);
@@ -1449,8 +1427,7 @@ TEST(FdcanTest, ProtocolStatusReportsFdReceiveFlagsAndReadClear) {
     EXPECT_EQ((psr >> 8U) & 0x7U, 0U) << "DLEC clears after an FD+BRS data phase";
     EXPECT_EQ((psr >> 3U) & 0x3U, 1U);
     const std::uint32_t cleared = readWord(controller, fil::stm32g4::FdcanPeripheral::psrOffset);
-    EXPECT_EQ(cleared & ((1U << 11U) | (1U << 12U) | (1U << 13U) | (1U << 14U)), 0U)
-        << "PSR read clears RESI/RBRS/RFDF/PXE";
+    EXPECT_EQ(cleared & ((1U << 11U) | (1U << 12U) | (1U << 13U) | (1U << 14U)), 0U) << "PSR read clears RESI/RBRS/RFDF/PXE";
     EXPECT_EQ(cleared & 0x7U, 7U) << "PSR read sets LEC=7";
     EXPECT_EQ((cleared >> 8U) & 0x7U, 7U) << "PSR read sets DLEC=7";
 
@@ -1469,8 +1446,7 @@ TEST(FdcanTest, ProtocolStatusReportsFdReceiveFlagsAndReadClear) {
     writeWord(compensated, fil::stm32g4::FdcanPeripheral::tdcrOffset, 0x12U);
     startController(compensated);
     psr = readWord(compensated, fil::stm32g4::FdcanPeripheral::psrOffset);
-    EXPECT_EQ((psr >> 16U) & 0x7fU, 0x12U)
-        << "PSR.TDCV exposes TDCR.TDCO when transmitter delay compensation is enabled";
+    EXPECT_EQ((psr >> 16U) & 0x7fU, 0x12U) << "PSR.TDCV exposes TDCR.TDCO when transmitter delay compensation is enabled";
 }
 
 // Spec: ISO 11898-1 error management: an error-passive receiver still
@@ -1496,8 +1472,7 @@ TEST(FdcanTest, ErrorPassiveReceiverAcknowledgesAndReceives) {
     writeWord(sender, fil::stm32g4::FdcanPeripheral::txbarOffset, 1U);
     runFor(loop, 1'000'000U);
 
-    EXPECT_EQ(readWord(sender, fil::stm32g4::FdcanPeripheral::txbtoOffset) & 1U, 1U)
-        << "the error-passive receiver acknowledged the frame";
+    EXPECT_EQ(readWord(sender, fil::stm32g4::FdcanPeripheral::txbtoOffset) & 1U, 1U) << "the error-passive receiver acknowledged the frame";
     EXPECT_EQ(sender.transmitErrorCounter(), 0U);
     EXPECT_EQ(readWord(receiver, fil::stm32g4::FdcanPeripheral::rxf0sOffset) & 0x0fU, 1U);
 }

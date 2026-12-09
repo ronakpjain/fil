@@ -16,8 +16,7 @@ namespace {
 class TempConfigs {
 public:
     [[nodiscard]] std::filesystem::path write(
-        const std::filesystem::path& relative, const std::string_view contents
-    ) const { return directory_.write(relative, contents); }
+        const std::filesystem::path& relative, const std::string_view contents ) const { return directory_.write(relative, contents); }
 
     [[nodiscard]] const std::filesystem::path& root() const noexcept { return directory_.root(); }
 
@@ -26,10 +25,8 @@ private:
 };
 
 TEST(ConfigTest, ChecksNumericHelpers) {
-    EXPECT_TRUE(fil::saturatingAdd(std::uint8_t{250U}, std::uint8_t{10U}) == 255U)
-        << "saturating addition clamps unsigned overflow";
-    EXPECT_TRUE(fil::saturatingAdd(std::uint64_t{40U}, std::uint8_t{2U}) == 42U)
-        << "saturating addition accepts narrower operands";
+    EXPECT_TRUE(fil::saturatingAdd(std::uint8_t{250U}, std::uint8_t{10U}) == 255U) << "saturating addition clamps unsigned overflow";
+    EXPECT_TRUE(fil::saturatingAdd(std::uint64_t{40U}, std::uint8_t{2U}) == 42U) << "saturating addition accepts narrower operands";
     EXPECT_TRUE(
         fil::rangeFits(4U, 4U, 8U) && !fil::rangeFits(5U, 4U, 8U) && !fil::rangeFits(-1, 1U, 8U))
         << "range checks handle boundaries and signed rejection";
@@ -91,18 +88,15 @@ TEST(ConfigTest, LoadsMcuAndBoardConfig) {
     EXPECT_TRUE(mcu && mcu.value().ccm_sram_base == 0x10000000U) << "loads CCM SRAM address";
     EXPECT_TRUE(mcu && mcu.value().hse_hz == 16'000'000U) << "loads HSE frequency";
     EXPECT_TRUE(board && board.value().name == "test-board") << "loads board name";
-    EXPECT_TRUE(board && board.value().mcu_path == mcu_path.lexically_normal())
-        << "resolves MCU path against config directory";
+    EXPECT_TRUE(board && board.value().mcu_path == mcu_path.lexically_normal()) << "resolves MCU path against config directory";
     EXPECT_TRUE(
         board && board.value().elf_path == (files.root() / "firmware/test.elf").lexically_normal())
         << "resolves ELF path against config directory";
     EXPECT_TRUE(board && board.value().run.max_instructions == 9000) << "loads run limits";
     EXPECT_TRUE(board && board.value().gpio.size() == 2 && board.value().gpio[1].trace) << "loads GPIO pin definitions";
-    EXPECT_TRUE(board && board.value().can.size() == 1 && board.value().can[0].bus == "vehicle")
-        << "loads CAN attachment";
+    EXPECT_TRUE(board && board.value().can.size() == 1 && board.value().can[0].bus == "vehicle") << "loads CAN attachment";
     EXPECT_TRUE(
-        board && board.value().usart.size() == 1 && board.value().usart[0].scripted_rx.size() == 3)
-        << "loads USART script";
+        board && board.value().usart.size() == 1 && board.value().usart[0].scripted_rx.size() == 3) << "loads USART script";
     EXPECT_TRUE(board && board.value().adc[0].channels.at(3).period_ms == 50) << "loads ADC waveform";
     EXPECT_TRUE(board && board.value().spi[0].device == "echo") << "loads SPI attachment";
 }
@@ -155,17 +149,13 @@ TEST(ConfigTest, LoadsNetworkConfig) {
 TEST(ConfigTest, RejectsMalformedConfigs) {
     TempConfigs files;
     const auto unknown_path = files.write(
-        "unknown.json", R"({"schema_version":1,"name":"x","mcu":"m","elf":"e","surprise":true})"
-    );
+        "unknown.json", R"({"schema_version":1,"name":"x","mcu":"m","elf":"e","surprise":true})" );
     const auto duplicate_path = files.write(
-        "duplicate.json", R"({"schema_version":1,"name":"x","name":"y","mcu":"m","elf":"e"})"
-    );
+        "duplicate.json", R"({"schema_version":1,"name":"x","name":"y","mcu":"m","elf":"e"})" );
     const auto missing_path = files.write(
-        "missing.json", R"({"schema_version":1,"name":"x","mcu":"m"})"
-    );
+        "missing.json", R"({"schema_version":1,"name":"x","mcu":"m"})" );
     const auto bad_address_path = files.write(
-        "bad-address.json", R"({"schema_version":1,"name":"x","mcu":"m","elf":"e","vector_base":"0xnope"})"
-    );
+        "bad-address.json", R"({"schema_version":1,"name":"x","mcu":"m","elf":"e","vector_base":"0xnope"})" );
 
     const auto unknown = fil::config::loadBoardConfig(unknown_path);
     const auto duplicate = fil::config::loadBoardConfig(duplicate_path);
@@ -174,16 +164,12 @@ TEST(ConfigTest, RejectsMalformedConfigs) {
     const auto absent = fil::config::loadBoardConfig(files.root() / "absent.json");
 
     EXPECT_TRUE(!unknown && unknown.error().message.find("unknown key") != std::string::npos) << "rejects unknown keys";
-    EXPECT_TRUE(!duplicate && duplicate.error().category == fil::ErrorCategory::parse)
-        << "rejects duplicate keys while parsing";
+    EXPECT_TRUE(!duplicate && duplicate.error().category == fil::ErrorCategory::parse) << "rejects duplicate keys while parsing";
     EXPECT_TRUE(
-        !missing && missing.error().message.find("missing required key 'elf'") != std::string::npos)
-        << "rejects missing keys";
+        !missing && missing.error().message.find("missing required key 'elf'") != std::string::npos) << "rejects missing keys";
     EXPECT_TRUE(
-        !bad_address && bad_address.error().message.find("invalid value") != std::string::npos)
-        << "rejects malformed addresses";
-    EXPECT_TRUE(!absent && absent.error().category == fil::ErrorCategory::io)
-        << "reports missing config files as IO errors";
+        !bad_address && bad_address.error().message.find("invalid value") != std::string::npos) << "rejects malformed addresses";
+    EXPECT_TRUE(!absent && absent.error().category == fil::ErrorCategory::io) << "reports missing config files as IO errors";
     EXPECT_TRUE(
         !duplicate && duplicate.error().source.has_value() && duplicate.error().source->line == 1)
         << "parse errors contain source locations";

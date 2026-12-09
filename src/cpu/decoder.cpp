@@ -13,8 +13,7 @@ template <std::uint32_t Bits>
 constexpr std::int32_t signExtend(const std::uint32_t v) noexcept {
     constexpr std::uint32_t sign = 1U << (Bits - 1U), mask = (1U << Bits) - 1U;
     const std::uint32_t n = v & mask;
-    return (n & sign) ? static_cast<std::int32_t>(static_cast<std::int64_t>(n) - (std::int64_t{1} << Bits))
-                      : static_cast<std::int32_t>(n);
+    return (n & sign) ? static_cast<std::int32_t>(static_cast<std::int64_t>(n) - (std::int64_t{1} << Bits)) : static_cast<std::int32_t>(n);
 }
 
 DecodedInstruction base16(const std::uint16_t raw, const InstrKind kind, const OperandForm form = OperandForm::none) noexcept {
@@ -136,8 +135,7 @@ std::optional<DecodedInstruction> decodeImmXfer16(const std::uint16_t raw) {
     const std::uint16_t fam = raw & 0xf000U;
     const bool load = (raw & 0x0800U) != 0U;
     const InstrKind k = fam == 0x7000U ? (load ? InstrKind::ldrb : InstrKind::strb)
-                      : fam == 0x8000U ? (load ? InstrKind::ldrh : InstrKind::strh)
-                                       : (load ? InstrKind::ldr : InstrKind::str);
+                      : fam == 0x8000U ? (load ? InstrKind::ldrh : InstrKind::strh) : (load ? InstrKind::ldr : InstrKind::str);
     const std::uint32_t scale = fam == 0x7000U ? 1U : fam == 0x8000U ? 2U : 4U;
     auto r = base16(raw, k, OperandForm::immediate);
     r.rd = static_cast<std::uint8_t>(raw & 7U);

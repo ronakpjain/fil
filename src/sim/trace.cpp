@@ -86,8 +86,7 @@ std::uint64_t TraceRecorder::record(
     const SimTimeNs time_ns, std::string source, std::string type, std::vector<TraceField> fields) {
     if (!enabled_) return next_sequence_;
     if (!passesFilter(type)) { return capture_mode_ == CaptureMode::lane_buffered ? next_sequence_ : next_sequence_++; }
-    if (capture_mode_ == CaptureMode::lane_buffered && currentLane() != coordinator_lane
-        && currentLane() < lane_records_.size()) {
+    if (capture_mode_ == CaptureMode::lane_buffered && currentLane() != coordinator_lane && currentLane() < lane_records_.size()) {
         lane_records_[currentLane()].push_back({time_ns, 0U, std::move(source), std::move(type), std::move(fields)});
         return next_sequence_;
     }
@@ -97,8 +96,7 @@ std::uint64_t TraceRecorder::record(
 }
 
 std::uint64_t TraceRecorder::recordCanFrame(
-    const SimTimeNs time_ns, std::string source, const bool transmit,
-    const CanTraceFrame& frame, std::string bus, std::string origin) {
+    const SimTimeNs time_ns, std::string source, const bool transmit, const CanTraceFrame& frame, std::string bus, std::string origin) {
     if (!enabled_) return next_sequence_;
     const char* type = transmit ? "can_tx" : "can_rx";
     if (!passesFilter(type)) { return capture_mode_ == CaptureMode::lane_buffered ? next_sequence_ : next_sequence_++; }

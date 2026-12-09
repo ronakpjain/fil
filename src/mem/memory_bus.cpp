@@ -161,8 +161,7 @@ MemoryBus::Region* MemoryBus::find(const std::uint32_t address) {
 Result<void> MemoryBus::loadBytes(
     const std::uint32_t address, const std::span<const std::uint8_t> bytes ) {
     if (bytes.empty()) return {};
-    if (bytes.size() > std::numeric_limits<std::uint32_t>::max()
-        || !validRange(address, static_cast<std::uint32_t>(bytes.size()))) {
+    if (bytes.size() > std::numeric_limits<std::uint32_t>::max() || !validRange(address, static_cast<std::uint32_t>(bytes.size()))) {
         return mapError("load byte range wraps target address space");
     }
     Region* region = find(address);
@@ -248,8 +247,7 @@ void MemoryBus::recordBackedWatchWrite(
 }
 
 MemoryResult<std::uint64_t> MemoryBus::read(
-    const std::uint32_t address, const AccessSize size, const AccessContext& context, const std::uint32_t alias_depth
-) const {
+    const std::uint32_t address, const AccessSize size, const AccessContext& context, const std::uint32_t alias_depth ) const {
     const std::uint32_t width = byteCount(size);
     if (!validRange(address, width)) {
         return makeFault(BusFaultReason::address_overflow, address, size, context, {},
@@ -396,8 +394,7 @@ MemoryResult<std::uint64_t> MemoryBus::write64(const std::uint32_t address, cons
 }
 
 bool MemoryBus::tryFastRead(
-    const std::uint32_t address, const AccessSize size, std::uint64_t& value_out, const AccessContext context
-) const noexcept {
+    const std::uint32_t address, const AccessSize size, std::uint64_t& value_out, const AccessContext context ) const noexcept {
     const std::uint32_t width = byteCount(size);
     if (!validRange(address, width)) return false;
     const Region* region = find(address);
@@ -422,8 +419,7 @@ bool MemoryBus::tryFastRead32(
 }
 
 bool MemoryBus::tryFastWrite(
-    const std::uint32_t address, const AccessSize size, const std::uint64_t value, const AccessContext context
-) noexcept {
+    const std::uint32_t address, const AccessSize size, const std::uint64_t value, const AccessContext context ) noexcept {
     const std::uint32_t width = byteCount(size);
     if (!validRange(address, width)) return false;
     Region* region = find(address);
@@ -492,8 +488,7 @@ bool MemoryBus::containsWritableRange(const std::uint32_t address, const std::ui
         if (depth == maximum_alias_depth || !region->containsRange(address, width)) return false;
         region = find(region->alias_target + (address - region->info.base));
     }
-    return region != nullptr && region->info.kind != RegionKind::mmio
-        && region->info.writable && region->containsRange(address, width);
+    return region != nullptr && region->info.kind != RegionKind::mmio && region->info.writable && region->containsRange(address, width);
 }
 
 bool MemoryBus::containsWritableRamRange(const std::uint32_t address, const std::uint64_t size) const noexcept {
@@ -501,8 +496,7 @@ bool MemoryBus::containsWritableRamRange(const std::uint32_t address, const std:
     const auto width = static_cast<std::uint32_t>(size);
     if (!validRange(address, width)) return false;
     const Region* region = find(address);
-    return region != nullptr && region->info.kind == RegionKind::ram
-        && region->info.writable && region->containsRange(address, width);
+    return region != nullptr && region->info.kind == RegionKind::ram && region->info.writable && region->containsRange(address, width);
 }
 
 bool MemoryBus::isMmioRange(const std::uint32_t address, const std::uint32_t size) const noexcept {
@@ -512,12 +506,10 @@ bool MemoryBus::isMmioRange(const std::uint32_t address, const std::uint32_t siz
 }
 
 bool MemoryBus::isMmioDeviceRange(
-    const std::uint32_t address, const std::uint32_t size, const MmioDevice& device, const std::uint32_t expected_offset
-) const noexcept {
+    const std::uint32_t address, const std::uint32_t size, const MmioDevice& device, const std::uint32_t expected_offset ) const noexcept {
     if (!validRange(address, size)) return false;
     const Region* region = find(address);
-    return region != nullptr && region->info.kind == RegionKind::mmio
-        && region->device == &device && region->containsRange(address, size)
+    return region != nullptr && region->info.kind == RegionKind::mmio && region->device == &device && region->containsRange(address, size)
         && address - region->info.base == expected_offset;
 }
 

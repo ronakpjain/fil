@@ -81,10 +81,8 @@ struct RunTotals {
 };
 
 RunTotals runInterpreter(
-    Machine& m, const std::uint64_t ins_budget,
-    const std::uint64_t cyc_budget, const std::uint32_t seq_stall,
-    const std::uint32_t nonseq_stall, const bool init_have_fetch = false,
-    const std::uint32_t init_fetch_end = 0U ) {
+    Machine& m, const std::uint64_t ins_budget, const std::uint64_t cyc_budget, const std::uint32_t seq_stall,
+    const std::uint32_t nonseq_stall, const bool init_have_fetch = false, const std::uint32_t init_fetch_end = 0U ) {
     RunTotals t;
     t.have_fetch = init_have_fetch;
     t.fetch_end = init_fetch_end;
@@ -107,11 +105,9 @@ RunTotals runInterpreter(
 }
 
 RunTotals runWithJit(
-    Machine& m, NativeJit& jit,
-    const std::uint64_t ins_budget, const std::uint64_t cyc_budget,
+    Machine& m, NativeJit& jit, const std::uint64_t ins_budget, const std::uint64_t cyc_budget,
     const std::uint32_t seq_stall, const std::uint32_t nonseq_stall,
-    const bool init_have_fetch = false, const std::uint32_t init_fetch_end = 0U
-) {
+    const bool init_have_fetch = false, const std::uint32_t init_fetch_end = 0U ) {
     RunTotals t;
     t.have_fetch = init_have_fetch;
     t.fetch_end = init_fetch_end;
@@ -145,8 +141,7 @@ RunTotals runWithJit(
 }
 
 void expectIdentical(
-    const Machine& ref, const RunTotals& ref_t, const Machine& got, const RunTotals& got_t
-) {
+    const Machine& ref, const RunTotals& ref_t, const Machine& got, const RunTotals& got_t ) {
     EXPECT_EQ(got_t.instructions, ref_t.instructions);
     EXPECT_EQ(got_t.cycles, ref_t.cycles);
     EXPECT_EQ(got_t.have_fetch, ref_t.have_fetch);
@@ -542,8 +537,7 @@ TEST(NativeJitUnifiedTest, NarrowWideAndShiftedScalarAccessesRetireNatively) {
         const auto half = native.bus.read16(base + 2U, {});
         const auto shifted = native.bus.read32(base + 0x50U, {});
         const auto wide = native.bus.read32(base + 0x180U, {});
-        ASSERT_TRUE(static_cast<bool>(byte) && static_cast<bool>(half)
-            && static_cast<bool>(shifted) && static_cast<bool>(wide));
+        ASSERT_TRUE(static_cast<bool>(byte) && static_cast<bool>(half) && static_cast<bool>(shifted) && static_cast<bool>(wide));
         EXPECT_EQ(byte.value(), 0xC3U);
         EXPECT_EQ(half.value(), 0xA5C3U);
         EXPECT_EQ(shifted.value(), 0x11223344U);
@@ -737,8 +731,7 @@ TEST(NativeJitUnifiedTest, PushPopRoundTripHitsHighRegistersAndSpRelativeSlots) 
         const auto slot1 = native.bus.read32(kSp - 12U, {});
         const auto slot2 = native.bus.read32(kSp - 8U, {});
         const auto slot3 = native.bus.read32(kSp - 4U, {});
-        ASSERT_TRUE(static_cast<bool>(slot0) && static_cast<bool>(slot1)
-            && static_cast<bool>(slot2) && static_cast<bool>(slot3));
+        ASSERT_TRUE(static_cast<bool>(slot0) && static_cast<bool>(slot1) && static_cast<bool>(slot2) && static_cast<bool>(slot3));
         EXPECT_EQ(slot0.value(), 0x44U);
         EXPECT_EQ(slot1.value(), kHigh8);
         EXPECT_EQ(slot2.value(), kHigh9);

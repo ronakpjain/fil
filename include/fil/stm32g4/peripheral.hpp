@@ -90,8 +90,7 @@ public:
         std::uint32_t word_offset, std::uint32_t value, const mem::AccessContext& context )>;
 
     RegisterPeripheral(
-        std::string name, std::uint32_t register_block_size,
-        sim::EventLoop* event_loop = nullptr, sim::TraceRecorder* trace = nullptr );
+        std::string name, std::uint32_t register_block_size, sim::EventLoop* event_loop = nullptr, sim::TraceRecorder* trace = nullptr );
     ~RegisterPeripheral() override;
 
     RegisterPeripheral(const RegisterPeripheral&) = delete;
@@ -103,8 +102,7 @@ public:
         std::uint32_t offset, mem::AccessSize size, const mem::AccessContext& context ) override;
 
     [[nodiscard]] mem::MemoryResult<std::uint64_t> write(
-        std::uint32_t offset, mem::AccessSize size, std::uint64_t value, const mem::AccessContext& context
-    ) override;
+        std::uint32_t offset, mem::AccessSize size, std::uint64_t value, const mem::AccessContext& context ) override;
 
     [[nodiscard]] std::string_view name() const noexcept override { return name_; }
     [[nodiscard]] std::uint32_t size() const noexcept { return block_size_; }
@@ -213,8 +211,7 @@ protected:
 
 private:
     [[nodiscard]] mem::BusFault accessFault(
-        std::uint32_t offset, mem::AccessSize size, const mem::AccessContext& context, std::string message
-    ) const;
+        std::uint32_t offset, mem::AccessSize size, const mem::AccessContext& context, std::string message ) const;
 
     [[nodiscard]] bool validRegisterOffset(std::uint32_t word_offset) const noexcept;
     [[nodiscard]] std::uint32_t applyReadPolicy(
@@ -254,15 +251,13 @@ struct PeripheralAccess {
 class UnknownMmioDevice final : public mem::MmioDevice {
 public:
     explicit UnknownMmioDevice(
-        std::string name = "unknown-mmio", std::uint32_t absolute_base = 0,
-        bool strict = false, std::uint64_t default_read_value = 0,
+        std::string name = "unknown-mmio", std::uint32_t absolute_base = 0, bool strict = false, std::uint64_t default_read_value = 0,
         sim::EventLoop* event_loop = nullptr, sim::TraceRecorder* trace = nullptr );
 
     [[nodiscard]] mem::MemoryResult<std::uint64_t> read(
         std::uint32_t offset, mem::AccessSize size, const mem::AccessContext& context ) override;
     [[nodiscard]] mem::MemoryResult<std::uint64_t> write(
-        std::uint32_t offset, mem::AccessSize size, std::uint64_t value, const mem::AccessContext& context
-    ) override;
+        std::uint32_t offset, mem::AccessSize size, std::uint64_t value, const mem::AccessContext& context ) override;
     [[nodiscard]] std::string_view name() const noexcept override { return name_; }
 
     void setStrict(bool strict) noexcept { strict_ = strict; }
@@ -273,8 +268,7 @@ public:
 
 private:
     [[nodiscard]] mem::BusFault fault(
-        std::uint32_t offset, mem::AccessSize size, const mem::AccessContext& context, std::string message
-    ) const;
+        std::uint32_t offset, mem::AccessSize size, const mem::AccessContext& context, std::string message ) const;
     [[nodiscard]] sim::SimTimeNs currentTime() const noexcept;
     void traceAccess(const PeripheralAccess& access);
 
@@ -373,16 +367,14 @@ public:
      * The register offsets are RCC-relative (AHB1/2/3ENR, APB1ENR1/2, APB2ENR).
      */
     void subscribeClockGate(
-        std::string_view name, std::uint32_t enable_register, std::uint32_t enable_bit, ClockGateCallback callback
-    );
+        std::string_view name, std::uint32_t enable_register, std::uint32_t enable_bit, ClockGateCallback callback );
 
     /**
      * @brief Calls back on the rising edge of one RCC reset bit.
      *
      * The register offsets are RCC-relative (AHB1/2/3RSTR, APB1RSTR1/2,
      * APB2RSTR). Only the selected peripheral/group is reset by the subscriber. */ void subscribePeripheralReset(
-        std::string_view name, std::uint32_t reset_register, std::uint32_t reset_bit, PeripheralResetCallback callback
-    );
+        std::string_view name, std::uint32_t reset_register, std::uint32_t reset_bit, PeripheralResetCallback callback );
 
     [[nodiscard]] bool clockGateEnabled(
         std::uint32_t enable_register, std::uint32_t enable_bit ) const noexcept;
@@ -652,8 +644,7 @@ private:
     void updateInterruptLevel();
     /** @brief Advances one key write; true when the second key completes the sequence. */
     static bool advanceKeySequence(
-        KeySequence& sequence, std::uint32_t value, std::uint32_t first_key, std::uint32_t second_key
-    ) noexcept;
+        KeySequence& sequence, std::uint32_t value, std::uint32_t first_key, std::uint32_t second_key ) noexcept;
 
     KeySequence key_sequence_{KeySequence::idle};
     KeySequence option_key_sequence_{KeySequence::idle};
@@ -1414,8 +1405,7 @@ public:
     [[nodiscard]] mem::MemoryResult<std::uint64_t> read(
         std::uint32_t offset, mem::AccessSize size, const mem::AccessContext& context ) override;
     [[nodiscard]] mem::MemoryResult<std::uint64_t> write(
-        std::uint32_t offset, mem::AccessSize size, std::uint64_t value, const mem::AccessContext& context
-    ) override;
+        std::uint32_t offset, mem::AccessSize size, std::uint64_t value, const mem::AccessContext& context ) override;
 
     /** Sets a persistent external channel value that takes precedence over the configured provider. */
     void setChannelValue(std::uint32_t channel, std::uint16_t value);
@@ -1744,8 +1734,7 @@ public:
     using InterruptCallback = std::function<void()>;
     using DmaRequestCallback = std::function<void(bool transmit)>;
     using TargetCallback = std::function<I2cTargetResponse(
-        std::uint16_t address, bool read, std::span<const std::uint8_t> write_data, sim::SimTimeNs time_ns
-    )>;
+        std::uint16_t address, bool read, std::span<const std::uint8_t> write_data, sim::SimTimeNs time_ns )>;
     using WriteCallback = std::function<void(std::span<const std::uint8_t> data, sim::SimTimeNs time_ns)>;
 
     explicit I2cPeripheral(

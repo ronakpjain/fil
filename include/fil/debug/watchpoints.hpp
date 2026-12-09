@@ -186,8 +186,7 @@ public:
         std::vector<sim::Watchpoint> watchpoints;
         watchpoints.reserve(specs_.size());
         for (const SpecState& state : specs_) {
-            if (!state.spec.stop || state.spec.value || state.spec.access_width
-                || state.spec.maximum_triggers != 0U) continue;
+            if (!state.spec.stop || state.spec.value || state.spec.access_width || state.spec.maximum_triggers != 0U) continue;
             watchpoints.push_back(sim::Watchpoint{
                 state.spec.address, state.spec.width, state.spec.access,
             });

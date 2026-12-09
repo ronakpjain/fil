@@ -190,8 +190,7 @@ public:
     [[nodiscard]] bool containsWritableRamRange(std::uint32_t address, std::uint64_t size) const noexcept;
     [[nodiscard]] bool isMmioRange(std::uint32_t address, std::uint32_t size) const noexcept;
     [[nodiscard]] bool isMmioDeviceRange(
-        std::uint32_t address, std::uint32_t size,
-        const MmioDevice& device, std::uint32_t expected_offset) const noexcept;
+        std::uint32_t address, std::uint32_t size, const MmioDevice& device, std::uint32_t expected_offset) const noexcept;
 
     void setSharedMmioTrapping(bool enabled) noexcept { trap_shared_mmio_ = enabled; }
     [[nodiscard]] bool sharedMmioTrapping() const noexcept { return trap_shared_mmio_; }
@@ -216,19 +215,16 @@ private:
     [[nodiscard]] MemoryResult<std::uint64_t> read(
         std::uint32_t address, AccessSize size, const AccessContext& context, std::uint32_t alias_depth) const;
     [[nodiscard]] MemoryResult<std::uint64_t> write(
-        std::uint32_t address, AccessSize size, std::uint64_t value,
-        const AccessContext& context, std::uint32_t alias_depth);
+        std::uint32_t address, AccessSize size, std::uint64_t value, const AccessContext& context, std::uint32_t alias_depth);
     [[nodiscard]] Result<void> addRegion(std::unique_ptr<Region> region);
     [[nodiscard]] const Region* find(std::uint32_t address) const;
     [[nodiscard]] Region* find(std::uint32_t address);
     [[nodiscard]] bool interceptsFlashStore(const Region& region, const AccessContext& context) const noexcept;
     [[nodiscard]] bool watchingGuest(const AccessContext& context) const noexcept {
-        return access_watch_log_enabled_ && context.type != AccessType::debug
-            && (context.cpu_data_access || context.pc != 0U);
+        return access_watch_log_enabled_ && context.type != AccessType::debug && (context.cpu_data_access || context.pc != 0U);
     }
     void recordBackedWatchWrite(
-        const Region& region, std::uint32_t address, std::uint32_t width,
-        std::uint64_t value, const AccessContext& context) noexcept;
+        const Region& region, std::uint32_t address, std::uint32_t width, std::uint64_t value, const AccessContext& context) noexcept;
     void chargeCpuData(
         std::uint32_t address, AccessSize size, const AccessContext& context) const noexcept;
 

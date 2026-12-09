@@ -56,7 +56,6 @@ class MonitorEndpoint : public DebugEndpoint {};
  * @return Endpoint or a structured bind/resolve failure.
  */
 [[nodiscard]] Result<std::unique_ptr<MonitorEndpoint>> createTcpMonitorEndpoint(
-    sim::Board& board, const std::string& bind_address, std::uint16_t port, std::uint16_t& bound_port
-);
+    sim::Board& board, const std::string& bind_address, std::uint16_t port, std::uint16_t& bound_port );
 
 } // namespace fil::debug

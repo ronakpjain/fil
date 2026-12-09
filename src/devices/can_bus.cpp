@@ -222,8 +222,7 @@ Result<std::uint64_t> canDurationNs(const CanFrame& frame, const std::uint32_t b
     const std::uint64_t data_bits =
         static_cast<std::uint64_t>(counts.value().total - counts.value().before_data);
     constexpr std::uint64_t scale = 1'000'000'000ULL;
-    if (nominal_bits > std::numeric_limits<std::uint64_t>::max() / scale
-        || data_bits > std::numeric_limits<std::uint64_t>::max() / scale) {
+    if (nominal_bits > std::numeric_limits<std::uint64_t>::max() / scale || data_bits > std::numeric_limits<std::uint64_t>::max() / scale) {
         return Error{ErrorCategory::invalid_argument,
                      "CAN frame duration overflows nanoseconds", std::nullopt};
     }
@@ -368,8 +367,7 @@ void VirtualCanBus::failSender(const NodeId sender, const std::uint64_t time_ns)
 }
 
 void VirtualCanBus::trace(
-    const CanTraceRecord::Direction direction, const std::uint64_t time_ns,
-    const std::string& node, const CanFrame& frame ) {
+    const CanTraceRecord::Direction direction, const std::uint64_t time_ns, const std::string& node, const CanFrame& frame ) {
     if (trace_callback_) {
         // Keep the active sink alive if it replaces itself reentrantly.
         const auto callback = trace_callback_;
@@ -607,8 +605,7 @@ void VirtualCanBus::completeInFlight() {
 }
 
 Result<void> VirtualCanBus::send(
-    const NodeId sender, const CanFrame& frame, const std::uint64_t time_ns, CompletionCallback completion,
-    StartCallback start ) {
+    const NodeId sender, const CanFrame& frame, const std::uint64_t time_ns, CompletionCallback completion, StartCallback start ) {
     auto valid = validate(frame);
     if (!valid) return valid.error();
     Node* node = find(sender);

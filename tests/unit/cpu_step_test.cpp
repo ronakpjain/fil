@@ -31,8 +31,7 @@ public:
     fil::mem::MemoryResult<std::uint64_t> read(
         std::uint32_t, fil::mem::AccessSize, const fil::mem::AccessContext& ) override { return std::uint64_t{0}; }
     fil::mem::MemoryResult<std::uint64_t> write(
-        std::uint32_t, fil::mem::AccessSize, std::uint64_t, const fil::mem::AccessContext&
-    ) override { ++writes; return std::uint64_t{0}; }
+        std::uint32_t, fil::mem::AccessSize, std::uint64_t, const fil::mem::AccessContext& ) override { ++writes; return std::uint64_t{0}; }
     std::string_view name() const noexcept override { return "shared-mmio"; }
     fil::mem::MmioDomain domain(
         std::uint32_t, fil::mem::AccessSize ) const noexcept override { return fil::mem::MmioDomain::shared; }
@@ -197,8 +196,7 @@ TEST_F(CpuStepTest, ResetUsesElfVectorsAndSelectsActiveStack) {
     EXPECT_TRUE(cpu.reset(image.value())) << "accepts Thumb reset vector";
     EXPECT_TRUE(cpu.state().msp == image.value().initialMsp()) << "reset initializes MSP from vector";
     EXPECT_TRUE(cpu.state().r[15] == (image.value().resetHandler() & ~1U)) << "reset clears stored PC Thumb bit";
-    EXPECT_TRUE(cpu.state().thumb && (cpu.state().xpsr & fil::cpu::xpsr_t) != 0U)
-        << "reset establishes Thumb xPSR state";
+    EXPECT_TRUE(cpu.state().thumb && (cpu.state().xpsr & fil::cpu::xpsr_t) != 0U) << "reset establishes Thumb xPSR state";
 
     cpu.state().psp = 0x20000080U;
     cpu.state().control = 2U;
@@ -224,10 +222,8 @@ TEST_F(CpuStepTest, RunsFromMaterializedElfResetVector) {
     EXPECT_TRUE(cpu.reset(image.value())) << "resets CPU at materialized ELF handler";
 
     const auto result = cpu.run(8);
-    EXPECT_TRUE(result.reason == fil::cpu::StopReason::breakpoint && result.instructions == 3U)
-        << "runs actual ELF reset handler to BKPT";
-    EXPECT_TRUE(cpu.state().r[0] == ram_base && cpu.state().r[1] == ram_base + 4U)
-        << "ELF literal loads use aligned architectural PC";
+    EXPECT_TRUE(result.reason == fil::cpu::StopReason::breakpoint && result.instructions == 3U) << "runs actual ELF reset handler to BKPT";
+    EXPECT_TRUE(cpu.state().r[0] == ram_base && cpu.state().r[1] == ram_base + 4U) << "ELF literal loads use aligned architectural PC";
 }
 
 // Spec: DDI0403 A5.1/A5.3: Thumb instructions are 16 or 32 bits; a 32-bit
@@ -244,10 +240,8 @@ TEST_F(CpuStepTest, FetchesSixteenAndThirtyTwoBitInstructions) {
 
     const auto wide = cpu.step();
     EXPECT_TRUE(wide.reason == fil::cpu::StopReason::step_complete) << "steps a 32-bit MOVW";
-    EXPECT_TRUE(wide.diagnostic.raw == 0xf2412034U && wide.diagnostic.instruction_size == 4U)
-        << "reports both wide halfwords";
-    EXPECT_TRUE(cpu.state().r[0] == 0x1234U && cpu.state().r[15] == flash_base + 6U)
-        << "executes wide instruction and advances by four";
+    EXPECT_TRUE(wide.diagnostic.raw == 0xf2412034U && wide.diagnostic.instruction_size == 4U) << "reports both wide halfwords";
+    EXPECT_TRUE(cpu.state().r[0] == 0x1234U && cpu.state().r[15] == flash_base + 6U) << "executes wide instruction and advances by four";
 }
 
 // MODEL CONTRACT (spec-undefined): ARMv7-M requires a DSB/ISB and cache
@@ -255,8 +249,7 @@ TEST_F(CpuStepTest, FetchesSixteenAndThirtyTwoBitInstructions) {
 // model's automatic decoded-instruction invalidation is simulator policy.
 TEST_F(CpuStepTest, InvalidatesDecodedInstructionsAfterExecutableWrites) {
     fil::mem::MemoryBus bus;
-    EXPECT_TRUE(bus.mapRam(ram_base, 16U, "self-modifying-code", true).hasValue())
-        << "maps executable RAM for decoded-cache invalidation";
+    EXPECT_TRUE(bus.mapRam(ram_base, 16U, "self-modifying-code", true).hasValue()) << "maps executable RAM for decoded-cache invalidation";
     const auto first_code = halfwords({0x2001U}); // movs r0, #1
     EXPECT_TRUE(bus.loadBytes(ram_base, first_code).hasValue()) << "loads first self-modifying instruction";
     fil::cpu::CortexM4 cpu(bus);
@@ -282,8 +275,7 @@ TEST_F(CpuStepTest, YieldsAndRestartsBeforeSharedMmio) {
     bus.setSharedMmioTrapping(true);
     const auto trapped = cpu.stepFast();
     EXPECT_TRUE(trapped.reason == fil::cpu::StopReason::synchronization_required &&
-                trapped.instructions == 0U && trapped.cycles == 0U &&
-                cpu.state().r[15] == flash_base && device.writes == 0U)
+                trapped.instructions == 0U && trapped.cycles == 0U && cpu.state().r[15] == flash_base && device.writes == 0U)
         << "CPU restores its pre-instruction state at shared MMIO";
 
     bus.setSharedMmioTrapping(false);
@@ -304,8 +296,7 @@ TEST_F(CpuStepTest, ReportsDecoderAndFetchFailuresWithoutLosingPc) {
         fil::cpu::CortexM4 cpu(bus);
         prepare(cpu);
         const auto result = cpu.step();
-        EXPECT_TRUE(result.reason == fil::cpu::StopReason::undefined_instruction)
-            << "reserved encoding stops as undefined";
+        EXPECT_TRUE(result.reason == fil::cpu::StopReason::undefined_instruction) << "reserved encoding stops as undefined";
         EXPECT_TRUE(cpu.state().r[15] == flash_base) << "undefined instruction leaves PC at faulting address";
         EXPECT_TRUE(result.diagnostic.raw == 0xde00U &&
                     result.diagnostic.message.find("pc=0x08000000") != std::string::npos)
@@ -322,8 +313,7 @@ TEST_F(CpuStepTest, ReportsDecoderAndFetchFailuresWithoutLosingPc) {
                                                        fil::mem::AccessType::instruction_fetch)
             << "fetch fault retains execute access metadata";
         EXPECT_TRUE(
-            result.diagnostic.bus_fault && result.diagnostic.bus_fault->context.pc == ram_base)
-            << "fetch fault retains originating PC";
+            result.diagnostic.bus_fault && result.diagnostic.bus_fault->context.pc == ram_base) << "fetch fault retains originating PC";
     }
     {
         fil::mem::MemoryBus bus;
@@ -418,8 +408,7 @@ TEST_F(CpuStepTest, ExecutesLoadStoreWidthsAndPcPop) {
     EXPECT_TRUE(cpu.step().reason == fil::cpu::StopReason::step_complete) << "executes LDRB";
     EXPECT_TRUE(cpu.step().reason == fil::cpu::StopReason::step_complete) << "executes STRH";
     EXPECT_TRUE(cpu.step().reason == fil::cpu::StopReason::step_complete) << "executes LDRH";
-    EXPECT_TRUE(cpu.state().r[3] == 0xcdU && cpu.state().r[4] == 0xabcdU)
-        << "byte and halfword loads zero-extend correctly";
+    EXPECT_TRUE(cpu.state().r[3] == 0xcdU && cpu.state().r[4] == 0xabcdU) << "byte and halfword loads zero-extend correctly";
     const auto pop_pc = cpu.stepFast();
     EXPECT_TRUE(pop_pc.reason == fil::cpu::StopReason::step_complete) << "executes POP PC with Thumb target";
     EXPECT_TRUE(cpu.state().r[15] == 0x08000020U) << "POP PC validates and clears target Thumb bit";
@@ -491,12 +480,10 @@ TEST_F(CpuStepTest, ItAlwaysInstallsConditionBeforeConditionalVfpContextTransfer
 
     EXPECT_TRUE(cpu.step().reason == fil::cpu::StopReason::step_complete) << "executes PendSV TST.W";
     EXPECT_TRUE((cpu.state().xpsr & fil::cpu::xpsr_z) == 0U) << "TST sees basic EXC_RETURN bit set";
-    EXPECT_TRUE(cpu.step().reason == fil::cpu::StopReason::step_complete)
-        << "IT executes even when its EQ condition is false";
+    EXPECT_TRUE(cpu.step().reason == fil::cpu::StopReason::step_complete) << "IT executes even when its EQ condition is false";
     EXPECT_TRUE(cpu.state().it_state != 0U) << "IT installs its condition state unconditionally";
     const std::uint32_t original_psp = cpu.state().r[0];
-    EXPECT_TRUE(cpu.step().reason == fil::cpu::StopReason::step_complete)
-        << "false VLDMEQ slot is skipped without a fault";
+    EXPECT_TRUE(cpu.step().reason == fil::cpu::StopReason::step_complete) << "false VLDMEQ slot is skipped without a fault";
     EXPECT_TRUE(cpu.state().r[0] == original_psp) << "skipped VLDMEQ does not advance task stack pointer";
     EXPECT_TRUE(cpu.state().it_state == 0U) << "false conditional VFP slot still advances IT state";
 }
@@ -610,16 +597,14 @@ TEST_F(CpuStepTest, ExecutesExtendDoublewordAndVfpContextTransfers) {
     cpu.state().r[14] = 0x89abcdefU;
     EXPECT_TRUE(bus.write32(initial_sp - 8U, 0x11223344U).hasValue()) << "seeds first LDRD word";
     EXPECT_TRUE(bus.write32(initial_sp - 4U, 0xaabbccddU).hasValue()) << "seeds second LDRD word";
-    EXPECT_TRUE(cpu.step().reason == fil::cpu::StopReason::step_complete)
-        << "executes pre-decrement STRD with LR as Rt2";
+    EXPECT_TRUE(cpu.step().reason == fil::cpu::StopReason::step_complete) << "executes pre-decrement STRD with LR as Rt2";
     EXPECT_TRUE(cpu.state().activeSp() == initial_sp - 16U) << "STRD writeback decrements SP once";
     const auto stored_ip = bus.read32(initial_sp - 16U);
     const auto stored_lr = bus.read32(initial_sp - 12U);
     EXPECT_TRUE(stored_ip && stored_ip.value() == 0x5678U) << "STRD stores first register";
     EXPECT_TRUE(stored_lr && stored_lr.value() == 0x89abcdefU) << "STRD accepts and stores LR as second register";
     EXPECT_TRUE(cpu.step().reason == fil::cpu::StopReason::step_complete) << "executes LDRD with positive offset";
-    EXPECT_TRUE(cpu.state().r[2] == 0x11223344U && cpu.state().r[3] == 0xaabbccddU)
-        << "LDRD loads both consecutive words";
+    EXPECT_TRUE(cpu.state().r[2] == 0x11223344U && cpu.state().r[3] == 0xaabbccddU) << "LDRD loads both consecutive words";
 
     cpu.state().r[0] = ram_base + 0xc0U;
     for (std::size_t index = 16U; index < 32U; ++index) { cpu.state().s[index] = static_cast<float>(index) + 0.25F; }
@@ -628,8 +613,7 @@ TEST_F(CpuStepTest, ExecutesExtendDoublewordAndVfpContextTransfers) {
     for (std::size_t index = 16U; index < 32U; ++index) cpu.state().s[index] = 0.0F;
     EXPECT_TRUE(cpu.step().reason == fil::cpu::StopReason::step_complete) << "executes FreeRTOS VLDMIA context restore";
     EXPECT_TRUE(cpu.state().r[0] == ram_base + 0xc0U) << "VLDMIA writes back incremented base";
-    EXPECT_TRUE(cpu.state().s[16] == 16.25F && cpu.state().s[31] == 31.25F)
-        << "VFP context transfer preserves s16-s31 bits";
+    EXPECT_TRUE(cpu.state().s[16] == 16.25F && cpu.state().s[31] == 31.25F) << "VFP context transfer preserves s16-s31 bits";
 }
 
 // Spec: DDI0403 A7.7.68/69 MRS/MSR (IPSR, BASEPRI, PSP, CONTROL),
@@ -664,22 +648,18 @@ TEST_F(CpuStepTest, ExecutesSystemInstructionsAndRaisesConsumableMarkers) {
     EXPECT_TRUE(cpu.state().psp == ram_base + 0x80U) << "MSR writes aligned PSP";
     cpu.state().r[0] = 3U;
     EXPECT_TRUE(cpu.step().reason == fil::cpu::StopReason::step_complete) << "executes MSR CONTROL";
-    EXPECT_TRUE(cpu.state().control == 3U && cpu.state().activeSp() == ram_base + 0x80U)
-        << "CONTROL selects PSP in thread mode";
+    EXPECT_TRUE(cpu.state().control == 3U && cpu.state().activeSp() == ram_base + 0x80U) << "CONTROL selects PSP in thread mode";
 
     EXPECT_TRUE(
-        cpu.step().reason == fil::cpu::StopReason::step_complete && cpu.state().primask == 1U)
-        << "CPSID i masks interrupts";
+        cpu.step().reason == fil::cpu::StopReason::step_complete && cpu.state().primask == 1U) << "CPSID i masks interrupts";
     EXPECT_TRUE(
-        cpu.step().reason == fil::cpu::StopReason::step_complete && cpu.state().primask == 0U)
-        << "CPSIE i unmasks interrupts";
+        cpu.step().reason == fil::cpu::StopReason::step_complete && cpu.state().primask == 0U) << "CPSIE i unmasks interrupts";
     EXPECT_TRUE(cpu.step().reason == fil::cpu::StopReason::step_complete) << "DSB is a deterministic CPU no-op";
     EXPECT_TRUE(cpu.step().reason == fil::cpu::StopReason::step_complete) << "DMB is a deterministic CPU no-op";
     EXPECT_TRUE(cpu.step().reason == fil::cpu::StopReason::step_complete) << "ISB is a deterministic CPU no-op";
 
     EXPECT_TRUE(cpu.step().reason == fil::cpu::StopReason::step_complete) << "executes SVC";
-    EXPECT_TRUE(cpu.state().pending_exception && *cpu.state().pending_exception == 11U)
-        << "SVC requests architectural exception 11";
+    EXPECT_TRUE(cpu.state().pending_exception && *cpu.state().pending_exception == 11U) << "SVC requests architectural exception 11";
 
     cpu.state().r[14] = 0xfffffffdU;
     const std::uint32_t pc_after_bx = cpu.state().r[15] + 2U;
@@ -853,10 +833,8 @@ TEST_F(CpuStepTest, ExecutesRealScalarVfpPipeline) {
     EXPECT_TRUE(cpu.step().reason == fil::cpu::StopReason::step_complete) << "executes VCVT.F32.S32";
     EXPECT_TRUE(cpu.state().s[15] == -7.0F) << "signed integer converts to float32";
     EXPECT_TRUE(cpu.step().reason == fil::cpu::StopReason::step_complete) << "executes VCVT.S32.F32";
-    EXPECT_TRUE(std::bit_cast<std::uint32_t>(cpu.state().s[15]) == 0xfffffff9U)
-        << "float32 converts toward zero to signed integer bits";
-    EXPECT_TRUE(cpu.step().reason == fil::cpu::StopReason::step_complete)
-        << "moves converted integer bits to core register";
+    EXPECT_TRUE(std::bit_cast<std::uint32_t>(cpu.state().s[15]) == 0xfffffff9U) << "float32 converts toward zero to signed integer bits";
+    EXPECT_TRUE(cpu.step().reason == fil::cpu::StopReason::step_complete) << "moves converted integer bits to core register";
     EXPECT_TRUE(cpu.state().r[3] == 0xfffffff9U) << "converted integer reaches core register unchanged";
 }
 
@@ -884,15 +862,13 @@ TEST_F(CpuStepTest, ExecutesRemainingRealBoardIntegerEncodings) {
     cpu.state().r[2] = std::bit_cast<std::uint32_t>(-2);
     cpu.state().r[3] = 3U;
     EXPECT_TRUE(cpu.step().reason == fil::cpu::StopReason::step_complete) << "executes SMULL";
-    EXPECT_TRUE(cpu.state().r[1] == 0xfffffffaU && cpu.state().r[2] == 0xffffffffU)
-        << "SMULL writes signed low and high halves";
+    EXPECT_TRUE(cpu.state().r[1] == 0xfffffffaU && cpu.state().r[2] == 0xffffffffU) << "SMULL writes signed low and high halves";
 
     cpu.state().r[5] = 0xff01fe80U;
     cpu.state().r[7] = 0x01020390U;
     EXPECT_TRUE(cpu.step().reason == fil::cpu::StopReason::step_complete) << "executes UADD8";
     EXPECT_TRUE(cpu.state().r[5] == 0x00030110U) << "UADD8 wraps each byte independently";
-    EXPECT_TRUE((cpu.state().xpsr & fil::cpu::xpsr_ge_mask) == 0x000b0000U)
-        << "UADD8 records per-byte carry in APSR.GE";
+    EXPECT_TRUE((cpu.state().xpsr & fil::cpu::xpsr_ge_mask) == 0x000b0000U) << "UADD8 records per-byte carry in APSR.GE";
 
     cpu.state().r[3] = 0xa1b2c3d4U;
     cpu.state().r[7] = 0x11223344U;
@@ -935,17 +911,14 @@ TEST_F(CpuStepTest, HandlerFpTouchMaterializesLazyFrame) {
     cpu.state().fpscr = 0x01000000U;
     cpu.state().fp_lazy_active = true;
     cpu.state().fp_lazy_base = ram_base + 0x80U;
-    EXPECT_TRUE(cpu.step().reason == fil::cpu::StopReason::step_complete)
-        << "executes VADD in a handler with a pending lazy frame";
+    EXPECT_TRUE(cpu.step().reason == fil::cpu::StopReason::step_complete) << "executes VADD in a handler with a pending lazy frame";
     const auto stacked_s0 = bus.read32(ram_base + 0x80U, {fil::mem::AccessType::data_read, 0U});
     const auto stacked_s15 = bus.read32(ram_base + 0xbcU, {fil::mem::AccessType::data_read, 0U});
     const auto stacked_fpscr = bus.read32(ram_base + 0xc0U, {fil::mem::AccessType::data_read, 0U});
-    EXPECT_TRUE(stacked_s0 && stacked_s0.value() == std::bit_cast<std::uint32_t>(1.5F))
-        << "first FP touch pushes S0 to the reserved area";
+    EXPECT_TRUE(stacked_s0 && stacked_s0.value() == std::bit_cast<std::uint32_t>(1.5F)) << "first FP touch pushes S0 to the reserved area";
     EXPECT_TRUE(stacked_s15 && stacked_s15.value() == std::bit_cast<std::uint32_t>(-2.25F))
         << "first FP touch pushes S15 to the reserved area";
-    EXPECT_TRUE(stacked_fpscr && stacked_fpscr.value() == 0x01000000U)
-        << "first FP touch pushes FPSCR to the reserved area";
+    EXPECT_TRUE(stacked_fpscr && stacked_fpscr.value() == 0x01000000U) << "first FP touch pushes FPSCR to the reserved area";
     EXPECT_TRUE(!cpu.state().fp_lazy_active) << "first FP touch clears the pending lazy reservation";
 }
 
@@ -1135,8 +1108,7 @@ TEST_F(CpuStepTest, ExecutesDspPackingParallelAndBitfieldAdditions) {
     // GE[i] is set iff the full-precision signed sum for lane i is >= 0
     // (ARMv7-M A7.7.122/SADD8, as in QEMU's SARITH8): lane sums are
     // -127, +128, +2, +128, so GE = 0b1110.
-    EXPECT_EQ(cpu.state().xpsr & fil::cpu::xpsr_ge_mask, 0x000e0000U)
-        << "SADD8 sets GE from the full-precision lane sums";
+    EXPECT_EQ(cpu.state().xpsr & fil::cpu::xpsr_ge_mask, 0x000e0000U) << "SADD8 sets GE from the full-precision lane sums";
 
     cpu.state().r[4] = 0x7fff0001U;
     cpu.state().r[5] = 0x00010002U;
@@ -1261,8 +1233,7 @@ TEST_F(CpuStepTest, HandlesUndefinedItSlotsAndPreservesItStateOnPreciseFaults) {
         cpu.state().xpsr &= ~fil::cpu::xpsr_z; // EQ false.
         ASSERT_EQ(cpu.step().reason, fil::cpu::StopReason::step_complete);
         const auto skipped = cpu.step();
-        EXPECT_EQ(skipped.reason, fil::cpu::StopReason::step_complete)
-            << "condition-failed undefined instruction retires as a NOP";
+        EXPECT_EQ(skipped.reason, fil::cpu::StopReason::step_complete) << "condition-failed undefined instruction retires as a NOP";
         EXPECT_EQ(cpu.state().r[15], flash_base + 4U);
         EXPECT_EQ(cpu.state().it_state, 0U) << "the false IT slot still advances";
     }
@@ -1290,8 +1261,7 @@ TEST_F(CpuStepTest, HandlesUndefinedItSlotsAndPreservesItStateOnPreciseFaults) {
         ASSERT_TRUE(bus.loadBytes(flash_base, halfwords({0xbfe8U, 0xbf00U})).hasValue());
         fil::cpu::CortexM4 cpu(bus);
         prepare(cpu);
-        ASSERT_EQ(cpu.step().reason, fil::cpu::StopReason::step_complete)
-            << "IT AL is a valid one-instruction IT block";
+        ASSERT_EQ(cpu.step().reason, fil::cpu::StopReason::step_complete) << "IT AL is a valid one-instruction IT block";
         EXPECT_TRUE(fil::cpu::inItBlock(cpu.state().it_state));
         EXPECT_EQ(fil::cpu::currentItCondition(cpu.state().it_state), fil::cpu::Condition::al);
         ASSERT_EQ(cpu.step().reason, fil::cpu::StopReason::step_complete);
@@ -1337,8 +1307,7 @@ TEST_F(CpuStepTest, EscalatesMaskedFaultsAndEntersLockup) {
 // LDRD/STRD and VLDR/VSTR/VLDM/VSTM applies regardless of UNALIGN_TRP.
 TEST_F(CpuStepTest, HonorsCcrTrapsAndMandatoryAlignment) {
     const auto run_fault = [](const std::initializer_list<std::uint16_t>& code,
-                              const std::uint32_t ccr, const std::uint32_t base_register,
-                              const std::uint32_t address, const bool use_sp,
+                              const std::uint32_t ccr, const std::uint32_t base_register, const std::uint32_t address, const bool use_sp,
                               const std::uint32_t expected_cfsr) {
         SCOPED_TRACE(ccr);
         auto bus = basicBus();
@@ -1600,8 +1569,7 @@ TEST_F(CpuStepTest, ExecutesArmv7EmDspMultiplyAndSaturatingFamilies) {
     cpu.state().r[3] = 0x7fffffffU;
     cpu.state().xpsr &= ~fil::cpu::xpsr_q;
     ASSERT_EQ(cpu.step().reason, fil::cpu::StopReason::step_complete);
-    EXPECT_TRUE((cpu.state().xpsr & fil::cpu::xpsr_q) != 0U)
-        << "SMLABB sets Q when the 32-bit accumulate addition overflows";
+    EXPECT_TRUE((cpu.state().xpsr & fil::cpu::xpsr_q) != 0U) << "SMLABB sets Q when the 32-bit accumulate addition overflows";
 }
 
 // Spec: DDI0403 A7.7.228: VCVT integer->float always rounds to nearest
@@ -1628,8 +1596,7 @@ TEST_F(CpuStepTest, ConvertsVcvtSaturatesAndComparesNanExactly) {
     cpu.state().fpscr = 3U << 22U; // RZ: must be ignored for int->float.
     cpu.state().s[1] = std::bit_cast<float>(0x7fffffffU);
     ASSERT_EQ(step_at(0U), fil::cpu::StopReason::step_complete);
-    EXPECT_EQ(std::bit_cast<std::uint32_t>(cpu.state().s[0]), 0x4f000000U)
-        << "VCVT.F32.S32 rounds to nearest even under RMODE=RZ";
+    EXPECT_EQ(std::bit_cast<std::uint32_t>(cpu.state().s[0]), 0x4f000000U) << "VCVT.F32.S32 rounds to nearest even under RMODE=RZ";
     EXPECT_TRUE((cpu.state().fpscr & (1U << 4U)) != 0U) << "inexact conversion sets IXC";
 
     cpu.state().fpscr = 0U;
@@ -1747,8 +1714,7 @@ TEST_F(CpuStepTest, MovesApsrAndXpsrThroughMrsAndMaskedMsr) {
     const std::uint32_t original = cpu.state().xpsr;
     ASSERT_EQ(cpu.step().reason, fil::cpu::StopReason::step_complete);
     EXPECT_EQ(cpu.state().r[0],
-        original & (fil::cpu::xpsr_n | fil::cpu::xpsr_z | fil::cpu::xpsr_c
-            | fil::cpu::xpsr_v | fil::cpu::xpsr_q | fil::cpu::xpsr_ge_mask));
+        original & (fil::cpu::xpsr_n | fil::cpu::xpsr_z | fil::cpu::xpsr_c | fil::cpu::xpsr_v | fil::cpu::xpsr_q | fil::cpu::xpsr_ge_mask));
     ASSERT_EQ(cpu.step().reason, fil::cpu::StopReason::step_complete);
     EXPECT_EQ(cpu.state().r[1], original) << "MRS XPSR returns the full xPSR";
     cpu.state().r[0] = 0x88000000U; // N and Q, no Z/V.
@@ -1772,8 +1738,7 @@ TEST_F(CpuStepTest, EnforcesCpacrAndModelsFpscrFlagsRoundingAndNan) {
     // VCVTR uses FPSCR.RMode; the non-R VCVT is always round-toward-zero
     // (ARMv7-M A7.7.228).
     const auto code = halfwords({
-        0xee37U, 0x7a20U, 0xeec6U, 0x7a87U,
-        0xeefdU, 0x7a67U, 0xbf00U,
+        0xee37U, 0x7a20U, 0xeec6U, 0x7a87U, 0xeefdU, 0x7a67U, 0xbf00U,
         0xde00U, // reserved encoding for fault-escalation coverage (offset 14)
     });
     ASSERT_TRUE(bus.loadBytes(flash_base, code).hasValue());
@@ -1786,8 +1751,7 @@ TEST_F(CpuStepTest, EnforcesCpacrAndModelsFpscrFlagsRoundingAndNan) {
     EXPECT_FALSE(system.fpuEnabled()) << "explicit CPACR=0 disables CP10/CP11";
     cpu.state().r[0] = 1U;
     ASSERT_EQ(cpu.step().reason, fil::cpu::StopReason::step_complete);
-    EXPECT_EQ((system.cfsr() & fil::cortexm::SystemControl::cfsr_nocp) != 0U, true)
-        << "FP instruction with CPACR disabled sets CFSR.NOCP";
+    EXPECT_EQ((system.cfsr() & fil::cortexm::SystemControl::cfsr_nocp) != 0U, true) << "FP instruction with CPACR disabled sets CFSR.NOCP";
     ASSERT_TRUE(cpu.state().pending_exception.has_value());
     EXPECT_EQ(*cpu.state().pending_exception, 3U) << "NOCP escalates to HardFault when UsageFault is disabled";
     EXPECT_TRUE((system.hfsr() & fil::cortexm::SystemControl::hfsr_forced) != 0U) << "escalated fault sets HFSR.FORCED";
@@ -1806,16 +1770,14 @@ TEST_F(CpuStepTest, EnforcesCpacrAndModelsFpscrFlagsRoundingAndNan) {
     cpu.state().s[1] = std::bit_cast<float>(0x00000001U);
     cpu.state().fpscr = 1U << 24U; // FZ
     ASSERT_EQ(cpu.step().reason, fil::cpu::StopReason::step_complete);
-    EXPECT_EQ(std::bit_cast<std::uint32_t>(cpu.state().s[14]), 0U)
-        << "FZ flushes a subnormal arithmetic result to signed zero";
+    EXPECT_EQ(std::bit_cast<std::uint32_t>(cpu.state().s[14]), 0U) << "FZ flushes a subnormal arithmetic result to signed zero";
     EXPECT_TRUE((cpu.state().fpscr & (1U << 3U)) != 0U) << "FZ sets UFC";
 
     cpu.state().s[13] = 0.0F;
     cpu.state().s[14] = 0.0F;
     cpu.state().fpscr = 1U << 25U; // DN
     ASSERT_EQ(cpu.step().reason, fil::cpu::StopReason::step_complete);
-    EXPECT_EQ(std::bit_cast<std::uint32_t>(cpu.state().s[15]), 0x7fc00000U)
-        << "DN produces the canonical default NaN for 0/0";
+    EXPECT_EQ(std::bit_cast<std::uint32_t>(cpu.state().s[15]), 0x7fc00000U) << "DN produces the canonical default NaN for 0/0";
     EXPECT_TRUE((cpu.state().fpscr & 1U) != 0U) << "invalid operation sets IOC";
 
     cpu.state().s[15] = 1.75F;
@@ -1848,8 +1810,7 @@ TEST_F(CpuStepTest, EnforcesCpacrAndModelsFpscrFlagsRoundingAndNan) {
         << "with an SCB attached, UNDEFINSTR is converted to an architectural exception";
     ASSERT_TRUE(cpu.state().pending_exception.has_value());
     EXPECT_EQ(*cpu.state().pending_exception, 6U) << "enabled UsageFault handles undefined instructions";
-    EXPECT_TRUE((system.cfsr() & fil::cortexm::SystemControl::cfsr_undefinstr) != 0U)
-        << "UNDEFINSTR is recorded in CFSR";
+    EXPECT_TRUE((system.cfsr() & fil::cortexm::SystemControl::cfsr_undefinstr) != 0U) << "UNDEFINSTR is recorded in CFSR";
     EXPECT_EQ(cpu.state().r[15], flash_base + 14U) << "the stacked PC is the faulting instruction";
 }
 

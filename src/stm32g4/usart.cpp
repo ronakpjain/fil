@@ -73,8 +73,7 @@ bool parityBit(
 
 template <class Fn>
 void scheduleGated(
-    sim::ScheduledEvent& ev, const sim::SimTimeNs at_ns, const sim::SimTimeNs now,
-    const bool clock_enabled, sim::EventLoop* const loop,
+    sim::ScheduledEvent& ev, const sim::SimTimeNs at_ns, const sim::SimTimeNs now, const bool clock_enabled, sim::EventLoop* const loop,
     sim::SimTimeNs& deadline, sim::SimTimeNs& remaining, bool& paused, Fn&& fn ) {
     deadline = at_ns;
     if (!clock_enabled || loop == nullptr) {
@@ -93,8 +92,7 @@ void scheduleGated(
 
 UsartPeripheral::UsartPeripheral(
     std::string name, sim::EventLoop* const event_loop, sim::TraceRecorder* const trace
-) : RegisterPeripheral(std::move(name), 0x30, event_loop, trace),
-    idle_event_(event_loop), tx_event_(event_loop), rx_event_(event_loop),
+) : RegisterPeripheral(std::move(name), 0x30, event_loop, trace), idle_event_(event_loop), tx_event_(event_loop), rx_event_(event_loop),
     tx_line_event_(event_loop), rx_line_event_(event_loop) {
     setResetValue(isr, tc_flag | txe_flag);
     reset();
@@ -224,8 +222,7 @@ bool UsartPeripheral::baudTimingEnabled() const noexcept {
 
 std::uint32_t UsartPeripheral::baudRate() const noexcept {
     const std::uint32_t raw_brr = registerValue(brr);
-    const std::uint32_t divider = (registerValue(cr1) & over8) != 0U
-        ? ((raw_brr >> 4U) * 8U) + (raw_brr & 0x7U) : (raw_brr & 0xffffU);
+    const std::uint32_t divider = (registerValue(cr1) & over8) != 0U ? ((raw_brr >> 4U) * 8U) + (raw_brr & 0x7U) : (raw_brr & 0xffffU);
     if (divider == 0U || input_clock_hz_ == 0U) return 0U;
     return static_cast<std::uint32_t>(input_clock_hz_ / divider);
 }
@@ -297,8 +294,7 @@ void UsartPeripheral::storeRegister(
         if (baudTimingEnabled()) {
             const std::uint32_t tx_level = static_cast<std::uint32_t>(tx_queue_.size())
                 + (tx_shift_active_ ? 1U : 0U);
-            const bool can_accept = fifo ? tx_level < fifo_capacity
-                : (tx_queue_.empty() || dma_suppress_ || !clock_enabled_);
+            const bool can_accept = fifo ? tx_level < fifo_capacity : (tx_queue_.empty() || dma_suppress_ || !clock_enabled_);
             if (can_accept) {
                 setRegister(isr, registerValue(isr) & ~(tc_flag | txfe_flag));
                 if (!tx_shift_active_ && tx_queue_.empty() && canTransmit() && clock_enabled_) {

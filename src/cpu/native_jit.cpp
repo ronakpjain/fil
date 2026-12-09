@@ -33,14 +33,12 @@ constexpr std::size_t kArenaBytes = 2U * 1024U * 1024U;
 constexpr std::uint32_t kMaxDispatchCodeSize = 1024U * 1024U; // 1 MB max Flash dispatch table
 
 [[nodiscard]] bool isPureNoopKind(const InstrKind kind) noexcept {
-    return kind == InstrKind::nop || kind == InstrKind::wfi
-        || kind == InstrKind::dmb || kind == InstrKind::dsb || kind == InstrKind::isb;
+    return kind == InstrKind::nop || kind == InstrKind::wfi || kind == InstrKind::dmb || kind == InstrKind::dsb || kind == InstrKind::isb;
 }
 
 [[nodiscard]] bool isTerminator(const DecodedInstruction& d) noexcept {
     return d.kind == InstrKind::b || d.kind == InstrKind::bl || d.kind == InstrKind::cbz || d.kind == InstrKind::cbnz
-        || d.kind == InstrKind::bx || d.kind == InstrKind::blx
-        || (d.kind == InstrKind::pop && (d.register_list & (1U << 15U)) != 0U);
+        || d.kind == InstrKind::bx || d.kind == InstrKind::blx || (d.kind == InstrKind::pop && (d.register_list & (1U << 15U)) != 0U);
 }
 
 [[nodiscard]] std::uint16_t readHalfword(const std::span<const std::uint8_t> bytes,
@@ -59,15 +57,13 @@ constexpr std::uint32_t kMaxDispatchCodeSize = 1024U * 1024U; // 1 MB max Flash 
 
 [[nodiscard]] std::uint32_t computeBranchTarget(const DecodedInstruction& d,
                                                 const std::uint32_t pc) noexcept {
-    const std::int64_t off = (d.kind == InstrKind::cbz || d.kind == InstrKind::cbnz)
-        ? static_cast<std::int64_t>(d.imm) : d.branch_offset;
+    const std::int64_t off = (d.kind == InstrKind::cbz || d.kind == InstrKind::cbnz) ? static_cast<std::int64_t>(d.imm) : d.branch_offset;
     return static_cast<std::uint32_t>(static_cast<std::int64_t>(pc) + 4 + off) & ~1U;
 }
 
 // Discover reachable basic blocks via BFS from entry_pc and split at interior branch targets.
 std::vector<JitBasicBlock> buildBlocks(
-    const std::span<const std::uint8_t> code, const std::uint32_t code_base,
-    const std::uint32_t entry_pc, const std::uint32_t seq_stall ) {
+    const std::span<const std::uint8_t> code, const std::uint32_t code_base, const std::uint32_t entry_pc, const std::uint32_t seq_stall ) {
     const auto inCode = [&](const std::uint32_t pc, const std::uint32_t width) noexcept {
         return pc >= code_base && static_cast<std::uint64_t>(pc - code_base) + width <= code.size();
     };
@@ -123,10 +119,8 @@ std::vector<JitBasicBlock> buildBlocks(
                     const bool wide = is32BitThumbPrefix(first);
                     const std::uint8_t size = wide ? 4U : 2U;
                     if (inCode(pc, size)) {
-                        const auto raw_dec = wide ? decode32(first, readHalfword(code, pc - code_base + 2U))
-                            : decode16(first);
-                        if (raw_dec && !isTerminator(*raw_dec)
-                            && raw_dec->kind != InstrKind::tbb && raw_dec->kind != InstrKind::tbh
+                        const auto raw_dec = wide ? decode32(first, readHalfword(code, pc - code_base + 2U)) : decode16(first);
+                        if (raw_dec && !isTerminator(*raw_dec) && raw_dec->kind != InstrKind::tbb && raw_dec->kind != InstrKind::tbh
                             && raw_dec->kind != InstrKind::bkpt && raw_dec->kind != InstrKind::svc) {
                             enqueue(pc + size);
                         }
@@ -137,8 +131,7 @@ std::vector<JitBasicBlock> buildBlocks(
             const std::uint32_t next = pc + op.size;
             const auto& d = op.decoded;
             if (isTerminator(d)) {
-                if (d.kind == InstrKind::b || d.kind == InstrKind::bl
-                    || d.kind == InstrKind::cbz || d.kind == InstrKind::cbnz) {
+                if (d.kind == InstrKind::b || d.kind == InstrKind::bl || d.kind == InstrKind::cbz || d.kind == InstrKind::cbnz) {
                     const std::uint32_t target = computeBranchTarget(d, pc);
                     enqueue(target);
                     if (d.kind != InstrKind::b || d.condition != Condition::al) enqueue(next);
@@ -313,16 +306,14 @@ struct NativeJit::Impl {
     }
 
     bool compileFor(
-        const std::span<const std::uint8_t> code, const std::uint32_t base,
-        const std::uint32_t entry_pc, const std::uint64_t cur_exec_gen,
+        const std::span<const std::uint8_t> code, const std::uint32_t base, const std::uint32_t entry_pc, const std::uint64_t cur_exec_gen,
         const std::uint64_t cur_flash_gen, const std::uint32_t cur_seq_stall,
         const std::uint32_t cur_nonseq_stall, NativeJitStats& stats ) {
         const std::uint32_t cur_code_size = static_cast<std::uint32_t>(
             std::min<std::size_t>(code.size(), kMaxDispatchCodeSize));
         if (entry_pc < base || entry_pc - base >= cur_code_size || (entry_pc & 1U) != 0U) { return false; }
         if (!valid || exec_gen != cur_exec_gen || flash_gen != cur_flash_gen
-            || seq_stall != cur_seq_stall || nonseq_stall != cur_nonseq_stall
-            || code_base != base || code_size != cur_code_size) {
+            || seq_stall != cur_seq_stall || nonseq_stall != cur_nonseq_stall || code_base != base || code_size != cur_code_size) {
             resetCache();
             exec_gen = cur_exec_gen;
             flash_gen = cur_flash_gen;
@@ -475,8 +466,7 @@ bool NativeJit::supportsInstruction(const DecodedInstruction& d) noexcept {
 
     case InstrKind::umull:
     case InstrKind::smull:
-        return !d.set_flags && d.rd < 13U && d.ra < 13U && d.rd != d.ra
-            && d.rn < 15U && d.rn != 13U && d.rm < 15U && d.rm != 13U;
+        return !d.set_flags && d.rd < 13U && d.ra < 13U && d.rd != d.ra && d.rn < 15U && d.rn != 13U && d.rm < 15U && d.rm != 13U;
 
     case InstrKind::sxtb:
     case InstrKind::sxth:
@@ -516,8 +506,7 @@ bool NativeJit::supportsInstruction(const DecodedInstruction& d) noexcept {
         }
         if (d.rn > 15U) return false;
         if (d.form == OperandForm::immediate) return true;
-        return d.form == OperandForm::register_value && d.rm < 15U && d.rm != 13U
-            && d.shift_type == ShiftType::lsl && d.shift_amount <= 3U;
+        return d.form == OperandForm::register_value && d.rm < 15U && d.rm != 13U && d.shift_type == ShiftType::lsl && d.shift_amount <= 3U;
     }
 
     case InstrKind::push:
@@ -538,12 +527,10 @@ bool NativeJit::supportsInstruction(const DecodedInstruction& d) noexcept {
 }
 
 bool NativeJit::isPureIdleLoop(
-    const std::uint32_t pc, const mem::MemoryBus& memory,
-    const std::uint64_t flash_generation, const std::uint32_t seq_stall,
+    const std::uint32_t pc, const mem::MemoryBus& memory, const std::uint64_t flash_generation, const std::uint32_t seq_stall,
     const std::uint32_t nonseq_stall ) const noexcept {
     if (impl_ && impl_->valid && impl_->exec_gen == memory.executionGeneration()
-        && impl_->flash_gen == flash_generation && impl_->seq_stall == seq_stall
-        && impl_->nonseq_stall == nonseq_stall) {
+        && impl_->flash_gen == flash_generation && impl_->seq_stall == seq_stall && impl_->nonseq_stall == nonseq_stall) {
         if (impl_->pure_idle_pcs.contains(pc)) return true;
         if (impl_->compiled_pcs.contains(pc)) return false;
     }
@@ -573,10 +560,8 @@ NativeRunResult NativeJit::execute(
     const std::uint64_t flash_generation, const std::uint32_t seq_stall,
     const std::uint32_t nonseq_stall, const bool have_last_fetch, const std::uint32_t last_fetch_end ) {
     NativeRunResult result;
-    if (!hostSupported() || instruction_budget == 0U || cycle_budget == 0U
-        || cpu.halted || !cpu.thumb || (cpu.xpsr & xpsr_t) == 0U
-        || cpu.it_state != 0U || cpu.pending_exception || cpu.pending_exc_return
-        || cpu.exclusive_valid || (cpu.r[15] & 1U) != 0U) {
+    if (!hostSupported() || instruction_budget == 0U || cycle_budget == 0U || cpu.halted || !cpu.thumb || (cpu.xpsr & xpsr_t) == 0U
+        || cpu.it_state != 0U || cpu.pending_exception || cpu.pending_exc_return || cpu.exclusive_valid || (cpu.r[15] & 1U) != 0U) {
         result.reason = NativeExitReason::invalid;
         return result;
     }

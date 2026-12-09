@@ -35,8 +35,7 @@ std::uint32_t CrcPeripheral::loadRegister(const std::uint32_t word_offset, const
 }
 
 void CrcPeripheral::storeRegister(const std::uint32_t word_offset, std::uint32_t,
-                                  const std::uint32_t value, const std::uint32_t write_mask,
-                                  const mem::AccessContext&) {
+                                  const std::uint32_t value, const std::uint32_t write_mask, const mem::AccessContext&) {
     switch (word_offset) {
     case dr:
         updateCrc(crc_, poly_, value, write_mask == 0xffU ? 1U : write_mask == 0xffffU ? 2U : 4U);

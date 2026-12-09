@@ -186,8 +186,7 @@ private:
         while (position_ < input_.size() && std::isdigit(static_cast<std::uint8_t>(input_[position_])) != 0) {
             ++position_;
         }
-        if (position_ < input_.size()
-            && (input_[position_] == '.' || input_[position_] == 'e' || input_[position_] == 'E')) {
+        if (position_ < input_.size() && (input_[position_] == '.' || input_[position_] == 'e' || input_[position_] == 'E')) {
             return makeError("configuration numbers must be unsigned integers");
         }
  std::uint64_t value = 0;
@@ -273,8 +272,7 @@ Result<const JsonValue::Object*> requireObject( const JsonValue& value,
 }
 
 /// @brief Gets a required object field.
-Result<const JsonValue*> requireField( const JsonValue::Object& object,
-    const std::filesystem::path& path, const std::string_view key ) {
+Result<const JsonValue*> requireField( const JsonValue::Object& object, const std::filesystem::path& path, const std::string_view key ) {
     const JsonValue* value = find(object, key);
     if (value == nullptr) { return configError(path, "missing required key '" + std::string(key) + "'"); }
     return value;
@@ -290,24 +288,21 @@ Result<void> rejectUnknown( const JsonValue::Object& object,
 }
 
 /// @brief Gets a required string field.
-Result<std::string> requireString( const JsonValue::Object& object,
-    const std::filesystem::path& path, const std::string_view key ) {
+Result<std::string> requireString( const JsonValue::Object& object, const std::filesystem::path& path, const std::string_view key ) {
     auto field = requireField(object, path, key);
     if (!field) return field.error();
     return stringValue(*field.value(), path, key);
 }
 
 /// @brief Converts a JSON value to a string with a field-oriented diagnostic.
-Result<std::string> stringValue( const JsonValue& value, const std::filesystem::path& path, const std::string_view key
-) {
+Result<std::string> stringValue( const JsonValue& value, const std::filesystem::path& path, const std::string_view key ) {
     const auto* string = std::get_if<std::string>(&value.storage);
     if (string == nullptr) { return configError(path, "key '" + std::string(key) + "' must be a string"); }
     return *string;
 }
 
 /// @brief Converts a JSON value to a Boolean with a field-oriented diagnostic.
-Result<bool> booleanValue( const JsonValue& value, const std::filesystem::path& path, const std::string_view key
-) {
+Result<bool> booleanValue( const JsonValue& value, const std::filesystem::path& path, const std::string_view key ) {
     const auto* boolean = std::get_if<bool>(&value.storage);
     if (boolean == nullptr) { return configError(path, "key '" + std::string(key) + "' must be a boolean"); }
     return *boolean;
@@ -322,8 +317,7 @@ Result<const JsonValue::Array*> requireArray( const JsonValue& value,
 }
 
 /// @brief Converts a JSON integer or numeric string to an unsigned value.
-Result<std::uint64_t> numericValue( const JsonValue& value,
-    const std::filesystem::path& path, const std::string_view key ) {
+Result<std::uint64_t> numericValue( const JsonValue& value, const std::filesystem::path& path, const std::string_view key ) {
     if (const auto* number = std::get_if<std::uint64_t>(&value.storage)) { return *number; }
     if (const auto* string = std::get_if<std::string>(&value.storage)) {
         auto parsed = parseUnsigned(*string);
@@ -334,16 +328,14 @@ Result<std::uint64_t> numericValue( const JsonValue& value,
 }
 
 /// @brief Gets a required unsigned numeric field.
-Result<std::uint64_t> requireUnsigned( const JsonValue::Object& object,
-    const std::filesystem::path& path, const std::string_view key ) {
+Result<std::uint64_t> requireUnsigned( const JsonValue::Object& object, const std::filesystem::path& path, const std::string_view key ) {
     auto field = requireField(object, path, key);
     if (!field) { return field.error(); }
     return numericValue(*field.value(), path, key);
 }
 
 /// @brief Gets a required unsigned field constrained to 32 bits.
-Result<std::uint32_t> requireUint32( const JsonValue::Object& object,
-    const std::filesystem::path& path, const std::string_view key ) {
+Result<std::uint32_t> requireUint32( const JsonValue::Object& object, const std::filesystem::path& path, const std::string_view key ) {
     auto value = requireUnsigned(object, path, key);
     if (!value) { return value.error(); }
     if (value.value() > std::numeric_limits<std::uint32_t>::max()) {
@@ -368,15 +360,13 @@ static Result<std::filesystem::path> absoluteNormalized(const std::filesystem::p
     std::error_code error;
     auto absolute = std::filesystem::absolute(path, error);
     if (error) {
-        return Error{ErrorCategory::io, "unable to resolve absolute path: " + error.message(),
-                     SourceContext{path, 0, 0}};
+        return Error{ErrorCategory::io, "unable to resolve absolute path: " + error.message(), SourceContext{path, 0, 0}};
     }
     return absolute.lexically_normal();
 }
 
 /// @brief Resolves a referenced path relative to its containing config file.
-std::filesystem::path resolveRelative( const std::filesystem::path& config_path,
-    const std::filesystem::path& referenced_path ) {
+std::filesystem::path resolveRelative( const std::filesystem::path& config_path, const std::filesystem::path& referenced_path ) {
     if (referenced_path.is_absolute()) { return referenced_path.lexically_normal(); }
     return (config_path.parent_path() / referenced_path).lexically_normal();
 }
@@ -401,8 +391,7 @@ using namespace detail;
 
 /// @brief Parses a named object after validating its keyed-object shape.
 template <typename Value, typename ParseEntry> Result<std::vector<Value>> parseNamedObject(
-    const JsonValue& value, const std::filesystem::path& path,
-    const std::string_view description, ParseEntry&& parse_entry ) {
+    const JsonValue& value, const std::filesystem::path& path, const std::string_view description, ParseEntry&& parse_entry ) {
     auto entries = requireObject(value, path, description);
     if (!entries) return entries.error();
     std::vector<Value> result;
@@ -450,8 +439,7 @@ Result<void> parseFields(const JsonValue::Object& object, const std::filesystem:
                     // the absent-vs-explicit-zero distinction readOptionalUint32 made.
                     auto value = numericValue(*raw, path, label);
                     if (!value) return value.error();
-                    if ((!spec.allow_zero && value.value() == 0U)
-                        || value.value() > std::numeric_limits<std::uint32_t>::max()) {
+                    if ((!spec.allow_zero && value.value() == 0U) || value.value() > std::numeric_limits<std::uint32_t>::max()) {
                         return configError(path, std::string(spec.rejection));
                     }
                     *dest = static_cast<std::uint32_t>(value.value());
@@ -465,8 +453,7 @@ Result<void> parseFields(const JsonValue::Object& object, const std::filesystem:
             } else if constexpr (std::is_integral_v<Dest>) {
                 auto value = numericValue(*raw, path, label);
                 if (!value) return value.error();
-                if (value.value()
-                    > std::min(spec.limit, static_cast<std::uint64_t>(std::numeric_limits<Dest>::max()))) {
+                if (value.value() > std::min(spec.limit, static_cast<std::uint64_t>(std::numeric_limits<Dest>::max()))) {
                     return configError(path, spec.rejection.empty()
                         ? "key '" + std::string(spec.key) + "' exceeds 32-bit range" : std::string(spec.rejection));
                 }
@@ -490,8 +477,7 @@ Result<void> parseFields(const JsonValue::Object& object, const std::filesystem:
 /// @brief Validates one entry object (shape, unknown keys) then parses its fields.
 Result<void> parseObjectFields(const JsonValue& definition, const std::filesystem::path& path,
                                std::string_view description, std::optional<std::string_view> owner,
-                               std::initializer_list<std::string_view> allowed,
-                               std::initializer_list<FieldSpec> fields) {
+                               std::initializer_list<std::string_view> allowed, std::initializer_list<FieldSpec> fields) {
     auto object = requireObject(definition, path, description);
     if (!object) return object.error();
     auto unknown = rejectUnknown(*object.value(), path, allowed);
@@ -504,15 +490,11 @@ Result<std::vector<GpioPinConfig>> parseGpio(const JsonValue& value, const std::
     return parseNamedObject<GpioPinConfig>(value, path, "key 'gpio'",
         [&](const std::string& pin, const JsonValue& definition) -> Result<GpioPinConfig> {
             GpioPinConfig config{pin};
-            auto fields = parseObjectFields(definition, path, "GPIO pin '" + pin + "'", pin,
-                                            {"mode", "value", "trace"}, {
-                {.key = "mode", .dest = &config.mode, .qualified = true,
-                 .check = [&](const std::string& mode) -> Result<void> {
-                    return mode == "input" || mode == "output" || mode == "alternate" || mode == "analog"
-                        ? Result<void>{}
+            auto fields = parseObjectFields(definition, path, "GPIO pin '" + pin + "'", pin, {"mode", "value", "trace"}, {
+                {.key = "mode", .dest = &config.mode, .qualified = true, .check = [&](const std::string& mode) -> Result<void> {
+                    return mode == "input" || mode == "output" || mode == "alternate" || mode == "analog" ? Result<void>{}
                         : configError(path, "GPIO pin '" + pin + "' has unsupported mode '" + mode + "'");
-                }}, {.key = "value", .dest = &config.value, .qualified = true},
-                {.key = "trace", .dest = &config.trace, .qualified = true},
+                }}, {.key = "value", .dest = &config.value, .qualified = true}, {.key = "trace", .dest = &config.trace, .qualified = true},
             });
             if (!fields) return fields.error();
             return config;
@@ -524,10 +506,8 @@ Result<std::vector<CanControllerConfig>> parseCan(const JsonValue& value, const 
     return parseNamedObject<CanControllerConfig>(value, path, "key 'can'",
         [&](const std::string& instance, const JsonValue& definition) -> Result<CanControllerConfig> {
             CanControllerConfig config{instance, "", false};
-            auto fields = parseObjectFields(definition, path, "CAN controller '" + instance + "'", instance,
-                                            {"bus", "loopback"}, {
-                {.key = "bus", .dest = &config.bus, .required = true},
-                {.key = "loopback", .dest = &config.loopback, .qualified = true},
+            auto fields = parseObjectFields(definition, path, "CAN controller '" + instance + "'", instance, {"bus", "loopback"}, {
+                {.key = "bus", .dest = &config.bus, .required = true}, {.key = "loopback", .dest = &config.loopback, .qualified = true},
             });
             if (!fields) return fields.error();
             return config;
@@ -561,8 +541,7 @@ Result<std::vector<UsartConfig>> parseUsart(const JsonValue& value, const std::f
 }
 
 /// @brief Parses one ADC channel scalar or waveform object.
-Result<AdcChannelConfig> parseAdcChannel(const JsonValue& value, const std::filesystem::path& path,
-                                         const std::string_view description) {
+Result<AdcChannelConfig> parseAdcChannel(const JsonValue& value, const std::filesystem::path& path, const std::string_view description) {
     if (std::holds_alternative<std::uint64_t>(value.storage) || std::holds_alternative<std::string>(value.storage)) {
         auto parsed = numericValue(value, path, description);
         if (!parsed) return parsed.error();
@@ -580,8 +559,7 @@ Result<AdcChannelConfig> parseAdcChannel(const JsonValue& value, const std::file
     AdcChannelConfig config;
     if (type.value() == "constant") {
         auto fields = parseFields(*object.value(), path, std::nullopt, {
-            {.key = "value", .dest = &config.value, .required = true, .limit = 4095,
-             .rejection = "ADC value exceeds 12-bit range"},
+            {.key = "value", .dest = &config.value, .required = true, .limit = 4095, .rejection = "ADC value exceeds 12-bit range"},
         });
         if (!fields) return fields.error();
     } else if (type.value() == "sine") {
@@ -680,8 +658,7 @@ Result<std::vector<SpiConfig>> parseSpi(const JsonValue& value, const std::files
 }
  Result<McuConfig> loadMcuConfig(const std::filesystem::path& path) {
     const auto document = loadConfigDocument(path, "MCU config root",
-        {"schema_version", "name", "flash_base", "flash_size", "sram_base", "sram_size",
-         "ccm_sram_base", "ccm_sram_size", "hse_hz"});
+        {"schema_version", "name", "flash_base", "flash_size", "sram_base", "sram_size", "ccm_sram_base", "ccm_sram_size", "hse_hz"});
     if (!document) return document.error();
     const auto& [source, object] = document.value();
  McuConfig config;
@@ -706,36 +683,27 @@ Result<std::vector<SpiConfig>> parseSpi(const JsonValue& value, const std::files
  BoardConfig config;
     config.source_path = source;
     auto fields = parseFields(object, source, std::nullopt, {
-        {.key = "name", .dest = &config.name, .required = true},
-        {.key = "mcu", .dest = &config.mcu_path, .required = true},
+        {.key = "name", .dest = &config.name, .required = true}, {.key = "mcu", .dest = &config.mcu_path, .required = true},
         {.key = "elf", .dest = &config.elf_path, .required = true},
-        {.key = "vector_base", .dest = &config.vector_base, .rejection = "key 'vector_base' exceeds 32-bit range",
-         .optional_u32 = true},
+        {.key = "vector_base", .dest = &config.vector_base, .rejection = "key 'vector_base' exceeds 32-bit range", .optional_u32 = true},
     });
     if (!fields) return fields.error();
  if (const JsonValue* run = find(object, "run")) {
-        auto run_fields = parseObjectFields(*run, source, "key 'run'", std::nullopt,
-                                            {"default_duration_ms", "max_instructions"}, {
+        auto run_fields = parseObjectFields(*run, source, "key 'run'", std::nullopt, {"default_duration_ms", "max_instructions"}, {
             {.key = "default_duration_ms", .dest = &config.run.default_duration_ms},
             {.key = "max_instructions", .dest = &config.run.max_instructions},
         });
         if (!run_fields) return run_fields.error();
     }
- if (auto section = parseOptionalSection(document.value(), "gpio", parseGpio, config.gpio); !section)
-        return section.error();
-    if (auto section = parseOptionalSection(document.value(), "can", parseCan, config.can); !section)
-        return section.error();
-    if (auto section = parseOptionalSection(document.value(), "usart", parseUsart, config.usart); !section)
-        return section.error();
-    if (auto section = parseOptionalSection(document.value(), "adc", parseAdc, config.adc); !section)
-        return section.error();
-    if (auto section = parseOptionalSection(document.value(), "spi", parseSpi, config.spi); !section)
-        return section.error();
+ if (auto section = parseOptionalSection(document.value(), "gpio", parseGpio, config.gpio); !section) return section.error();
+    if (auto section = parseOptionalSection(document.value(), "can", parseCan, config.can); !section) return section.error();
+    if (auto section = parseOptionalSection(document.value(), "usart", parseUsart, config.usart); !section) return section.error();
+    if (auto section = parseOptionalSection(document.value(), "adc", parseAdc, config.adc); !section) return section.error();
+    if (auto section = parseOptionalSection(document.value(), "spi", parseSpi, config.spi); !section) return section.error();
     return config;
 }
  Result<NetworkConfig> loadNetworkConfig(const std::filesystem::path& path) {
-    const auto document = loadConfigDocument(path, "network config root",
-        {"schema_version", "name", "buses", "boards", "stimuli"});
+    const auto document = loadConfigDocument(path, "network config root", {"schema_version", "name", "buses", "boards", "stimuli"});
     if (!document) return document.error();
     const auto& [source, object] = document.value();
     auto name = requireString(object, source, "name");
@@ -761,14 +729,12 @@ Result<std::vector<SpiConfig>> parseSpi(const JsonValue& value, const std::files
                 return value == "can" ? Result<void>{} : configError(source, "only CAN network buses are supported");
             }}, {.key = "bitrate", .dest = &bus_config.bitrate, .qualified = true,
              .rejection = "CAN bus bitrate must be a nonzero 32-bit value", .allow_zero = false, .optional_u32 = true},
-            {.key = "timing", .dest = &timing, .qualified = true,
-             .check = [&](const std::string& value) -> Result<void> {
+            {.key = "timing", .dest = &timing, .qualified = true, .check = [&](const std::string& value) -> Result<void> {
                 if (value == "immediate") bus_config.timed_delivery = false;
                 return value == "immediate" || value == "timed" || value == "timed_fifo" ? Result<void>{}
                     : configError(source, "CAN bus timing must be 'immediate' or 'timed'");
             }}, {.key = "queue_capacity", .dest = &bus_config.queue_capacity, .qualified = true,
-             .rejection = "CAN queue_capacity must be a nonzero 32-bit value",
-             .allow_zero = false, .optional_u32 = true},
+             .rejection = "CAN queue_capacity must be a nonzero 32-bit value", .allow_zero = false, .optional_u32 = true},
         });
         if (!fields) return fields.error();
         config.buses.push_back(std::move(bus_config));
@@ -798,8 +764,7 @@ Result<std::vector<SpiConfig>> parseSpi(const JsonValue& value, const std::files
     output << "schema_version: " << config.schema_version << '\n' << "type: mcu\n" << "name: " << config.name << '\n'
            << "flash: " << hex32(config.flash_base) << "+" << config.flash_size << '\n'
            << "sram: " << hex32(config.sram_base) << "+" << config.sram_size << '\n'
-           << "ccm_sram: " << hex32(config.ccm_sram_base) << "+" << config.ccm_sram_size << '\n'
-           << "hse_hz: " << config.hse_hz << '\n';
+           << "ccm_sram: " << hex32(config.ccm_sram_base) << "+" << config.ccm_sram_size << '\n' << "hse_hz: " << config.hse_hz << '\n';
     return output.str();
 }
  std::string normalize(const BoardConfig& config) {
@@ -820,8 +785,7 @@ Result<std::vector<SpiConfig>> parseSpi(const JsonValue& value, const std::files
            << "name: " << config.name << '\n' << "source: " << config.source_path.string() << '\n'
            << "buses: " << config.buses.size() << '\n';
     for (const CanBusConfig& bus : config.buses) {
-        output << "bus: " << bus.name << " bitrate=" << bus.bitrate
-               << " timing=" << (bus.timed_delivery ? "timed" : "immediate")
+        output << "bus: " << bus.name << " bitrate=" << bus.bitrate << " timing=" << (bus.timed_delivery ? "timed" : "immediate")
                << " queue_capacity=" << bus.queue_capacity << '\n';
     }
     output << "boards: " << config.board_paths.size() << '\n';

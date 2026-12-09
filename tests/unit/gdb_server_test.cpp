@@ -127,8 +127,7 @@ std::unique_ptr<fil::sim::Board> loadFixture() {
 
 GdbSessionEnd serve(
     fil::sim::Board& board, ScriptedTransport& transport,
-    const GdbServerOptions& options = {}, fil::debug::DebugEndpoint* monitor = nullptr,
-    fil::debug::DebugEndpoint* live = nullptr ) {
+    const GdbServerOptions& options = {}, fil::debug::DebugEndpoint* monitor = nullptr, fil::debug::DebugEndpoint* live = nullptr ) {
     GdbSession session(board, transport, options, monitor, live);
     const auto result = session.run();
     EXPECT_TRUE(result.hasValue());
@@ -138,8 +137,7 @@ GdbSessionEnd serve(
 /** @brief Runs a session expecting detach and returns the reply payloads. */
 std::vector<std::string> serveAndReplies(
     fil::sim::Board& board, ScriptedTransport& transport,
-    const GdbServerOptions& options = {}, fil::debug::DebugEndpoint* monitor = nullptr,
-    fil::debug::DebugEndpoint* live = nullptr ) {
+    const GdbServerOptions& options = {}, fil::debug::DebugEndpoint* monitor = nullptr, fil::debug::DebugEndpoint* live = nullptr ) {
     EXPECT_EQ(serve(board, transport, options, monitor, live), GdbSessionEnd::detached);
     return repliesOf(transport.output());
 }
@@ -394,8 +392,7 @@ TEST(GdbServerTest, SemihostingWritesThroughTheConsole) {
     ASSERT_NE(board, nullptr);
     const std::string message = "hello";
     ASSERT_TRUE(board->memory().loadBytes(0x20000000U,
-        std::span<const std::uint8_t>( reinterpret_cast<const std::uint8_t*>(message.data()), message.size()
-        )).hasValue());
+        std::span<const std::uint8_t>( reinterpret_cast<const std::uint8_t*>(message.data()), message.size() )).hasValue());
     ASSERT_TRUE(installSemihostingBreakpoint(*board));
 
     ScriptedTransport transport;

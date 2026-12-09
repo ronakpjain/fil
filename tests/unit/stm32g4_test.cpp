@@ -374,8 +374,7 @@ TEST(Stm32G4Test, AdcCommonClockTracksRccPllChanges) {
     ASSERT_TRUE(adc->write(0x08U, word, 1U | (1U << 2U), {}));
     ASSERT_EQ(rig.events.runDueEvents(400U).events_executed, 1U);
     ASSERT_EQ(adc->samples().size(), 1U);
-    EXPECT_EQ(adc->samples().front().time_ns, 353U)
-        << "RCC SYSCLK updates the ADC12 group, whose CKMODE=11 divides HCLK by four";
+    EXPECT_EQ(adc->samples().front().time_ns, 353U) << "RCC SYSCLK updates the ADC12 group, whose CKMODE=11 divides HCLK by four";
 }
 
 TEST(Stm32G4Test, Adc5RoutesItsDmaRequestAndDedicatedInterrupt) {
@@ -412,8 +411,7 @@ TEST(Stm32G4Test, Adc5RoutesItsDmaRequestAndDedicatedInterrupt) {
     const auto remaining = router.read(0x2000cU, word, {});
     ASSERT_TRUE(remaining);
     EXPECT_EQ(remaining.value(), 0U);
-    EXPECT_EQ(system.nextPending(0U, 0U, 0U), 78U)
-        << "ADC5 asserts external IRQ62 (exception number 78), not ADC3's IRQ47";
+    EXPECT_EQ(system.nextPending(0U, 0U, 0U), 78U) << "ADC5 asserts external IRQ62 (exception number 78), not ADC3's IRQ47";
 }
 
 TEST(Stm32G4Test, CertifiesOnlyTrustedAdcEventsAndRechecksPendingHooks) {
@@ -676,8 +674,7 @@ TEST(Stm32G4Test, RoutesIntegratedPeripherals) {
     EXPECT_TRUE(mcu.value()->adc("ADC1")->sampleHistoryEnabled()) << "integrated ADC diagnostics default to enabled";
     mcu.value()->setAdcDiagnosticsEnabled(false);
     EXPECT_TRUE(!mcu.value()->adc("ADC1")->sampleHistoryEnabled() &&
-                !mcu.value()->adc("ADC4")->sampleHistoryEnabled())
-        << "integrated ADC diagnostics toggle applies to every ADC";
+                !mcu.value()->adc("ADC4")->sampleHistoryEnabled()) << "integrated ADC diagnostics toggle applies to every ADC";
 
     auto rcc_write = mcu.value()->router().write(0x00021000U, fil::mem::AccessSize::word, 1U << 8U, {});
     auto rcc_read = mcu.value()->router().read(0x00021000U, fil::mem::AccessSize::word, {});
@@ -688,8 +685,7 @@ TEST(Stm32G4Test, RoutesIntegratedPeripherals) {
     auto hse_select = mcu.value()->router().write(
         0x00021008U, fil::mem::AccessSize::word, 2U, {}
     );
-    EXPECT_TRUE(hse_enable && hse_select && mcu.value()->rcc().systemClockHz() == 16'000'000U)
-        << "uses the configured HSE frequency";
+    EXPECT_TRUE(hse_enable && hse_select && mcu.value()->rcc().systemClockHz() == 16'000'000U) << "uses the configured HSE frequency";
 
     fil::config::BoardConfig board;
     board.gpio.push_back({"PB7", "output", false, true});
@@ -712,12 +708,10 @@ TEST(Stm32G4Test, RoutesIntegratedPeripherals) {
     );
     EXPECT_TRUE(fdcan_read && mcu.value()->fdcan("FDCAN1") != nullptr) << "routes and exposes FDCAN controllers";
     auto ram_write = mcu.value()->router().write(
-        fil::stm32g4::FdcanMessageRam::baseAddress - 0x40000000U, fil::mem::AccessSize::word,
-        0x12345678U, {}
+        fil::stm32g4::FdcanMessageRam::baseAddress - 0x40000000U, fil::mem::AccessSize::word, 0x12345678U, {}
     );
     auto ram_read = mcu.value()->router().read(
-        fil::stm32g4::FdcanMessageRam::baseAddress - 0x40000000U, fil::mem::AccessSize::word,
-        {}
+        fil::stm32g4::FdcanMessageRam::baseAddress - 0x40000000U, fil::mem::AccessSize::word, {}
     );
     EXPECT_TRUE(ram_write && ram_read && ram_read.value() == 0x12345678U) << "routes shared FDCAN message RAM";
 }
@@ -848,15 +842,13 @@ TEST_P(Stm32G4SyscfgReservedTest, SyscfgRejectsReservedSelectorsForEveryLine) {
                              (old_value & ~(0xfU << shift)) | (reserved << shift), write_context));
     EXPECT_EQ(syscfg.portForLine(line), -1);
     for (std::uint32_t port = 0; port < 7U; ++port) exti.notifyGpioEdge(port, line, true);
-    EXPECT_EQ(exti.peekRegister(0x14U) & (1U << line), 0U)
-        << "reserved EXTICR selector=" << reserved << " line=" << line;
+    EXPECT_EQ(exti.peekRegister(0x14U) & (1U << line), 0U) << "reserved EXTICR selector=" << reserved << " line=" << line;
 }
 
 INSTANTIATE_TEST_SUITE_P(Stm32G4Test, Stm32G4SyscfgReservedTest,
     testing::Combine(testing::Range(0U, 16U), testing::Range(7U, 16U)),
     [](const testing::TestParamInfo<std::tuple<std::uint32_t, std::uint32_t>>& info) {
-        return "line_" + std::to_string(std::get<0>(info.param)) + "_reserved_"
-            + std::to_string(std::get<1>(info.param));
+        return "line_" + std::to_string(std::get<0>(info.param)) + "_reserved_" + std::to_string(std::get<1>(info.param));
     });
 
 constexpr std::array<std::pair<std::uint32_t, std::uint32_t>, 9> exti_output_routes{{

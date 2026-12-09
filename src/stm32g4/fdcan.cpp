@@ -224,8 +224,7 @@ Result<void> FdcanPeripheral::attachBus(devices::VirtualCanBus& bus, std::string
     bus_node_id_ = attached.value();
     bus.setNodeStateProvider(bus_node_id_, [this]() {
         if (bus_off_ || controller_mode_ != ControllerMode::normal) return devices::VirtualCanBus::NodeState::bus_off;
-        return error_passive_ ? devices::VirtualCanBus::NodeState::error_passive
-                              : devices::VirtualCanBus::NodeState::active;
+        return error_passive_ ? devices::VirtualCanBus::NodeState::error_passive : devices::VirtualCanBus::NodeState::active;
     });
     bus.setNodeErrorCallback(bus_node_id_, [this](const devices::VirtualCanBus::BusError e) {
         return handleBusError(e);
@@ -286,8 +285,7 @@ void FdcanPeripheral::addReceiveError(const std::uint32_t n) {
 
 void FdcanPeripheral::applyControllerControl(const std::uint32_t previous, const std::uint32_t value) {
     std::uint32_t ctrl = value & cccr_writable_mask;
-    const bool cfg_en = (previous & (cccrInit | cccrCce)) == (cccrInit | cccrCce)
-        || (ctrl & (cccrInit | cccrCce)) == (cccrInit | cccrCce);
+    const bool cfg_en = (previous & (cccrInit | cccrCce)) == (cccrInit | cccrCce) || (ctrl & (cccrInit | cccrCce)) == (cccrInit | cccrCce);
     if (!cfg_en) ctrl = (ctrl & ~cccr_protected_mask) | (previous & cccr_protected_mask);
     if ((ctrl & cccrCsr) != 0U) ctrl |= cccrInit | cccrCsa; else ctrl &= ~cccrCsa;
     if ((ctrl & cccrInit) == 0U) ctrl &= ~cccrCce;
@@ -351,8 +349,7 @@ FdcanPeripheral::FilterDecision FdcanPeripheral::filter(const devices::CanFrame&
 }
 
 bool FdcanPeripheral::receiveInto(RxFifoState& fifo, const std::uint32_t element_offset,
-                                  const devices::CanFrame& frame, const std::uint64_t time_ns,
-                                  const FilterDecision& decision) {
+                                  const devices::CanFrame& frame, const std::uint64_t time_ns, const FilterDecision& decision) {
     bool overwritten = false;
     if (fifo.fill >= FdcanMessageRam::rxFifoElementCount) {
         fifo.lost = true;
@@ -517,8 +514,7 @@ void FdcanPeripheral::completeTransmission(const std::uint32_t idx, const std::u
 }
 
 bool FdcanPeripheral::failTransmission(const std::uint32_t idx, const std::uint64_t gen, const bool cancellation) {
-    if (idx >= tx_buffer_state_.size() || tx_generation_[idx] != gen
-        || tx_buffer_state_[idx] != TxBufferState::pending) return false;
+    if (idx >= tx_buffer_state_.size() || tx_generation_[idx] != gen || tx_buffer_state_[idx] != TxBufferState::pending) return false;
     const std::uint32_t bit = 1U << idx;
     setRegister(txbrp, registerValue(txbrp) & ~bit);
     setTxBufferState(idx, TxBufferState::idle);
@@ -616,8 +612,7 @@ void FdcanPeripheral::updateTxFifoStatus() noexcept {
 
 std::uint32_t FdcanPeripheral::psrValue() const noexcept {
     std::uint32_t activity = psr_activity_idle;
-    if (controller_mode_ == ControllerMode::initialization
-        || controller_mode_ == ControllerMode::sleep || bus_off_) activity = 0U;
+    if (controller_mode_ == ControllerMode::initialization || controller_mode_ == ControllerMode::sleep || bus_off_) activity = 0U;
     else if ((registerValue(txbrp) & tx_buffer_mask) != 0U) activity = psr_activity_tx;
 
     std::uint32_t s = (last_error_code_ & psr_lec_mask) | (activity & psr_activity_mask)
@@ -750,8 +745,7 @@ std::uint32_t FdcanPeripheral::loadRegister(const std::uint32_t word_offset, con
 }
 
 void FdcanPeripheral::storeRegister(const std::uint32_t word_offset, const std::uint32_t previous,
-                                    const std::uint32_t value, const std::uint32_t write_mask,
-                                    const mem::AccessContext&) {
+                                    const std::uint32_t value, const std::uint32_t write_mask, const mem::AccessContext&) {
     const bool cce_open = (registerValue(cccr) & (cccrInit | cccrCce)) == (cccrInit | cccrCce);
     switch (word_offset) {
     case cccr: applyControllerControl(previous, value); break;

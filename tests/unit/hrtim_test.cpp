@@ -24,11 +24,9 @@ std::uint32_t readWord(HrtimPeripheral& hrtim, const std::uint32_t offset) {
 }
 
 void writeWord(
-    HrtimPeripheral& hrtim, const std::uint32_t offset,
-    const std::uint32_t value ) {
+    HrtimPeripheral& hrtim, const std::uint32_t offset, const std::uint32_t value ) {
     EXPECT_TRUE(hrtim.write(
-        offset, fil::mem::AccessSize::word, value, write_context
-    ).hasValue()) << "writes HRTIM word 0x" << std::hex << offset;
+        offset, fil::mem::AccessSize::word, value, write_context ).hasValue()) << "writes HRTIM word 0x" << std::hex << offset;
 }
 
 std::uint32_t unitOffset(const std::uint32_t unit, const std::uint32_t relative) {
@@ -92,33 +90,28 @@ constexpr std::uint32_t outIdlem1 = 1U << 2U;
 constexpr std::uint32_t outIdles1 = 1U << 3U;
 
 std::vector<HrtimEventRecord> eventsOfKind(
-    const HrtimPeripheral& hrtim, const HrtimEventRecord::Kind kind
-) {
+    const HrtimPeripheral& hrtim, const HrtimEventRecord::Kind kind ) {
     std::vector<HrtimEventRecord> result;
     for (const auto& event : hrtim.eventHistory()) { if (event.kind == kind) result.push_back(event); }
     return result;
 }
 
 HrtimPeripheral makeHrtim(
-    fil::sim::EventLoop& loop, const std::uint64_t clock_hz = 1'000'000U
-) { return HrtimPeripheral("HRTIM1", clock_hz, &loop); }
+    fil::sim::EventLoop& loop, const std::uint64_t clock_hz = 1'000'000U ) { return HrtimPeripheral("HRTIM1", clock_hz, &loop); }
 
 std::uint32_t unitControl(const std::uint32_t extra = 0U) { return crCkPsc1Mhz | extra; }
 
 void configureUnit(
-    HrtimPeripheral& hrtim, const std::uint32_t unit,
-    const std::uint32_t period, const std::uint32_t compare1
+    HrtimPeripheral& hrtim, const std::uint32_t unit, const std::uint32_t period, const std::uint32_t compare1
 ) { writeWord(hrtim, unitOffset(unit, per), period); writeWord(hrtim, unitOffset(unit, cmp1), compare1); }
 
 void startUnit(
-    HrtimPeripheral& hrtim, const std::uint32_t unit,
-    const std::uint32_t control_extra = crCont ) {
+    HrtimPeripheral& hrtim, const std::uint32_t unit, const std::uint32_t control_extra = crCont ) {
     writeWord(hrtim, unitOffset(unit, timCr), unitControl(control_extra));
 }
 
 void enableUnits(
-    HrtimPeripheral& hrtim, const std::uint32_t unit_mask = 0x3fU,
-    const std::uint32_t mcr_extra = 0U ) {
+    HrtimPeripheral& hrtim, const std::uint32_t unit_mask = 0x3fU, const std::uint32_t mcr_extra = 0U ) {
     writeWord(hrtim, mcr, crCkPsc1Mhz | (mcrUnitEnable * unit_mask) | mcr_extra);
 }
 
@@ -430,8 +423,7 @@ TEST_F(HrtimTest, ExternalEventDrivesCrossbarAndCapture) {
     EXPECT_NE(readWord(hrtim, unitOffset(0U, timIsr)) & (1U << 7U), 0U);
 
     hrtim.injectExternalEvent(1U, true);
-    EXPECT_EQ(eventsOfKind(hrtim, HrtimEventRecord::Kind::external_event).size(), 1U)
-        << "a held level produces no second edge";
+    EXPECT_EQ(eventsOfKind(hrtim, HrtimEventRecord::Kind::external_event).size(), 1U) << "a held level produces no second edge";
 }
 
 TEST_F(HrtimTest, UpdateFlagsRequireConfiguredUpdateSources) {
@@ -450,8 +442,7 @@ TEST_F(HrtimTest, UpdateFlagsRequireConfiguredUpdateSources) {
     writeWord(hrtim, unitOffset(0U, rep), 1U);
     writeWord(hrtim, unitOffset(0U, timIsr), 0U);
     ASSERT_EQ(loop.runDueEvents(21'000U).events_executed, 1U);
-    EXPECT_EQ(readWord(hrtim, unitOffset(0U, timIsr)) & updateFlag, 0U)
-        << "REP=1 defers the repetition update to the next roll-over";
+    EXPECT_EQ(readWord(hrtim, unitOffset(0U, timIsr)) & updateFlag, 0U) << "REP=1 defers the repetition update to the next roll-over";
     ASSERT_EQ(loop.runDueEvents(32'000U).events_executed, 1U);
     EXPECT_NE(readWord(hrtim, unitOffset(0U, timIsr)) & updateFlag, 0U) << "the repetition event updates the timer";
 }

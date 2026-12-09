@@ -105,13 +105,11 @@ TEST(DecoderTest, DecodesRepresentativeSixteenBitFamilies) {
 TEST(DecoderTest, DecodesRepresentativeThirtyTwoBitFamilies) {
     expectDecoded({
         {.raw = 0xf2412034U, .kind = movw, .imm = 0x1234U}, {.raw = 0xf2c12034U, .kind = movt, .imm = 0x1234U},
-        {.raw = 0xf000f800U, .kind = bl, .branch_offset = 0},
-        {.raw = 0xf8d10020U, .kind = ldr, .rd = 0U, .rn = 1U, .imm = 32U},
+        {.raw = 0xf000f800U, .kind = bl, .branch_offset = 0}, {.raw = 0xf8d10020U, .kind = ldr, .rd = 0U, .rn = 1U, .imm = 32U},
         {.raw = 0xea4f0031U, .shift_type = ShiftType::rrx}, {0xea210002U, bic},
         {0xea810002U, eor}, {.raw = 0xf8df0010U, .form = OperandForm::literal, .add = true},
         {.raw = 0xf85f0010U, .form = OperandForm::literal, .add = false}, {0xe92d41f0U, push},
-        {0xe8bd81f0U, pop}, {.raw = 0xe8d0f001U, .kind = tbb, .rn = 0U, .rm = 1U},
-        {.raw = 0xe8d2f013U, .kind = tbh, .rn = 2U, .rm = 3U},
+        {0xe8bd81f0U, pop}, {.raw = 0xe8d0f001U, .kind = tbb, .rn = 0U, .rm = 1U}, {.raw = 0xe8d2f013U, .kind = tbh, .rn = 2U, .rm = 3U},
         {.raw = 0xe9c03303U, .kind = strd, .rd = 3U, .ra = 3U}, // STRD can repeat the source register.
     });
     expectRejected({
@@ -134,8 +132,7 @@ TEST(DecoderTest, DecodesRealG4AndFreeRtosEncodings) {
         {.raw = 0xebb60fa5U, .kind = cmp, .rn = 6U, .rm = 5U, .shift_type = ShiftType::asr, .shift_amount = 2U},
         {.raw = 0xea4f0c93U, .kind = mov, .rd = 12U, .rm = 3U, .shift_type = ShiftType::lsr, .shift_amount = 2U},
         {.raw = 0xf602420cU, .kind = add, .rd = 2U, .rn = 2U, .imm = 0xc0cU},
-        {.raw = 0xfa03f000U, .kind = lsl, .rd = 0U, .rn = 3U, .rm = 0U}, {0xfbb5f2f6U, udiv},
-        {0xfb065212U, mls}, {0xfba11303U, umull},
+        {.raw = 0xfa03f000U, .kind = lsl, .rd = 0U, .rn = 3U, .rm = 0U}, {0xfbb5f2f6U, udiv}, {0xfb065212U, mls}, {0xfba11303U, umull},
         {0xfb013002U, mla}, {0xfab2f282U, clz},
         {.raw = 0xf36f200fU, .kind = bfc, .imm = 8U, .shift_amount = 8U}, // Inclusive MSB.
         {.raw = 0xf3c31303U, .kind = ubfx, .imm = 4U, .shift_amount = 4U},
@@ -148,13 +145,11 @@ TEST(DecoderTest, DecodesRealG4AndFreeRtosEncodings) {
         {.raw = 0xecb08a10U, .kind = vldm, .rd = 16U, .imm = 16U, .writeback = true}, // FreeRTOS VLDMIA s16-s31.
         {.raw = 0xee076a90U, .kind = vmov_core_to_single, .rd = 15U, .rn = 6U},
         {.raw = 0xee173a90U, .kind = vmov_single_to_core, .rd = 3U, .rn = 15U},
-        {.raw = 0xeeb80a67U, .kind = vcvt_f32_u32, .rd = 0U, .rm = 15U}, {0xeef87ae7U, vcvt_f32_s32},
-        {0xeefd7ae7U, vcvt_s32_f32},
+        {.raw = 0xeeb80a67U, .kind = vcvt_f32_u32, .rd = 0U, .rm = 15U}, {0xeef87ae7U, vcvt_f32_s32}, {0xeefd7ae7U, vcvt_s32_f32},
         {.raw = 0xed9f0a63U, .kind = vldr, .form = OperandForm::literal, .rd = 0U, .imm = 396U},
         {.raw = 0xedc27a1cU, .kind = vstr, .rd = 15U},
         {.raw = 0xed1c6a03U, .kind = vldr, .imm = 12U, .add = false}, // Negative VLDR is distinct from VLDM.
-        {0xee377a20U, vadd}, {0xee277a87U, vmul},
-        {0xeec67a87U, vdiv}, {0xeeb47ac0U, vcmp},
+        {0xee377a20U, vadd}, {0xee277a87U, vmul}, {0xeec67a87U, vdiv}, {0xeeb47ac0U, vcmp},
         {0xeef1fa10U, vmrs}, // APSR_nzcv,FPSCR.
     });
 }
@@ -195,27 +190,18 @@ TEST(DecoderTest, DecodesExclusiveDspBitfieldAndBranchAdditions) {
         {.raw = 0xe8c54f58U, .kind = strex, .rd = 8U, .rn = 5U, .rm = 4U, .imm = 0U, .access_width = 2U},
         {0xf3bf8f2fU, clrex}, {.raw = 0xfbc20103U, .kind = smlal, .rd = 0U, .rn = 2U, .rm = 3U, .ra = 1U},
         {.raw = 0xfbe64507U, .kind = umlal, .rd = 4U, .rn = 6U, .rm = 7U, .ra = 5U},
-        {.raw = 0xf301000fU, .kind = ssat, .rd = 0U, .rn = 1U, .imm = 16U,
-            .shift_type = ShiftType::lsl, .shift_amount = 0U},
-        {.raw = 0xf30302c4U, .kind = ssat, .rd = 2U, .rn = 3U, .imm = 5U,
-            .shift_type = ShiftType::lsl, .shift_amount = 3U},
-        {.raw = 0xf32514d3U, .kind = ssat, .rd = 4U, .rn = 5U, .imm = 20U,
-            .shift_type = ShiftType::asr, .shift_amount = 7U},
+        {.raw = 0xf301000fU, .kind = ssat, .rd = 0U, .rn = 1U, .imm = 16U, .shift_type = ShiftType::lsl, .shift_amount = 0U},
+        {.raw = 0xf30302c4U, .kind = ssat, .rd = 2U, .rn = 3U, .imm = 5U, .shift_type = ShiftType::lsl, .shift_amount = 3U},
+        {.raw = 0xf32514d3U, .kind = ssat, .rd = 4U, .rn = 5U, .imm = 20U, .shift_type = ShiftType::asr, .shift_amount = 7U},
         {.raw = 0xf3870610U, .kind = usat, .rd = 6U, .rn = 7U, .imm = 16U},
-        {.raw = 0xf3890887U, .kind = usat, .rd = 8U, .rn = 9U, .imm = 7U,
-            .shift_type = ShiftType::lsl, .shift_amount = 2U},
-        {.raw = 0xeac11002U, .kind = pkh, .rd = 0U, .rn = 1U, .rm = 2U,
-            .shift_type = ShiftType::lsl, .shift_amount = 4U, .add = false},
+        {.raw = 0xf3890887U, .kind = usat, .rd = 8U, .rn = 9U, .imm = 7U, .shift_type = ShiftType::lsl, .shift_amount = 2U},
+        {.raw = 0xeac11002U, .kind = pkh, .rd = 0U, .rn = 1U, .rm = 2U, .shift_type = ShiftType::lsl, .shift_amount = 4U, .add = false},
         {.raw = 0xeac413a5U, .kind = pkh, .rd = 3U, .rn = 4U, .rm = 5U,
             .shift_type = ShiftType::asr, .shift_amount = 6U, .add = true}, {0xfa81f002U, sadd8},
-        {0xfa94f305U, sadd16}, {0xfac7f608U, ssub8},
-        {0xfadaf90bU, ssub16}, {0xfa91f042U, uadd16},
-        {0xfac4f345U, usub8}, {0xfad7f648U, usub16},
-        {0xfaa1f002U, sasx}, {0xfae4f305U, ssax},
-        {0xfaa7f648U, uasx}, {0xfaeaf94bU, usax},
-        {0xfa82f081U, qadd}, {0xfa85f3a4U, qsub},
-        {0xfa88f697U, qdadd}, {0xfa8bf9baU, qdsub},
-        {0xfb71f002U, usad8}, {.raw = 0xfb746305U, .kind = usada8, .ra = 6U},
+        {0xfa94f305U, sadd16}, {0xfac7f608U, ssub8}, {0xfadaf90bU, ssub16}, {0xfa91f042U, uadd16},
+        {0xfac4f345U, usub8}, {0xfad7f648U, usub16}, {0xfaa1f002U, sasx}, {0xfae4f305U, ssax},
+        {0xfaa7f648U, uasx}, {0xfaeaf94bU, usax}, {0xfa82f081U, qadd}, {0xfa85f3a4U, qsub},
+        {0xfa88f697U, qdadd}, {0xfa8bf9baU, qdsub}, {0xfb71f002U, usad8}, {.raw = 0xfb746305U, .kind = usada8, .ra = 6U},
         {.raw = 0xfa91f0a1U, .kind = rbit, .rd = 0U, .rn = 1U, .rm = 1U},
         {.raw = 0xf363220fU, .kind = bfi, .rd = 2U, .rn = 3U, .imm = 8U, .shift_amount = 8U},
         {.raw = 0xf345140bU, .kind = sbfx, .rd = 4U, .rn = 5U, .imm = 12U, .shift_amount = 4U},
@@ -240,8 +226,7 @@ TEST(DecoderTest, DecodesExclusiveDspBitfieldAndBranchAdditions) {
 TEST(DecoderTest, DecodesConformanceGapEncodings) {
     expectDecoded({
         {.raw = 0xea900f01U, .kind = teq, .rn = 0U, .rm = 1U, .set_flags = true},
-        {.raw = 0xf0900f05U, .kind = teq, .rn = 0U, .imm = 5U, .set_flags = true},
-        {.raw = 0xbfe8U, .kind = it, .condition = Condition::al},
+        {.raw = 0xf0900f05U, .kind = teq, .rn = 0U, .imm = 5U, .set_flags = true}, {.raw = 0xbfe8U, .kind = it, .condition = Condition::al},
         {.raw = 0xf3af80f0U, .kind = nop}, // DBG #0
         {.raw = 0xf3af8014U, .kind = nop}, // CSDB
         {.raw = 0xf3ef8000U, .kind = mrs, .rd = 0U, .imm = 0U}, // APSR
@@ -255,15 +240,12 @@ TEST(DecoderTest, DecodesConformanceGapEncodings) {
         {.raw = 0xf91f0004U, .kind = ldrsb, .form = OperandForm::literal, .add = false},
         {.raw = 0xf93f0004U, .kind = ldrsh, .form = OperandForm::literal, .add = false},
         {.raw = 0xee900ac1U, .kind = vfnma}, {.raw = 0xeeb20a60U, .kind = vcvtb_f32_f16, .rd = 0U, .rm = 1U},
-        {.raw = 0xeeb20ae0U, .kind = vcvtt_f32_f16, .rd = 0U, .rm = 1U},
-        {.raw = 0xeeb30a60U, .kind = vcvtb_f16_f32, .rd = 0U, .rm = 1U},
+        {.raw = 0xeeb20ae0U, .kind = vcvtt_f32_f16, .rd = 0U, .rm = 1U}, {.raw = 0xeeb30a60U, .kind = vcvtb_f16_f32, .rd = 0U, .rm = 1U},
         {.raw = 0xeeb30ae0U, .kind = vcvtt_f16_f32, .rd = 0U, .rm = 1U},
         {.raw = 0xec410a11U, .kind = vmov_core_pair_to_fp, .rd = 2U, .rn = 0U, .ra = 1U},
         {.raw = 0xec510a11U, .kind = vmov_fp_to_core_pair, .rd = 2U, .rn = 0U, .ra = 1U}, {0xfb213002U, dsp_multiply},
-        {0xfb51f002U, dsp_multiply}, {0xfa41f082U, extend_accumulate},
-        {0xfa91f012U, dsp_parallel}, {0xfa81f022U, dsp_parallel},
-        {0xfbc20183U, dsp_long_multiply}, {0xfa81f052U, dsp_parallel},
-        {0xfa81f062U, dsp_parallel},
+        {0xfb51f002U, dsp_multiply}, {0xfa41f082U, extend_accumulate}, {0xfa91f012U, dsp_parallel}, {0xfa81f022U, dsp_parallel},
+        {0xfbc20183U, dsp_long_multiply}, {0xfa81f052U, dsp_parallel}, {0xfa81f062U, dsp_parallel},
         {0xfa2ff081U, extend_accumulate}, // SXTB16
         {0xfa3ff081U, extend_accumulate}, // UXTB16
     });
@@ -282,10 +264,8 @@ TEST(DecoderTest, DecodesConformanceGapEncodings) {
 // valid hint (A7.7.263) and must decode, not be rejected.
 TEST(DecoderTest, RejectsPrefixesAndReservedEncodings) {
     expectDecoded({
-        {0xdf00U, svc}, {0xb2f6U, uxtb},
-        {.raw = 0xba5bU, .kind = rev16, .rd = 3U, .rm = 3U}, {0xfb93f1f2U, sdiv},
-        {0xfb821203U, smull}, {0xfa85f547U, uadd8},
-        {0xfaa3f587U, sel},
+        {0xdf00U, svc}, {0xb2f6U, uxtb}, {.raw = 0xba5bU, .kind = rev16, .rd = 3U, .rm = 3U}, {0xfb93f1f2U, sdiv},
+        {0xfb821203U, smull}, {0xfa85f547U, uadd8}, {0xfaa3f587U, sel},
         {0xbf10U, nop}, // YIELD is a valid hint; model may classify it as nop.
     });
     expectRejected({

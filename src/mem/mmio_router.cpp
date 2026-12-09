@@ -17,14 +17,12 @@ Error routeError(std::string message) {
 
 MmioRouter::MmioRouter(
     const std::uint32_t absolute_base, const std::uint32_t window_size, std::string name, const bool lenient,
-    const std::uint64_t unknown_read_value ) : absolute_base_(absolute_base), window_size_(window_size),
-    name_(std::move(name)),
+    const std::uint64_t unknown_read_value ) : absolute_base_(absolute_base), window_size_(window_size), name_(std::move(name)),
     lenient_(lenient),
     unknown_read_value_(unknown_read_value) {}
 
 Result<void> MmioRouter::map(
-    const std::uint32_t offset, const std::uint32_t size, MmioDevice& device, std::string name
-) {
+    const std::uint32_t offset, const std::uint32_t size, MmioDevice& device, std::string name ) {
     if (size == 0U || !rangeFits(offset, size, window_size_)) {
         return routeError("MMIO route '" + name + "' has an empty or out-of-window range");
     }
@@ -77,8 +75,7 @@ UnknownMmioAccess& MmioRouter::record(const std::uint32_t absolute_address) {
 }
 
 BusFault MmioRouter::fault(
-    const std::uint32_t offset, const AccessSize size, const AccessContext& context, std::string message
-) const {
+    const std::uint32_t offset, const AccessSize size, const AccessContext& context, std::string message ) const {
     return BusFault{
         BusFaultReason::device_error,
         absolute_base_ + offset,
@@ -106,8 +103,7 @@ MemoryResult<std::uint64_t> MmioRouter::read(
 }
 
 MemoryResult<std::uint64_t> MmioRouter::write(
-    const std::uint32_t offset, const AccessSize size, const std::uint64_t value, const AccessContext& context
-) {
+    const std::uint32_t offset, const AccessSize size, const std::uint64_t value, const AccessContext& context ) {
     const std::uint32_t width = byteCount(size);
     if (!rangeFits(offset, width, window_size_)) {
         return fault(offset, size, context, "MMIO write is outside the router window");

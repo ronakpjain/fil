@@ -345,8 +345,7 @@ TEST(UsartTimingTest, FifoModeReportsNotFullNotEmptyAndThresholdFlags) {
     uart.setInputClockHz(1'843'200U);
     ASSERT_TRUE(uart.write(brr, word, 16U, write_context));
     ASSERT_TRUE(uart.write(cr1, word, fifo_enable | te | re, write_context));
-    EXPECT_EQ(uart.peekRegister(isr), 0x008004C0U)
-        << "FIFO-enabled reset state: TC, TXFNF, TXFE and the idle-high CTS input";
+    EXPECT_EQ(uart.peekRegister(isr), 0x008004C0U) << "FIFO-enabled reset state: TC, TXFNF, TXFE and the idle-high CTS input";
     ASSERT_TRUE(uart.write(cr1, word, ue | te | re | fifo_enable, write_context));
     const fil::sim::SimTimeNs frame = uart.frameDurationNs();
     EXPECT_NE(uart.peekRegister(isr) & txe_flag, 0U) << "TXFNF on an empty FIFO";

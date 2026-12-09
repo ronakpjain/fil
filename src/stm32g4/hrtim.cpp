@@ -223,8 +223,7 @@ void considerEarlier(
 } // namespace
 
 HrtimPeripheral::HrtimPeripheral(
-    std::string name, const std::uint64_t input_clock_hz,
-    sim::EventLoop* const event_loop, sim::TraceRecorder* const trace
+    std::string name, const std::uint64_t input_clock_hz, sim::EventLoop* const event_loop, sim::TraceRecorder* const trace
 ) : ScheduledPeripheral(std::move(name), registerBlockSize, event_loop, trace), input_clock_hz_(input_clock_hz) {
     setResetValue(regMper, 0xffffU);
     setResetValue(regMrep, 0U);
@@ -268,8 +267,7 @@ std::uint64_t HrtimPeripheral::unitTickHz(const std::uint32_t unit) const noexce
 }
 
 std::uint32_t HrtimPeripheral::counterPosition(
-    const CounterRuntime& counter, const std::uint32_t period, const std::uint64_t tick_hz, const sim::SimTimeNs now
-) noexcept {
+    const CounterRuntime& counter, const std::uint32_t period, const std::uint64_t tick_hz, const sim::SimTimeNs now ) noexcept {
     const std::uint32_t base = counter.epoch_value % period;
     if (!counter.active || tick_hz == 0U) return base;
     const auto ticks = ticksBetween(counter.epoch_ns, now, tick_hz);
@@ -296,8 +294,7 @@ std::uint32_t HrtimPeripheral::masterLiveCounter(const sim::SimTimeNs now) const
 }
 
 std::optional<sim::SimTimeNs> HrtimPeripheral::nextCounterEvent(
-    const CounterRuntime& counter, const std::uint64_t tick_hz, const std::uint32_t period, const std::uint32_t base
-) const {
+    const CounterRuntime& counter, const std::uint64_t tick_hz, const std::uint32_t period, const std::uint32_t base ) const {
     if (!counter.active || tick_hz == 0U) return std::nullopt;
 
     const std::uint32_t position = counter.epoch_value % period;
@@ -403,8 +400,7 @@ sim::SimTimeNs HrtimPeripheral::deadTimeNs(
 void HrtimPeripheral::captureCore(
     TimerCoreState& core, const std::uint32_t base, const sim::SimTimeNs now ) noexcept {
     const std::uint32_t value = counterPosition(
-        core.counter, (registerValue(base + relPer) & 0xffffU) + 1U,
-        counterClockHz(input_clock_hz_, registerValue(base + relTimCr)), now );
+        core.counter, (registerValue(base + relPer) & 0xffffU) + 1U, counterClockHz(input_clock_hz_, registerValue(base + relTimCr)), now );
     core.counter.epoch_value = value;
     core.counter.epoch_ns = now;
     setRegister(base + relCnt, value);
@@ -623,8 +619,7 @@ void HrtimPeripheral::stopCoreAtPeriod(
 }
 
 void HrtimPeripheral::resetCoreCounter(
-    TimerCoreState& core, const std::uint32_t base, const bool enabled, const sim::SimTimeNs now
-) noexcept {
+    TimerCoreState& core, const std::uint32_t base, const bool enabled, const sim::SimTimeNs now ) noexcept {
     core.counter.epoch_value = 0U;
     core.counter.epoch_ns = now;
     core.counter.active = enabled;
@@ -1023,8 +1018,7 @@ void HrtimPeripheral::processBurstClock(
 }
 
 void HrtimPeripheral::applyOutputEvent(
-    const std::uint32_t unit, const std::uint32_t output, const bool set, const sim::SimTimeNs time_ns
-) {
+    const std::uint32_t unit, const std::uint32_t output, const bool set, const sim::SimTimeNs time_ns ) {
     if (unit >= unitCount || output > 1U) return;
     auto& unit_state = unit_runtime_[unit];
     const std::uint32_t out = registerValue(unitBase(unit) + relOut);
@@ -1134,8 +1128,7 @@ void HrtimPeripheral::processDueOutputs(const sim::SimTimeNs time_ns) {
             runtime.pending = false;
             runtime.active = runtime.pending_level;
             recordEvent(
-                runtime.active ? HrtimEventRecord::Kind::output_set : HrtimEventRecord::Kind::output_reset,
-                unit, output, time_ns );
+                runtime.active ? HrtimEventRecord::Kind::output_set : HrtimEventRecord::Kind::output_reset, unit, output, time_ns );
             emitOutputPin(unit, output, time_ns);
         }
     }
@@ -1169,8 +1162,7 @@ void HrtimPeripheral::applyFaultToUnit(
         if ((fault_active_mask_ & (1U << (fault - 1U))) == 0U) continue;
         if ((flt & (1U << (fault - 1U))) == 0U) continue;
         for (std::uint32_t output = 0U; output < 2U; ++output) {
-            const std::uint32_t fault_state = output == 0U ? (out >> outFault1Shift) & 0x3U
-                : (out >> outFault2Shift) & 0x3U;
+            const std::uint32_t fault_state = output == 0U ? (out >> outFault1Shift) & 0x3U : (out >> outFault2Shift) & 0x3U;
             if (fault_state == 0U) continue;
             auto& runtime = unit_runtime_[unit].outputs[output];
             runtime.pending = false;
@@ -1357,16 +1349,14 @@ void HrtimPeripheral::injectExternalEvent(
 }
 
 void HrtimPeripheral::recordEvent(
-    const HrtimEventRecord::Kind kind, const std::uint32_t unit, const std::uint32_t index, const sim::SimTimeNs time_ns
-) {
+    const HrtimEventRecord::Kind kind, const std::uint32_t unit, const std::uint32_t index, const sim::SimTimeNs time_ns ) {
     if (!retain_event_history_) return;
     event_history_.push_back(HrtimEventRecord{
         time_ns, kind, static_cast<std::uint8_t>(unit), static_cast<std::uint8_t>(index),
     });
     if (traceEnabled()) {
         traceEvent("hrtim_event", {
-            {"kind", std::to_string(static_cast<unsigned>(kind))}, {"unit", std::to_string(unit)},
-            {"index", std::to_string(index)},
+            {"kind", std::to_string(static_cast<unsigned>(kind))}, {"unit", std::to_string(unit)}, {"index", std::to_string(index)},
         });
     }
 }
@@ -1616,8 +1606,7 @@ void HrtimPeripheral::storeRegister(
             reschedule();
             return;
         }
-        if (relative == relTimCr2 || relative == relEef1 || relative == relEef2 || relative == relEef3
-            || relative == relFlt) {
+        if (relative == relTimCr2 || relative == relEef1 || relative == relEef2 || relative == relEef3 || relative == relFlt) {
             std::uint32_t merged = value;
             if (relative == relFlt && (previous & fltLck) != 0U) { merged = previous; }
             setRegister(word_offset, merged);
@@ -1757,8 +1746,7 @@ void HrtimPeripheral::storeRegister(
     }
     if (word_offset == regEecr1 || word_offset == regEecr2 || word_offset == regEecr3
         || (word_offset >= regAdc1 && word_offset <= regAdc4) || word_offset == regAdcer || word_offset == regAdcur
-        || word_offset == regAdcps1 || word_offset == regAdcps2
-        || word_offset == regFltinr3 || word_offset == regFltinr4) {
+        || word_offset == regAdcps1 || word_offset == regAdcps2 || word_offset == regFltinr3 || word_offset == regFltinr4) {
         setRegister(word_offset, value);
         return;
     }
@@ -1857,8 +1845,7 @@ bool HrtimPeripheral::pinLevel(
     const bool polarity = output == 0U ? (out & outPol1) != 0U : (out & outPol2) != 0U;
     const auto& runtime = unit_runtime_[unit].outputs[output];
     if (runtime.fault) {
-        const std::uint32_t fault_state = output == 0U ? (out >> outFault1Shift) & 0x3U
-            : (out >> outFault2Shift) & 0x3U;
+        const std::uint32_t fault_state = output == 0U ? (out >> outFault1Shift) & 0x3U : (out >> outFault2Shift) & 0x3U;
         if (fault_state == 3U) return false; // high-Z
         const bool active = fault_state == 1U;
         return active != polarity;

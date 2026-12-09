@@ -61,8 +61,7 @@ inline std::size_t laneExecutionSlots() noexcept {
 #if defined(__APPLE__) && defined(__aarch64__)
     unsigned cores = 0U;
     std::size_t sz = sizeof(cores);
-    if (sysctlbyname("hw.perflevel0.physicalcpu", &cores, &sz, nullptr, 0U) == 0
-        && sz == sizeof(cores) && cores != 0U) return cores;
+    if (sysctlbyname("hw.perflevel0.physicalcpu", &cores, &sz, nullptr, 0U) == 0 && sz == sizeof(cores) && cores != 0U) return cores;
 #endif
     return std::max(1U, std::thread::hardware_concurrency());
 }

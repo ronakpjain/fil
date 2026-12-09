@@ -39,8 +39,7 @@ inline void setNzc(CpuState& s, const std::uint32_t v, const bool c) noexcept {
 }
 
 [[nodiscard]] inline std::uint64_t mul64(const std::uint32_t a, const std::uint32_t b, const bool sgn) noexcept {
-    return sgn
-        ? static_cast<std::uint64_t>(static_cast<std::int64_t>(std::bit_cast<std::int32_t>(a)) * std::bit_cast<std::int32_t>(b))
+    return sgn ? static_cast<std::uint64_t>(static_cast<std::int64_t>(std::bit_cast<std::int32_t>(a)) * std::bit_cast<std::int32_t>(b))
         : static_cast<std::uint64_t>(a) * b;
 }
 
@@ -171,12 +170,10 @@ inline void saturateRegister16(CpuState& s, const DecodedInstruction& op) noexce
 }
 
 inline void packHalfwords(CpuState& s, const DecodedInstruction& op) noexcept {
-    const std::uint32_t sh = op.shift_amount == 32U
-        ? static_cast<std::uint32_t>(std::bit_cast<std::int32_t>(s.readRegister(op.rm)) >> 31)
+    const std::uint32_t sh = op.shift_amount == 32U ? static_cast<std::uint32_t>(std::bit_cast<std::int32_t>(s.readRegister(op.rm)) >> 31)
         : shiftC(s.readRegister(op.rm), op.shift_type, op.shift_amount, carryFlag(s)).value;
     const std::uint32_t rn = s.readRegister(op.rn);
-    s.writeRegister(op.rd, op.add ? ((rn & 0xffff0000U) | (sh & 0x0000ffffU))
-                                  : ((rn & 0x0000ffffU) | (sh & 0xffff0000U)));
+    s.writeRegister(op.rd, op.add ? ((rn & 0xffff0000U) | (sh & 0x0000ffffU)) : ((rn & 0x0000ffffU) | (sh & 0xffff0000U)));
 }
 
 inline void setGeLane(CpuState& s, const std::uint32_t lane, const bool ge) noexcept {
@@ -197,8 +194,7 @@ inline void parallelAddSubtract(CpuState& s, const DecodedInstruction& op) noexc
         || op.kind == InstrKind::usub8 || op.kind == InstrKind::usub16;
     const bool uns = op.kind == InstrKind::uadd16 || op.kind == InstrKind::usub8
         || op.kind == InstrKind::usub16 || op.kind == InstrKind::uasx || op.kind == InstrKind::usax;
-    const bool exch = op.kind == InstrKind::sasx || op.kind == InstrKind::ssax
-        || op.kind == InstrKind::uasx || op.kind == InstrKind::usax;
+    const bool exch = op.kind == InstrKind::sasx || op.kind == InstrKind::ssax || op.kind == InstrKind::uasx || op.kind == InstrKind::usax;
     const bool hw = exch || op.kind == InstrKind::sadd16 || op.kind == InstrKind::ssub16
         || op.kind == InstrKind::uadd16 || op.kind == InstrKind::usub16;
     const std::uint32_t bits = hw ? 16U : 8U;

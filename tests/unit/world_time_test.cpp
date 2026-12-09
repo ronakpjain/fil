@@ -24,14 +24,12 @@ namespace {
 class TempWorldTimeConfigs {
 public:
     [[nodiscard]] std::filesystem::path writeBoard(
-        const std::string_view file_name, const std::string_view board_name
-    ) const {
+        const std::string_view file_name, const std::string_view board_name ) const {
         const auto fixture = fil::test::fixtureBoardConfig(board_name);
         std::ostringstream json;
         json << "{\n" << "  \"schema_version\": 1,\n"
              << "  \"name\": \"" << board_name << "\",\n" << "  \"mcu\": \"" << fixture.mcu_path.string() << "\",\n"
-             << "  \"elf\": \"" << fixture.elf_path.string() << "\",\n" << "  \"vector_base\": \"0x08000000\"\n"
-             << "}\n";
+             << "  \"elf\": \"" << fixture.elf_path.string() << "\",\n" << "  \"vector_base\": \"0x08000000\"\n" << "}\n";
         return directory_.write(file_name, json.str());
     }
 
@@ -69,8 +67,7 @@ fil::sim::WorldRunOptions runOptions(const fil::sim::SimTimeNs duration_ns) {
 }
 
 bool installIdleLoop(
-    fil::sim::World& world, const std::string_view board_name,
-    const std::size_t nop_count ) {
+    fil::sim::World& world, const std::string_view board_name, const std::size_t nop_count ) {
     fil::sim::Board* board = world.board(board_name);
     if (board == nullptr || nop_count > 16U) return false;
     const std::uint32_t start = board->cpu().state().r[15] & ~1U;
@@ -97,8 +94,7 @@ bool selectExtremePllClock(fil::sim::World& world, const std::string_view board_
 }
 
 bool configureSysTickIdleLoop(
-    fil::sim::World& world, const std::string_view board_name,
-    const std::size_t nop_count ) {
+    fil::sim::World& world, const std::string_view board_name, const std::size_t nop_count ) {
     if (!installIdleLoop(world, board_name, nop_count)) return false;
     fil::sim::Board* board = world.board(board_name);
     if (board == nullptr) return false;
@@ -160,8 +156,7 @@ void expectSameBoardStates(fil::sim::World& actual, fil::sim::World& expected, c
 /** @brief Checks counters, trace, and per-board CPU state for an equivalent run pair. */
 template <typename Names>
 void expectEquivalentRun(const fil::sim::WorldRunResult& actual,
-                         const fil::sim::WorldRunResult& expected,
-                         fil::sim::World& actual_world, fil::sim::World& expected_world,
+                         const fil::sim::WorldRunResult& expected, fil::sim::World& actual_world, fil::sim::World& expected_world,
                          const Names& names, const bool check_reason = false) {
     expectSameRunCounters(actual, expected, check_reason);
     expectSameTrace(actual_world, expected_world);
@@ -234,8 +229,7 @@ TEST(WorldTimeTest, BoardCountDoesNotScaleGlobalTime) {
     standalone_options.max_instructions = 10U;
     standalone_options.duration_ns = 0U;
     standalone_options.detect_spin = false;
-    const auto standalone_result = standalone
-        ? standalone.value()->run(standalone_options) : fil::sim::BoardRunResult{};
+    const auto standalone_result = standalone ? standalone.value()->run(standalone_options) : fil::sim::BoardRunResult{};
     EXPECT_TRUE(standalone.hasValue() &&
                 standalone_result.reason == fil::sim::BoardStopReason::breakpoint &&
                 standalone_result.time_ns == one_result.value().end_time_ns)
@@ -244,14 +238,11 @@ TEST(WorldTimeTest, BoardCountDoesNotScaleGlobalTime) {
     // executes LDR, LDR, BKPT from flash at 16 MHz/0 WS, costing 2+2+1 = 5
     // pipeline cycles for 3 instructions. The 1-CPI equality no longer holds.
     EXPECT_TRUE(one_result.value().boards[0].result.instructions == 3U &&
-                one_result.value().boards[0].result.cycles == 5U)
-        << "single-board world executes the complete fixture cycle count";
+                one_result.value().boards[0].result.cycles == 5U) << "single-board world executes the complete fixture cycle count";
     bool every_board_matches = true;
     for (const fil::sim::WorldBoardRunResult& board : three_result.value().boards) {
-        every_board_matches = every_board_matches
-            && board.result.instructions == one_result.value().boards[0].result.instructions
-            && board.result.cycles == one_result.value().boards[0].result.cycles
-            && board.result.time_ns == one_result.value().end_time_ns;
+        every_board_matches = every_board_matches && board.result.instructions == one_result.value().boards[0].result.instructions
+            && board.result.cycles == one_result.value().boards[0].result.cycles && board.result.time_ns == one_result.value().end_time_ns;
     }
     EXPECT_TRUE(every_board_matches) << "each concurrent board receives the same CPU progress and completion time";
     EXPECT_TRUE(three_result.value().cycles == 3U * one_result.value().cycles)
@@ -319,8 +310,7 @@ TEST(WorldTimeTest, TimeBudgetProgressIsIndependentOfBoardCount) {
     ASSERT_TRUE(configureZeroWaitFixture(*three.value()));
     const auto one_result = one.value()->run(runOptions(100U));
     const auto three_result = three.value()->run(runOptions(100U));
-    EXPECT_TRUE(one_result.hasValue() && three_result.hasValue())
-        << "runs concurrent worlds to a sub-instruction time deadline";
+    EXPECT_TRUE(one_result.hasValue() && three_result.hasValue()) << "runs concurrent worlds to a sub-instruction time deadline";
     if (!one_result || !three_result) return;
 
     EXPECT_TRUE(one_result.value().reason == fil::sim::WorldStopReason::time_budget &&
@@ -371,8 +361,7 @@ TEST(WorldTimeTest, ConcurrentScheduleIsByteDeterministic) {
     // the old 62.5 ns single-cycle grid. Order per frontier is unchanged.
     EXPECT_TRUE((starts ==
                  std::vector<std::string>{
-                     "0:alpha", "0:beta",
-                     "125:alpha", "125:beta",
+                     "0:alpha", "0:beta", "125:alpha", "125:beta",
                      "250:alpha", "250:beta",
                  })) << "same-time CPU starts use stable configuration order at each virtual frontier";
 }
@@ -411,21 +400,18 @@ TEST(WorldTimeTest, SharedEventsKeepTheirExactDeadlines) {
     auto options = runOptions(0U);
     options.trace_instructions = true;
     const auto result = world.value()->run(options);
-    EXPECT_TRUE(result.hasValue() && callback_time == 100U)
-        << "shared callbacks execute at their exact timestamp between CPU frontiers";
+    EXPECT_TRUE(result.hasValue() && callback_time == 100U) << "shared callbacks execute at their exact timestamp between CPU frontiers";
 
     std::size_t deadline_index = world.value()->trace().records().size();
     std::size_t next_instruction_index = world.value()->trace().records().size();
     for (std::size_t index = 0; index < world.value()->trace().records().size(); ++index) {
         const fil::sim::TraceRecord& record = world.value()->trace().records()[index];
         if (record.type == "deadline") deadline_index = index;
-        if (record.type == "instr" && record.time_ns == 125U
-            && next_instruction_index == world.value()->trace().records().size()) {
+        if (record.type == "instr" && record.time_ns == 125U && next_instruction_index == world.value()->trace().records().size()) {
             next_instruction_index = index;
         }
     }
-    EXPECT_TRUE(deadline_index < next_instruction_index)
-        << "due events settle before either CPU starts at the next completion frontier";
+    EXPECT_TRUE(deadline_index < next_instruction_index) << "due events settle before either CPU starts at the next completion frontier";
 }
 
 TEST(WorldTimeTest, AcceleratedPhaseMismatchedLoopsMatchExactExecution) {
@@ -440,8 +426,7 @@ TEST(WorldTimeTest, AcceleratedPhaseMismatchedLoopsMatchExactExecution) {
                 installIdleLoop(*exact.value(), "beta", 1U) && installIdleLoop(*accelerated.value(), "alpha", 0U) &&
                 installIdleLoop(*accelerated.value(), "beta", 1U) && selectExtremePllClock(*exact.value(), "alpha") &&
                 selectExtremePllClock(*exact.value(), "beta") && selectExtremePllClock(*accelerated.value(), "alpha") &&
-                selectExtremePllClock(*accelerated.value(), "beta"))
-        << "installs phase-mismatched loops with sub-nanosecond target cycles";
+                selectExtremePllClock(*accelerated.value(), "beta")) << "installs phase-mismatched loops with sub-nanosecond target cycles";
 
     const auto schedule_wake = [](fil::sim::World& world) {
         static_cast<void>(world.eventLoop().scheduleAt(62U, [&world] {
@@ -468,8 +453,7 @@ TEST(WorldTimeTest, AcceleratedPhaseMismatchedLoopsMatchExactExecution) {
         << "capsule execution preserves world stop boundary and logical counters";
     EXPECT_TRUE(fil::cpu::bitwiseEqual(exact.value()->board("alpha")->cpu().state(),
                     accelerated.value()->board("alpha")->cpu().state()) &&
-                fil::cpu::bitwiseEqual(exact.value()->board("beta")->cpu().state(),
-                    accelerated.value()->board("beta")->cpu().state()))
+                fil::cpu::bitwiseEqual(exact.value()->board("beta")->cpu().state(), accelerated.value()->board("beta")->cpu().state()))
         << "capsule execution preserves full CPU state across a scheduled wakeup";
     EXPECT_TRUE(exact.value()->trace().jsonLines() == accelerated.value()->trace().jsonLines())
         << "capsule execution preserves observable callback and trace ordering";
@@ -519,8 +503,7 @@ TEST(WorldTimeTest, CompactFrontierMatchesGeneralSchedulerAcrossPaddingBoundary)
 TEST(WorldTimeTest, CompactQuantumMatchesGeneralAtSaturatedClock) {
     TempWorldTimeConfigs files;
     const auto config = files.network({
-        files.writeBoard("saturated-alpha.json", "saturated-alpha"),
-        files.writeBoard("saturated-beta.json", "saturated-beta")});
+        files.writeBoard("saturated-alpha.json", "saturated-alpha"), files.writeBoard("saturated-beta.json", "saturated-beta")});
     auto compact = fil::sim::World::load(config);
     auto general = fil::sim::World::load(config);
     ASSERT_TRUE(compact && general);
@@ -711,8 +694,7 @@ TEST(WorldTimeTest, JitPreservesSmallBudgetsEventsAndSysTick) {
 TEST(WorldTimeTest, CompactExactSchedulerMatchesGeneralWithEventsAndZeroTimeSteps) {
     TempWorldTimeConfigs files;
     const auto config = files.network({
-        files.writeBoard("compact-alpha.json", "compact-alpha"),
-        files.writeBoard("compact-beta.json", "compact-beta")});
+        files.writeBoard("compact-alpha.json", "compact-alpha"), files.writeBoard("compact-beta.json", "compact-beta")});
     for (const bool extreme_clock : {false, true}) {
         for (const bool jit : {false, true}) {
             auto exact = fil::sim::World::load(config);
@@ -911,8 +893,7 @@ TEST(WorldTimeTest, QueuedLaneWorkersJoinEveryConsumerBeforeTheNextWindow) {
             fil::sim::detail::LaneWorkers workers(jobs, [&](const auto index) {
                 EXPECT_EQ(counts[index].fetch_add(1U, std::memory_order_relaxed), epoch);
                 if (background == 0U) { EXPECT_EQ(std::this_thread::get_id(), coordinator); }
-                if (index + 1U == jobs && epoch % 31U == 0U)
-                    std::this_thread::sleep_for(std::chrono::microseconds{100});
+                if (index + 1U == jobs && epoch % 31U == 0U) std::this_thread::sleep_for(std::chrono::microseconds{100});
                 else if (epoch % 7U == 0U) std::this_thread::yield();
             }, background);
             for (; epoch < 256U; ++epoch) {
@@ -964,8 +945,7 @@ TEST(WorldTimeTest, QueuedLaneWorkersRestoreCoordinatorOwnerDomainsAfterExceptio
                 auto lane = events.useLaneDomain(id);
                 auto owner = events.useOwner(id);
                 EXPECT_FALSE(fil::devices::DeferredCanScope::active());
-                fil::devices::DeferredCanScope communications(outboxes[index],
-                    static_cast<std::uint32_t>(index), events, id);
+                fil::devices::DeferredCanScope communications(outboxes[index], static_cast<std::uint32_t>(index), events, id);
                 EXPECT_TRUE(fil::devices::DeferredCanScope::active());
                 EXPECT_EQ(fil::devices::DeferredCanScope::boardIndex(), index);
                 EXPECT_EQ(fil::devices::DeferredCanScope::nextSequence(), 0U);
@@ -1150,8 +1130,7 @@ TEST(WorldTimeTest, OwnerRamRunnerMatchesCheckedMmioAndInterruptsAfterWarmup) {
                 if (region.kind != fil::mem::RegionKind::ram) continue;
                 for (std::uint32_t offset = 0U; offset < region.size; ++offset) {
                     const auto address = region.base + offset;
-                    ASSERT_EQ(a.memory().read8(address).value(), b.memory().read8(address).value())
-                        << "RAM address " << address;
+                    ASSERT_EQ(a.memory().read8(address).value(), b.memory().read8(address).value()) << "RAM address " << address;
                 }
             }
         }

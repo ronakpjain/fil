@@ -90,8 +90,7 @@ public:
         }
         if (trace_ != nullptr && trace_->records("itm")) {
             static_cast<void>(trace_->record(time_ns, source_, "itm", {
-                {"port", std::to_string(port)}, {"data", fil::bytesToHex(bytes)},
-                {"length", std::to_string(bytes.size())},
+                {"port", std::to_string(port)}, {"data", fil::bytesToHex(bytes)}, {"length", std::to_string(bytes.size())},
             }));
         }
         return {};
@@ -219,8 +218,7 @@ public:
     }
 
     [[nodiscard]] mem::MemoryResult<std::uint64_t> write(
-        const std::uint32_t offset, const mem::AccessSize size,
-        const std::uint64_t value, const mem::AccessContext& context ) override {
+        const std::uint32_t offset, const mem::AccessSize size, const std::uint64_t value, const mem::AccessContext& context ) override {
         if (!validAccess(offset, size)) return fault(offset, size, context);
         const auto port = static_cast<std::uint8_t>(offset / 4U);
         std::array<std::uint8_t, 4> bytes{};

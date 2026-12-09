@@ -48,8 +48,7 @@ ExitCode inspectConfigCommand(
 
     err << "fil: input is not a valid board, MCU, network, or stimulus script\n"
         << "  board: " << formatError(board.error()) << '\n' << "  mcu: " << formatError(mcu.error()) << '\n'
-        << "  network: " << formatError(network.error()) << '\n'
-        << "  stimulus: " << formatError(stimulus.error()) << '\n';
+        << "  network: " << formatError(network.error()) << '\n' << "  stimulus: " << formatError(stimulus.error()) << '\n';
     return ExitCode::config_error;
 }
 

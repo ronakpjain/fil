@@ -53,8 +53,7 @@ std::vector<std::uint8_t> encodeFrameBytes(
 }
 
 std::vector<std::uint8_t> fetchResponse(
-    const SpiPeripheral::TransferCallback& cb, const bool echo,
-    const std::vector<std::uint8_t>& tx, const sim::SimTimeNs now ) {
+    const SpiPeripheral::TransferCallback& cb, const bool echo, const std::vector<std::uint8_t>& tx, const sim::SimTimeNs now ) {
     std::vector<std::uint8_t> rx;
     if (cb) rx = cb(tx, now);
     else if (echo) rx = tx;

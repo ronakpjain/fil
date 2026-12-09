@@ -41,7 +41,6 @@ enum class ProtocolRequestOutcome {
 // Request handling can emit traces synchronously. Read trace_output_failed
 // after applying the request, before attempting to write its reply.
 [[nodiscard]] ProtocolRequestOutcome handleProtocolRequest(
-    const network_protocol::Frame& request, sim::World& world,
-    std::ostream& out, std::ostream& err, const bool& trace_output_failed );
+    const network_protocol::Frame& request, sim::World& world, std::ostream& out, std::ostream& err, const bool& trace_output_failed );
 
 } // namespace fil::cli::detail

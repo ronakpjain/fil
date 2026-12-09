@@ -224,8 +224,7 @@ StopReason CortexM4::execute(const DecodedInstruction& d, DiagnosticSnapshot& di
         return f.reason == mem::BusFaultReason::synchronization_required ? StopReason::synchronization_required : StopReason::bus_fault;
     };
     auto shiftedOp = [&]() {
-        return d.form == OperandForm::immediate
-            ? ShiftResult{d.imm, d.immediate_carry_valid ? d.immediate_carry : carryFlag(state_)}
+        return d.form == OperandForm::immediate ? ShiftResult{d.imm, d.immediate_carry_valid ? d.immediate_carry : carryFlag(state_)}
             : detail::shiftedRegister(state_, d);
     };
     const bool unalign_trp = system_ && (system_->ccr() & (1U << 3U)) != 0U;
@@ -428,8 +427,7 @@ StopReason CortexM4::execute(const DecodedInstruction& d, DiagnosticSnapshot& di
     }
     case InstrKind::ldrd: case InstrKind::strd: {
         const bool load = d.kind == InstrKind::ldrd;
-        const std::uint32_t base = d.form == OperandForm::literal
-            ? (state_.architecturalPcForRead() & ~3U) : state_.readRegister(d.rn);
+        const std::uint32_t base = d.form == OperandForm::literal ? (state_.architecturalPcForRead() & ~3U) : state_.readRegister(d.rn);
         const auto [addr, wb] = detail::indexedAddress(d, base, d.imm);
         if (alignFault(addr, 3U)) return StopReason::step_complete;
         const mem::AccessContext ctx{load ? mem::AccessType::data_read : mem::AccessType::data_write, state_.currentInstrAddr(), true};
@@ -498,8 +496,7 @@ StopReason CortexM4::execute(const DecodedInstruction& d, DiagnosticSnapshot& di
         const std::uint32_t base = (!mult && d.rn == 15U) ? (state_.architecturalPcForRead() & ~3U) : state_.readRegister(d.rn);
         const std::uint32_t count = mult ? d.imm : (d.fp_double ? 2U : 1U);
         const bool dec_before = mult && !d.add && d.index;
-        const std::uint32_t start = mult ? (dec_before ? base - count * 4U : base)
-                                         : (d.add ? base + d.imm : base - d.imm);
+        const std::uint32_t start = mult ? (dec_before ? base - count * 4U : base) : (d.add ? base + d.imm : base - d.imm);
         if (alignFault(start, 3U)) return StopReason::step_complete;
         const mem::AccessContext ctx{load ? mem::AccessType::data_read : mem::AccessType::data_write, state_.currentInstrAddr(), true};
         for (std::uint32_t i = 0U; i < count; ++i) {

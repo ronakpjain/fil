@@ -125,8 +125,7 @@ Stm32G4::Stm32G4(sim::EventLoop& event_loop, sim::TraceRecorder& trace, cortexm:
 Stm32G4::~Stm32G4() { cancelQueuedAdcTriggers(); clearInterruptLines(); }
 
 Result<std::unique_ptr<Stm32G4>> Stm32G4::create(sim::EventLoop& event_loop, sim::TraceRecorder& trace,
-                                                 cortexm::SystemControl& system,
-                                                 const bool hse_present, const std::uint64_t hse_hz) {
+                                                 cortexm::SystemControl& system, const bool hse_present, const std::uint64_t hse_hz) {
     auto mcu = std::unique_ptr<Stm32G4>(new Stm32G4(event_loop, trace, system, hse_present, hse_hz));
     if (auto mapped = mcu->mapDevices(); !mapped) return mapped.error();
     mcu->wireInterrupts(); mcu->wireClockTree(); mcu->wireAdcTriggers(); mcu->wireTimerPins(); mcu->wireUsartPins();
@@ -239,8 +238,7 @@ void Stm32G4::wireClockTree() {
         rcc_.subscribePeripheralReset(dev.name(), rstr, bit, [&dev] { dev.reset(); });
     };
     const auto bindGated = [this, &bindReset](RegisterPeripheral& dev, const std::string_view domain,
-                                              const std::uint32_t enr, const std::uint32_t bit,
-                                              const bool legacy, auto apply) {
+                                              const std::uint32_t enr, const std::uint32_t bit, const bool legacy, auto apply) {
         auto gate = std::make_shared<GateState>(GateState{legacy, legacy});
         rcc_.subscribeClockDomain(domain, [gate, apply](const ClockDomain& c) { apply(c, gate->enabled, true); });
         rcc_.subscribeClockGate(dev.name(), enr, bit, [this, gate, domain, apply](const bool en) {

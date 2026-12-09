@@ -22,8 +22,7 @@ void setBit(std::uint16_t& field, const std::uint32_t pin, const bool high) noex
 } // namespace
 
 GpioPeripheral::GpioPeripheral(std::string name, sim::EventLoop* const event_loop,
-                               sim::TraceRecorder* const trace)
-    : RegisterPeripheral(std::move(name), 0x2cU, event_loop, trace) {
+                               sim::TraceRecorder* const trace) : RegisterPeripheral(std::move(name), 0x2cU, event_loop, trace) {
     const std::string_view port = this->name();
     // RM0440 §9.4.1/§9.4.3/§9.4.4: debug/USB pin electrical reset state.
     setResetValue(moder, port == "GPIOA" ? 0xabffffffU : port == "GPIOB" ? 0xfffffebfU : 0xffffffffU);
@@ -93,8 +92,7 @@ std::uint32_t GpioPeripheral::loadRegister(const std::uint32_t word_offset, cons
 }
 
 void GpioPeripheral::storeRegister(const std::uint32_t word_offset, const std::uint32_t previous,
-                                   const std::uint32_t value, const std::uint32_t write_mask,
-                                   const mem::AccessContext&) {
+                                   const std::uint32_t value, const std::uint32_t write_mask, const mem::AccessContext&) {
     switch (word_offset) {
     case odr: case otyper: setRegister(word_offset, value & 0xffffU); break;
     case bsrr: {
@@ -159,8 +157,7 @@ GpioPeripheral::PinResolution GpioPeripheral::resolvePin(const std::uint32_t pin
         res.level = res.external_level;
         res.contention = res.internal_drive && res.internal_level != res.external_level;
     } else {
-        res.level = res.internal_drive ? res.internal_level
-                                       : (((registerValue(pupdr) >> (pin * 2U)) & 0x3U) == pull_up);
+        res.level = res.internal_drive ? res.internal_level : (((registerValue(pupdr) >> (pin * 2U)) & 0x3U) == pull_up);
     }
     return res;
 }

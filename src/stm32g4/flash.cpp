@@ -71,8 +71,7 @@ std::uint32_t minimumWaitStates(
 std::uint32_t pageNumber(const std::uint32_t control) noexcept { return (control >> 3U) & 0x7fU; }
 
 void updateBankGeometry(
-    const std::uint32_t optr_val, const std::uint32_t single_size, std::uint32_t& page_size, std::uint32_t& bank_size
-) noexcept {
+    const std::uint32_t optr_val, const std::uint32_t single_size, std::uint32_t& page_size, std::uint32_t& bank_size ) noexcept {
     const bool dual = (optr_val & optr_dbank) != 0U;
     page_size = dual ? 2048U : 4096U;
     bank_size = dual ? single_size / 2U : single_size;
@@ -115,8 +114,7 @@ void FlashPeripheral::rejectProgram(
     if ((registerValue(cr) & errie) != 0U) status |= operr;
     setRegister(sr, status);
     traceEvent("flash_program_error", {
-        {"address", hexValue(address)}, {"reason", reason == nullptr ? "invalid" : reason},
-        {"status", hexValue(registerValue(sr))},
+        {"address", hexValue(address)}, {"reason", reason == nullptr ? "invalid" : reason}, {"status", hexValue(registerValue(sr))},
     });
     updateInterruptLevel();
 }
@@ -215,8 +213,7 @@ void FlashPeripheral::storeRegister(
             detail::operatingHclkHz(), detail::operatingRange2(), detail::operatingRange1Normal());
         if ((next & 0x0fU) < req) {
             traceEvent("clock_diagnostic", {
-                {"offset", "0"}, {"value", std::to_string(next)},
-                {"reason", "FLASH_ACR.LATENCY is below the minimum for HCLK"},
+                {"offset", "0"}, {"value", std::to_string(next)}, {"reason", "FLASH_ACR.LATENCY is below the minimum for HCLK"},
             });
         }
         if (((previous ^ next) & (0x0fU | (1U << 8U) | (1U << 9U) | (1U << 10U))) != 0U && ++acr_generation_ == 0U) {
@@ -272,8 +269,7 @@ void FlashPeripheral::storeRegister(
                 reject(err);
             } else if (env_ok() && (next & erase_select) != 0U) { startOperation(Operation::erase, next); }
         }
-        if ((next & optstrt) != 0U && (registerValue(cr) & option_lock) == 0U
-            && operation_ == Operation::none && env_ok()) {
+        if ((next & optstrt) != 0U && (registerValue(cr) & option_lock) == 0U && operation_ == Operation::none && env_ok()) {
             startOperation(Operation::option_program, next);
         }
         if ((next & obl_launch) != 0U && operation_ == Operation::none) {
@@ -297,11 +293,9 @@ void FlashPeripheral::startOperation(const Operation operation, const std::uint3
     setRegister(sr, registerValue(sr) | busy_bit);
     updateInterruptLevel();
 
-    const char* const name = operation == Operation::erase ? "erase"
-        : operation == Operation::program ? "program" : "option_program";
+    const char* const name = operation == Operation::erase ? "erase" : operation == Operation::program ? "program" : "option_program";
     traceEvent("flash_operation_start", {
-        {"operation", name}, {"bank", (control & bker) != 0U ? "1" : "0"},
-        {"page", std::to_string(pageNumber(control))},
+        {"operation", name}, {"bank", (control & bker) != 0U ? "1" : "0"}, {"page", std::to_string(pageNumber(control))},
     });
     if (eventLoop() == nullptr || operation_duration_ns_ == 0U) { completeOperation(); return; }
     static_cast<void>(operation_event_.scheduleAfter(
@@ -356,8 +350,7 @@ void FlashPeripheral::completeOperation() {
     const char* const ok_str = ok ? "1" : "0";
     if (op == Operation::erase) {
         traceEvent("flash_erase_complete", {
-            {"bank", (control & bker) != 0U ? "1" : "0"},
-            {"page", std::to_string(pageNumber(control))}, {"success", ok_str},
+            {"bank", (control & bker) != 0U ? "1" : "0"}, {"page", std::to_string(pageNumber(control))}, {"success", ok_str},
         });
     } else if (op == Operation::program) {
         traceEvent("flash_program_complete", {
@@ -381,15 +374,13 @@ void FlashPeripheral::updateInterruptLevel() {
     const std::uint32_t status = registerValue(sr);
     const std::uint32_t control = registerValue(cr);
     const std::uint32_t ecc = registerValue(eccr);
-    const bool asserted = ((status & eop) != 0U && (control & eopie) != 0U)
-        || ((status & error_mask) != 0U && (control & errie) != 0U)
+    const bool asserted = ((status & eop) != 0U && (control & eopie) != 0U) || ((status & error_mask) != 0U && (control & errie) != 0U)
         || ((ecc & (eccc | eccd)) != 0U && (ecc & ecccie) != 0U);
     setInterruptLevel(0U, asserted);
 }
 
 bool FlashPeripheral::advanceKeySequence(
-    KeySequence& sequence, const std::uint32_t value, const std::uint32_t first_key, const std::uint32_t second_key
-) noexcept {
+    KeySequence& sequence, const std::uint32_t value, const std::uint32_t first_key, const std::uint32_t second_key ) noexcept {
     if (sequence == KeySequence::first_key_seen && value == second_key) { sequence = KeySequence::idle; return true; }
     sequence = value == first_key ? KeySequence::first_key_seen : KeySequence::idle;
     return false;

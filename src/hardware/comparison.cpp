@@ -51,8 +51,7 @@ std::string hex32(const std::uint32_t value) { return fil::hexValue(value, 8U); 
 
 const RegisterValue* findRegister(const Snapshot& snapshot, const std::string_view name) {
     const auto match = std::find_if(
-        snapshot.registers.begin(), snapshot.registers.end(),
-        [name](const RegisterValue& value) { return value.name == name; }
+        snapshot.registers.begin(), snapshot.registers.end(), [name](const RegisterValue& value) { return value.name == name; }
     );
     return match == snapshot.registers.end() ? nullptr : &*match;
 }
@@ -78,8 +77,7 @@ bool rangeIsInspectable(
                 return cursor >= region.base && cursor < region_end;
             }
         );
-        if (match == regions.end() || !match->readable
-            || (match->kind != mem::RegionKind::ram && match->kind != mem::RegionKind::rom
+        if (match == regions.end() || !match->readable || (match->kind != mem::RegionKind::ram && match->kind != mem::RegionKind::rom
                 && match->kind != mem::RegionKind::flash)) {
             return false;
         }
@@ -179,8 +177,7 @@ Result<ProcessOutput> runProcess(
         case DrainState::complete:
             break;
         }
-        if ((drain == DrainState::running || drain == DrainState::pipe_closed)
-            && std::chrono::steady_clock::now() - started >= timeout) {
+        if ((drain == DrainState::running || drain == DrainState::pipe_closed) && std::chrono::steady_clock::now() - started >= timeout) {
             output.timed_out = true;
             static_cast<void>(::kill(pid, SIGKILL));
             static_cast<void>(::waitpid(pid, &status, 0));
@@ -368,8 +365,7 @@ Result<Snapshot> captureEmulator(
 }
 
 Result<Snapshot> captureStlink(
-    const std::filesystem::path& elf_path, const std::span<const MemoryRange> ranges,
-    const StlinkCaptureOptions& options ) {
+    const std::filesystem::path& elf_path, const std::span<const MemoryRange> ranges, const StlinkCaptureOptions& options ) {
     if (options.timeout <= std::chrono::milliseconds::zero()) {
         return error(ErrorCategory::invalid_argument, "ST-Link timeout must be positive");
     }
@@ -392,8 +388,7 @@ Result<Snapshot> captureStlink(
            << "gdb_port disabled\n" << "tcl_port disabled\n" << "telnet_port disabled\n";
     if (options.serial) script << "adapter serial " << *options.serial << "\n";
     script << "adapter speed 1800\n" << "init\n" << "reset halt\n" << "set fil_chip_id [mrw 0xe0042000]\n"
-           << "echo FIL_CHIP_ID=$fil_chip_id\n"
-           << "if {[expr {$fil_chip_id & 0x0fff}] != 0x0469} { error \"unexpected target chip\" }\n";
+           << "echo FIL_CHIP_ID=$fil_chip_id\n" << "if {[expr {$fil_chip_id & 0x0fff}] != 0x0469} { error \"unexpected target chip\" }\n";
     if (options.flash) {
         script << "flash write_image erase " << elf_word.value() << "\n" << "verify_image " << elf_word.value() << "\n";
     }
@@ -406,8 +401,7 @@ Result<Snapshot> captureStlink(
     for (std::size_t index = 0U; index < ranges.size(); ++index) {
         const auto dump_path = tclPath(temporary.path() / ("memory-" + std::to_string(index) + ".bin"));
         if (!dump_path) return dump_path.error();
-        script << "dump_image " << dump_path.value() << ' ' << hex32(ranges[index].address)
-               << ' ' << ranges[index].size << "\n";
+        script << "dump_image " << dump_path.value() << ' ' << hex32(ranges[index].address) << ' ' << ranges[index].size << "\n";
     }
     script << "reset halt\nshutdown\n";
     script.close();

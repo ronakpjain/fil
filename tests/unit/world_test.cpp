@@ -31,15 +31,13 @@ namespace {
 class TempWorldConfigs {
 public:
     [[nodiscard]] std::filesystem::path writeBoard(
-        const std::string_view file_name, const std::string_view board_name,
-        const std::string_view bus_name = "vehicle" ) const {
+        const std::string_view file_name, const std::string_view board_name, const std::string_view bus_name = "vehicle" ) const {
         const auto fixture = fil::test::fixtureBoardConfig(board_name);
         std::ostringstream json;
         json << "{\n" << "  \"schema_version\": 1,\n"
              << "  \"name\": \"" << board_name << "\",\n" << "  \"mcu\": \"" << fixture.mcu_path.string() << "\",\n"
              << "  \"elf\": \"" << fixture.elf_path.string() << "\",\n" << "  \"vector_base\": \"0x08000000\",\n"
-             << "  \"can\": {\"FDCAN1\": {\"bus\": \"" << bus_name << "\", \"loopback\": false}}\n"
-             << "}\n";
+             << "  \"can\": {\"FDCAN1\": {\"bus\": \"" << bus_name << "\", \"loopback\": false}}\n" << "}\n";
         return directory_.write(file_name, json.str());
     }
 
@@ -64,8 +62,7 @@ public:
 
     [[nodiscard]] std::filesystem::path writeNetwork(
         const std::vector<std::filesystem::path>& boards, const std::filesystem::path& stimulus = {},
-        const bool include_nested_bus = false, const bool timed = true,
-        const std::uint32_t queue_capacity = 256U ) const {
+        const bool include_nested_bus = false, const bool timed = true, const std::uint32_t queue_capacity = 256U ) const {
         std::vector<std::filesystem::path> stimuli;
         if (!stimulus.empty()) stimuli.push_back(stimulus);
         return writeNetworkWithStimuli(boards, stimuli, include_nested_bus, timed, queue_capacity);
@@ -73,8 +70,7 @@ public:
 
     [[nodiscard]] std::filesystem::path writeNetworkWithStimuli(
         const std::vector<std::filesystem::path>& boards, const std::vector<std::filesystem::path>& stimuli,
-        const bool include_nested_bus = false, const bool timed = true,
-        const std::uint32_t queue_capacity = 256U ) const {
+        const bool include_nested_bus = false, const bool timed = true, const std::uint32_t queue_capacity = 256U ) const {
         std::ostringstream json;
         json << "{\n  \"schema_version\": 1,\n  \"name\": \"fixture-network\",\n"
              << "  \"buses\": {\"vehicle\": {\"type\": \"can\", \"bitrate\": 500000";
@@ -333,8 +329,7 @@ TEST(WorldTest, DebugStepAndBreakpointOnlyControlSelectedCpu) {
         options.cross_board_window_ns = step_case.window_ns;
         auto result = world.value()->run(options);
         ASSERT_TRUE(result);
-        ASSERT_EQ(result.value().boards[0].result.instructions, 1U)
-            << fil::sim::boardStopReasonName(result.value().boards[0].result.reason)
+        ASSERT_EQ(result.value().boards[0].result.instructions, 1U) << fil::sim::boardStopReasonName(result.value().boards[0].result.reason)
             << ": " << result.value().boards[0].result.message;
         EXPECT_EQ(alpha.cpu().state().r[15], 0x08000102U);
         EXPECT_EQ(alpha.cpu().state().r[0], 1U);
@@ -491,8 +486,7 @@ TEST(WorldTest, DispatchesBoardsInFixedOrder) {
     EXPECT_TRUE(result.hasValue()) << "runs a fixed-quantum world";
     if (!result) return;
 
-    EXPECT_TRUE(result.value().reason == fil::sim::WorldStopReason::all_boards_stopped)
-        << "stops when both fixture boards reach BKPT";
+    EXPECT_TRUE(result.value().reason == fil::sim::WorldStopReason::all_boards_stopped) << "stops when both fixture boards reach BKPT";
     EXPECT_TRUE(result.value().instructions == 6U) << "aggregates instruction counts across boards";
     EXPECT_TRUE(result.value().dispatches == 6U) << "dispatches once per one-instruction slice";
     EXPECT_TRUE(result.value().boards.size() == 2U &&
@@ -534,8 +528,7 @@ TEST(WorldTest, QualifiesSameNamedPeripheralTraceSources) {
 
     world.value()->trace().clear();
     EXPECT_TRUE(alpha_gpio->write(0x18U, fil::mem::AccessSize::word, 1U, {}).hasValue() &&
-                beta_gpio->write(0x18U, fil::mem::AccessSize::word, 1U, {}).hasValue())
-        << "drives the same GPIO pin on both boards";
+                beta_gpio->write(0x18U, fil::mem::AccessSize::word, 1U, {}).hasValue()) << "drives the same GPIO pin on both boards";
 
     std::vector<std::string> gpio_sources;
     for (const fil::sim::TraceRecord& record : world.value()->trace().records()) {
@@ -1023,8 +1016,7 @@ TEST(WorldTest, ExecutesRunNetworkCli) {
         trace_text.find("\"source\":\"vehicle/external\",\"type\":\"can_tx\"") != std::string::npos)
         << "run CLI schedules an external CAN injection into the trace";
     EXPECT_TRUE(trace_text.find("\"source\":\"vehicle/external\",\"type\":\"can_tx\"") <
-                trace_text.find("\"type\":\"instr\""))
-        << "time-zero CAN injection is delivered before the first CPU instruction";
+                trace_text.find("\"type\":\"instr\"")) << "time-zero CAN injection is delivered before the first CPU instruction";
 }
 
 } // namespace

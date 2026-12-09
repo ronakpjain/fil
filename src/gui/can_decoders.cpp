@@ -76,8 +76,7 @@ void CanDecoders::configure(const std::string& bus, const std::filesystem::path&
         paths.insert_or_assign({network_, bus}, updated.path);
         replacePreferenceFile(filename, [&](std::ostream& output) {
             for (const auto& [key, path] : paths) {
-                output << std::quoted(key.first) << ' ' << std::quoted(key.second) << ' '
-                       << std::quoted(path.string()) << '\n';
+                output << std::quoted(key.first) << ' ' << std::quoted(key.second) << ' ' << std::quoted(path.string()) << '\n';
             }
         });
     }

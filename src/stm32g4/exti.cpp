@@ -31,8 +31,7 @@ std::unordered_map<const SyscfgPeripheral*, std::uint32_t> syscfg_key_stages;
 } // namespace
 
 SyscfgPeripheral::SyscfgPeripheral(std::string name, sim::EventLoop* const event_loop,
-                                   sim::TraceRecorder* const trace)
-    : RegisterPeripheral(std::move(name), 0x400U, event_loop, trace) {
+                                   sim::TraceRecorder* const trace) : RegisterPeripheral(std::move(name), 0x400U, event_loop, trace) {
     setResetValue(cfgr1, 0x7c000000U); // RM0440 §10.2.2: FPU_IE[5:2] set.
     reset();
 }
@@ -50,8 +49,7 @@ std::uint32_t SyscfgPeripheral::sram2WriteProtection() const noexcept { return p
 std::uint32_t SyscfgPeripheral::sram2WriteProtection2() const noexcept { return 0U; }
 
 void SyscfgPeripheral::storeRegister(const std::uint32_t word_offset, const std::uint32_t previous,
-                                     const std::uint32_t value, const std::uint32_t write_mask,
-                                     const mem::AccessContext&) {
+                                     const std::uint32_t value, const std::uint32_t write_mask, const mem::AccessContext&) {
     if (word_offset >= exticr1 && word_offset <= exticr4) { setRegister(word_offset, value & 0xffffU); return; }
     switch (word_offset) {
     case memrmp: setRegister(memrmp, value & 0x107U); return;
@@ -85,8 +83,7 @@ void SyscfgPeripheral::storeRegister(const std::uint32_t word_offset, const std:
 void SyscfgPeripheral::onReset() { syscfg_key_stages[this] = 0U; }
 
 ExtiPeripheral::ExtiPeripheral(std::string name, sim::EventLoop* const event_loop,
-                               sim::TraceRecorder* const trace)
-    : RegisterPeripheral(std::move(name), 0x400U, event_loop, trace) {
+                               sim::TraceRecorder* const trace) : RegisterPeripheral(std::move(name), 0x400U, event_loop, trace) {
     setResetValue(imr_off, imr1_reset_value);
     setResetValue(bank2_base + imr_off, imr2_reset_value);
     reset();
@@ -105,8 +102,7 @@ std::uint32_t ExtiPeripheral::maskRegisterValue(const std::uint32_t line) const 
 }
 
 void ExtiPeripheral::storeRegister(const std::uint32_t word_offset, const std::uint32_t previous,
-                                   const std::uint32_t value, const std::uint32_t write_mask,
-                                   const mem::AccessContext&) {
+                                   const std::uint32_t value, const std::uint32_t write_mask, const mem::AccessContext&) {
     const bool second = word_offset >= bank2_base;
     const std::uint32_t base = second ? bank2_base : 0U, reg = word_offset - base;
     const std::uint32_t mask_valid = second ? bank2_valid_mask : 0xffffffffU;

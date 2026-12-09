@@ -78,8 +78,7 @@ void SystemControl::advanceCycles(const std::uint64_t cycles) {
 std::optional<std::uint64_t> SystemControl::cyclesUntilSysTickInterrupt() const noexcept {
     if (systick_pending_) return 0U;
     if ((systick_ctrl_ & 3U) != 3U || systick_load_ == 0U) return std::nullopt;
-    const std::uint64_t ticks = systick_cycles_to_wrap_ == 0U
-        ? static_cast<std::uint64_t>(systick_load_) + 1U : systick_cycles_to_wrap_;
+    const std::uint64_t ticks = systick_cycles_to_wrap_ == 0U ? static_cast<std::uint64_t>(systick_load_) + 1U : systick_cycles_to_wrap_;
     return (systick_ctrl_ & 4U) != 0U ? ticks : ticks * 8U - systick_cycle_remainder_;
 }
 
@@ -164,8 +163,7 @@ std::int32_t SystemControl::exceptionPriority(const std::uint16_t n) const noexc
 }
 
 bool SystemControl::canTake(
-    const std::uint16_t n, const std::uint32_t primask,
-    const std::uint32_t basepri, const std::uint32_t faultmask) const noexcept {
+    const std::uint16_t n, const std::uint32_t primask, const std::uint32_t basepri, const std::uint32_t faultmask) const noexcept {
     if (n == static_cast<std::uint16_t>(ExceptionNumber::nmi)) {
         return active_exception_ != static_cast<std::uint16_t>(ExceptionNumber::nmi);
     }
@@ -341,8 +339,7 @@ void SystemControl::writeWord(const std::uint32_t off, const std::uint32_t val, 
 }
 
 bool SystemControl::itmPortEnabled(const std::uint32_t off) const noexcept {
-    return (demcr_ & (1U << 24U)) != 0U && (itm_trace_control_ & 1U) != 0U
-        && (itm_trace_enable_ & (1U << (off / 4U))) != 0U;
+    return (demcr_ & (1U << 24U)) != 0U && (itm_trace_control_ & 1U) != 0U && (itm_trace_enable_ & (1U << (off / 4U))) != 0U;
 }
 
 mem::MemoryResult<std::uint64_t> SystemControl::read(

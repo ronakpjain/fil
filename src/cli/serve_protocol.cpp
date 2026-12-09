@@ -171,8 +171,7 @@ enum class ProtocolReplyStatus : std::uint16_t {
 };
 
 bool writeProtocolFrame(
-    std::ostream& out, const network_protocol::MessageKind kind,
-    const std::uint32_t request_id, BinaryPayloadWriter payload ) {
+    std::ostream& out, const network_protocol::MessageKind kind, const std::uint32_t request_id, BinaryPayloadWriter payload ) {
     if (!payload.valid()) return false;
     const network_protocol::Frame frame{kind, request_id, std::move(payload).take()};
     return network_protocol::writeFrame(out, frame).hasValue();
@@ -226,8 +225,7 @@ bool writeProtocolEnd(
 }
 
 ProtocolRequestOutcome handleProtocolRequest(
-    const network_protocol::Frame& request, sim::World& world,
-    std::ostream& out, std::ostream& err, const bool& trace_output_failed ) {
+    const network_protocol::Frame& request, sim::World& world, std::ostream& out, std::ostream& err, const bool& trace_output_failed ) {
     ProtocolReplyStatus status = ProtocolReplyStatus::ok;
     std::string message;
     bool stop_after_reply = false;
@@ -243,8 +241,7 @@ ProtocolRequestOutcome handleProtocolRequest(
         std::uint8_t data_length = 0U;
         std::span<const std::uint8_t> data;
         if (!payload.string(bus_name) || !payload.u32(id) || !payload.u8(flags)
-            || !payload.u8(data_length) || !payload.raw(data_length, data)
-            || !payload.finished() || (flags & 0xf8U) != 0U) {
+            || !payload.u8(data_length) || !payload.raw(data_length, data) || !payload.finished() || (flags & 0xf8U) != 0U) {
             status = ProtocolReplyStatus::invalid_request;
             message = "malformed CAN_INJECT payload";
         } else {

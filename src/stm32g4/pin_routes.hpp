@@ -36,12 +36,10 @@ constexpr auto timer_pin_routes = std::to_array<TimerPinRoute>({
     {{'A', 14, 6}, "TIM1", 0, TimerPinSignal::break_input}, {{'A', 15, 9}, "TIM1", 0, TimerPinSignal::break_input},
     {{'B', 8, 12}, "TIM1", 0, TimerPinSignal::break_input}, {{'B', 10, 12}, "TIM1", 0, TimerPinSignal::break_input},
     {{'B', 12, 6}, "TIM1", 0, TimerPinSignal::break_input}, {{'C', 13, 2}, "TIM1", 0, TimerPinSignal::break_input},
- {{'A', 0, 1}, "TIM2", 1}, {{'A', 5, 1}, "TIM2", 1}, {{'A', 15, 1}, "TIM2", 1},
-    {{'A', 1, 1}, "TIM2", 2}, {{'B', 3, 1}, "TIM2", 2},
+ {{'A', 0, 1}, "TIM2", 1}, {{'A', 5, 1}, "TIM2", 1}, {{'A', 15, 1}, "TIM2", 1}, {{'A', 1, 1}, "TIM2", 2}, {{'B', 3, 1}, "TIM2", 2},
     {{'A', 2, 1}, "TIM2", 3}, {{'A', 9, 10}, "TIM2", 3}, {{'B', 10, 1}, "TIM2", 3},
     {{'A', 3, 1}, "TIM2", 4}, {{'A', 10, 10}, "TIM2", 4}, {{'B', 11, 1}, "TIM2", 4},
-    {{'A', 0, 14}, "TIM2", 0, TimerPinSignal::external_trigger},
-    {{'A', 5, 2}, "TIM2", 0, TimerPinSignal::external_trigger},
+    {{'A', 0, 14}, "TIM2", 0, TimerPinSignal::external_trigger}, {{'A', 5, 2}, "TIM2", 0, TimerPinSignal::external_trigger},
     {{'A', 15, 14}, "TIM2", 0, TimerPinSignal::external_trigger},
  {{'A', 6, 2}, "TIM3", 1}, {{'B', 4, 2}, "TIM3", 1}, {{'C', 6, 2}, "TIM3", 1},
     {{'A', 4, 2}, "TIM3", 2}, {{'A', 7, 2}, "TIM3", 2}, {{'B', 5, 2}, "TIM3", 2},
@@ -108,8 +106,7 @@ constexpr auto usart_pin_routes = std::to_array<UsartPinRoute>({
     {{'B', 10, 7}, 3, UsartPinSignal::tx}, {{'B', 9, 7}, 3, UsartPinSignal::tx},
     {{'C', 10, 7}, 3, UsartPinSignal::tx}, {{'B', 11, 7}, 3, UsartPinSignal::rx},
     {{'B', 8, 7}, 3, UsartPinSignal::rx}, {{'C', 11, 7}, 3, UsartPinSignal::rx},
-    {{'A', 13, 7}, 3, UsartPinSignal::cts}, {{'B', 13, 7}, 3, UsartPinSignal::cts},
-    {{'B', 14, 7}, 3, UsartPinSignal::rts},
+    {{'A', 13, 7}, 3, UsartPinSignal::cts}, {{'B', 13, 7}, 3, UsartPinSignal::cts}, {{'B', 14, 7}, 3, UsartPinSignal::rts},
 });
 
 } // namespace fil::stm32g4::detail

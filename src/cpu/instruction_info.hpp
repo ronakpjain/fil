@@ -39,21 +39,14 @@ inline constexpr auto instruction_specs = [] {
         {rsb, "rsb", {1, integer}}, {cmp, "cmp", {1, integer}}, {cmn, "cmn", {1, integer}}, {tst, "tst", {1, integer}},
         {and_, "and", {1, integer}}, {orr, "orr", {1, integer}}, {eor, "eor", {1, integer}}, {bic, "bic", {1, integer}},
         {mvn, "mvn", {1, integer}}, {orn, "orn", {1, integer}}, {mul, "mul", {1, integer}}, {mla, "mla", {2, integer}},
-        {mls, "mls", {2, integer}}, {umull, "umull", {5, integer}},
-        {udiv, "udiv", {7, integer}}, {clz, "clz", {1, integer}},
-        {bfc, "bfc", {1, integer}}, {ubfx, "ubfx", {1, integer}},
-        {sxtb, "sxtb", {1, integer}}, {sxth, "sxth", {1, integer}},
-        {uxtb, "uxtb", {1, integer}}, {uxth, "uxth", {1, integer}},
-        {rev, "rev", {1, integer}}, {rev16, "rev16", {1, integer}},
-        {revsh, "revsh", {1, integer}}, {sdiv, "sdiv", {7, integer}},
-        {smull, "smull", {5, integer}}, {uadd8, "uadd8", {1, integer}},
+        {mls, "mls", {2, integer}}, {umull, "umull", {5, integer}}, {udiv, "udiv", {7, integer}}, {clz, "clz", {1, integer}},
+        {bfc, "bfc", {1, integer}}, {ubfx, "ubfx", {1, integer}}, {sxtb, "sxtb", {1, integer}}, {sxth, "sxth", {1, integer}},
+        {uxtb, "uxtb", {1, integer}}, {uxth, "uxth", {1, integer}}, {rev, "rev", {1, integer}}, {rev16, "rev16", {1, integer}},
+        {revsh, "revsh", {1, integer}}, {sdiv, "sdiv", {7, integer}}, {smull, "smull", {5, integer}}, {uadd8, "uadd8", {1, integer}},
         {sel, "sel", {1, integer}}, {lsl, "lsl", {1, integer}}, {lsr, "lsr", {1, integer}}, {asr, "asr", {1, integer}},
-        {ror, "ror", {1, integer}}, {rrx, "rrx", {1, integer}},
-        {ldr, "ldr", {2, transfer}}, {str, "str", {2, transfer}},
-        {ldrb, "ldrb", {2, transfer}}, {strb, "strb", {2, transfer}},
-        {ldrh, "ldrh", {2, transfer}}, {strh, "strh", {2, transfer}},
-        {ldrsb, "ldrsb", {2, transfer}}, {ldrsh, "ldrsh", {2, transfer}},
-        {ldrd, "ldrd", {3, transfer}}, {strd, "strd", {3, transfer}},
+        {ror, "ror", {1, integer}}, {rrx, "rrx", {1, integer}}, {ldr, "ldr", {2, transfer}}, {str, "str", {2, transfer}},
+        {ldrb, "ldrb", {2, transfer}}, {strb, "strb", {2, transfer}}, {ldrh, "ldrh", {2, transfer}}, {strh, "strh", {2, transfer}},
+        {ldrsb, "ldrsb", {2, transfer}}, {ldrsh, "ldrsh", {2, transfer}}, {ldrd, "ldrd", {3, transfer}}, {strd, "strd", {3, transfer}},
         {ldm, "ldm", {register_list_cycles, load_list}}, {stm, "stm", {register_list_cycles, transfer}},
         {push, "push", {register_list_cycles, transfer}}, {pop, "pop", {register_list_cycles, load_list}},
         {b, "b", {2, branch}}, {bl, "bl", {2, branch}}, {bx, "bx", {2, branch}}, {blx, "blx", {2, branch}},
@@ -73,20 +66,16 @@ inline constexpr auto instruction_specs = [] {
         {vfms, "vfms.f32", {3, fp_register}}, {vfnms, "vfnms.f32", {3, fp_register}},
         {vcmp, "vcmp.f32", {1, fp_register}}, {vneg, "vneg.f32", {1, fp_register}},
         {vabs, "vabs.f32", {1, fp_register}}, {vsqrt, "vsqrt.f32", {14, fp_register}},
-        {vmrs, "vmrs", {2, fp_status}}, {bkpt, "bkpt", {1, system}},
-        {ldrex, "ldrex", {2, transfer}}, {strex, "strex", {2, transfer}},
+        {vmrs, "vmrs", {2, fp_status}}, {bkpt, "bkpt", {1, system}}, {ldrex, "ldrex", {2, transfer}}, {strex, "strex", {2, transfer}},
         {smlal, "smlal", {5, integer}}, {umlal, "umlal", {5, integer}},
         {ssat, "ssat", {1, pc_destination}}, {usat, "usat", {1, pc_destination}},
-        {pkh, "pkh", {1, pc_destination}}, {sadd8, "sadd8", {1, integer}},
-        {sadd16, "sadd16", {1, integer}}, {ssub8, "ssub8", {1, integer}},
+        {pkh, "pkh", {1, pc_destination}}, {sadd8, "sadd8", {1, integer}}, {sadd16, "sadd16", {1, integer}}, {ssub8, "ssub8", {1, integer}},
         {ssub16, "ssub16", {1, integer}}, {uadd16, "uadd16", {1, integer}},
-        {usub8, "usub8", {1, integer}}, {usub16, "usub16", {1, integer}},
-        {sasx, "sasx", {1, integer}}, {ssax, "ssax", {1, integer}},
+        {usub8, "usub8", {1, integer}}, {usub16, "usub16", {1, integer}}, {sasx, "sasx", {1, integer}}, {ssax, "ssax", {1, integer}},
         {uasx, "uasx", {1, integer}}, {usax, "usax", {1, integer}},
         {qadd, "qadd", {1, pc_destination}}, {qsub, "qsub", {1, pc_destination}},
         {qdadd, "qdadd", {1, pc_destination}}, {qdsub, "qdsub", {1, pc_destination}},
-        {usad8, "usad8", {1, integer}}, {usada8, "usada8", {1, integer}},
-        {rbit, "rbit", {1, integer}}, {bfi, "bfi", {1, pc_destination}},
+        {usad8, "usad8", {1, integer}}, {usada8, "usada8", {1, integer}}, {rbit, "rbit", {1, integer}}, {bfi, "bfi", {1, pc_destination}},
         {sbfx, "sbfx", {1, pc_destination}}, {clrex, "clrex", {1, system}},
         {vmsr, "vmsr", {2, fp_status}}, {vmrs_core, "vmrs", {2, fp_status}},
         {vcvtr_s32_f32, "vcvtr.s32.f32", {2, fp_register}}, {vcvtr_u32_f32, "vcvtr.u32.f32", {2, fp_register}},
@@ -96,8 +85,7 @@ inline constexpr auto instruction_specs = [] {
         {vcvtb_f16_f32, "vcvtb.f16.f32", {2, fp_register}}, {vcvtt_f16_f32, "vcvtt.f16.f32", {2, fp_register}},
         {vmov_core_pair_to_fp, "vmov", {1, fp_register}}, {vmov_fp_to_core_pair, "vmov", {1, fp_register}},
         {dsp_parallel, "dsp-parallel", {1, integer}}, {dsp_multiply, "dsp-multiply", {2, integer}},
-        {dsp_long_multiply, "dsp-long-multiply", {4, integer}},
-        {extend_accumulate, "extend-accumulate", {1, pc_destination}},
+        {dsp_long_multiply, "dsp-long-multiply", {4, integer}}, {extend_accumulate, "extend-accumulate", {1, pc_destination}},
     });
 }();
 
@@ -115,8 +103,7 @@ static_assert(instruction_specs.size() == static_cast<std::size_t>(InstrKind::ex
 static_assert([] {
     for (std::size_t i = 0; i < instruction_specs.size(); ++i) {
         const auto& spec = instruction_specs[i];
-        if (static_cast<std::size_t>(spec.kind) != i
-            || isFpRegisterAccess(spec.kind) != (spec.info.role == InstructionRole::fp_register)) {
+        if (static_cast<std::size_t>(spec.kind) != i || isFpRegisterAccess(spec.kind) != (spec.info.role == InstructionRole::fp_register)) {
             return false;
         }
     }

@@ -523,8 +523,7 @@ TEST(AdcInjectedTest, PreemptsRegularAndResumesTheInterruptedRank) {
     EXPECT_TRUE(regular.empty()) << "the interrupted regular rank was discarded";
 
     ASSERT_TRUE(rig.loop.runDueEvents(249U).events_executed == 0U);
-    ASSERT_TRUE(rig.loop.runDueEvents(250U).events_executed == 1U)
-        << "regular conversion resumes from the interrupted rank";
+    ASSERT_TRUE(rig.loop.runDueEvents(250U).events_executed == 1U) << "regular conversion resumes from the interrupted rank";
     ASSERT_TRUE(rig.loop.runDueEvents(350U).events_executed == 1U);
     EXPECT_EQ(regular, (std::vector<std::uint32_t>{1U, 2U}));
     EXPECT_EQ(adcRead(rig.adc, 0x40U), 1202U);
@@ -653,8 +652,7 @@ TEST(AdcWatchdogTest, FlexibleWatchdogsUseChannelMasksAndInjectedScope) {
     ASSERT_TRUE(rig.adc.write(0x30U, adc_word, 4U << 6U, {}));
     ASSERT_TRUE(rig.adc.write(0x08U, adc_word, 1U | (1U << 2U), {}));
     ASSERT_TRUE(rig.loop.runDueEvents(300U).events_executed == 1U);
-    EXPECT_EQ(adcRead(rig.adc, 0x00U) & (1U << 7U), 0U)
-        << "AWD1EN is clear, so a regular channel-4 violation is not guarded";
+    EXPECT_EQ(adcRead(rig.adc, 0x00U) & (1U << 7U), 0U) << "AWD1EN is clear, so a regular channel-4 violation is not guarded";
     ASSERT_TRUE(rig.adc.write(0x4cU, adc_word, 4U << 9U, {}));
     ASSERT_TRUE(rig.adc.write(0x08U, adc_word, 1U | (1U << 3U), {}));
     ASSERT_TRUE(rig.loop.runDueEvents(400U).events_executed == 1U);
@@ -672,8 +670,7 @@ TEST(AdcOversamplingTest, RatioShiftAndTimingApplyToRegularResults) {
     // ROVSE, OVSR=001 (4x), OVSS=2.
     ASSERT_TRUE(rig.adc.write(0x10U, adc_word, 1U | (1U << 2U) | (2U << 5U), {}));
     ASSERT_TRUE(rig.adc.write(0x08U, adc_word, 1U | (1U << 2U), {}));
-    ASSERT_TRUE(rig.loop.runDueEvents(399U).events_executed == 0U)
-        << "four physical samples take four conversion periods";
+    ASSERT_TRUE(rig.loop.runDueEvents(399U).events_executed == 0U) << "four physical samples take four conversion periods";
     ASSERT_TRUE(rig.loop.runDueEvents(400U).events_executed == 1U);
     EXPECT_EQ(provider_calls, 4U);
     EXPECT_EQ(adcRead(rig.adc, 0x40U), 1000U) << "(4 * 1000) >> 2";

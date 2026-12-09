@@ -376,8 +376,7 @@ TEST(EventLoopTest, TracksLocalAndSharedEventOwnership) {
         << "event runs report local and shared ownership";
     EXPECT_TRUE((observed ==
                  std::vector<fil::sim::EventOwner>{
-                     3U, fil::sim::shared_event_owner,
-                     3U,
+                     3U, fil::sim::shared_event_owner, 3U,
                  })) << "nested events inherit their callback owner deterministically";
 }
 
@@ -945,8 +944,7 @@ TEST(EventLoopTest, ManagesReplaceableScheduledEvents) {
         fil::sim::ScheduledEvent event(&loop);
         const auto first = event.scheduleAt(5U, [&]() { calls += 10; });
         const auto second = event.scheduleAt(6U, [&]() { ++calls; });
-        EXPECT_TRUE(first != second && event.pending() && loop.pending() == 1U)
-            << "scheduled event replacement cancels the prior callback";
+        EXPECT_TRUE(first != second && event.pending() && loop.pending() == 1U) << "scheduled event replacement cancels the prior callback";
         static_cast<void>(loop.runDueEvents(5U));
         EXPECT_TRUE(calls == 0 && event.pending()) << "replacement callback keeps its later deadline";
         static_cast<void>(loop.runDueEvents(6U));
@@ -991,8 +989,7 @@ TEST(EventLoopTest, SerializesStableTraceRecords) {
     EXPECT_TRUE(json.find("\"type\":\"can_tx\"") != std::string::npos) << "trace records CAN direction";
     EXPECT_TRUE(json.find("\"dlc\":\"9\",\"length\":\"12\"") != std::string::npos)
         << "CAN-FD trace distinguishes encoded DLC from payload length";
-    EXPECT_TRUE(json.find("\"data\":\"000102030405060708090a0b\"") != std::string::npos)
-        << "trace encodes every CAN-FD payload byte";
+    EXPECT_TRUE(json.find("\"data\":\"000102030405060708090a0b\"") != std::string::npos) << "trace encodes every CAN-FD payload byte";
 }
 
 TEST(EventLoopTest, NotifiesTraceObserverAfterAppendingRecord) {
@@ -1024,8 +1021,7 @@ TEST(EventLoopTest, DisablesTraceCollectionWithoutDisturbingSequence) {
     fil::sim::CanTraceFrame frame;
     frame.id = 1;
     static_cast<void>(trace.recordCanFrame(2, "bus", true, frame));
-    EXPECT_TRUE(!trace.enabled() && trace.records().empty())
-        << "disabled trace recorder discards generic and CAN records";
+    EXPECT_TRUE(!trace.enabled() && trace.records().empty()) << "disabled trace recorder discards generic and CAN records";
 
     trace.setEnabled(true);
     static_cast<void>(trace.record(3, "board", "visible"));

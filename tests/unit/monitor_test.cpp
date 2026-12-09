@@ -20,8 +20,7 @@ std::unique_ptr<fil::sim::Board> loadFixture() {
 }
 
 fil::debug::MonitorReply run(
-    fil::sim::Board& board, const std::string_view command,
-    const bool running = false ) {
+    fil::sim::Board& board, const std::string_view command, const bool running = false ) {
     return fil::debug::executeMonitorCommand(board, command, running);
 }
 

@@ -67,8 +67,7 @@ std::size_t boardIndex(const Entries& entries, const Board* target) {
 
 class DebugAccessWatchScope {
 public:
-    explicit DebugAccessWatchScope(mem::MemoryBus& memory)
-        : memory_(memory), previous_(memory.accessWatchLogEnabled()) {
+    explicit DebugAccessWatchScope(mem::MemoryBus& memory) : memory_(memory), previous_(memory.accessWatchLogEnabled()) {
         memory_.clearAccessWatchLog();
         memory_.setAccessWatchLog(true);
     }
@@ -164,8 +163,7 @@ Result<void> World::initialize(const bool strict_mmio) {
                          {"reason", "queue_or_timing_rejection"}, {"bus", bus_name}, {"node", record.node}}));
                 } else {
                     static_cast<void>(trace_.recordCanFrame( record.time_ns, bus_name + "/" + record.node,
-                        record.direction == devices::CanTraceRecord::Direction::transmit,
-                        frame, bus_name, record.node));
+                        record.direction == devices::CanTraceRecord::Direction::transmit, frame, bus_name, record.node));
                 }
             });
         buses_.push_back(std::move(entry));
@@ -264,8 +262,7 @@ Result<WorldRunResult> World::runIndependent(const WorldRunOptions& options) {
             BoardStopReason::halted, "CPU held by debugger", output.start_time_ns, false);
     }
 
-    const SimTimeNs deadline = options.duration_ns == 0U
-        ? 0U : saturatingAdd(output.start_time_ns, options.duration_ns);
+    const SimTimeNs deadline = options.duration_ns == 0U ? 0U : saturatingAdd(output.start_time_ns, options.duration_ns);
     bool failed = false;
     bool control_yield = false;
     SimTimeNs now = output.start_time_ns;
@@ -294,8 +291,7 @@ Result<WorldRunResult> World::runIndependent(const WorldRunOptions& options) {
         if (local_now >= end) return;
         BoardRunOptions slice;
         const bool debug_budget = i == debug_index && options.debug_run != nullptr;
-        const std::uint64_t lane_budget = debug_budget
-            ? options.debug_run->max_instructions : options.max_instructions_per_board;
+        const std::uint64_t lane_budget = debug_budget ? options.debug_run->max_instructions : options.max_instructions_per_board;
         const std::uint64_t lane_executed = output.boards[i].result.instructions;
         slice.max_instructions = lane_executed < lane_budget ? lane_budget - lane_executed : 0U;
         slice.duration_ns = end - local_now;
@@ -316,8 +312,7 @@ Result<WorldRunResult> World::runIndependent(const WorldRunOptions& options) {
 
     if (parallel && !lane_workers_) {
         lane_workers_ = std::make_unique<detail::LaneWorkers>(
-            boards_.size(), std::function<void(std::size_t)>{},
-            std::min(boards_.size(), detail::laneExecutionSlots()) - 1U);
+            boards_.size(), std::function<void(std::size_t)>{}, std::min(boards_.size(), detail::laneExecutionSlots()) - 1U);
     }
     auto* workers = parallel ? lane_workers_.get() : nullptr;
     output.parallel_lanes = parallel ? boards_.size() : 0U;
@@ -386,8 +381,7 @@ Result<WorldRunResult> World::runIndependent(const WorldRunOptions& options) {
             [](const auto& b) { return !b.result.succeeded(); });
         for (auto& outbox : outboxes) { for (auto& cmd : outbox) pending.push_back(std::move(cmd)); outbox.clear(); }
         std::stable_sort(pending.begin(), pending.end(), [](const auto& a, const auto& b) {
-            return std::tie(a.timestamp, a.board_index, a.lane_sequence)
-                < std::tie(b.timestamp, b.board_index, b.lane_sequence);
+            return std::tie(a.timestamp, a.board_index, a.lane_sequence) < std::tie(b.timestamp, b.board_index, b.lane_sequence);
         });
         if (!workers && failed && options.stop_on_board_failure) break;
         std::size_t consumed = 0U;
@@ -403,8 +397,7 @@ Result<WorldRunResult> World::runIndependent(const WorldRunOptions& options) {
         drain_shared(end);
         now = end;
         output.end_time_ns = now;
-        if (debug_index != boards_.size() && !debug_held
-            && output.boards[debug_index].result.reason != BoardStopReason::time_budget) break;
+        if (debug_index != boards_.size() && !debug_held && output.boards[debug_index].result.reason != BoardStopReason::time_budget) break;
         if (failed && options.stop_on_board_failure) break;
         if (options.window_control && !options.window_control(now)) { control_yield = true; break; }
     }
@@ -489,13 +482,11 @@ Result<WorldRunResult> World::run(const WorldRunOptions& options) {
             states[i].runnable = false;
             stopBoard(output.boards[i], board,
                 debug_held ? BoardStopReason::halted : BoardStopReason::instruction_budget,
-                debug_held ? "CPU held by debugger" : "instruction budget exhausted",
-                output.start_time_ns, !debug_held);
+                debug_held ? "CPU held by debugger" : "instruction budget exhausted", output.start_time_ns, !debug_held);
         }
     }
 
-    const SimTimeNs deadline = options.duration_ns == 0U
-        ? 0U : saturatingAdd(output.start_time_ns, options.duration_ns);
+    const SimTimeNs deadline = options.duration_ns == 0U ? 0U : saturatingAdd(output.start_time_ns, options.duration_ns);
     static_cast<void>(trace_.record(output.start_time_ns, config_.name, "world_start",
         {{"boards", std::to_string(boards_.size())}, {"quantum", std::to_string(options.instruction_quantum)}}));
     const auto initial_events = event_loop_.runDueEvents(output.start_time_ns);
@@ -571,8 +562,7 @@ Result<WorldRunResult> World::run(const WorldRunOptions& options) {
         for (const auto& st : states) { if (st.runnable) any_runnable = true; if (st.in_flight) any_in_flight = true; }
         const bool time_exhausted = (deadline != 0U && now >= deadline);
         if (!any_in_flight && (!any_runnable || time_exhausted)) {
-            if (!any_runnable && !time_exhausted && debug_index != boards_.size()
-                && options.debug_run == nullptr && deadline != 0U) {
+            if (!any_runnable && !time_exhausted && debug_index != boards_.size() && options.debug_run == nullptr && deadline != 0U) {
                 const auto ev = event_loop_.runDueEvents(deadline);
                 output.event_callbacks = saturatingAdd(output.event_callbacks, ev.events_executed);
             } else if (!any_runnable && !board_failed && !stop_for_debug) {
@@ -692,8 +682,7 @@ Result<WorldRunResult> World::run(const WorldRunOptions& options) {
                 }
                 if (state.same_time_dispatches >= options.instruction_quantum) continue;
                 auto owner = event_loop_.useOwner(static_cast<EventOwner>(i));
-                const bool watch_dbg = i == debug_index && options.debug_run != nullptr
-                    && !options.debug_run->watchpoints.empty();
+                const bool watch_dbg = i == debug_index && options.debug_run != nullptr && !options.debug_run->watchpoints.empty();
                 std::optional<DebugAccessWatchScope> watch_scope;
                 if (watch_dbg) watch_scope.emplace(board.memory());
                 state.step = board.beginConcurrentStep(options.trace_instructions);

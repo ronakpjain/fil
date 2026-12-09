@@ -87,8 +87,7 @@ ExitCode compareStlinkCommand(
                 return ExitCode::usage_error;
             }
             memory_ranges.push_back(parsed.value());
-        } else if (option == "--stop-at-symbol" || option == "--serial"
-                   || option == "--openocd" || option == "--artifacts"
+        } else if (option == "--stop-at-symbol" || option == "--serial" || option == "--openocd" || option == "--artifacts"
                    || option == "--register" || option == "--ignore-register") {
             const auto value = nextOptionValue(args, index);
             if (!value) { err << "fil: " << option << " requires a value\n"; return ExitCode::usage_error; }
@@ -168,11 +167,9 @@ ExitCode compareStlinkCommand(
     run_options.stop_address = stop_address;
     run_options.detect_spin = false;
     const sim::BoardRunResult run_result = board.value()->run(run_options);
-    const sim::BoardStopReason expected_stop = stop_address
-        ? sim::BoardStopReason::target_reached : sim::BoardStopReason::breakpoint;
+    const sim::BoardStopReason expected_stop = stop_address ? sim::BoardStopReason::target_reached : sim::BoardStopReason::breakpoint;
     if (run_result.reason != expected_stop) {
-        err << "fil: emulator stopped with " << sim::boardStopReasonName(run_result.reason)
-            << " before the comparison boundary\n";
+        err << "fil: emulator stopped with " << sim::boardStopReasonName(run_result.reason) << " before the comparison boundary\n";
         return ExitCode::runtime_error;
     }
     auto emulator = hardware::captureEmulator(*board.value(), run_result, memory_ranges);

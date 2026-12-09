@@ -14,12 +14,10 @@ TEST(AluTest, AddWithCarryCoversFlagEdges) {
 
     const auto positive_overflow = fil::cpu::addWithCarry(0x7fffffffU, 1U, false);
     EXPECT_TRUE(positive_overflow.value == 0x80000000U) << "addWithCarry retains overflow result";
-    EXPECT_TRUE(positive_overflow.n && positive_overflow.v && !positive_overflow.c)
-        << "addWithCarry separates overflow from carry";
+    EXPECT_TRUE(positive_overflow.n && positive_overflow.v && !positive_overflow.c) << "addWithCarry separates overflow from carry";
 
     const auto subtraction = fil::cpu::addWithCarry(3U, ~5U, true);
-    EXPECT_TRUE(subtraction.value == 0xfffffffeU && !subtraction.c)
-        << "addWithCarry implements borrow-producing subtraction";
+    EXPECT_TRUE(subtraction.value == 0xfffffffeU && !subtraction.c) << "addWithCarry implements borrow-producing subtraction";
 }
 
 TEST(AluTest, ShiftsCoverArchitecturalBoundaries) {

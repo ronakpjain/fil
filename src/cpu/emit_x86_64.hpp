@@ -296,10 +296,8 @@ public:
 
 // Emit a complete x86-64 region with checked scalar memory access.
 inline bool emitRegion(
-    const std::vector<JitBasicBlock>& blocks, const std::uint32_t code_base,
-    const std::uint32_t code_size, const std::uint32_t seq_stall,
-    const std::uint32_t nonseq_delta, std::vector<std::uint8_t>& out_bytes,
-    std::vector<std::size_t>& out_block_byte_offsets ) {
+    const std::vector<JitBasicBlock>& blocks, const std::uint32_t code_base, const std::uint32_t code_size, const std::uint32_t seq_stall,
+    const std::uint32_t nonseq_delta, std::vector<std::uint8_t>& out_bytes, std::vector<std::size_t>& out_block_byte_offsets ) {
     Assembler a;
     constexpr auto r_off = static_cast<std::int32_t>(offsetof(CpuState, r));
     const auto L_dispatch = a.makeLabel();
@@ -441,8 +439,7 @@ inline bool emitRegion(
         } else {
             const std::uint8_t ext = d.shift_type == ShiftType::lsl ? 4U : d.shift_type == ShiftType::lsr ? 5U
                 : d.shift_type == ShiftType::asr ? 7U : 1U;
-            const InstrKind kind = d.shift_type == ShiftType::lsl ? InstrKind::lsl
-                : d.shift_type == ShiftType::lsr ? InstrKind::lsr
+            const InstrKind kind = d.shift_type == ShiftType::lsl ? InstrKind::lsl : d.shift_type == ShiftType::lsr ? InstrKind::lsr
                 : d.shift_type == ShiftType::asr ? InstrKind::asr : InstrKind::ror;
             emitImmShift(ext, kind, d.shift_amount, need_carry);
         }
@@ -507,8 +504,7 @@ inline bool emitRegion(
                 emitRrx(need_carry);
                 if (need_carry) updateNZC(kRax, kRsi);
             } else {
-                const std::uint8_t ext = d.kind == InstrKind::lsl ? 4U
-                    : d.kind == InstrKind::lsr ? 5U : d.kind == InstrKind::asr ? 7U : 1U;
+                const std::uint8_t ext = d.kind == InstrKind::lsl ? 4U : d.kind == InstrKind::lsr ? 5U : d.kind == InstrKind::asr ? 7U : 1U;
                 emitImmShift(ext, d.kind, d.shift_amount, need_carry);
                 if (need_carry) updateNZC(kRax, kRsi);
             }

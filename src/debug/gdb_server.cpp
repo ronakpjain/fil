@@ -125,8 +125,7 @@ std::string_view gdbSessionEndName(const GdbSessionEnd end) noexcept {
 
 struct GdbSession::Implementation {
     Implementation(
-        sim::Board& board_value, RspTransport& transport_value,
-        GdbServerOptions options_value, DebugEndpoint* monitor_value,
+        sim::Board& board_value, RspTransport& transport_value, GdbServerOptions options_value, DebugEndpoint* monitor_value,
         DebugEndpoint* live_value ) : board(board_value), transport(transport_value), connection(transport_value),
         options(std::move(options_value)), monitor(monitor_value), live(live_value) {}
 
@@ -247,13 +246,11 @@ bool GdbSession::Implementation::handleMemoryWrite(
             - *address) {
         return replyError();
     }
-    const auto bytes = binary ? decodeBinaryBytes(packet.substr(colon + 1U))
-        : decodeHexBytes(packet.substr(colon + 1U));
+    const auto bytes = binary ? decodeBinaryBytes(packet.substr(colon + 1U)) : decodeHexBytes(packet.substr(colon + 1U));
     if (!bytes || bytes->size() != static_cast<std::size_t>(*length)) return replyError();
     for (std::size_t offset = 0U; offset < bytes->size(); ++offset) {
         const auto result = board.memory().write8(
-            static_cast<std::uint32_t>(*address + offset), (*bytes)[offset],
-            mem::AccessContext{mem::AccessType::debug, 0U}
+            static_cast<std::uint32_t>(*address + offset), (*bytes)[offset], mem::AccessContext{mem::AccessType::debug, 0U}
         );
         if (!result) return replyError();
     }
@@ -292,12 +289,10 @@ bool GdbSession::Implementation::handleBreakpoint(
     const sim::Watchpoint watchpoint{
         *address,
         kind_value,
-        type == '2' ? sim::Watchpoint::Access::write : type == '3' ? sim::Watchpoint::Access::read
-                          : sim::Watchpoint::Access::access
+        type == '2' ? sim::Watchpoint::Access::write : type == '3' ? sim::Watchpoint::Access::read : sim::Watchpoint::Access::access
     };
     const auto same = [&watchpoint](const sim::Watchpoint& candidate) {
-        return candidate.address == watchpoint.address && candidate.length == watchpoint.length
-            && candidate.access == watchpoint.access;
+        return candidate.address == watchpoint.address && candidate.length == watchpoint.length && candidate.access == watchpoint.access;
     };
     const auto position = std::find_if(watchpoints.begin(), watchpoints.end(), same);
     if (insert) {
@@ -344,8 +339,7 @@ Result<sim::WorldRunResult> advanceNetwork(
 class NetworkTransport final : public RspTransport {
 public:
     NetworkTransport(RspTransport& transport, sim::World& world, sim::Board& board,
-                     const std::uint64_t window_ns)
-        : transport_(transport), world_(world), board_(board), window_ns_(window_ns) {}
+                     const std::uint64_t window_ns) : transport_(transport), world_(world), board_(board), window_ns_(window_ns) {}
 
     std::optional<std::uint8_t> readByte() override {
         for (;;) {
@@ -394,8 +388,7 @@ bool GdbSession::Implementation::resumeTarget(const bool step) {
         run.max_instructions = 1U;
         run.duration_ns = 0U;
     } else {
-        run.max_instructions = options.slice_instructions == 0U
-            ? std::numeric_limits<std::uint64_t>::max() : options.slice_instructions;
+        run.max_instructions = options.slice_instructions == 0U ? std::numeric_limits<std::uint64_t>::max() : options.slice_instructions;
         run.duration_ns = options.slice_time_ns;
     }
     const std::span<const std::uint32_t> stops = step
@@ -607,8 +600,7 @@ bool GdbSession::Implementation::handleFlashWrite(const std::string_view packet)
     }
     for (std::size_t index = 0U; index < bytes->size(); ++index) {
         const auto written = board.memory().write8(
-            static_cast<std::uint32_t>(*address + index), (*bytes)[index],
-            mem::AccessContext{mem::AccessType::debug, 0U}
+            static_cast<std::uint32_t>(*address + index), (*bytes)[index], mem::AccessContext{mem::AccessType::debug, 0U}
         );
         if (!written) return replyError();
     }
@@ -670,8 +662,7 @@ bool GdbSession::Implementation::dispatch(const std::string_view packet) {
 
 GdbSession::GdbSession(
     sim::Board& board, RspTransport& transport, GdbServerOptions options, DebugEndpoint* monitor,
-    DebugEndpoint* live ) : implementation_(std::make_unique<Implementation>(
-        board, transport, std::move(options), monitor, live )) {}
+    DebugEndpoint* live ) : implementation_(std::make_unique<Implementation>( board, transport, std::move(options), monitor, live )) {}
 
 GdbSession::~GdbSession() = default;
 
@@ -711,8 +702,7 @@ Result<GdbSessionEnd> serveGdb(
     std::uint16_t gdb_port = options.port;
     auto listener = net::openTcpListener(options.bind_address, options.port, gdb_port);
     if (!listener) return listener.error();
-    out << "fil debug: board=" << board.config().name
-        << " GDB on " << options.bind_address << ':' << gdb_port << '\n' << std::flush;
+    out << "fil debug: board=" << board.config().name << " GDB on " << options.bind_address << ':' << gdb_port << '\n' << std::flush;
 
     std::unique_ptr<MonitorEndpoint> monitor;
     if (options.telnet_enabled) {
@@ -761,8 +751,7 @@ Result<GdbSessionEnd> serveGdb(
                 transport, *options.world, board, options.cross_board_window_ns );
         }
         GdbSession session(board, network_transport ? static_cast<RspTransport&>(*network_transport)
-                                                   : static_cast<RspTransport&>(transport),
-                           options, monitor.get(), live.get());
+                                                   : static_cast<RspTransport&>(transport), options, monitor.get(), live.get());
         const auto result = session.run();
         if (!result) return result.error();
         out << "fil debug: GDB session ended (" << gdbSessionEndName(result.value()) << ")\n" << std::flush;

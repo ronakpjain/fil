@@ -101,8 +101,7 @@ public:
 
 private:
     Stm32G4(
-        sim::EventLoop& event_loop, sim::TraceRecorder& trace, cortexm::SystemControl& system, bool hse_present,
-        std::uint64_t hse_hz );
+        sim::EventLoop& event_loop, sim::TraceRecorder& trace, cortexm::SystemControl& system, bool hse_present, std::uint64_t hse_hz );
 
     [[nodiscard]] Result<void> mapDevices();
     void wireInterrupts();

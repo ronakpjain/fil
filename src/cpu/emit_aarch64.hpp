@@ -128,8 +128,7 @@ public:
 
     // Logical 32-bit (opc: 0=AND, 1=ORR, 2=EOR, 3=ANDS; n=invert rm)
     void logicReg32(const std::uint32_t opc, const bool invert, const std::uint32_t rd,
-                    const std::uint32_t rn, const std::uint32_t rm,
-                    const std::uint32_t shift = 0U, const std::uint32_t amt = 0U) {
+                    const std::uint32_t rn, const std::uint32_t rm, const std::uint32_t shift = 0U, const std::uint32_t amt = 0U) {
         emit((opc << 29U) | 0x0A000000U | (shift << 22U) | (invert ? 0x00200000U : 0U)
              | (rm << 16U) | ((amt & 31U) << 10U) | (rn << 5U) | rd);
     }
@@ -384,8 +383,7 @@ inline void emitAluOp(Assembler& a, const JitBlockOp& op, bool& host_flags_live)
         const std::uint32_t op_code = (is_sub ? 2U : 0U) | (d.set_flags ? 1U : 0U);
         if (imm && d.imm <= 0xFFFU) {
             a.addSubImm32(op_code, rd, rn, d.imm);
-        } else if (!imm && has_shift && d.shift_type != ShiftType::ror && d.shift_type != ShiftType::rrx
-                   && d.shift_amount < 32U) {
+        } else if (!imm && has_shift && d.shift_type != ShiftType::ror && d.shift_type != ShiftType::rrx && d.shift_amount < 32U) {
             const std::uint32_t st = d.shift_type == ShiftType::lsl ? 0U : d.shift_type == ShiftType::lsr ? 1U : 2U;
             a.addSubReg32(op_code, rd, rn, rm, st, d.shift_amount);
         } else { const auto rhs = loadRhs(false); a.addSubReg32(op_code, rd, rn, rhs); }
@@ -454,8 +452,7 @@ inline void emitAluOp(Assembler& a, const JitBlockOp& op, bool& host_flags_live)
             // Immediate shift: source is rm (for Thumb-16/32 shift imm).
             DecodedInstruction synth = d;
             synth.shift_type = d.kind == InstrKind::lsl ? ShiftType::lsl : d.kind == InstrKind::lsr ? ShiftType::lsr
-                : d.kind == InstrKind::asr ? ShiftType::asr
-                : d.kind == InstrKind::ror ? ShiftType::ror : ShiftType::rrx;
+                : d.kind == InstrKind::asr ? ShiftType::asr : d.kind == InstrKind::ror ? ShiftType::ror : ShiftType::rrx;
             const bool need_carry = d.set_flags && (d.shift_amount != 0U || d.kind == InstrKind::rrx);
             emitShiftedOperand(a, synth, need_carry);
             a.movW(rd, 16U);
@@ -592,10 +589,8 @@ struct BlockFallbackStub {
 };
 
 inline bool emitRegion(
-    const std::vector<JitBasicBlock>& blocks, const std::uint32_t code_base,
-    const std::uint32_t code_size, const std::uint32_t seq_stall,
-    const std::uint32_t nonseq_delta, std::vector<std::uint32_t>& out_words,
-    std::vector<std::size_t>& out_block_word_offsets ) {
+    const std::vector<JitBasicBlock>& blocks, const std::uint32_t code_base, const std::uint32_t code_size, const std::uint32_t seq_stall,
+    const std::uint32_t nonseq_delta, std::vector<std::uint32_t>& out_words, std::vector<std::size_t>& out_block_word_offsets ) {
     Assembler a;
     const auto L_dispatch = a.makeLabel();
     const auto L_publish = a.makeLabel();
@@ -757,8 +752,7 @@ inline bool emitRegion(
             const bool is_last = (oi + 1U == blk.ops.size());
 
             // Control-flow terminators handled after the loop.
-            if (is_last && (d.kind == InstrKind::b || d.kind == InstrKind::bl
-                            || d.kind == InstrKind::cbz || d.kind == InstrKind::cbnz
+            if (is_last && (d.kind == InstrKind::b || d.kind == InstrKind::bl || d.kind == InstrKind::cbz || d.kind == InstrKind::cbnz
                             || d.kind == InstrKind::bx || d.kind == InstrKind::blx)) {
                 break;
             }
@@ -772,8 +766,7 @@ inline bool emitRegion(
             if (is_scalar_mem || is_stack || is_multi) {
                 host_flags_live = false;
                 const auto fb = a.makeLabel();
-                const std::uint32_t prev_packed = oi > 0U
-                    ? (blk.ops[oi - 1U].pc | (blk.ops[oi - 1U].size == 4U ? 1U : 0U)) : 0xFFFFFFFFU;
+                const std::uint32_t prev_packed = oi > 0U ? (blk.ops[oi - 1U].pc | (blk.ops[oi - 1U].size == 4U ? 1U : 0U)) : 0xFFFFFFFFU;
                 fallback_stubs.push_back({fb, static_cast<std::uint32_t>(oi), prefix_cycles, op.pc, prev_packed});
 
                 if (is_scalar_mem) {
@@ -960,8 +953,7 @@ inline bool emitRegion(
                 ? (blk.ops[n_ops - 2U].pc | (blk.ops[n_ops - 2U].size == 4U ? 1U : 0U)) : 0xFFFFFFFFU;
             std::uint32_t sum_base = 0U;
             for (const auto& op : blk.ops) sum_base += op.base_cycles;
-            const std::uint32_t seq_stall = (blk.seq_cycles >= sum_base && n_ops > 0U)
-                ? (blk.seq_cycles - sum_base) / n_ops : 0U;
+            const std::uint32_t seq_stall = (blk.seq_cycles >= sum_base && n_ops > 0U) ? (blk.seq_cycles - sum_base) / n_ops : 0U;
             std::uint32_t pre_cyc = 0U;
             for (std::uint32_t k = 0U; k + 1U < n_ops; ++k) pre_cyc += blk.ops[k].base_cycles + seq_stall;
             fallback_stubs.push_back({fb, n_ops - 1U, pre_cyc, last_op.pc, prev_packed});

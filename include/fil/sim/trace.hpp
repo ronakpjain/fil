@@ -132,8 +132,7 @@ public:
      * @return Assigned sequence, or the unconsumed next sequence while disabled.
      */
     std::uint64_t recordCanFrame(
-        SimTimeNs time_ns, std::string source, bool transmit, const CanTraceFrame& frame,
-        std::string bus = {}, std::string origin = {}
+        SimTimeNs time_ns, std::string source, bool transmit, const CanTraceFrame& frame, std::string bus = {}, std::string origin = {}
     );
 
     /** @brief Gets immutable records in deterministic insertion order. */

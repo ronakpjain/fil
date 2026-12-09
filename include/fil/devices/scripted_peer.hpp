@@ -52,8 +52,7 @@ namespace detail {
 /** @brief Deterministic UART peer with queued input and delayed responses. */
 class ScriptedUartPeer {
 public:
-    explicit ScriptedUartPeer(std::string name, std::size_t capacity = 65'536U)
-        : name_(std::move(name)), capacity_(capacity) {}
+    explicit ScriptedUartPeer(std::string name, std::size_t capacity = 65'536U) : name_(std::move(name)), capacity_(capacity) {}
 
     /** @brief Gets the peer name used in diagnostics. */
     [[nodiscard]] const std::string& name() const noexcept { return name_; }
@@ -162,8 +161,7 @@ public:
 
     /** @brief Installs an exact full-duplex script for one MOSI frame. */
     [[nodiscard]] Result<void> addResponse(
-        const std::span<const std::uint8_t> mosi, const std::span<const std::uint8_t> miso,
-        const std::uint32_t repeat = 1U ) {
+        const std::span<const std::uint8_t> mosi, const std::span<const std::uint8_t> miso, const std::uint32_t repeat = 1U ) {
         if (mosi.size() != miso.size()) {
             return Error{ErrorCategory::invalid_argument,
                 "scripted SPI response length must equal request length", std::nullopt};
@@ -246,8 +244,7 @@ public:
 
     /** @brief Installs an exact master-write then master-read response script. */
     [[nodiscard]] Result<void> addResponse(
-        const std::span<const std::uint8_t> write, const std::span<const std::uint8_t> read,
-        const std::uint32_t repeat = 1U ) {
+        const std::span<const std::uint8_t> write, const std::span<const std::uint8_t> read, const std::uint32_t repeat = 1U ) {
         if (write.empty()) {
             return Error{ErrorCategory::invalid_argument,
                 "scripted I2C write script must not be empty", std::nullopt};

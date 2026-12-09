@@ -168,8 +168,7 @@ void I2cPeripheral::storeRegister(
         }
         if (req_stop) {
             stop_pending_ = true;
-            if (state_ == State::address_wait || state_ == State::write_wait
-                || state_ == State::read_wait || state_ == State::nack_wait) {
+            if (state_ == State::address_wait || state_ == State::write_wait || state_ == State::read_wait || state_ == State::nack_wait) {
                 scheduleStop(currentTime());
             }
         }

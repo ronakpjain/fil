@@ -223,8 +223,7 @@ void WwdgPeripheral::armEvents() {
     if ((registerValue(0x04) & (1U << 9U)) != 0U) {
         if (live == 0x40U) raiseEarlyWakeup();
         else armTimer(eventLoop(), early_event_,
-                      boundedDuration(static_cast<long double>((live + 64U) & 0x7fU) * tick_ns),
-                      [this] { raiseEarlyWakeup(); });
+                      boundedDuration(static_cast<long double>((live + 64U) & 0x7fU) * tick_ns), [this] { raiseEarlyWakeup(); });
     }
     if (state_ != State::running) return;
     const std::uint32_t reset_steps = live > 0x3fU ? (live - 0x3fU) : 1U;

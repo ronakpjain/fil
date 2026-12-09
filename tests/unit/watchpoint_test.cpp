@@ -149,8 +149,7 @@ TEST(WatchpointTest, DisabledWatchpointsDoNotStop) {
 TEST(RichWatchpointTest, ValuePredicateEmitsCompleteTriggerAndLatchesStop) {
     fil::debug::WatchpointController controller;
     const auto index = controller.add(fil::debug::WatchpointSpec{
-        0x20000000U, 4U, fil::sim::Watchpoint::Access::write,
-        fil::debug::WatchpointValuePredicate{0x1234U, 0xffffU}, true, 0U,
+        0x20000000U, 4U, fil::sim::Watchpoint::Access::write, fil::debug::WatchpointValuePredicate{0x1234U, 0xffffU}, true, 0U,
     });
 
     fil::debug::WatchpointAccess ignored{1U, 0x08000010U, 0x20000000U, 4U, true,

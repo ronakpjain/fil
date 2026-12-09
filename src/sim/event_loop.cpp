@@ -258,8 +258,7 @@ struct EventLoop::Impl {
     EventId enqueue(const SimTimeNs at, Callback callback, std::function<bool()> guard) {
         constexpr bool builtin = std::is_same_v<Callback, BuiltinEvent>;
         if (!callback) {
-            throw std::invalid_argument(builtin ? "simulation built-in callback is empty"
-                                                : "simulation event callback is empty");
+            throw std::invalid_argument(builtin ? "simulation built-in callback is empty" : "simulation event callback is empty");
         }
         const EventOwner owner = serial_active_owner;
         if (lane_domain && owner != lane_owner) {
@@ -349,8 +348,7 @@ struct EventLoop::Impl {
     EventRunResult dispatchQueue(const bool global, const EventOwner owner, const SimTimeNs deadline) {
         const SimTimeNs current = global ? shared_now : timeFor(owner);
         if (deadline < current) {
-            throw std::invalid_argument(global ? "cannot run the simulation clock backwards"
-                                               : "cannot run an owner clock backwards");
+            throw std::invalid_argument(global ? "cannot run the simulation clock backwards" : "cannot run an owner clock backwards");
         }
         EventRunResult result{0, false, current};
         SimTimeNs counted_time = 0U;
@@ -485,8 +483,7 @@ struct EventLoop::Impl {
         std::uint64_t total_cb = lane_counter_baseline;
         auto add_cb = [&](const std::uint64_t c) {
             const auto d = c >= lane_counter_baseline ? c - lane_counter_baseline : 0U;
-            total_cb = d > std::numeric_limits<std::uint64_t>::max() - total_cb
-                ? std::numeric_limits<std::uint64_t>::max() : total_cb + d;
+            total_cb = d > std::numeric_limits<std::uint64_t>::max() - total_cb ? std::numeric_limits<std::uint64_t>::max() : total_cb + d;
         };
         add_cb(executed_callbacks);
         auto merged_ids = next_lane_ids;
@@ -533,8 +530,7 @@ EventLoop::EventLoop(const std::size_t max_same_time) : impl_(std::make_unique<I
 }
 
 EventLoop::~EventLoop() {
-    if (impl_ && impl_->lane_domains_active
-        && !impl_->lane_domains_orphaned.load(std::memory_order_acquire)) std::terminate();
+    if (impl_ && impl_->lane_domains_active && !impl_->lane_domains_orphaned.load(std::memory_order_acquire)) std::terminate();
 }
 
 EventLoop::EventLoop(EventLoop&& other) noexcept {
@@ -607,8 +603,7 @@ EventLoop::LaneDomainScope::LaneDomainScope(EventLoop& loop, const EventOwner ow
     }
     Impl& root = *loop.impl_;
     std::unique_lock<std::recursive_mutex> gate;
-    if (!root.lane_gate_owned.load(std::memory_order_acquire)
-        && root.active_lane_scopes.load(std::memory_order_acquire) == 0U) {
+    if (!root.lane_gate_owned.load(std::memory_order_acquire) && root.active_lane_scopes.load(std::memory_order_acquire) == 0U) {
         gate = std::unique_lock<std::recursive_mutex>(root.coordinator_gate_mutex);
     }
     if (!root.lane_domains_active || owner >= root.lane_owner_count) {
@@ -655,8 +650,7 @@ EventLoop::OwnerScope::OwnerScope(EventLoop& loop, const EventOwner owner)
 EventLoop::OwnerScope::~OwnerScope() {
     if (impl_ != nullptr) static_cast<Impl*>(impl_)->serial_active_owner = previous_;
 }
-EventLoop::OwnerScope::OwnerScope(OwnerScope&& other) noexcept
-    : impl_(std::exchange(other.impl_, nullptr)), previous_(other.previous_) {}
+EventLoop::OwnerScope::OwnerScope(OwnerScope&& other) noexcept : impl_(std::exchange(other.impl_, nullptr)), previous_(other.previous_) {}
 
 EventLoop::ExclusiveScope EventLoop::useExclusiveExecution() { return ExclusiveScope(*this); }
 EventLoop::OwnerScope EventLoop::useOwner(const EventOwner owner) { return OwnerScope(*this, owner); }
@@ -811,8 +805,7 @@ std::uint64_t EventLoop::executedCallbacks() const {
     std::uint64_t total = s->lane_counter_baseline;
     auto add = [&](const std::uint64_t c) {
         const auto delta = c >= s->lane_counter_baseline ? c - s->lane_counter_baseline : 0U;
-        total = delta > std::numeric_limits<std::uint64_t>::max() - total
-            ? std::numeric_limits<std::uint64_t>::max() : total + delta;
+        total = delta > std::numeric_limits<std::uint64_t>::max() - total ? std::numeric_limits<std::uint64_t>::max() : total + delta;
     };
     add(s->executed_callbacks);
     for (const auto& d : s->lane_domains) add(d->executed_callbacks);
@@ -870,8 +863,7 @@ std::optional<SimTimeNs> EventLoop::nextObservationTime(const EventOwner owner) 
     if (s->lane_domain && owner != s->lane_owner) {
         throw std::logic_error("lane domain cannot inspect another owner's observations");
     }
-    Impl* target = (!s->lane_domain && s->lane_domains_active && owner < s->lane_owner_count)
-        ? s->lane_domains[owner].get() : s;
+    Impl* target = (!s->lane_domain && s->lane_domains_active && owner < s->lane_owner_count) ? s->lane_domains[owner].get() : s;
     Impl::Lock lock(*s);
     Impl::Lock tlock(*target);
     std::optional<SimTimeNs> best;

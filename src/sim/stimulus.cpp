@@ -393,8 +393,7 @@ std::uint64_t expectationWindowMs(const Expectation& ex) noexcept {
     return std::visit([](const auto& s) { return s.window_ms; }, ex);
 }
 
-ExpectationEvaluator::ExpectationEvaluator(TraceRecorder& trace, std::vector<ExpectationCheck> checks)
-    : trace_(&trace) {
+ExpectationEvaluator::ExpectationEvaluator(TraceRecorder& trace, std::vector<ExpectationCheck> checks) : trace_(&trace) {
     checks_.reserve(checks.size());
     for (auto& check : checks) {
         const auto at = expectationStartMs(check.expectation);

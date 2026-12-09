@@ -219,8 +219,7 @@ void AdcPeripheral::setCertifiedSampleCallback(SampleCallback callback, std::fun
 
 bool AdcPeripheral::ownerLocalTrusted() const {
     return certified_sample_callback_ && certified_provider_ && !interrupt_callback_ && !traceObserverActive()
-        && certified_interrupt_generation_ == interruptLevelCallbackGeneration()
-        && owner_local_guard_ && owner_local_guard_();
+        && certified_interrupt_generation_ == interruptLevelCallbackGeneration() && owner_local_guard_ && owner_local_guard_();
 }
 
 void AdcPeripheral::setInterruptCallback(InterruptCallback callback) {
@@ -260,8 +259,7 @@ void AdcPeripheral::notifyGroupTrigger(const bool injected, const std::uint8_t s
     if (!injected) {
         const std::uint32_t cfg = registerValue(cfgr);
         const std::uint32_t pol = (cfg >> 10U) & 0x3U;
-        if (pol == 0U || ((cfg >> 5U) & 0x1fU) != selection || !edgeMatches(pol, level)
-            || (control & adstart) == 0U) return;
+        if (pol == 0U || ((cfg >> 5U) & 0x1fU) != selection || !edgeMatches(pol, level) || (control & adstart) == 0U) return;
         if (injected_active_) { if (!regular_preempted_) pending_regular_trigger_ = true; return; }
         if (!regularBusy()) beginRegularSequence(time_ns);
         return;
@@ -291,13 +289,11 @@ void AdcPeripheral::setInputClockHz(const std::uint64_t next_hz) {
         conversion_event_.cancel();
         next_conversion_ns_.reset();
         if (!regular_preempted_) {
-            conversion_state_ = armed
-                ? (gap ? ConversionState::suspended_gap : ConversionState::suspended) : ConversionState::idle;
+            conversion_state_ = armed ? (gap ? ConversionState::suspended_gap : ConversionState::suspended) : ConversionState::idle;
         }
         if (injected_active_ && next_injected_ns_) {
             suspendDeadline(*next_injected_ns_, now, conversion_delay_override_ns_, input_clock_hz_,
-                            suspended_injected_override_ns_, suspended_injected_cycles_,
-                            "ADC injected suspended-cycle count overflow");
+                            suspended_injected_override_ns_, suspended_injected_cycles_, "ADC injected suspended-cycle count overflow");
             injected_event_.cancel();
             next_injected_ns_.reset();
             injected_state_ = InjectedState::suspended;
@@ -320,8 +316,7 @@ void AdcPeripheral::setInputClockHz(const std::uint64_t next_hz) {
         suspended_conversion_cycles_ = 0U;
     } else if (next_conversion_ns_ && conversion_delay_override_ns_ == 0U) {
         rescheduled_time = rescaleDeadline(*next_conversion_ns_, now, prev_hz, next_hz,
-                                           "ADC clock reschedule multiplication overflow",
-                                           "ADC clock reschedule rounding overflow",
+                                           "ADC clock reschedule multiplication overflow", "ADC clock reschedule rounding overflow",
                                            "ADC conversion time overflow during clock change");
     }
 
@@ -341,8 +336,7 @@ void AdcPeripheral::setInputClockHz(const std::uint64_t next_hz) {
     } else if (injected_active_ && injected_state_ == InjectedState::scheduled
                && next_injected_ns_ && conversion_delay_override_ns_ == 0U) {
         const sim::SimTimeNs next_t = rescaleDeadline(*next_injected_ns_, now, prev_hz, next_hz,
-                                                      "ADC injected clock reschedule overflow",
-                                                      "ADC injected clock rounding overflow",
+                                                      "ADC injected clock reschedule overflow", "ADC injected clock rounding overflow",
                                                       "ADC injected time overflow during clock change");
         injected_event_.cancel();
         injected_resume_time = next_t;
@@ -384,8 +378,7 @@ std::uint32_t AdcPeripheral::loadRegister(const std::uint32_t word_offset, const
 }
 
 void AdcPeripheral::storeRegister(const std::uint32_t word_offset, const std::uint32_t previous,
-                                  const std::uint32_t value, const std::uint32_t write_mask,
-                                  const mem::AccessContext&) {
+                                  const std::uint32_t value, const std::uint32_t write_mask, const mem::AccessContext&) {
     if (reset_held_) { setRegister(word_offset, previous); return; }
     switch (word_offset) {
     case isr:
@@ -920,8 +913,7 @@ void AdcPeripheral::completeSkippedScans(const std::uint32_t skipped) {
 
 void AdcPeripheral::beginNextScan() {
     sequence_rank_ = 0U;
-    if (!continuousMode() || triggeredRegularOversampling(registerValue(cfgr2))
-        || (registerValue(cr) & adstart) == 0U) {
+    if (!continuousMode() || triggeredRegularOversampling(registerValue(cfgr2)) || (registerValue(cr) & adstart) == 0U) {
         if ((registerValue(cfgr) & exten_mask) == 0U) setRegister(cr, registerValue(cr) & ~adstart);
         conversion_state_ = ConversionState::idle;
         return;
@@ -1018,8 +1010,7 @@ void AdcPeripheral::synchronizeLazyConversions() {
 
 void AdcPeripheral::refreshConversionScheduling() {
     if (regular_preempted_ || injected_active_ || !next_conversion_ns_ || conversion_state_ == ConversionState::idle
-        || conversion_state_ == ConversionState::suspended
-        || conversion_state_ == ConversionState::suspended_gap) return;
+        || conversion_state_ == ConversionState::suspended || conversion_state_ == ConversionState::suspended_gap) return;
     const bool gap = conversionIsGap();
     if (lazyConversionEligible() || eventLoop() == nullptr) {
         conversion_event_.cancel();

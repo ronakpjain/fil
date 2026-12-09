@@ -149,10 +149,8 @@ void printLiveTraceRecord(std::ostream& out, const sim::TraceRecord& record,
             if (!value) { err << "fil: " << value.error().message << '\n'; return ExitCode::usage_error; }
             const auto parsed = parseUnsignedOption(option, value.value());
             if (!parsed) { err << "fil: " << parsed.error().message << '\n'; return ExitCode::usage_error; }
-            if (parsed.value() == 0U
-                || parsed.value() > static_cast<std::uint64_t>(std::numeric_limits<std::int32_t>::max())) {
-                err << "fil: " << option << " must be between 1 and "
-                    << std::numeric_limits<std::int32_t>::max() << '\n';
+            if (parsed.value() == 0U || parsed.value() > static_cast<std::uint64_t>(std::numeric_limits<std::int32_t>::max())) {
+                err << "fil: " << option << " must be between 1 and " << std::numeric_limits<std::int32_t>::max() << '\n';
                 return ExitCode::usage_error;
             }
             refresh_ns = parsed.value() * (option == "--refresh-us" ? 1'000ULL : 1'000'000ULL);
@@ -190,8 +188,7 @@ void printLiveTraceRecord(std::ostream& out, const sim::TraceRecord& record,
     }
     BusDecoders decoders;
     for (const auto& [bus, path] : dbc_paths) {
-        if (std::ranges::find(network_config.value().buses, bus, &config::CanBusConfig::name)
-            == network_config.value().buses.end()) {
+        if (std::ranges::find(network_config.value().buses, bus, &config::CanBusConfig::name) == network_config.value().buses.end()) {
             err << "fil: --dbc names an unknown CAN bus: " << bus << '\n';
             return ExitCode::config_error;
         }
@@ -264,8 +261,7 @@ void printLiveTraceRecord(std::ostream& out, const sim::TraceRecord& record,
     bool duration_reached = false;
     ProtocolEndReason end_reason = ProtocolEndReason::stop_request;
     network_protocol::FrameDecoder protocol_decoder;
-    const auto finishProtocol = [&](const ProtocolEndReason reason, const ExitCode code,
-                                    const std::string_view message = {}) {
+    const auto finishProtocol = [&](const ProtocolEndReason reason, const ExitCode code, const std::string_view message = {}) {
         if (!binary_protocol) return code;
         if (!writeProtocolEnd(out, world->eventLoop().now(), reason, code, message)) {
             err << "fil: serve failed to write protocol END\n";
@@ -444,8 +440,7 @@ void printLiveTraceRecord(std::ostream& out, const sim::TraceRecord& record,
             }
             stm32g4::AdcPeripheral* adc = board->peripherals().adc(injection.value().instance);
             if (adc == nullptr) {
-                err << "fil: ignored stdin ADC command for unknown ADC instance: "
-                    << injection.value().instance << '\n';
+                err << "fil: ignored stdin ADC command for unknown ADC instance: " << injection.value().instance << '\n';
                 continue;
             }
             adc->setChannelValue(injection.value().channel, injection.value().value);
@@ -509,12 +504,10 @@ public: ScopedSigpipeIgnore() : previous_(std::signal(SIGPIPE, SIG_IGN)) {}
 };
 
 } // namespace
- ExitCode watchNetworkCommand( const std::span<const std::string_view> args, std::ostream& out,
-    std::ostream& err ) {
+ ExitCode watchNetworkCommand( const std::span<const std::string_view> args, std::ostream& out, std::ostream& err ) {
     return networkMonitorCommand(args, out, err, false);
 }
- ExitCode serveNetworkCommand( const std::span<const std::string_view> args, std::ostream& out,
-    std::ostream& err ) {
+ ExitCode serveNetworkCommand( const std::span<const std::string_view> args, std::ostream& out, std::ostream& err ) {
     if (args.size() < 2U) { err << "fil: serve requires a network config path\n"; return ExitCode::usage_error; }
  std::vector<std::string_view> monitor_args{"serve", args[1]};
     ServeEndpoint endpoint;

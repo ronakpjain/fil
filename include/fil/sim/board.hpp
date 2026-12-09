@@ -160,8 +160,7 @@ private:
     };
 
     Board(
-        config::BoardConfig config, config::McuConfig mcu, elf::ElfImage image, EventLoop* shared_event_loop,
-        TraceRecorder* shared_trace );
+        config::BoardConfig config, config::McuConfig mcu, elf::ElfImage image, EventLoop* shared_event_loop, TraceRecorder* shared_trace );
     [[nodiscard]] Result<void> initialize(bool strict_mmio);
     [[nodiscard]] Result<void> resetCore(bool use_live_vectors);
 

@@ -15,8 +15,7 @@ template <std::unsigned_integral T, std::unsigned_integral U>
     requires (std::numeric_limits<U>::digits <= std::numeric_limits<T>::digits)
 [[nodiscard]] constexpr T saturatingAdd(const T left, const U right) noexcept {
     const T converted_right = static_cast<T>(right);
-    return converted_right > std::numeric_limits<T>::max() - left ? std::numeric_limits<T>::max()
-        : left + converted_right;
+    return converted_right > std::numeric_limits<T>::max() - left ? std::numeric_limits<T>::max() : left + converted_right;
 }
 
 /** @brief Tests whether `[offset, offset + size)` fits inside `total`. */

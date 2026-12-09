@@ -53,8 +53,7 @@ NetworkSessionLoad loadNetworkSession(
     auto world = sim::World::load(network, strict_mmio);
     if (!world) {
         err << "fil: " << formatError(world.error()) << '\n';
-        load.exit_code = world.error().category == ErrorCategory::config
-            ? ExitCode::config_error : ExitCode::runtime_error;
+        load.exit_code = world.error().category == ErrorCategory::config ? ExitCode::config_error : ExitCode::runtime_error;
         return load;
     }
 
@@ -84,8 +83,7 @@ Result<config::NetworkConfig> loadNetworkView(const std::filesystem::path& path)
     synthesized.source_path = board.value().source_path;
     for (const config::CanControllerConfig& controller : board.value().can) {
         const bool seen = std::any_of(
-            synthesized.buses.begin(), synthesized.buses.end(),
-            [&](const config::CanBusConfig& bus) { return bus.name == controller.bus; }
+            synthesized.buses.begin(), synthesized.buses.end(), [&](const config::CanBusConfig& bus) { return bus.name == controller.bus; }
         );
         if (seen) continue;
         config::CanBusConfig bus;

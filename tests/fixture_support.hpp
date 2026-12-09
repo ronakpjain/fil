@@ -45,8 +45,7 @@ public:
     [[nodiscard]] const std::filesystem::path& root() const noexcept { return root_; }
 
     [[nodiscard]] std::filesystem::path write(
-        const std::filesystem::path& relative, const std::string_view contents
-    ) const {
+        const std::filesystem::path& relative, const std::string_view contents ) const {
         const auto path = root_ / relative;
         std::error_code error;
         std::filesystem::create_directories(path.parent_path(), error);
@@ -84,8 +83,7 @@ inline config::BoardConfig fixtureBoardConfig(const std::string_view name = "fix
  * @return Trimmed value, or nothing when the key is absent.
  */
 inline std::optional<std::string> reportValue(
-    const std::string_view text, const std::string_view key
-) {
+    const std::string_view text, const std::string_view key ) {
     std::size_t line_start = 0U;
     while (line_start <= text.size()) {
         std::size_t line_end = text.find('\n', line_start);

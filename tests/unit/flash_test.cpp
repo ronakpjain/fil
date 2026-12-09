@@ -48,8 +48,7 @@ std::vector<std::uint8_t> erasedPage(const std::uint32_t size) { return std::vec
 /** @brief Wires a FLASH peripheral to a memory backing exactly like Stm32G4 does. */
 void attachEraseToMemory(
     fil::stm32g4::FlashPeripheral& flash, fil::mem::MemoryBus& memory,
-    const std::uint32_t flash_base = 0x08000000U, const std::uint32_t page_size = 4096U,
-    const std::uint32_t bank_size = 512U * 1024U ) {
+    const std::uint32_t flash_base = 0x08000000U, const std::uint32_t page_size = 4096U, const std::uint32_t bank_size = 512U * 1024U ) {
     flash.setEraseGeometry(flash_base, page_size, bank_size);
     flash.setPageEraseCallback(
         [&memory](const std::uint32_t page_base, const std::uint32_t page_size) {
@@ -146,8 +145,7 @@ TEST(FlashPeripheralTest, ReprogramsErasedPages) {
 
     ASSERT_TRUE(memory.write32(0x08000000U, 0xcafebabeU).hasValue());
     EXPECT_TRUE(
-        flash.write(flash_cr, fil::mem::AccessSize::word, cr_per | cr_strt, write_context) .hasValue())
-        << "erases page 0";
+        flash.write(flash_cr, fil::mem::AccessSize::word, cr_per | cr_strt, write_context) .hasValue()) << "erases page 0";
     const auto after_erase = memory.read32(0x08000000U);
     ASSERT_TRUE(after_erase && after_erase.value() == 0xffffffffU);
 
@@ -186,26 +184,21 @@ TEST(FlashIntegrationTest, RoutesEraseThroughStm32G4) {
     ASSERT_TRUE(mcu.hasValue()) << "constructs the integrated STM32G4 peripheral map";
 
     fil::mem::MemoryBus memory;
-    ASSERT_TRUE(memory.mapFlash(0x08000000U, 512U * 1024U, "flash", true).hasValue())
-        << "maps a full-size STM32G474 flash";
+    ASSERT_TRUE(memory.mapFlash(0x08000000U, 512U * 1024U, "flash", true).hasValue()) << "maps a full-size STM32G474 flash";
     mcu.value()->attachMemory(memory);
 
     EXPECT_TRUE(
-        mcu.value()->router() .write(0x00022008U, fil::mem::AccessSize::word, 0x45670123U, write_context)
-            .hasValue());
+        mcu.value()->router() .write(0x00022008U, fil::mem::AccessSize::word, 0x45670123U, write_context) .hasValue());
     EXPECT_TRUE(
-        mcu.value()->router() .write(0x00022008U, fil::mem::AccessSize::word, 0xcdef89abU, write_context)
-            .hasValue());
+        mcu.value()->router() .write(0x00022008U, fil::mem::AccessSize::word, 0xcdef89abU, write_context) .hasValue());
 
     ASSERT_TRUE(memory.write32(0x08000000U, 0x5a5a5a5aU).hasValue());
     EXPECT_TRUE(
-        mcu.value()->router() .write(0x00022014U, fil::mem::AccessSize::word,
-                   cr_per | cr_strt | cr_eopie, write_context) .hasValue())
+        mcu.value()->router() .write(0x00022014U, fil::mem::AccessSize::word, cr_per | cr_strt | cr_eopie, write_context) .hasValue())
         << "routes a page-erase start";
     const auto busy =
         mcu.value()->router().read(0x00022010U, fil::mem::AccessSize::word, read_context);
-    EXPECT_TRUE(busy && (busy.value() & sr_bsy) != 0U)
-        << "integrated FLASH_SR reports BSY while the erase interval runs";
+    EXPECT_TRUE(busy && (busy.value() & sr_bsy) != 0U) << "integrated FLASH_SR reports BSY while the erase interval runs";
     ASSERT_EQ(events.runDueEvents(mcu.value()->flash().operationDuration()).events_executed, 1U)
         << "the erase completion deadline runs on the shared event loop";
     const auto status =
@@ -660,12 +653,10 @@ TEST(FlashPeripheralTest, SequenceChecksRejectIllegalCommands) {
     ASSERT_TRUE(flash.write(0x20U, word, single_bank, write_context));
     ASSERT_TRUE(flash.write(flash_cr, word, cr_obl_launch, write_context));
     ASSERT_TRUE(flash.write(flash_cr, word, cr_per | (1U << 11U) | cr_strt, write_context));
-    EXPECT_NE(flash.read(flash_sr, word, read_context).value() & sr_pgserr, 0U)
-        << "single-bank page erase requires BKER=0";
+    EXPECT_NE(flash.read(flash_sr, word, read_context).value() & sr_pgserr, 0U) << "single-bank page erase requires BKER=0";
     ASSERT_TRUE(flash.write(flash_sr, word, sr_pgserr, write_context));
     ASSERT_TRUE(flash.write(flash_cr, word, (1U << 2U) | cr_strt, write_context));
-    EXPECT_NE(flash.read(flash_sr, word, read_context).value() & sr_pgserr, 0U)
-        << "single-bank mass erase requires MER1 and MER2 together";
+    EXPECT_NE(flash.read(flash_sr, word, read_context).value() & sr_pgserr, 0U) << "single-bank mass erase requires MER1 and MER2 together";
 }
 
 // RM0440 §3.3.6: MER1/MER2 mass-erase the selected bank(s) and both banks

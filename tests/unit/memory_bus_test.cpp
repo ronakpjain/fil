@@ -17,8 +17,7 @@ class RecordingMmio final : public fil::mem::MmioDevice {
 public:
     /** @brief Records one MMIO read and returns a fixed pattern. */
     fil::mem::MemoryResult<std::uint64_t> read(
-        const std::uint32_t offset, const fil::mem::AccessSize size,
-        const fil::mem::AccessContext& context ) override {
+        const std::uint32_t offset, const fil::mem::AccessSize size, const fil::mem::AccessContext& context ) override {
         ++read_count;
         last_offset = offset;
         last_size = size;
@@ -28,8 +27,7 @@ public:
 
     /** @brief Records one MMIO write. */
     fil::mem::MemoryResult<std::uint64_t> write(
-        const std::uint32_t offset, const fil::mem::AccessSize size,
-        const std::uint64_t value, const fil::mem::AccessContext& context
+        const std::uint32_t offset, const fil::mem::AccessSize size, const std::uint64_t value, const fil::mem::AccessContext& context
     ) override {
         ++write_count;
         last_offset = offset;
@@ -60,11 +58,9 @@ public:
 class ZeroMmio final : public fil::mem::MmioDevice {
 public:
     fil::mem::MemoryResult<std::uint64_t> read(
-        std::uint32_t, fil::mem::AccessSize,
-        const fil::mem::AccessContext& ) override { return std::uint64_t{0}; }
+        std::uint32_t, fil::mem::AccessSize, const fil::mem::AccessContext& ) override { return std::uint64_t{0}; }
     fil::mem::MemoryResult<std::uint64_t> write(
-        std::uint32_t, fil::mem::AccessSize,
-        std::uint64_t, const fil::mem::AccessContext&
+        std::uint32_t, fil::mem::AccessSize, std::uint64_t, const fil::mem::AccessContext&
     ) override { return std::uint64_t{0}; }
     std::string_view name() const noexcept override { return "zero-mmio"; }
 };
@@ -202,8 +198,7 @@ TEST(MemoryBusTest, ReadsAndWritesBackedMemory) {
     EXPECT_TRUE(ram && ram.value() == 0xa1b2c3d4U) << "reads back unaligned SRAM word";
 
     const auto rom_write = bus.write8(0x08000000U, 0);
-    EXPECT_TRUE(!rom_write && rom_write.fault().reason == fil::mem::BusFaultReason::write_protected)
-        << "rejects CPU writes to ROM";
+    EXPECT_TRUE(!rom_write && rom_write.fault().reason == fil::mem::BusFaultReason::write_protected) << "rejects CPU writes to ROM";
 }
 
 /** @brief Verifies precise range and permission faults. */
@@ -220,13 +215,10 @@ TEST(MemoryBusTest, ReportsStructuredFaults) {
     );
 
     EXPECT_TRUE(!unmapped && unmapped.fault().reason == fil::mem::BusFaultReason::unmapped) << "reports unmapped reads";
-    EXPECT_TRUE(!crossing && crossing.fault().reason == fil::mem::BusFaultReason::cross_region)
-        << "reports cross-region accesses";
-    EXPECT_TRUE(!overflow && overflow.fault().reason == fil::mem::BusFaultReason::address_overflow)
-        << "reports address overflow";
+    EXPECT_TRUE(!crossing && crossing.fault().reason == fil::mem::BusFaultReason::cross_region) << "reports cross-region accesses";
+    EXPECT_TRUE(!overflow && overflow.fault().reason == fil::mem::BusFaultReason::address_overflow) << "reports address overflow";
     EXPECT_TRUE(
-        !execute_ram && execute_ram.fault().reason == fil::mem::BusFaultReason::execute_protected)
-        << "enforces execute permission";
+        !execute_ram && execute_ram.fault().reason == fil::mem::BusFaultReason::execute_protected) << "enforces execute permission";
     EXPECT_TRUE(execute_flash.hasValue()) << "allows instruction fetch from executable flash";
     EXPECT_TRUE(
         !execute_ram && fil::mem::formatBusFault(execute_ram.fault()).find("pc=0x08000100") != std::string::npos)
@@ -242,8 +234,7 @@ TEST(MemoryBusTest, DispatchesMmioIndivisibly) {
     const auto read = bus.read32(0x40001004U);
     EXPECT_TRUE(read && read.value() == 0x44332211U) << "masks MMIO read to requested width";
     EXPECT_TRUE(device.read_count == 1) << "dispatches one MMIO read";
-    EXPECT_TRUE(device.last_offset == 4 && device.last_size == fil::mem::AccessSize::word)
-        << "preserves MMIO offset and width";
+    EXPECT_TRUE(device.last_offset == 4 && device.last_size == fil::mem::AccessSize::word) << "preserves MMIO offset and width";
 
     const auto write = bus.write16(0x40001002U, 0xabcdU);
     EXPECT_TRUE(write.hasValue() && device.write_count == 1) << "dispatches one MMIO write";
@@ -271,8 +262,7 @@ TEST(MemoryBusTest, ValidatesAccessWidthUtilities) {
                 fil::mem::validAccessSize(AccessSize::doubleword) &&
                 !fil::mem::validAccessSize(static_cast<AccessSize>(3U))) << "recognizes only supported access widths";
     EXPECT_TRUE(fil::mem::accessWidthMask(AccessSize::byte) == 0xffU &&
-                fil::mem::accessWidthMask(AccessSize::halfword) == 0xffffU &&
-                fil::mem::accessWidthMask(AccessSize::word) == 0xffffffffU &&
+                fil::mem::accessWidthMask(AccessSize::halfword) == 0xffffU && fil::mem::accessWidthMask(AccessSize::word) == 0xffffffffU &&
                 fil::mem::accessWidthMask(AccessSize::doubleword) == 0xffffffffffffffffULL)
         << "builds width masks without full-width shifts";
 }
@@ -295,8 +285,7 @@ TEST(MemoryBusTest, CopiesMemoryResultsSafely) {
                 copied_failure.fault().region == "copy") << "deep-copies memory faults";
 
     success = failure;
-    EXPECT_TRUE(!success && success.fault().reason == fil::mem::BusFaultReason::device_error)
-        << "copy-assigns failed memory results";
+    EXPECT_TRUE(!success && success.fault().reason == fil::mem::BusFaultReason::device_error) << "copy-assigns failed memory results";
 }
 
 /** @brief Verifies the region cache rechecks mappings that share one slot. */
@@ -311,8 +300,7 @@ TEST(MemoryBusTest, HandlesRegionCacheCollisions) {
     for (std::uint32_t iteration = 0; iteration < 4U; ++iteration) {
         const auto low = bus.read32(0x20000000U);
         const auto high = bus.read32(0x20ff0000U);
-        values_match = values_match && low && low.value() == 0x11223344U
-            && high && high.value() == 0xaabbccddU;
+        values_match = values_match && low && low.value() == 0x11223344U && high && high.value() == 0xaabbccddU;
     }
     EXPECT_TRUE(values_match) << "cache collisions fall back to the authoritative region map";
 }
@@ -378,8 +366,7 @@ TEST(MemoryBusTest, RoutesMmioWindows) {
 
     router.setLenient(false);
     const auto strict = bus.read32(0x40000300U);
-    EXPECT_TRUE(!strict && strict.fault().reason == fil::mem::BusFaultReason::device_error)
-        << "faults on unknown MMIO in strict mode";
+    EXPECT_TRUE(!strict && strict.fault().reason == fil::mem::BusFaultReason::device_error) << "faults on unknown MMIO in strict mode";
 }
 
 TEST(MemoryBusTest, RouterCacheKeepsFullWidthChecksAndMappingChanges) {
@@ -428,8 +415,7 @@ TEST(MemoryBusTest, MaterializesElfLoadImage) {
     const auto runtime_data = bus.read32(0x20000000U);
     const auto erased = bus.read8(0x08000030U);
     EXPECT_TRUE(vector && vector.value() == 0x20020000U) << "loads vector bytes into flash";
-    EXPECT_TRUE(initializer && initializer.value() == 0x12345678U)
-        << "loads .data initializer at physical flash address";
+    EXPECT_TRUE(initializer && initializer.value() == 0x12345678U) << "loads .data initializer at physical flash address";
     EXPECT_TRUE(runtime_data && runtime_data.value() == 0) << "leaves .data runtime SRAM at reset value";
     EXPECT_TRUE(erased && erased.value() == 0xffU) << "leaves unloaded ROM bytes erased";
 }
@@ -453,8 +439,7 @@ TEST(MemoryBusTest, BuildsMcuResetMap) {
     const auto regions = memory.value().regions();
     EXPECT_TRUE(regions.size() == 7) << "maps all standard memory windows";
     const auto aliased_vector = memory.value().read32(0x00000000U);
-    EXPECT_TRUE(aliased_vector && aliased_vector.value() == image.value().initialMsp())
-        << "boot alias exposes loaded vector table";
+    EXPECT_TRUE(aliased_vector && aliased_vector.value() == image.value().initialMsp()) << "boot alias exposes loaded vector table";
 }
 
 } // namespace

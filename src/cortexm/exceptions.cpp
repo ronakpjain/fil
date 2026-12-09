@@ -45,8 +45,7 @@ void requestFault(cpu::CpuState& s, SystemControl& sys, const ExceptionNumber ex
 
 } // namespace
 
-ExceptionController::ExceptionController(mem::MemoryBus& memory, SystemControl& system) noexcept
-    : memory_(memory), system_(system) {}
+ExceptionController::ExceptionController(mem::MemoryBus& memory, SystemControl& system) noexcept : memory_(memory), system_(system) {}
 
 Result<void> ExceptionController::enter(cpu::CpuState& state, const std::uint16_t exc) {
     if (exc == 0U || exc >= 256U) return runtimeError("invalid Cortex-M exception number");
@@ -87,8 +86,7 @@ Result<void> ExceptionController::enter(cpu::CpuState& state, const std::uint16_
                 return {};
             }
         }
-        if (!memory_.write32(new_sp + kFpFpscrOffset, state.fpscr, wctx)
-            || !memory_.write32(new_sp + kFpReservedOffset, 0U, wctx)) {
+        if (!memory_.write32(new_sp + kFpFpscrOffset, state.fpscr, wctx) || !memory_.write32(new_sp + kFpReservedOffset, 0U, wctx)) {
             requestFault(state, system_, ExceptionNumber::bus_fault, SystemControl::cfsr_stkerr);
             return {};
         }

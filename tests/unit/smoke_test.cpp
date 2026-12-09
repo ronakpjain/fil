@@ -139,8 +139,7 @@ TEST(SmokeTest, DisassemblesSyntheticWindow) {
     const auto result = fil::cli::run(args, out, err);
     EXPECT_TRUE(result == fil::cli::ExitCode::success) << "disasm-window decodes a synthetic firmware range";
     EXPECT_TRUE(out.str().find("0x08000008: 480c") != std::string::npos &&
-                out.str().find("ldr") != std::string::npos)
-        << "disasm-window prints addresses, raw encodings, and semantic names";
+                out.str().find("ldr") != std::string::npos) << "disasm-window prints addresses, raw encodings, and semantic names";
     EXPECT_TRUE(err.str().empty()) << "successful disasm-window has no error output";
 }
 
@@ -167,10 +166,8 @@ TEST(SmokeTest, HonorsRunStopControls) {
     EXPECT_TRUE(
         fil::cli::run(default_args, default_out, default_err) == fil::cli::ExitCode::runtime_error)
         << "run rejects an unrequested firmware BKPT";
-    EXPECT_TRUE(default_err.str().find("breakpoint") != std::string::npos)
-        << "unrequested BKPT produces an explicit diagnostic";
-    EXPECT_TRUE(default_out.str().find("jit:") == std::string::npos)
-        << "JIT diagnostics stay hidden without --jit-stats";
+    EXPECT_TRUE(default_err.str().find("breakpoint") != std::string::npos) << "unrequested BKPT produces an explicit diagnostic";
+    EXPECT_TRUE(default_out.str().find("jit:") == std::string::npos) << "JIT diagnostics stay hidden without --jit-stats";
 
     const std::string_view allowed_args[]{
         "run", config_text, "--duration", "0", "--instruction-budget", "20",
@@ -201,8 +198,7 @@ TEST(SmokeTest, HonorsRunStopControls) {
     std::ostringstream missing_out;
     std::ostringstream missing_err;
     EXPECT_EQ(
-        fil::cli::run(missing_symbol_args, missing_out, missing_err), fil::cli::ExitCode::usage_error
-    );
+        fil::cli::run(missing_symbol_args, missing_out, missing_err), fil::cli::ExitCode::usage_error );
     EXPECT_NE(missing_err.str().find("symbol not found: NoSuchSymbol"), std::string::npos);
 }
 

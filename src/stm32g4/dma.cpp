@@ -135,8 +135,7 @@ bool DmaPeripheral::request(const std::uint32_t channel) {
 }
 
 void DmaPeripheral::storeRegister(const std::uint32_t word_offset, const std::uint32_t previous,
-                                  const std::uint32_t value, const std::uint32_t write_mask,
-                                  const mem::AccessContext&) {
+                                  const std::uint32_t value, const std::uint32_t write_mask, const mem::AccessContext&) {
     if (word_offset == dma_isr) { setRegister(dma_isr, previous); updateInterruptLevels(); return; }
     if (word_offset == dma_ifcr) {
         std::uint32_t status = registerValue(dma_isr);
@@ -188,8 +187,7 @@ bool DmaPeripheral::channelForOffset(const std::uint32_t offset, std::uint32_t& 
 std::uint32_t DmaPeripheral::selectPendingChannel() const noexcept {
     if (pending_requests_ == 0U) return 0U;
     std::uint32_t best = 0U, best_prio = 0U;
-    const std::uint32_t start = round_robin_ && last_arbitrated_channel_ < channel_count_
-        ? last_arbitrated_channel_ : 0U;
+    const std::uint32_t start = round_robin_ && last_arbitrated_channel_ < channel_count_ ? last_arbitrated_channel_ : 0U;
     for (std::uint32_t i = 0U; i < channel_count_; ++i) {
         const std::uint32_t idx = round_robin_ ? (start + i) % channel_count_ : i;
         if ((pending_requests_ & (1U << idx)) == 0U) continue;
@@ -214,18 +212,15 @@ std::uint32_t DmaPeripheral::beatCycles(const std::uint32_t channel) const {
                                     const mem::AccessType type) -> std::uint64_t {
         if (memory_ == nullptr) return 1U;
         const auto cost = memory_->accessCost(addr, accessSizeForWidth(w), type, mem::Master::dma);
-        return (cost.bridge_cycles == 0U || bridge == 0U)
-            ? cost.busCycles() : (1U + cost.wait_states + bridge * cost.bridge_cycles);
+        return (cost.bridge_cycles == 0U || bridge == 0U) ? cost.busCycles() : (1U + cost.wait_states + bridge * cost.bridge_cycles);
     };
     return clampU32(leg(beat.src_addr, beat.src_width, mem::AccessType::data_read)
-                    + leg(beat.dst_addr, beat.dst_width, mem::AccessType::data_write)
-                    + (beat.src_width != beat.dst_width ? 1U : 0U)
+                    + leg(beat.dst_addr, beat.dst_width, mem::AccessType::data_write) + (beat.src_width != beat.dst_width ? 1U : 0U)
                     + timing_.contention_cycles + timing_.flash_hold_cycles);
 }
 
 sim::SimTimeNs DmaPeripheral::durationForCycles(const std::uint32_t cycles) const noexcept {
-    return (cycles == 0U || timing_.hclk_hz == 0U)
-        ? 0U : ceilDiv(static_cast<std::uint64_t>(cycles) * 1'000'000'000ULL, timing_.hclk_hz);
+    return (cycles == 0U || timing_.hclk_hz == 0U) ? 0U : ceilDiv(static_cast<std::uint64_t>(cycles) * 1'000'000'000ULL, timing_.hclk_hz);
 }
 
 void DmaPeripheral::scheduleNextBeat() {
@@ -312,15 +307,13 @@ void DmaPeripheral::runChannelRequest(const std::uint32_t channel) {
     if (tracePasses("dma_transfer")) {
         traceEvent("dma_transfer", {
             {"channel", std::to_string(channel)}, {"items", "1"},
-            {"direction", beat.mem_to_periph ? "memory_to_peripheral" : "peripheral_to_memory"},
-            {"success", boolStr(ok)},
+            {"direction", beat.mem_to_periph ? "memory_to_peripheral" : "peripheral_to_memory"}, {"success", boolStr(ok)},
         });
     }
     if (tracePasses("dma_beat")) {
         traceEvent("dma_beat", {
             {"channel", std::to_string(channel)}, {"cycles", std::to_string(beatCycles(channel))},
-            {"remaining", std::to_string(next_rem)}, {"half", boolStr(half)},
-            {"complete", boolStr(done)}, {"success", boolStr(ok)},
+            {"remaining", std::to_string(next_rem)}, {"half", boolStr(half)}, {"complete", boolStr(done)}, {"success", boolStr(ok)},
         });
     }
     const std::uint32_t fired = (half ? ch_htie : 0U) | (done ? ch_tcie : 0U) | (!ok ? ch_teie : 0U);
@@ -333,16 +326,14 @@ mem::MemoryResult<std::uint64_t> DmaPeripheral::readMemory(const std::uint32_t a
     const auto lift = [](auto r) -> mem::MemoryResult<std::uint64_t> {
         return r ? mem::MemoryResult<std::uint64_t>{r.value()} : mem::MemoryResult<std::uint64_t>{r.fault()};
     };
-    return width == 1U ? lift(memory_->read8(addr))
-         : width == 2U ? lift(memory_->read16(addr)) : lift(memory_->read32(addr));
+    return width == 1U ? lift(memory_->read8(addr)) : width == 2U ? lift(memory_->read16(addr)) : lift(memory_->read32(addr));
 }
 
 mem::MemoryResult<std::uint64_t> DmaPeripheral::writeMemory(const std::uint32_t addr, const std::uint32_t width,
                                                             const std::uint64_t val) {
     if (memory_ == nullptr) return missingMemoryFault(name(), addr, mem::AccessType::data_write);
     return width == 1U ? memory_->write8(addr, static_cast<std::uint8_t>(val))
-         : width == 2U ? memory_->write16(addr, static_cast<std::uint16_t>(val))
-                       : memory_->write32(addr, static_cast<std::uint32_t>(val));
+         : width == 2U ? memory_->write16(addr, static_cast<std::uint16_t>(val)) : memory_->write32(addr, static_cast<std::uint32_t>(val));
 }
 
 void DmaPeripheral::refreshStoppedChannelStates() noexcept {
