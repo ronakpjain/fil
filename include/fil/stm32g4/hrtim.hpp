@@ -209,6 +209,24 @@ private:
         std::uint32_t epoch_value{0};
     };
 
+    /**
+     * @brief Counter, preload shadows and repetition state of one timer core.
+     *
+     * RM0440 gives the master block the same offset layout as a timing unit
+     * for CR/ISR/ICR/DIER/CNT/PER/REP/CMP1..CMP4 (only the CMP1C compound
+     * register and the dead-time/output registers are unit-only). The helpers
+     * below therefore address either core with a register-block base of 0
+     * (master) or unitBase(unit) (timer A..F), using the same relative offsets.
+     */
+    struct TimerCoreState {
+        CounterRuntime counter;
+        std::uint32_t period_shadow{0xffffU};
+        std::array<std::uint32_t, 4> compare_shadow{};
+        std::uint32_t repetition_shadow{0};
+        std::uint32_t repetition{0};
+        bool single_shot_stopped{false};
+    };
+
     struct OutputRuntime {
         bool active{false};      ///< RUN-state logical level (output 1 reference or independent output).
         bool pending{false};
@@ -219,29 +237,34 @@ private:
         sim::SimTimeNs apply_ns{0};
     };
 
-    struct UnitRuntime {
-        CounterRuntime counter;
-        std::uint32_t period_shadow{0xffffU};
-        std::array<std::uint32_t, 4> compare_shadow{};
-        std::uint32_t repetition_shadow{0};
-        std::uint32_t repetition{0};
+    struct UnitRuntime : TimerCoreState {
         std::uint32_t dt_shadow{0};
         std::uint32_t dt_active{0};
         bool reference{false};   ///< Crossbar output-1 reference state.
         std::array<OutputRuntime, 2> outputs{};
-        bool single_shot_stopped{false};
         std::uint32_t update_enable_pending{0}; ///< hrtim_upd_en[3:1] bits awaiting the next update.
     };
 
-    struct MasterRuntime {
-        CounterRuntime counter;
-        std::uint32_t period_shadow{0xffffU};
-        std::array<std::uint32_t, 4> compare_shadow{};
-        std::uint32_t repetition_shadow{0};
-        std::uint32_t repetition{0};
-        bool single_shot_stopped{false};
+    /**
+     * @brief Decoded offset inside the timing-unit register window.
+     *
+     * The unit window is six back-to-back 0x80-byte strides starting at
+     * firstUnitBase; every offset in [firstUnitBase, commonBase) maps to
+     * exactly one unit, so no bounds check is needed after decoding.
+     */
+    struct UnitRegisterRef {
+        std::uint32_t unit{0};
+        std::uint32_t relative{0};
     };
 
+    /**
+     * @brief Internal event source selector.
+     *
+     * Compare kinds are contiguous per core (master_compare1..4 and
+     * compare1..4) and external kinds are contiguous external1..10, so event
+     * synthesis may use index arithmetic instead of per-index switches. Keep
+     * those runs together when editing this enum.
+     */
     enum class EventKind : std::uint8_t {
         none,
         master_compare1,
@@ -276,6 +299,15 @@ private:
         std::uint8_t unit{0};
     };
 
+    [[nodiscard]] static std::uint64_t counterClockHz(
+        std::uint64_t input_clock_hz, std::uint32_t control
+    ) noexcept;
+    [[nodiscard]] static std::uint32_t counterPosition(
+        const CounterRuntime& counter,
+        std::uint32_t period,
+        std::uint64_t tick_hz,
+        sim::SimTimeNs now
+    ) noexcept;
     [[nodiscard]] std::uint64_t masterTickHz() const noexcept;
     [[nodiscard]] std::uint64_t unitTickHz(std::uint32_t unit) const noexcept;
     [[nodiscard]] std::uint32_t unitPeriod(std::uint32_t unit) const noexcept;
@@ -284,12 +316,24 @@ private:
         std::uint32_t unit, sim::SimTimeNs now
     ) const noexcept;
     [[nodiscard]] std::uint32_t masterLiveCounter(sim::SimTimeNs now) const noexcept;
+    [[nodiscard]] std::optional<sim::SimTimeNs> nextCounterEvent(
+        const CounterRuntime& counter,
+        std::uint64_t tick_hz,
+        std::uint32_t period,
+        std::uint32_t base
+    ) const;
     [[nodiscard]] std::optional<sim::SimTimeNs> nextUnitEvent(
         std::uint32_t unit
     ) const;
     [[nodiscard]] std::optional<sim::SimTimeNs> nextMasterEvent() const;
     [[nodiscard]] std::optional<sim::SimTimeNs> nextPendingOutput() const;
     [[nodiscard]] std::optional<sim::SimTimeNs> nextDllEvent() const;
+    [[nodiscard]] static std::optional<UnitRegisterRef> decodeUnitRegister(
+        std::uint32_t word_offset
+    ) noexcept;
+    [[nodiscard]] static EventRef compareEvent(
+        EventKind first, std::uint32_t index, std::uint32_t unit
+    ) noexcept;
     [[nodiscard]] sim::SimTimeNs deadTimeNs(
         std::uint32_t unit, bool rising
     ) const noexcept;
@@ -297,6 +341,7 @@ private:
         std::uint32_t unit, bool rising
     ) const noexcept;
 
+    void captureCore(TimerCoreState& core, std::uint32_t base, sim::SimTimeNs now) noexcept;
     void captureUnit(std::uint32_t unit, sim::SimTimeNs now) noexcept;
     void captureMaster(sim::SimTimeNs now) noexcept;
     void captureAll(sim::SimTimeNs now) noexcept;
@@ -310,10 +355,29 @@ private:
     void completeDllCalibration(sim::SimTimeNs time_ns);
     void processDllEvent(sim::SimTimeNs time_ns);
 
-    void loadMasterPreloads();
+    [[nodiscard]] bool loadCorePreloads(TimerCoreState& core, std::uint32_t base);
+    void transferCorePreloads(const TimerCoreState& core, std::uint32_t base);
     void loadUnitPreloads(std::uint32_t unit);
-    void transferMasterPreloads();
     void transferUnitPreloads(std::uint32_t unit);
+    void stopCoreAtPeriod(
+        TimerCoreState& core,
+        std::uint32_t base,
+        std::uint32_t period_value
+    ) noexcept;
+    void resetCoreCounter(
+        TimerCoreState& core,
+        std::uint32_t base,
+        bool enabled,
+        sim::SimTimeNs now
+    ) noexcept;
+    [[nodiscard]] bool storeCoreRegister(
+        TimerCoreState& core,
+        std::uint32_t base,
+        std::uint32_t relative,
+        std::uint32_t previous,
+        std::uint32_t value,
+        sim::SimTimeNs now
+    );
     void applyMasterUpdate(sim::SimTimeNs time_ns, std::uint32_t visited);
     void applyUnitUpdate(std::uint32_t unit, sim::SimTimeNs time_ns, std::uint32_t visited);
     void beginDllCalibration(sim::SimTimeNs time_ns);
@@ -361,7 +425,7 @@ private:
     void reschedule();
 
     std::uint64_t input_clock_hz_{144'000'000U};
-    MasterRuntime master_runtime_{};
+    TimerCoreState master_runtime_{};
     std::array<UnitRuntime, unitCount> unit_runtime_{};
     std::array<std::array<std::uint32_t, 4>, unitCount> burst_latched_{};
     OutputCallback output_callback_;
