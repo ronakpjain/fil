@@ -188,12 +188,6 @@ public:
     /** @brief Copies current architectural state into a diagnostic snapshot. */
     void captureDiagnostic(DiagnosticSnapshot& diagnostic) const;
 
-    /** @brief Peeks the exact pipeline cycles of the current instruction, if predictable. */
-    [[nodiscard]] bool peekPredictableCycles(std::uint16_t& cycles_out) const noexcept;
-
-    /** @brief Peeks a side-effect-free pipeline upper bound for the current instruction. */
-    [[nodiscard]] bool peekCycleUpperBound(std::uint16_t& cycles_out) const noexcept;
-
     /** @brief Provides FPCCR (ASPEN) reads and fault-status writes. */
     void setSystemControl(cortexm::SystemControl* system) noexcept { system_ = system; }
 
@@ -208,7 +202,6 @@ public:
     }
 
 private:
-    [[nodiscard]] bool peekPipelineCycles(std::uint16_t& cycles_out, bool upper_bound) const noexcept;
     [[nodiscard]] std::optional<DecodedInstruction> fetchDecode(
         std::uint32_t pc, std::uint32_t& raw_out, std::uint8_t& size_out) const noexcept;
     [[nodiscard]] StopReason execute(
