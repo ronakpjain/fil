@@ -6,6 +6,7 @@ root_path = $(if $(filter /%,$(1)),$(abspath $(1)),$(abspath $(ROOT_DIR)/$(1)))
 
 CMAKE ?= cmake
 CTEST ?= ctest
+CLANG_FORMAT ?= clang-format
 BUILD_DIR ?= build
 BUILD_PATH = $(call root_path,$(BUILD_DIR))
 BUILD_TYPE ?= Release
@@ -100,9 +101,23 @@ CONFIRM_STLINK ?= NO
         run run network watch inspect-config inspect-elf disasm-window \
         compare-stlink test check test-list test-debug test-sanitize \
         release debug sanitize benchmark docs firmware-tests fixtures \
-        pgo-generate pgo-train pgo-merge pgo-use pgo-test pgo clean-pgo
+        pgo-generate pgo-train pgo-merge pgo-use pgo-test pgo clean-pgo \
+        format format-check
 
 all: build
+
+# clang-format uses the checked-in .clang-format at the repository root.
+FIL_FORMAT_SOURCES = $(shell git ls-files '*.cpp' '*.hpp' '*.h' '*.c')
+
+format:
+	@command -v "$(CLANG_FORMAT)" >/dev/null 2>&1 || { \
+		echo "clang-format is required; install it or set CLANG_FORMAT=..." >&2; exit 2; }
+	"$(CLANG_FORMAT)" -i --style=file $(FIL_FORMAT_SOURCES)
+
+format-check:
+	@command -v "$(CLANG_FORMAT)" >/dev/null 2>&1 || { \
+		echo "clang-format is required; install it or set CLANG_FORMAT=..." >&2; exit 2; }
+	"$(CLANG_FORMAT)" --dry-run --Werror --style=file $(FIL_FORMAT_SOURCES)
 
 # Re-running CMake costs about half a second even when nothing changed, which
 # dominates a one-file rebuild. Fingerprint the requested configuration and
@@ -319,5 +334,6 @@ help:
 	  '                Stages: pgo-generate | pgo-train | pgo-merge | pgo-use | pgo-test' \
 	  '                Set PGO_CXX/LLVM_PROFDATA to matching LLVM versions' \
 	  'Cleanup:        make clean [BUILD_DIR=...] | clean-pgo | clean-all' \
+	  'Formatting:     make format | format-check (uses .clang-format)' \
 	  'CPU tuning:     NATIVE=ON (default); NATIVE=OFF for portable binaries' \
 	  'Options:        BUILD_DIR=build GENERATOR=Ninja JOBS=8 CTEST_JOBS=8 BUILD_TYPE=Release'
