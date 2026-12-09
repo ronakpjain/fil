@@ -1,0 +1,665 @@
+#pragma once
+
+/** @file emit_x86_64.hpp
+ *  @brief Compact System V x86-64 machine-code emitter for fil::cpu::NativeJit.
+ *
+ *  Register convention (System V AMD64 ABI):
+ *    rbx : remaining instruction budget
+ *    rbp : remaining cycle budget
+ *    r12 : NativeRunContext* ctx
+ *    r13 : CpuState* cpu
+ *    r14 : sram_bytes
+ *    r15d: last_fetch_packed (pc | (size==4), or 0xFFFFFFFF if none)
+ *    r8d : active guest SP (r13)
+ *    r9d : guest NZCV in bits [31:28]
+ *    r10d: nonseq_delta for current block entry
+ *    r11 : dispatch_table
+ *    rax, rcx, rdx, rsi, rdi : scratch
+ *  Guest r0..r12 and r14 live in L1-cached `[r13 + offsetof(CpuState, r) + reg*4]`.
+ */
+
+#include "fil/cpu/cortex_m4.hpp"
+#include "fil/cpu/native_jit.hpp"
+
+#include <bit>
+#include <cstddef>
+#include <cstdint>
+#include <vector>
+
+namespace fil::cpu::x86_64 {
+
+inline constexpr std::uint8_t kRax = 0U, kRcx = 1U, kRdx = 2U, kRbx = 3U;
+inline constexpr std::uint8_t kRsp = 4U, kRbp = 5U, kRsi = 6U, kRdi = 7U;
+inline constexpr std::uint8_t kR8 = 8U, kR9 = 9U, kR10 = 10U, kR11 = 11U;
+inline constexpr std::uint8_t kR12 = 12U, kR13 = 13U, kR14 = 14U, kR15 = 15U;
+
+class Assembler {
+public:
+    struct Fixup {
+        std::size_t patch_pos;
+        std::size_t next_ip;
+        std::size_t label;
+    };
+
+    std::vector<std::uint8_t> bytes;
+    std::vector<std::size_t> labels;
+    std::vector<Fixup> fixups;
+
+    void b(const std::uint8_t v) { bytes.push_back(v); }
+    void u32(const std::uint32_t v) {
+        b(static_cast<std::uint8_t>(v));
+        b(static_cast<std::uint8_t>(v >> 8U));
+        b(static_cast<std::uint8_t>(v >> 16U));
+        b(static_cast<std::uint8_t>(v >> 24U));
+    }
+    void i32(const std::int32_t v) { u32(static_cast<std::uint32_t>(v)); }
+    void rex(const bool w, const std::uint8_t r, const std::uint8_t x, const std::uint8_t rm) {
+        const std::uint32_t v = 0x40U | (w ? 8U : 0U)
+            | (static_cast<std::uint32_t>(r >> 3U) << 2U)
+            | (static_cast<std::uint32_t>(x >> 3U) << 1U)
+            | static_cast<std::uint32_t>(rm >> 3U);
+        if (v != 0x40U) b(static_cast<std::uint8_t>(v));
+    }
+    void modrm(const std::uint8_t mod, const std::uint8_t reg, const std::uint8_t rm) {
+        const std::uint32_t v = (static_cast<std::uint32_t>(mod) << 6U)
+            | (static_cast<std::uint32_t>(reg & 7U) << 3U)
+            | static_cast<std::uint32_t>(rm & 7U);
+        b(static_cast<std::uint8_t>(v));
+    }
+    void memDisp(const std::uint8_t reg, const std::uint8_t base, const std::int32_t disp) {
+        if (disp == 0 && (base & 7U) != 5U) {
+            modrm(0U, reg, base);
+            if ((base & 7U) == 4U) b(0x24U);
+        } else if (disp >= -128 && disp <= 127) {
+            modrm(1U, reg, base);
+            if ((base & 7U) == 4U) b(0x24U);
+            b(static_cast<std::uint8_t>(disp));
+        } else {
+            modrm(2U, reg, base);
+            if ((base & 7U) == 4U) b(0x24U);
+            i32(disp);
+        }
+    }
+
+    std::size_t makeLabel() {
+        labels.push_back(static_cast<std::size_t>(-1));
+        return labels.size() - 1U;
+    }
+    void bind(const std::size_t label) { labels[label] = bytes.size(); }
+
+    bool patch() {
+        for (const auto& f : fixups) {
+            if (labels[f.label] == static_cast<std::size_t>(-1)) return false;
+            const auto rel = static_cast<std::int64_t>(labels[f.label]) - static_cast<std::int64_t>(f.next_ip);
+            if (rel < -0x80000000LL || rel > 0x7FFFFFFFLL) return false;
+            const auto u = static_cast<std::uint32_t>(static_cast<std::int32_t>(rel));
+            bytes[f.patch_pos] = static_cast<std::uint8_t>(u);
+            bytes[f.patch_pos + 1U] = static_cast<std::uint8_t>(u >> 8U);
+            bytes[f.patch_pos + 2U] = static_cast<std::uint8_t>(u >> 16U);
+            bytes[f.patch_pos + 3U] = static_cast<std::uint8_t>(u >> 24U);
+        }
+        return true;
+    }
+
+    void push(const std::uint8_t r) { if (r >= 8U) b(0x41U); b(static_cast<std::uint8_t>(0x50U | (r & 7U))); }
+    void pop(const std::uint8_t r) { if (r >= 8U) b(0x41U); b(static_cast<std::uint8_t>(0x58U | (r & 7U))); }
+    void ret() { b(0xC3U); }
+
+    void movRR(const bool w, const std::uint8_t dst, const std::uint8_t src) {
+        rex(w, src, 0U, dst); b(0x89U); modrm(3U, src, dst);
+    }
+    void movImm32(const std::uint8_t dst, const std::uint32_t imm) {
+        if (imm == 0U) { rex(false, dst, 0U, dst); b(0x31U); modrm(3U, dst, dst); return; }
+        if (dst >= 8U) b(0x41U);
+        b(static_cast<std::uint8_t>(0xB8U | (dst & 7U)));
+        u32(imm);
+    }
+    void load32(const std::uint8_t dst, const std::uint8_t base, const std::int32_t disp) {
+        rex(false, dst, 0U, base); b(0x8BU); memDisp(dst, base, disp);
+    }
+    void store32(const std::uint8_t base, const std::int32_t disp, const std::uint8_t src) {
+        rex(false, src, 0U, base); b(0x89U); memDisp(src, base, disp);
+    }
+    void load64(const std::uint8_t dst, const std::uint8_t base, const std::int32_t disp) {
+        rex(true, dst, 0U, base); b(0x8BU); memDisp(dst, base, disp);
+    }
+    void store64(const std::uint8_t base, const std::int32_t disp, const std::uint8_t src) {
+        rex(true, src, 0U, base); b(0x89U); memDisp(src, base, disp);
+    }
+    void load8u(const std::uint8_t dst, const std::uint8_t base, const std::int32_t disp) {
+        rex(false, dst, 0U, base); b(0x0FU); b(0xB6U); memDisp(dst, base, disp);
+    }
+    void store8(const std::uint8_t base, const std::int32_t disp, const std::uint8_t src) {
+        const std::uint32_t v = 0x40U | (static_cast<std::uint32_t>(src >> 3U) << 2U)
+            | static_cast<std::uint32_t>(base >> 3U);
+        if (v != 0x40U || src >= 4U) b(static_cast<std::uint8_t>(v));
+        b(0x88U); memDisp(src, base, disp);
+    }
+
+    // ALU reg-reg: op = 0x01(ADD), 0x29(SUB), 0x39(CMP), 0x21(AND), 0x09(OR), 0x31(XOR)
+    void aluRR(const bool w, const std::uint8_t op, const std::uint8_t dst, const std::uint8_t src) {
+        rex(w, src, 0U, dst); b(op); modrm(3U, src, dst);
+    }
+    // ALU reg-imm32: ext = 0(ADD), 4(AND), 1(OR), 6(XOR), 5(SUB), 7(CMP)
+    void aluRI(const bool w, const std::uint8_t ext, const std::uint8_t dst, const std::int32_t imm) {
+        rex(w, 0U, 0U, dst);
+        if (imm >= -128 && imm <= 127) { b(0x83U); modrm(3U, ext, dst); b(static_cast<std::uint8_t>(imm)); }
+        else { b(0x81U); modrm(3U, ext, dst); i32(imm); }
+    }
+    void shiftImm32(const std::uint8_t ext, const std::uint8_t dst, const std::uint8_t amt) {
+        // ext: 4=SHL, 5=SHR, 7=SAR, 1=ROR
+        rex(false, 0U, 0U, dst); b(0xC1U); modrm(3U, ext, dst); b(amt);
+    }
+    void not32(const std::uint8_t dst) { rex(false, 0U, 0U, dst); b(0xF7U); modrm(3U, 2U, dst); }
+    void imul32(const std::uint8_t dst, const std::uint8_t src) {
+        rex(false, dst, 0U, src); b(0x0FU); b(0xAFU); modrm(3U, dst, src);
+    }
+    void div64(const std::uint8_t divisor) { // rdx:rax / divisor -> rax
+        rex(true, 0U, 0U, divisor); b(0xF7U); modrm(3U, 6U, divisor);
+    }
+    void imul64(const std::uint8_t dst, const std::uint8_t src) {
+        rex(true, dst, 0U, src); b(0x0FU); b(0xAFU); modrm(3U, dst, src);
+    }
+    void jmp(const std::size_t label) {
+        b(0xE9U);
+        const auto pos = bytes.size();
+        i32(0);
+        fixups.push_back({pos, bytes.size(), label});
+    }
+    void jcc(const std::uint8_t cc, const std::size_t label) {
+        // cc: 0x84=E, 0x85=NE, 0x82=B/C, 0x83=AE/NC, 0x86=BE, 0x87=A, 0x8C=L, 0x8D=GE, 0x8E=LE, 0x8F=G, 0x88=S, 0x89=NS, 0x80=O, 0x81=NO
+        b(0x0FU); b(cc);
+        const auto pos = bytes.size();
+        i32(0);
+        fixups.push_back({pos, bytes.size(), label});
+    }
+    void jmpReg(const std::uint8_t r) { rex(false, 0U, 0U, r); b(0xFFU); modrm(3U, 4U, r); }
+    void setcc(const std::uint8_t cc, const std::uint8_t dst) {
+        // cc: 0x90..0x9F
+        if (dst >= 4U) b(static_cast<std::uint8_t>(0x40U | (dst >> 3U)));
+        b(0x0FU); b(cc); modrm(3U, 0U, dst);
+    }
+    void testRR(const std::uint8_t a, const std::uint8_t reg_b) {
+        rex(false, reg_b, 0U, a); b(0x85U); modrm(3U, reg_b, a);
+    }
+    void loadIndexed(const std::uint8_t dst, const std::uint8_t base, const std::uint8_t idx,
+                     const std::uint32_t width, const bool sign) {
+        if (width == 1U) {
+            rex(false, dst, idx, base); b(0x0FU); b(sign ? 0xBEU : 0xB6U);
+        } else if (width == 2U) {
+            rex(false, dst, idx, base); b(0x0FU); b(sign ? 0xBFU : 0xB7U);
+        } else {
+            rex(false, dst, idx, base); b(0x8BU);
+        }
+        modrm(0U, dst, 4U);
+        b(static_cast<std::uint8_t>(((idx & 7U) << 3U) | (base & 7U)));
+        if ((base & 7U) == 5U) { bytes[bytes.size() - 2U] |= 0x40U; b(0U); }
+    }
+    void storeIndexed(const std::uint8_t base, const std::uint8_t idx, const std::uint8_t src,
+                      const std::uint32_t width) {
+        if (width == 2U) b(0x66U);
+        const std::uint32_t rx = 0x40U | (static_cast<std::uint32_t>(src >> 3U) << 2U)
+            | (static_cast<std::uint32_t>(idx >> 3U) << 1U)
+            | static_cast<std::uint32_t>(base >> 3U);
+        if (rx != 0x40U || (width == 1U && src >= 4U)) b(static_cast<std::uint8_t>(rx));
+        b(width == 1U ? 0x88U : 0x89U);
+        modrm(0U, src, 4U);
+        b(static_cast<std::uint8_t>(((idx & 7U) << 3U) | (base & 7U)));
+        if ((base & 7U) == 5U) { bytes[bytes.size() - 2U] |= 0x40U; b(0U); }
+    }
+    void loadTable(const std::uint8_t dst, const std::uint8_t base, const std::uint8_t idx) {
+        // mov dst, [base + idx*8]
+        rex(true, dst, idx, base); b(0x8BU);
+        modrm(0U, dst, 4U);
+        b(static_cast<std::uint8_t>(0xC0U | ((idx & 7U) << 3U) | (base & 7U)));
+        if ((base & 7U) == 5U) { bytes[bytes.size() - 2U] |= 0x40U; b(0U); }
+    }
+};
+
+// Emit a complete x86-64 region supporting pure-idle folding, core integer ops,
+// direct SRAM loads/stores, and exact fallback for everything else.
+inline bool emitRegion(
+    const std::vector<JitBasicBlock>& blocks,
+    const std::uint32_t code_base,
+    const std::uint32_t code_size,
+    const std::uint32_t nonseq_delta,
+    std::vector<std::uint8_t>& out_bytes,
+    std::vector<std::size_t>& out_block_byte_offsets
+) {
+    Assembler a;
+    constexpr auto r_off = static_cast<std::int32_t>(offsetof(CpuState, r));
+    const auto L_dispatch = a.makeLabel();
+    const auto L_publish = a.makeLabel();
+    const auto L_ret = a.makeLabel();
+
+    std::vector<std::size_t> L_block(blocks.size());
+    std::vector<std::size_t> L_budget(blocks.size());
+    for (std::size_t i = 0U; i < blocks.size(); ++i) {
+        L_block[i] = a.makeLabel();
+        L_budget[i] = a.makeLabel();
+    }
+
+    auto loadGuest = [&](const std::uint8_t dst, const std::uint8_t reg) {
+        if (reg == 13U) a.movRR(false, dst, kR8);
+        else a.load32(dst, kR13, r_off + static_cast<std::int32_t>(reg) * 4);
+    };
+    auto storeGuest = [&](const std::uint8_t reg, const std::uint8_t src) {
+        if (reg == 13U) {
+            a.movRR(false, kR8, src);
+            a.movImm32(kRax, 1U);
+            a.store8(kR12, static_cast<std::int32_t>(offsetof(NativeRunContext, sp_dirty)), kRax);
+        } else {
+            a.store32(kR13, r_off + static_cast<std::int32_t>(reg) * 4, src);
+        }
+    };
+    auto bankSp = [&](const bool store) {
+        const auto msp = a.makeLabel(), done = a.makeLabel();
+        a.load32(kRax, kR13, static_cast<std::int32_t>(offsetof(CpuState, xpsr)));
+        a.aluRI(false, 4U, kRax, static_cast<std::int32_t>(xpsr_ipsr_mask));
+        a.jcc(0x85U, msp);
+        a.load32(kRax, kR13, static_cast<std::int32_t>(offsetof(CpuState, control)));
+        a.aluRI(false, 4U, kRax, 2);
+        a.jcc(0x84U, msp);
+        if (store) a.store32(kR13, static_cast<std::int32_t>(offsetof(CpuState, psp)), kR8);
+        else a.load32(kR8, kR13, static_cast<std::int32_t>(offsetof(CpuState, psp)));
+        a.jmp(done);
+        a.bind(msp);
+        if (store) a.store32(kR13, static_cast<std::int32_t>(offsetof(CpuState, msp)), kR8);
+        else a.load32(kR8, kR13, static_cast<std::int32_t>(offsetof(CpuState, msp)));
+        a.bind(done);
+    };
+
+    // Capture x86 EFLAGS into ARM NZCV in r9d (invert_c=true for SUB/CMP since x86 CF is borrow)
+    auto captureAllFlags = [&](const bool invert_c) {
+        a.movImm32(kR9, 0U);
+        a.movImm32(kRcx, 0U); a.setcc(0x98U, kRcx); a.shiftImm32(4U, kRcx, 31U); a.aluRR(false, 0x09U, kR9, kRcx);
+        a.movImm32(kRcx, 0U); a.setcc(0x94U, kRcx); a.shiftImm32(4U, kRcx, 30U); a.aluRR(false, 0x09U, kR9, kRcx);
+        a.movImm32(kRcx, 0U); a.setcc(invert_c ? 0x93U : 0x92U, kRcx); a.shiftImm32(4U, kRcx, 29U); a.aluRR(false, 0x09U, kR9, kRcx);
+        a.movImm32(kRcx, 0U); a.setcc(0x90U, kRcx); a.shiftImm32(4U, kRcx, 28U); a.aluRR(false, 0x09U, kR9, kRcx);
+    };
+    auto updateNZ = [&](const std::uint8_t val) {
+        a.aluRI(false, 4U, kR9, 0x30000000);
+        a.testRR(val, val);
+        a.movImm32(kRcx, 0U); a.setcc(0x98U, kRcx); a.shiftImm32(4U, kRcx, 31U); a.aluRR(false, 0x09U, kR9, kRcx);
+        a.movImm32(kRcx, 0U); a.setcc(0x94U, kRcx); a.shiftImm32(4U, kRcx, 30U); a.aluRR(false, 0x09U, kR9, kRcx);
+    };
+
+    // Prologue
+    for (const auto r : {kRbx, kRbp, kR12, kR13, kR14, kR15}) a.push(r);
+    a.movRR(true, kR12, kRdi);
+    a.load64(kR13, kR12, static_cast<std::int32_t>(offsetof(NativeRunContext, cpu)));
+    a.load64(kRbx, kR12, static_cast<std::int32_t>(offsetof(NativeRunContext, instruction_budget)));
+    a.load64(kRbp, kR12, static_cast<std::int32_t>(offsetof(NativeRunContext, cycle_budget)));
+    a.load64(kR14, kR12, static_cast<std::int32_t>(offsetof(NativeRunContext, sram_bytes)));
+    a.load64(kR11, kR12, static_cast<std::int32_t>(offsetof(NativeRunContext, dispatch_table)));
+    bankSp(false);
+    a.movImm32(kRax, 0U);
+    a.store8(kR12, static_cast<std::int32_t>(offsetof(NativeRunContext, sp_dirty)), kRax);
+    a.load32(kR9, kR13, static_cast<std::int32_t>(offsetof(CpuState, xpsr)));
+    a.aluRI(false, 4U, kR9, static_cast<std::int32_t>(0xF0000000U));
+    a.movImm32(kR15, 0xFFFFFFFFU);
+    if (nonseq_delta != 0U) {
+        a.load8u(kRax, kR12, static_cast<std::int32_t>(offsetof(NativeRunContext, entry_sequential)));
+        a.movImm32(kR10, nonseq_delta);
+        a.testRR(kRax, kRax);
+        const auto L_ns = a.makeLabel();
+        a.jcc(0x84U, L_ns);
+        a.movImm32(kR10, 0U);
+        a.bind(L_ns);
+    } else {
+        a.movImm32(kR10, 0U);
+    }
+    a.load32(kRax, kR12, static_cast<std::int32_t>(offsetof(NativeRunContext, next_pc)));
+    a.jmp(L_dispatch);
+
+    auto emitSubBudget = [&](const std::uint32_t ins, const std::uint32_t cyc, const bool add_delta) {
+        if (ins != 0U) a.aluRI(true, 5U, kRbx, static_cast<std::int32_t>(ins));
+        if (add_delta && nonseq_delta != 0U) a.aluRR(true, 0x29U, kRbp, kR10);
+        if (cyc != 0U) a.aluRI(true, 5U, kRbp, static_cast<std::int32_t>(cyc));
+    };
+
+    // Emit blocks
+    for (std::size_t bi = 0U; bi < blocks.size(); ++bi) {
+        const auto& blk = blocks[bi];
+        a.bind(L_block[bi]);
+        if (blk.ops.empty()) {
+            a.movImm32(kRax, blk.start_pc);
+            a.movImm32(kRdx, static_cast<std::uint32_t>(NativeExitReason::fallback));
+            a.jmp(L_publish);
+            continue;
+        }
+        const auto n_ops = static_cast<std::uint32_t>(blk.ops.size());
+        const auto& last_op = blk.ops.back();
+        const std::uint32_t last_packed = last_op.pc | (last_op.size == 4U ? 1U : 0U);
+
+        // O(1) pure-idle self-loop fast-forward
+        if (blk.pure_idle_loop) {
+            const std::uint32_t loop_delta = (blk.target_pc == blk.end_pc) ? 0U : nonseq_delta;
+            const std::uint32_t loop_cycles = blk.taken_cycles + loop_delta;
+            if (nonseq_delta != 0U) {
+                const auto L_steady = a.makeLabel();
+                a.aluRI(false, 7U, kR10, static_cast<std::int32_t>(loop_delta));
+                a.jcc(0x84U, L_steady);
+                a.aluRI(true, 7U, kRbx, static_cast<std::int32_t>(n_ops));
+                a.jcc(0x82U, L_budget[bi]);
+                a.movRR(true, kRcx, kR10);
+                a.aluRI(true, 0U, kRcx, static_cast<std::int32_t>(blk.taken_cycles));
+                a.aluRR(true, 0x39U, kRbp, kRcx);
+                a.jcc(0x82U, L_budget[bi]);
+                emitSubBudget(n_ops, blk.taken_cycles, true);
+                a.movImm32(kR15, last_packed);
+                a.movImm32(kR10, loop_delta);
+                a.bind(L_steady);
+            }
+            a.movRR(true, kRax, kRbx); a.movImm32(kRdx, 0U); a.movImm32(kRcx, n_ops); a.div64(kRcx);
+            a.movRR(true, kRsi, kRax);
+            a.movRR(true, kRax, kRbp); a.movImm32(kRdx, 0U); a.movImm32(kRcx, loop_cycles); a.div64(kRcx);
+            a.aluRR(true, 0x39U, kRsi, kRax);
+            const auto L_min = a.makeLabel();
+            a.jcc(0x82U, L_min);
+            a.movRR(true, kRsi, kRax);
+            a.bind(L_min);
+            a.aluRR(true, 0x09U, kRsi, kRsi);
+            a.jcc(0x84U, L_budget[bi]);
+            a.movRR(true, kRax, kRsi); a.movImm32(kRcx, n_ops); a.imul64(kRax, kRcx); a.aluRR(true, 0x29U, kRbx, kRax);
+            a.movRR(true, kRax, kRsi); a.movImm32(kRcx, loop_cycles); a.imul64(kRax, kRcx); a.aluRR(true, 0x29U, kRbp, kRax);
+            a.movImm32(kR15, last_packed);
+            a.bind(L_budget[bi]);
+            a.movImm32(kRax, blk.start_pc);
+            a.movImm32(kRdx, static_cast<std::uint32_t>(NativeExitReason::budget));
+            a.jmp(L_publish);
+            continue;
+        }
+
+        // Check if block uses only simple x86-64 supported ops; otherwise fall back cleanly at entry.
+        bool x86_ok = true;
+        for (std::size_t oi = 0U; oi < blk.ops.size(); ++oi) {
+            const auto& op = blk.ops[oi];
+            const auto& d = op.decoded;
+            if (op.is_literal_load) continue;
+            switch (d.kind) {
+            case InstrKind::nop: case InstrKind::wfi: case InstrKind::dmb: case InstrKind::dsb: case InstrKind::isb:
+            case InstrKind::b: case InstrKind::bl: case InstrKind::cbz: case InstrKind::cbnz: case InstrKind::bx:
+                break;
+            case InstrKind::mov: case InstrKind::movw: case InstrKind::add: case InstrKind::sub:
+            case InstrKind::cmp: case InstrKind::and_: case InstrKind::orr: case InstrKind::eor:
+            case InstrKind::mul:
+                if (d.form == OperandForm::register_value && (d.shift_amount != 0U || d.shift_type == ShiftType::rrx)) x86_ok = false;
+                if (d.form == OperandForm::immediate && d.set_flags && d.immediate_carry_valid) x86_ok = false;
+                break;
+            default:
+                x86_ok = false;
+                break;
+            }
+        }
+        if (!x86_ok) {
+            a.movImm32(kRax, blk.start_pc);
+            a.movImm32(kRdx, static_cast<std::uint32_t>(NativeExitReason::fallback));
+            a.jmp(L_publish);
+            continue;
+        }
+
+        const std::uint32_t max_cyc = blk.taken_cycles > blk.seq_cycles ? blk.taken_cycles : blk.seq_cycles;
+        a.aluRI(true, 7U, kRbx, static_cast<std::int32_t>(n_ops));
+        a.jcc(0x82U, L_budget[bi]);
+        a.movRR(true, kRcx, kR10);
+        a.aluRI(true, 0U, kRcx, static_cast<std::int32_t>(max_cyc));
+        a.aluRR(true, 0x39U, kRbp, kRcx);
+        a.jcc(0x82U, L_budget[bi]);
+
+        for (std::size_t oi = 0U; oi < blk.ops.size(); ++oi) {
+            const auto& op = blk.ops[oi];
+            const auto& d = op.decoded;
+            const bool is_last = (oi + 1U == blk.ops.size());
+            if (is_last && (d.kind == InstrKind::b || d.kind == InstrKind::bl
+                            || d.kind == InstrKind::cbz || d.kind == InstrKind::cbnz
+                            || d.kind == InstrKind::bx)) break;
+            if (op.is_literal_load) {
+                a.movImm32(kRax, op.literal_value);
+                storeGuest(d.rd, kRax);
+                continue;
+            }
+            const bool imm = d.form == OperandForm::immediate;
+            switch (d.kind) {
+            case InstrKind::nop: case InstrKind::wfi: case InstrKind::dmb: case InstrKind::dsb: case InstrKind::isb:
+                break;
+            case InstrKind::mov:
+            case InstrKind::movw:
+                if (imm || d.kind == InstrKind::movw) a.movImm32(kRax, d.imm);
+                else loadGuest(kRax, d.rm);
+                storeGuest(d.rd, kRax);
+                if (d.set_flags) updateNZ(kRax);
+                break;
+            case InstrKind::add:
+            case InstrKind::sub:
+                loadGuest(kRax, d.rn);
+                if (imm) a.movImm32(kRdx, d.imm);
+                else loadGuest(kRdx, d.rm);
+                a.aluRR(false, d.kind == InstrKind::add ? 0x01U : 0x29U, kRax, kRdx);
+                if (d.set_flags) captureAllFlags(d.kind == InstrKind::sub);
+                storeGuest(d.rd, kRax);
+                break;
+            case InstrKind::cmp:
+                loadGuest(kRax, d.rn);
+                if (imm) a.movImm32(kRdx, d.imm);
+                else loadGuest(kRdx, d.rm);
+                a.aluRR(false, 0x39U, kRax, kRdx);
+                captureAllFlags(true);
+                break;
+            case InstrKind::and_:
+            case InstrKind::orr:
+            case InstrKind::eor: {
+                loadGuest(kRax, d.rn);
+                if (imm) a.movImm32(kRdx, d.imm);
+                else loadGuest(kRdx, d.rm);
+                const std::uint8_t opc = d.kind == InstrKind::and_ ? 0x21U
+                    : d.kind == InstrKind::orr ? 0x09U : 0x31U;
+                a.aluRR(false, opc, kRax, kRdx);
+                storeGuest(d.rd, kRax);
+                if (d.set_flags) updateNZ(kRax);
+                break;
+            }
+            case InstrKind::mul:
+                loadGuest(kRax, d.rn);
+                loadGuest(kRdx, d.rm);
+                a.imul32(kRax, kRdx);
+                storeGuest(d.rd, kRax);
+                if (d.set_flags) updateNZ(kRax);
+                break;
+            default: break;
+            }
+        }
+
+        auto emitJump = [&](const std::int32_t target_idx, const std::uint32_t target_pc, const bool seq) {
+            if (nonseq_delta != 0U) a.movImm32(kR10, seq ? 0U : nonseq_delta);
+            if (target_idx >= 0) a.jmp(L_block[static_cast<std::size_t>(target_idx)]);
+            else { a.movImm32(kRax, target_pc); a.jmp(L_dispatch); }
+        };
+
+        switch (blk.end) {
+        case JitBlockEnd::fallthrough:
+        case JitBlockEnd::fallback:
+            emitSubBudget(n_ops, blk.seq_cycles, true);
+            a.movImm32(kR15, last_packed);
+            if (blk.end == JitBlockEnd::fallback) {
+                a.movImm32(kRax, blk.end_pc);
+                a.movImm32(kRdx, static_cast<std::uint32_t>(NativeExitReason::fallback));
+                a.jmp(L_publish);
+            } else emitJump(blk.fall_block, blk.end_pc, true);
+            break;
+        case JitBlockEnd::jump:
+            emitSubBudget(n_ops, blk.taken_cycles, true);
+            a.movImm32(kR15, last_packed);
+            emitJump(blk.target_block, blk.target_pc, blk.target_pc == blk.end_pc);
+            break;
+        case JitBlockEnd::call:
+            a.movImm32(kRax, blk.end_pc | 1U);
+            storeGuest(14U, kRax);
+            emitSubBudget(n_ops, blk.taken_cycles, true);
+            a.movImm32(kR15, last_packed);
+            emitJump(blk.target_block, blk.target_pc, blk.target_pc == blk.end_pc);
+            break;
+        case JitBlockEnd::conditional: {
+            const auto L_taken = a.makeLabel();
+            const auto& term = last_op.decoded;
+            if (term.kind == InstrKind::cbz || term.kind == InstrKind::cbnz) {
+                loadGuest(kRax, term.rn);
+                a.testRR(kRax, kRax);
+                a.jcc(term.kind == InstrKind::cbz ? 0x84U : 0x85U, L_taken);
+            } else {
+                // Evaluate ARM condition from NZCV bits in r9d (31=N,30=Z,29=C,28=V)
+                const auto cond = static_cast<std::uint32_t>(term.condition);
+                const bool inv = (cond & 1U) != 0U;
+                switch (cond >> 1U) {
+                case 0U: // EQ/NE: Z==1
+                    a.movRR(false, kRax, kR9); a.aluRI(false, 4U, kRax, 0x40000000);
+                    a.jcc(inv ? 0x84U : 0x85U, L_taken);
+                    break;
+                case 1U: // CS/CC: C==1
+                    a.movRR(false, kRax, kR9); a.aluRI(false, 4U, kRax, 0x20000000);
+                    a.jcc(inv ? 0x84U : 0x85U, L_taken);
+                    break;
+                case 2U: // MI/PL: N==1
+                    a.testRR(kR9, kR9);
+                    a.jcc(inv ? 0x89U : 0x88U, L_taken);
+                    break;
+                case 3U: // VS/VC: V==1
+                    a.movRR(false, kRax, kR9); a.aluRI(false, 4U, kRax, 0x10000000);
+                    a.jcc(inv ? 0x84U : 0x85U, L_taken);
+                    break;
+                case 4U: // HI/LS: C==1 && Z==0
+                    a.movRR(false, kRax, kR9); a.aluRI(false, 4U, kRax, 0x60000000);
+                    a.aluRI(false, 7U, kRax, 0x20000000);
+                    a.jcc(inv ? 0x85U : 0x84U, L_taken);
+                    break;
+                case 5U: // GE/LT: N==V
+                    a.movRR(false, kRax, kR9); a.shiftImm32(5U, kRax, 3U);
+                    a.aluRR(false, 0x31U, kRax, kR9); a.aluRI(false, 4U, kRax, 0x10000000);
+                    a.jcc(inv ? 0x85U : 0x84U, L_taken);
+                    break;
+                case 6U: { // GT/LE: Z==0 && N==V
+                    const auto L_false = a.makeLabel();
+                    a.movRR(false, kRax, kR9); a.aluRI(false, 4U, kRax, 0x40000000);
+                    a.jcc(0x85U, inv ? L_taken : L_false);
+                    a.movRR(false, kRax, kR9); a.shiftImm32(5U, kRax, 3U);
+                    a.aluRR(false, 0x31U, kRax, kR9); a.aluRI(false, 4U, kRax, 0x10000000);
+                    a.jcc(inv ? 0x85U : 0x84U, L_taken);
+                    a.bind(L_false);
+                    break;
+                }
+                default: a.jmp(L_taken); break;
+                }
+            }
+            emitSubBudget(n_ops, blk.seq_cycles, true);
+            a.movImm32(kR15, last_packed);
+            emitJump(blk.fall_block, blk.end_pc, true);
+            a.bind(L_taken);
+            emitSubBudget(n_ops, blk.taken_cycles, true);
+            a.movImm32(kR15, last_packed);
+            emitJump(blk.target_block, blk.target_pc, blk.target_pc == blk.end_pc);
+            break;
+        }
+        case JitBlockEnd::indirect: {
+            const auto& term = last_op.decoded;
+            const auto L_fb = a.makeLabel();
+            loadGuest(kRax, term.rm);
+            a.movRR(false, kRcx, kRax); a.aluRI(false, 4U, kRcx, 1); a.jcc(0x84U, L_fb);
+            a.movRR(false, kRcx, kRax); a.aluRI(false, 4U, kRcx, static_cast<std::int32_t>(0xFFFFFFE0U));
+            a.aluRI(false, 7U, kRcx, static_cast<std::int32_t>(0xFFFFFFE0U)); a.jcc(0x84U, L_fb);
+            a.aluRI(false, 4U, kRax, -2);
+            const auto L_ns_ind = a.makeLabel();
+            a.aluRI(false, 7U, kRax, static_cast<std::int32_t>(blk.end_pc));
+            a.jcc(0x85U, L_ns_ind);
+            emitSubBudget(n_ops, blk.seq_cycles, true);
+            a.movImm32(kR15, last_packed);
+            if (nonseq_delta != 0U) a.movImm32(kR10, 0U);
+            a.jmp(L_dispatch);
+            a.bind(L_ns_ind);
+            emitSubBudget(n_ops, blk.taken_cycles, true);
+            a.movImm32(kR15, last_packed);
+            if (nonseq_delta != 0U) a.movImm32(kR10, nonseq_delta);
+            a.jmp(L_dispatch);
+            a.bind(L_fb);
+            if (n_ops > 1U) {
+                std::uint32_t sum_base = 0U;
+                for (const auto& op : blk.ops) sum_base += op.base_cycles;
+                const std::uint32_t ss = (blk.seq_cycles >= sum_base) ? (blk.seq_cycles - sum_base) / n_ops : 0U;
+                std::uint32_t pre_cyc = 0U;
+                for (std::uint32_t k = 0U; k + 1U < n_ops; ++k) pre_cyc += blk.ops[k].base_cycles + ss;
+                emitSubBudget(n_ops - 1U, pre_cyc, true);
+                a.movImm32(kR15, blk.ops[n_ops - 2U].pc | (blk.ops[n_ops - 2U].size == 4U ? 1U : 0U));
+            }
+            a.movImm32(kRax, last_op.pc);
+            a.movImm32(kRdx, static_cast<std::uint32_t>(NativeExitReason::fallback));
+            a.jmp(L_publish);
+            break;
+        }
+        }
+
+        a.bind(L_budget[bi]);
+        a.movImm32(kRax, blk.start_pc);
+        a.movImm32(kRdx, static_cast<std::uint32_t>(NativeExitReason::budget));
+        a.jmp(L_publish);
+    }
+
+    // O(1) indirect dispatch
+    a.bind(L_dispatch);
+    const auto L_uncompiled = a.makeLabel();
+    a.movRR(false, kRcx, kRax);
+    a.aluRI(false, 5U, kRcx, static_cast<std::int32_t>(code_base));
+    a.aluRI(false, 7U, kRcx, static_cast<std::int32_t>(code_size));
+    a.jcc(0x83U, L_uncompiled);
+    a.movRR(false, kRdx, kRcx); a.aluRI(false, 4U, kRdx, 1); a.jcc(0x85U, L_uncompiled);
+    a.shiftImm32(5U, kRcx, 1U);
+    a.loadTable(kRcx, kR11, kRcx);
+    a.aluRR(true, 0x09U, kRcx, kRcx);
+    a.jcc(0x84U, L_uncompiled);
+    a.jmpReg(kRcx);
+    a.bind(L_uncompiled);
+    a.movImm32(kRdx, static_cast<std::uint32_t>(NativeExitReason::uncompiled));
+
+    // Publish
+    a.bind(L_publish);
+    a.store32(kR12, static_cast<std::int32_t>(offsetof(NativeRunContext, next_pc)), kRax);
+    a.store32(kR13, r_off + 15 * 4, kRax);
+    a.store8(kR12, static_cast<std::int32_t>(offsetof(NativeRunContext, exit_reason)), kRdx);
+    const auto L_sp_clean = a.makeLabel();
+    a.load8u(kRax, kR12, static_cast<std::int32_t>(offsetof(NativeRunContext, sp_dirty)));
+    a.testRR(kRax, kRax);
+    a.jcc(0x84U, L_sp_clean);
+    a.store32(kR13, r_off + 13 * 4, kR8);
+    bankSp(true);
+    a.bind(L_sp_clean);
+    a.load32(kRax, kR13, static_cast<std::int32_t>(offsetof(CpuState, xpsr)));
+    a.aluRI(false, 4U, kRax, 0x0FFFFFFF);
+    a.aluRR(false, 0x09U, kRax, kR9);
+    a.store32(kR13, static_cast<std::int32_t>(offsetof(CpuState, xpsr)), kRax);
+    a.load64(kRax, kR12, static_cast<std::int32_t>(offsetof(NativeRunContext, instruction_budget)));
+    a.aluRR(true, 0x29U, kRax, kRbx);
+    a.store64(kR12, static_cast<std::int32_t>(offsetof(NativeRunContext, retired_instructions)), kRax);
+    a.load64(kRcx, kR12, static_cast<std::int32_t>(offsetof(NativeRunContext, cycle_budget)));
+    a.aluRR(true, 0x29U, kRcx, kRbp);
+    a.store64(kR12, static_cast<std::int32_t>(offsetof(NativeRunContext, retired_cycles)), kRcx);
+    a.aluRR(true, 0x09U, kRax, kRax);
+    a.jcc(0x84U, L_ret);
+    a.movRR(false, kRax, kR15); a.aluRI(false, 4U, kRax, -2);
+    a.store32(kR13, static_cast<std::int32_t>(offsetof(CpuState, instruction_address)), kRax);
+    a.store32(kR12, static_cast<std::int32_t>(offsetof(NativeRunContext, last_instr_addr)), kRax);
+    a.movRR(false, kRcx, kR15); a.aluRI(false, 4U, kRcx, 1); a.aluRI(false, 0U, kRcx, 1); a.shiftImm32(4U, kRcx, 1U);
+    a.aluRR(false, 0x01U, kRax, kRcx);
+    a.store32(kR12, static_cast<std::int32_t>(offsetof(NativeRunContext, last_fetch_end)), kRax);
+
+    a.bind(L_ret);
+    for (const auto r : {kR15, kR14, kR13, kR12, kRbp, kRbx}) a.pop(r);
+    a.ret();
+
+    if (!a.patch()) return false;
+    out_bytes = std::move(a.bytes);
+    out_block_byte_offsets.resize(blocks.size());
+    for (std::size_t i = 0U; i < blocks.size(); ++i) {
+        out_block_byte_offsets[i] = a.labels[L_block[i]];
+    }
+    return true;
+}
+
+} // namespace fil::cpu::x86_64
