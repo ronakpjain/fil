@@ -115,15 +115,44 @@ std::uint32_t unitControl(const std::uint32_t extra = 0U) {
     return crCkPsc1Mhz | extra;
 }
 
-TEST(HrtimTest, CountsAndFiresCompareAndPeriodForEveryUnit) {
+void configureUnit(
+    HrtimPeripheral& hrtim,
+    const std::uint32_t unit,
+    const std::uint32_t period,
+    const std::uint32_t compare1
+) {
+    writeWord(hrtim, unitOffset(unit, per), period);
+    writeWord(hrtim, unitOffset(unit, cmp1), compare1);
+}
+
+void startUnit(
+    HrtimPeripheral& hrtim,
+    const std::uint32_t unit,
+    const std::uint32_t control_extra = crCont
+) {
+    writeWord(hrtim, unitOffset(unit, timCr), unitControl(control_extra));
+}
+
+void enableUnits(
+    HrtimPeripheral& hrtim,
+    const std::uint32_t unit_mask = 0x3fU,
+    const std::uint32_t mcr_extra = 0U
+) {
+    writeWord(hrtim, mcr, crCkPsc1Mhz | (mcrUnitEnable * unit_mask) | mcr_extra);
+}
+
+class HrtimTest : public ::testing::Test {
+protected:
     fil::sim::EventLoop loop;
-    auto hrtim = makeHrtim(loop);
+    HrtimPeripheral hrtim{"HRTIM1", 1'000'000U, &loop};
+};
+
+TEST_F(HrtimTest, CountsAndFiresCompareAndPeriodForEveryUnit) {
     for (std::uint32_t unit = 0U; unit < HrtimPeripheral::unitCount; ++unit) {
-        writeWord(hrtim, unitOffset(unit, per), 10U);
-        writeWord(hrtim, unitOffset(unit, cmp1), 4U);
-        writeWord(hrtim, unitOffset(unit, timCr), unitControl(crCont | crRstu));
+        configureUnit(hrtim, unit, 10U, 4U);
+        startUnit(hrtim, unit, crCont | crRstu);
     }
-    writeWord(hrtim, mcr, crCkPsc1Mhz | mcrUnitEnable * 0x3FU);
+    enableUnits(hrtim);
 
     ASSERT_EQ(loop.runDueEvents(4'000U).events_executed, 1U);
     for (std::uint32_t unit = 0U; unit < HrtimPeripheral::unitCount; ++unit) {
@@ -144,11 +173,8 @@ TEST(HrtimTest, CountsAndFiresCompareAndPeriodForEveryUnit) {
               HrtimPeripheral::unitCount);
 }
 
-TEST(HrtimTest, CounterClockIs32TimesHrtimClockAndUnitsIgnoreMasterPrescaler) {
-    fil::sim::EventLoop loop;
-    auto hrtim = makeHrtim(loop, 1'000'000U);
-    writeWord(hrtim, unitOffset(0U, per), 1000U);
-    writeWord(hrtim, unitOffset(0U, cmp1), 32U);
+TEST_F(HrtimTest, CounterClockIs32TimesHrtimClockAndUnitsIgnoreMasterPrescaler) {
+    configureUnit(hrtim, 0U, 1000U, 32U);
     writeWord(hrtim, unitOffset(0U, timCr), crCont); // CKPSC=000 -> 32 MHz
     // Master prescaler 001 = /2; it must not divide the unit clock.
     writeWord(hrtim, mcr, 1U | mcrUnitEnable);
@@ -167,18 +193,15 @@ TEST(HrtimTest, CounterClockIs32TimesHrtimClockAndUnitsIgnoreMasterPrescaler) {
     EXPECT_EQ(master.masterCounter(), 32U);
 }
 
-TEST(HrtimTest, ProcessesMasterEventsBeforeUnitEventsAtTheSameTimestamp) {
-    fil::sim::EventLoop loop;
-    auto hrtim = makeHrtim(loop);
+TEST_F(HrtimTest, ProcessesMasterEventsBeforeUnitEventsAtTheSameTimestamp) {
     writeWord(hrtim, mper, 10U);
     writeWord(hrtim, mc1r, 5U);
-    writeWord(hrtim, unitOffset(0U, per), 10U);
-    writeWord(hrtim, unitOffset(0U, cmp1), 5U);
+    configureUnit(hrtim, 0U, 10U, 5U);
     writeWord(hrtim, unitOffset(0U, set1), setMasterCmp1);
     writeWord(hrtim, unitOffset(0U, rst1), setCmp1);
     writeWord(hrtim, commonOenr, 1U);
-    writeWord(hrtim, unitOffset(0U, timCr), unitControl(crCont));
-    writeWord(hrtim, mcr, crCkPsc1Mhz | mcrMcen | mcrUnitEnable);
+    startUnit(hrtim, 0U);
+    enableUnits(hrtim, 1U, mcrMcen);
 
     ASSERT_EQ(loop.runDueEvents(5'000U).events_executed, 1U);
     EXPECT_FALSE(hrtim.outputActive(0U, 0U))
@@ -198,9 +221,7 @@ TEST(HrtimTest, ProcessesMasterEventsBeforeUnitEventsAtTheSameTimestamp) {
     EXPECT_EQ(unit->time_ns, 5'000U);
 }
 
-TEST(HrtimTest, EmitsAdcTriggersAtCompareAndPeriodEvents) {
-    fil::sim::EventLoop loop;
-    auto hrtim = makeHrtim(loop);
+TEST_F(HrtimTest, EmitsAdcTriggersAtCompareAndPeriodEvents) {
     std::vector<std::pair<std::uint32_t, fil::sim::SimTimeNs>> triggers;
     hrtim.setAdcTriggerCallback([&](const std::uint32_t adc, const fil::sim::SimTimeNs time) {
         triggers.emplace_back(adc, time);
@@ -211,8 +232,8 @@ TEST(HrtimTest, EmitsAdcTriggersAtCompareAndPeriodEvents) {
     // ADC1/ADC3 select timer B compare 3 and period.
     writeWord(hrtim, commonAdc1, (1U << 16U) | (1U << 18U));
     writeWord(hrtim, commonAdc3, (1U << 16U) | (1U << 18U));
-    writeWord(hrtim, unitOffset(1U, timCr), unitControl(crCont));
-    writeWord(hrtim, mcr, crCkPsc1Mhz | (mcrUnitEnable << 1U));
+    startUnit(hrtim, 1U);
+    enableUnits(hrtim, 1U << 1U);
 
     ASSERT_EQ(loop.runDueEvents(3'000U).events_executed, 1U);
     ASSERT_EQ(triggers.size(), 2U);
@@ -229,9 +250,7 @@ TEST(HrtimTest, EmitsAdcTriggersAtCompareAndPeriodEvents) {
     EXPECT_EQ(triggers[3].second, 7'000U);
 }
 
-TEST(HrtimTest, ExtendedAdcTriggersAndPostScalers) {
-    fil::sim::EventLoop loop;
-    auto hrtim = makeHrtim(loop);
+TEST_F(HrtimTest, ExtendedAdcTriggersAndPostScalers) {
     std::vector<std::pair<std::uint32_t, fil::sim::SimTimeNs>> triggers;
     hrtim.setAdcTriggerCallback([&](const std::uint32_t adc, const fil::sim::SimTimeNs time) {
         triggers.emplace_back(adc, time);
@@ -246,8 +265,8 @@ TEST(HrtimTest, ExtendedAdcTriggersAndPostScalers) {
     writeWord(hrtim, commonAdcer, 10U | (10U << 5U));
     // ADC5 post-scaler = 1 -> divide by 2.
     writeWord(hrtim, commonAdcps1, 1U << 24U);
-    writeWord(hrtim, unitOffset(0U, timCr), unitControl(crCont));
-    writeWord(hrtim, mcr, crCkPsc1Mhz | mcrUnitEnable);
+    startUnit(hrtim, 0U);
+    enableUnits(hrtim, 1U);
 
     ASSERT_EQ(loop.runDueEvents(2'000U).events_executed, 1U);
     ASSERT_EQ(triggers.size(), 1U);
@@ -269,11 +288,8 @@ TEST(HrtimTest, ExtendedAdcTriggersAndPostScalers) {
     EXPECT_EQ(triggers[2].second, 14'000U);
 }
 
-TEST(HrtimTest, SetResetCrossbarAndAsymmetricDeadTimeShapeOutputs) {
-    fil::sim::EventLoop loop;
-    auto hrtim = makeHrtim(loop);
-    writeWord(hrtim, unitOffset(0U, per), 20U);
-    writeWord(hrtim, unitOffset(0U, cmp1), 5U);
+TEST_F(HrtimTest, SetResetCrossbarAndAsymmetricDeadTimeShapeOutputs) {
+    configureUnit(hrtim, 0U, 20U, 5U);
     writeWord(hrtim, unitOffset(0U, cmp2), 15U);
     // DTPRSC=011 -> tDTG=1us; DTR=3, DTF=2.
     writeWord(hrtim, unitOffset(0U, dt), 3U | (3U << 10U) | (2U << 16U));
@@ -283,8 +299,8 @@ TEST(HrtimTest, SetResetCrossbarAndAsymmetricDeadTimeShapeOutputs) {
     writeWord(hrtim, unitOffset(0U, set2), setCmp1);
     writeWord(hrtim, unitOffset(0U, rst2), setCmp2);
     writeWord(hrtim, commonOenr, 0x3U);
-    writeWord(hrtim, unitOffset(0U, timCr), unitControl(crCont));
-    writeWord(hrtim, mcr, crCkPsc1Mhz | mcrUnitEnable);
+    startUnit(hrtim, 0U);
+    enableUnits(hrtim, 1U);
 
     ASSERT_EQ(loop.runDueEvents(6'000U).events_executed, 1U);
     EXPECT_FALSE(hrtim.outputActive(0U, 0U));
@@ -306,11 +322,8 @@ TEST(HrtimTest, SetResetCrossbarAndAsymmetricDeadTimeShapeOutputs) {
     EXPECT_TRUE(hrtim.outputActive(0U, 1U)) << "complementary waits DTF";
 }
 
-TEST(HrtimTest, NegativeDeadTimeProducesOverlap) {
-    fil::sim::EventLoop loop;
-    auto hrtim = makeHrtim(loop);
-    writeWord(hrtim, unitOffset(0U, per), 100U);
-    writeWord(hrtim, unitOffset(0U, cmp1), 10U);
+TEST_F(HrtimTest, NegativeDeadTimeProducesOverlap) {
+    configureUnit(hrtim, 0U, 100U, 10U);
     writeWord(hrtim, unitOffset(0U, cmp2), 50U);
     // DTR=2 tDTG negative, DTF=2 tDTG negative, DTPRSC=000.
     writeWord(hrtim, unitOffset(0U, dt),
@@ -319,16 +332,14 @@ TEST(HrtimTest, NegativeDeadTimeProducesOverlap) {
     writeWord(hrtim, unitOffset(0U, set1), setCmp1);
     writeWord(hrtim, unitOffset(0U, rst1), setCmp2);
     writeWord(hrtim, commonOenr, 0x3U);
-    writeWord(hrtim, unitOffset(0U, timCr), unitControl(crCont));
-    writeWord(hrtim, mcr, crCkPsc1Mhz | mcrUnitEnable);
+    startUnit(hrtim, 0U);
+    enableUnits(hrtim, 1U);
 
     ASSERT_EQ(loop.runDueEvents(10'000U).events_executed, 1U);
     EXPECT_TRUE(hrtim.outputActive(0U, 0U)) << "negative DTR removes the turn-on delay";
 }
 
-TEST(HrtimTest, DllCalibrationCompletesAndSupportsPeriodicRecalibration) {
-    fil::sim::EventLoop loop;
-    auto hrtim = makeHrtim(loop);
+TEST_F(HrtimTest, DllCalibrationCompletesAndSupportsPeriodicRecalibration) {
     hrtim.setDllCalibrationDelay(1'000U);
 
     writeWord(hrtim, commonDllcr, 1U);
@@ -357,12 +368,10 @@ TEST(HrtimTest, DllCalibrationCompletesAndSupportsPeriodicRecalibration) {
     EXPECT_TRUE(hrtim.dllReady());
 }
 
-TEST(HrtimTest, ClockChangeRephasesActiveCountersWithoutLosingPosition) {
-    fil::sim::EventLoop loop;
-    auto hrtim = makeHrtim(loop, 1'000'000U);
+TEST_F(HrtimTest, ClockChangeRephasesActiveCountersWithoutLosingPosition) {
     writeWord(hrtim, unitOffset(0U, per), 100U);
-    writeWord(hrtim, unitOffset(0U, timCr), unitControl(0U));
-    writeWord(hrtim, mcr, crCkPsc1Mhz | mcrUnitEnable);
+    startUnit(hrtim, 0U, 0U);
+    enableUnits(hrtim, 1U);
 
     ASSERT_EQ(loop.runDueEvents(3'000U).events_executed, 0U);
     EXPECT_EQ(hrtim.counterValue(0U), 3U);
@@ -382,19 +391,16 @@ TEST(HrtimTest, ClockChangeRephasesActiveCountersWithoutLosingPosition) {
     EXPECT_EQ(hrtim.counterValue(0U), 6U) << "the counter resumes from its held value";
 }
 
-TEST(HrtimTest, InterruptLevelTracksStatusAndEnableMasks) {
-    fil::sim::EventLoop loop;
-    auto hrtim = makeHrtim(loop);
+TEST_F(HrtimTest, InterruptLevelTracksStatusAndEnableMasks) {
     std::vector<std::pair<std::uint32_t, bool>> levels;
     hrtim.setInterruptLevelCallback([&](const std::uint32_t line, const bool asserted) {
         levels.emplace_back(line, asserted);
     });
 
-    writeWord(hrtim, unitOffset(0U, per), 10U);
-    writeWord(hrtim, unitOffset(0U, cmp1), 2U);
+    configureUnit(hrtim, 0U, 10U, 2U);
     writeWord(hrtim, unitOffset(0U, timDier), compareFlag);
-    writeWord(hrtim, unitOffset(0U, timCr), unitControl(0U));
-    writeWord(hrtim, mcr, crCkPsc1Mhz | mcrUnitEnable);
+    startUnit(hrtim, 0U, 0U);
+    enableUnits(hrtim, 1U);
 
     ASSERT_EQ(loop.runDueEvents(2'000U).events_executed, 1U);
     ASSERT_FALSE(levels.empty());
@@ -407,13 +413,10 @@ TEST(HrtimTest, InterruptLevelTracksStatusAndEnableMasks) {
     EXPECT_FALSE(levels.back().second);
 }
 
-TEST(HrtimTest, CompareAndPeriodAtTheSameTickUseCompareFirstOrdering) {
-    fil::sim::EventLoop loop;
-    auto hrtim = makeHrtim(loop);
-    writeWord(hrtim, unitOffset(0U, per), 5U);
-    writeWord(hrtim, unitOffset(0U, cmp1), 5U);
-    writeWord(hrtim, unitOffset(0U, timCr), unitControl(crRstu));
-    writeWord(hrtim, mcr, crCkPsc1Mhz | mcrUnitEnable);
+TEST_F(HrtimTest, CompareAndPeriodAtTheSameTickUseCompareFirstOrdering) {
+    configureUnit(hrtim, 0U, 5U, 5U);
+    startUnit(hrtim, 0U, crRstu);
+    enableUnits(hrtim, 1U);
 
     ASSERT_EQ(loop.runDueEvents(5'000U).events_executed, 1U);
     const auto compare = eventsOfKind(hrtim, HrtimEventRecord::Kind::compare);
@@ -436,15 +439,13 @@ TEST(HrtimTest, CompareAndPeriodAtTheSameTickUseCompareFirstOrdering) {
     EXPECT_NE(readWord(hrtim, unitOffset(0U, timIsr)) & updateFlag, 0U);
 }
 
-TEST(HrtimTest, ExternalEventDrivesCrossbarAndCapture) {
-    fil::sim::EventLoop loop;
-    auto hrtim = makeHrtim(loop);
+TEST_F(HrtimTest, ExternalEventDrivesCrossbarAndCapture) {
     writeWord(hrtim, unitOffset(0U, per), 100U);
     writeWord(hrtim, unitOffset(0U, set1), 1U << 21U); // EXTVNT1 sets output 1
     writeWord(hrtim, unitOffset(0U, cpt1cr), 1U << 2U); // EXEV1 captures CPT1
     writeWord(hrtim, commonOenr, 1U);
-    writeWord(hrtim, unitOffset(0U, timCr), unitControl(0U));
-    writeWord(hrtim, mcr, crCkPsc1Mhz | mcrUnitEnable);
+    startUnit(hrtim, 0U, 0U);
+    enableUnits(hrtim, 1U);
 
     ASSERT_EQ(loop.runDueEvents(3'000U).events_executed, 0U);
     hrtim.injectExternalEvent(1U, true);
@@ -458,16 +459,13 @@ TEST(HrtimTest, ExternalEventDrivesCrossbarAndCapture) {
         << "a held level produces no second edge";
 }
 
-TEST(HrtimTest, UpdateFlagsRequireConfiguredUpdateSources) {
-    fil::sim::EventLoop loop;
-    auto hrtim = makeHrtim(loop);
-    writeWord(hrtim, unitOffset(0U, per), 10U);
-    writeWord(hrtim, unitOffset(0U, cmp1), 100U);
+TEST_F(HrtimTest, UpdateFlagsRequireConfiguredUpdateSources) {
+    configureUnit(hrtim, 0U, 10U, 100U);
     writeWord(hrtim, unitOffset(0U, cmp2), 100U);
     writeWord(hrtim, unitOffset(0U, cmp3), 100U);
     writeWord(hrtim, unitOffset(0U, 0x2CU), 100U);
-    writeWord(hrtim, unitOffset(0U, timCr), unitControl(crCont));
-    writeWord(hrtim, mcr, crCkPsc1Mhz | mcrUnitEnable);
+    startUnit(hrtim, 0U);
+    enableUnits(hrtim, 1U);
 
     ASSERT_EQ(loop.runDueEvents(10'000U).events_executed, 1U);
     EXPECT_EQ(readWord(hrtim, unitOffset(0U, timIsr)) & updateFlag, 0U)
@@ -485,9 +483,7 @@ TEST(HrtimTest, UpdateFlagsRequireConfiguredUpdateSources) {
         << "the repetition event updates the timer";
 }
 
-TEST(HrtimTest, MasterUpdatePropagatesThroughMstuAndSoftwareUpdateDoesNotResetRep) {
-    fil::sim::EventLoop loop;
-    auto hrtim = makeHrtim(loop);
+TEST_F(HrtimTest, MasterUpdatePropagatesThroughMstuAndSoftwareUpdateDoesNotResetRep) {
     writeWord(hrtim, mper, 10U);
     writeWord(hrtim, mrep, 1U);
     // Keep unused master compares above the period.
@@ -496,9 +492,8 @@ TEST(HrtimTest, MasterUpdatePropagatesThroughMstuAndSoftwareUpdateDoesNotResetRe
     writeWord(hrtim, HrtimPeripheral::masterBase + 0x028U, 100U);
     writeWord(hrtim, HrtimPeripheral::masterBase + 0x02CU, 100U);
     writeWord(hrtim, unitOffset(0U, per), 100U);
-    writeWord(hrtim, unitOffset(0U, timCr), unitControl(crMstu));
-    writeWord(hrtim, mcr,
-              crCkPsc1Mhz | mcrMcen | mcrMrepu | mcrUnitEnable | crCont);
+    startUnit(hrtim, 0U, crMstu);
+    enableUnits(hrtim, 1U, mcrMcen | mcrMrepu | crCont);
 
     // The master repetition event fires on the second roll-over (21 us).
     ASSERT_EQ(loop.runDueEvents(10'000U).events_executed, 1U);
@@ -512,9 +507,7 @@ TEST(HrtimTest, MasterUpdatePropagatesThroughMstuAndSoftwareUpdateDoesNotResetRe
     EXPECT_NE(readWord(hrtim, misr) & updateFlag, 0U);
 }
 
-TEST(HrtimTest, FaultPolarityFilterFault6AndLatching) {
-    fil::sim::EventLoop loop;
-    auto hrtim = makeHrtim(loop);
+TEST_F(HrtimTest, FaultPolarityFilterFault6AndLatching) {
     writeWord(hrtim, unitOffset(0U, per), 100U);
     writeWord(hrtim, unitOffset(0U, flt), 1U);
     // FLT1E | FLT1P (active high)
@@ -522,8 +515,8 @@ TEST(HrtimTest, FaultPolarityFilterFault6AndLatching) {
     writeWord(hrtim, unitOffset(0U, out), 2U << 4U); // FAULT1 = inactive
     writeWord(hrtim, commonOenr, 1U);
     writeWord(hrtim, unitOffset(0U, set1), 1U);
-    writeWord(hrtim, unitOffset(0U, timCr), unitControl(0U));
-    writeWord(hrtim, mcr, crCkPsc1Mhz | mcrUnitEnable);
+    startUnit(hrtim, 0U, 0U);
+    enableUnits(hrtim, 1U);
 
     ASSERT_TRUE(hrtim.outputActive(0U, 0U));
     hrtim.injectFault(1U, false);
@@ -558,8 +551,8 @@ TEST(HrtimTest, FaultPolarityFilterFault6AndLatching) {
     writeWord(filtered, unitOffset(0U, out), 2U << 4U);
     writeWord(filtered, commonOenr, 1U);
     writeWord(filtered, unitOffset(0U, set1), 1U);
-    writeWord(filtered, unitOffset(0U, timCr), unitControl(0U));
-    writeWord(filtered, mcr, crCkPsc1Mhz | mcrUnitEnable);
+    startUnit(filtered, 0U, 0U);
+    enableUnits(filtered, 1U);
     filtered.injectFault(1U, true);
     filtered.injectFault(1U, false);
     ASSERT_EQ(filter_loop.runDueEvents(100U).events_executed, 0U);
@@ -571,11 +564,9 @@ TEST(HrtimTest, FaultPolarityFilterFault6AndLatching) {
     EXPECT_NE(readWord(filtered, commonIsr) & 1U, 0U);
 }
 
-TEST(HrtimTest, BurstModeUsesIdlemIdlesAndDoesNotLatchCompareShadows) {
-    fil::sim::EventLoop loop;
-    auto hrtim = makeHrtim(loop);
+TEST_F(HrtimTest, BurstModeUsesIdlemIdlesAndDoesNotLatchCompareShadows) {
     writeWord(hrtim, unitOffset(0U, per), 100U);
-    writeWord(hrtim, unitOffset(0U, timCr), unitControl(crCont | crPren));
+    startUnit(hrtim, 0U, crCont | crPren);
     writeWord(hrtim, unitOffset(0U, cmp1), 10U);
     EXPECT_EQ(hrtim.activeCompare(0U, 0U), 0U);
     EXPECT_EQ(hrtim.preloadCompare(0U, 0U), 10U);
@@ -590,7 +581,7 @@ TEST(HrtimTest, BurstModeUsesIdlemIdlesAndDoesNotLatchCompareShadows) {
     writeWord(hrtim, unitOffset(0U, out), outIdlem1 | outIdles1);
     writeWord(hrtim, unitOffset(0U, set1), 1U);
     writeWord(hrtim, commonOenr, 1U);
-    writeWord(hrtim, mcr, crCkPsc1Mhz | mcrUnitEnable);
+    enableUnits(hrtim, 1U);
     EXPECT_TRUE(hrtim.pinLevel(0U, 0U));
 
     writeWord(hrtim, commonBmcr, 1U); // BME arms the controller
@@ -607,12 +598,9 @@ TEST(HrtimTest, BurstModeUsesIdlemIdlesAndDoesNotLatchCompareShadows) {
         << "leaving burst mode does not reload the preload shadow";
 }
 
-TEST(HrtimTest, UpdateEnableInputAndCmp1cCompoundRegister) {
-    fil::sim::EventLoop loop;
-    auto hrtim = makeHrtim(loop);
+TEST_F(HrtimTest, UpdateEnableInputAndCmp1cCompoundRegister) {
     writeWord(hrtim, unitOffset(0U, per), 100U);
-    writeWord(hrtim, unitOffset(0U, timCr),
-              unitControl(crPren | (3U << 28U)));
+    startUnit(hrtim, 0U, crPren | (3U << 28U));
     writeWord(hrtim, unitOffset(0U, cmp1), 7U);
     writeWord(hrtim, unitOffset(0U, cmp1c), 7U | (2U << 16U));
     hrtim.injectUpdateEnableInput(1U);
