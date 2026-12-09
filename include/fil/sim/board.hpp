@@ -188,7 +188,7 @@ private:
 
     /** @brief Executes up to `max_instructions` natively without crossing `horizon` or SysTick. */
     [[nodiscard]] std::optional<cpu::NativeRunResult> runNativeSpan(
-        std::uint64_t max_instructions, std::optional<SimTimeNs> horizon, bool owner_local);
+        std::uint64_t max_instructions, SimTimeNs now, std::optional<SimTimeNs> horizon);
 
     [[nodiscard]] SimTimeNs accountCycles(std::uint64_t cycles);
     [[nodiscard]] SimTimeNs advanceTime(std::uint64_t cycles);

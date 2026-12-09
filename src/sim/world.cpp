@@ -671,28 +671,14 @@ Result<WorldRunResult> World::run(const WorldRunOptions& options) {
                         const std::uint64_t rem_ins = options.max_instructions_per_board - out.result.instructions;
                         if (rem_ins == 0U) continue;
                         auto owner = event_loop_.useOwner(static_cast<EventOwner>(i));
-                        const std::uint64_t cyc_budget = board.cyclesBeforeHorizon(states[i].ready_time_ns, horizon);
-                        if (cyc_budget == 0U) {
-                            earliest_after = std::min(earliest_after, states[i].ready_time_ns);
-                            continue;
-                        }
-                        const auto& flash = board.peripherals().flash();
-                        const std::uint32_t pc = board.cpu().state().r[15];
-                        const auto native = board.cpu().nativeJit().execute(
-                            board.cpu().state(), board.memory(), rem_ins, cyc_budget,
-                            flash.acrGeneration(),
-                            flash.fetchStallCycles(pc, true),
-                            flash.fetchStallCycles(pc, false),
-                            board.have_last_fetch_, board.last_fetch_end_);
-                        if (native.retired_any) {
+                        const auto native = board.runNativeSpan(rem_ins, states[i].ready_time_ns, horizon);
+                        if (native) {
                             advanced_any = true;
-                            board.have_last_fetch_ = true;
-                            board.last_fetch_end_ = native.last_fetch_end;
-                            out.result.instructions = saturatingAdd(out.result.instructions, native.instructions);
-                            out.result.cycles = saturatingAdd(out.result.cycles, native.cycles);
+                            out.result.instructions = saturatingAdd(out.result.instructions, native->instructions);
+                            out.result.cycles = saturatingAdd(out.result.cycles, native->cycles);
                             output.dispatches = saturatingAdd(output.dispatches, 1U);
-                            output.exact_dispatches = saturatingAdd(output.exact_dispatches, native.instructions);
-                            const SimTimeNs elapsed = board.accountCycles(native.cycles);
+                            output.exact_dispatches = saturatingAdd(output.exact_dispatches, native->instructions);
+                            const SimTimeNs elapsed = board.accountCycles(native->cycles);
                             states[i].ready_time_ns = saturatingAdd(states[i].ready_time_ns, elapsed);
                             out.result.time_ns = states[i].ready_time_ns;
                             if (out.result.instructions >= options.max_instructions_per_board) {

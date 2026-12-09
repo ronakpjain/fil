@@ -232,6 +232,55 @@ TEST(WorldTimeTest, BoardCountDoesNotScaleGlobalTime) {
         << "world cycle totals remain the sum of independent board cycles";
 }
 
+TEST(WorldTimeTest, ExactNativeAdmissionRespectsDataTimingAndAlignmentTraps) {
+    TempWorldTimeConfigs files;
+    const auto config = files.network({files.writeBoard("alpha.json", "alpha")});
+    for (const bool trap : {false, true}) {
+        SCOPED_TRACE(trap);
+        auto checked = fil::sim::World::load(config);
+        auto candidate = fil::sim::World::load(config);
+        ASSERT_TRUE(checked && candidate);
+        for (auto* world : {checked.value().get(), candidate.value().get()}) {
+            ASSERT_TRUE(configureZeroWaitFixture(*world));
+            auto& board = *world->board("alpha");
+            auto& memory = board.memory();
+            auto& cpu = board.cpu().state();
+            // LDR r0, [r1]; BKPT. The unaligned RAM read either costs an
+            // extra data beat or raises UsageFault before updating r0.
+            ASSERT_TRUE(memory.write16(cpu.r[15], 0x6808U));
+            ASSERT_TRUE(memory.write16(cpu.r[15] + 2U, 0xBE00U));
+            cpu.r[0] = 0xFFFFFFFFU;
+            cpu.r[1] = 0x20000001U;
+            board.setDataBusTimingEnabled(!trap);
+            if (trap) {
+                ASSERT_TRUE(memory.write32(0xE000ED14U, 1U << 3U));  // CCR.UNALIGN_TRP
+                ASSERT_TRUE(memory.write32(0xE000ED24U, 1U << 18U)); // SHCSR.USGFAULTENA
+                ASSERT_TRUE(memory.write32(board.image().vectorBase() + 24U, (cpu.r[15] + 2U) | 1U));
+            }
+        }
+
+        auto options = runOptions(0U);
+        options.max_instructions_per_board = 1U;
+        options.enable_jit = false;
+        const auto expected = checked.value()->run(options);
+        options.enable_jit = true;
+        const auto actual = candidate.value()->run(options);
+        ASSERT_TRUE(expected && actual);
+        EXPECT_EQ(actual.value().cycles, expected.value().cycles);
+        EXPECT_EQ(actual.value().end_time_ns, expected.value().end_time_ns);
+        auto& board = *candidate.value()->board("alpha");
+        EXPECT_TRUE(fil::cpu::bitwiseEqual(board.cpu().state(), checked.value()->board("alpha")->cpu().state()));
+        EXPECT_EQ(board.cpu().jitStats().native_instructions, 0U);
+        if (trap) {
+            const auto cfsr = board.memory().read32(0xE000ED28U);
+            ASSERT_TRUE(cfsr);
+            EXPECT_NE(cfsr.value() & (1U << 24U), 0U);
+        } else {
+            EXPECT_EQ(actual.value().cycles, 3U);
+        }
+    }
+}
+
 TEST(WorldTimeTest, TimeBudgetProgressIsIndependentOfBoardCount) {
     TempWorldTimeConfigs files;
     const auto alpha = files.writeBoard("alpha.json", "alpha");

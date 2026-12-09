@@ -250,22 +250,14 @@ std::optional<SimTimeNs> Board::nextLocalWakeTime(
 
 std::optional<cpu::NativeRunResult> Board::runNativeSpan(
     const std::uint64_t max_instructions,
-    const std::optional<SimTimeNs> horizon,
-    const bool owner_local
+    const SimTimeNs now,
+    const std::optional<SimTimeNs> horizon
 ) {
     if (data_bus_timing_enabled_ || max_instructions == 0U || boundaryWorkPending()
         || (system_->ccr() & (1U << 3U)) != 0U) {
         return std::nullopt;
     }
-    const SimTimeNs now = event_loop_->now();
-    std::optional<SimTimeNs> effective_horizon = horizon;
-    const auto next_ev = owner_local
-        ? event_loop_->nextScheduledTime(event_loop_->activeOwner())
-        : event_loop_->nextScheduledTime();
-    if (next_ev && (!effective_horizon || *next_ev < *effective_horizon)) {
-        effective_horizon = next_ev;
-    }
-    const std::uint64_t cycle_credit = cyclesBeforeHorizon(now, effective_horizon);
+    const std::uint64_t cycle_credit = cyclesBeforeHorizon(now, horizon);
     if (cycle_credit == 0U) return std::nullopt;
     const auto& flash = peripherals_->flash();
     const std::uint32_t pc = cpu_->state().r[15];
@@ -557,8 +549,13 @@ BoardRunResult Board::run(const BoardRunOptions& options) {
         // Unified native JIT fast path: retires entire basic blocks / loops up to the
         // earliest event, SysTick, or deadline boundary, then falls through for 1 exact step.
         if (native_eligible) {
+            auto horizon = limit_time;
+            const auto next_event = owner_slice_active_
+                ? event_loop_->nextScheduledTime(event_loop_->activeOwner())
+                : event_loop_->nextScheduledTime();
+            if (next_event && (!horizon || *next_event < *horizon)) horizon = next_event;
             const auto native = runNativeSpan(
-                options.max_instructions - aggregate.instructions, limit_time, owner_slice_active_);
+                options.max_instructions - aggregate.instructions, event_loop_->now(), horizon);
             if (native) {
                 aggregate.instructions += native->instructions;
                 aggregate.cycles += native->cycles;
