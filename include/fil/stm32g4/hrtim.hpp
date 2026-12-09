@@ -188,17 +188,7 @@ public:
     [[nodiscard]] HrtimState state() const;
 
 protected:
-    [[nodiscard]] std::uint32_t loadRegister(
-        std::uint32_t word_offset,
-        const mem::AccessContext& context
-    ) override;
-    void storeRegister(
-        std::uint32_t word_offset,
-        std::uint32_t previous,
-        std::uint32_t value,
-        std::uint32_t write_mask,
-        const mem::AccessContext& context
-    ) override;
+    FIL_REGISTER_HOOKS;
     void runDue(Clock now) override;
     void onReset() override;
 

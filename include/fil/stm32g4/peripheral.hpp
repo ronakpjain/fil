@@ -62,6 +62,24 @@ struct ReservedRegisterWrite {
  * read-as-zero, reserved-bit diagnostics and clear-on-read behavior without a
  * subclass for each register.
  */
+/**
+ * @brief Declares the per-word register hooks overridden by a derived peripheral.
+ * @details Expands to the loadRegister/storeRegister overrides in the exact
+ * signature the generic register bank dispatches to.
+ */
+#define FIL_REGISTER_HOOKS \
+    [[nodiscard]] std::uint32_t loadRegister( \
+        std::uint32_t word_offset, const mem::AccessContext& context) override; \
+    void storeRegister( \
+        std::uint32_t word_offset, std::uint32_t previous, std::uint32_t value, \
+        std::uint32_t write_mask, const mem::AccessContext& context) override
+
+/** @brief Declares only the write hook for peripherals that never customize reads. */
+#define FIL_REGISTER_STORE_HOOK \
+    void storeRegister( \
+        std::uint32_t word_offset, std::uint32_t previous, std::uint32_t value, \
+        std::uint32_t write_mask, const mem::AccessContext& context) override
+
 class RegisterPeripheral : public mem::MmioDevice {
 public:
     using InterruptLevelCallback = std::function<void(std::uint32_t line, bool asserted)>;
@@ -469,13 +487,7 @@ public:
     void setClockDiagnosticCallback(ClockDiagnosticCallback callback);
 
 protected:
-    void storeRegister(
-        std::uint32_t word_offset,
-        std::uint32_t previous,
-        std::uint32_t value,
-        std::uint32_t write_mask,
-        const mem::AccessContext& context
-    ) override;
+    FIL_REGISTER_STORE_HOOK;
     void onReset() override;
 
 private:
@@ -704,17 +716,7 @@ public:
     }
 
 protected:
-    [[nodiscard]] std::uint32_t loadRegister(
-        std::uint32_t word_offset,
-        const mem::AccessContext& context
-    ) override;
-    void storeRegister(
-        std::uint32_t word_offset,
-        std::uint32_t previous,
-        std::uint32_t value,
-        std::uint32_t write_mask,
-        const mem::AccessContext& context
-    ) override;
+    FIL_REGISTER_HOOKS;
     void onReset() override;
 
 private:
@@ -830,17 +832,7 @@ public:
     [[nodiscard]] std::uint32_t wakeupFlags() const noexcept;
 
 protected:
-    [[nodiscard]] std::uint32_t loadRegister(
-        std::uint32_t word_offset,
-        const mem::AccessContext& context
-    ) override;
-    void storeRegister(
-        std::uint32_t word_offset,
-        std::uint32_t previous,
-        std::uint32_t value,
-        std::uint32_t write_mask,
-        const mem::AccessContext& context
-    ) override;
+    FIL_REGISTER_HOOKS;
     void onReset() override;
 
 private:
@@ -886,17 +878,7 @@ public:
     [[nodiscard]] std::uint32_t initValue() const noexcept { return init_; }
 
 protected:
-    [[nodiscard]] std::uint32_t loadRegister(
-        std::uint32_t word_offset,
-        const mem::AccessContext& context
-    ) override;
-    void storeRegister(
-        std::uint32_t word_offset,
-        std::uint32_t previous,
-        std::uint32_t value,
-        std::uint32_t write_mask,
-        const mem::AccessContext& context
-    ) override;
+    FIL_REGISTER_HOOKS;
     void onReset() override;
 
 private:
@@ -982,17 +964,7 @@ public:
     [[nodiscard]] std::uint32_t contentionCount() const noexcept;
 
 protected:
-    [[nodiscard]] std::uint32_t loadRegister(
-        std::uint32_t word_offset,
-        const mem::AccessContext& context
-    ) override;
-    void storeRegister(
-        std::uint32_t word_offset,
-        std::uint32_t previous,
-        std::uint32_t value,
-        std::uint32_t write_mask,
-        const mem::AccessContext& context
-    ) override;
+    FIL_REGISTER_HOOKS;
     void onReset() override;
 
 private:
@@ -1127,17 +1099,7 @@ public:
     [[nodiscard]] bool rtsAsserted() const noexcept { return rts_asserted_; }
 
 protected:
-    [[nodiscard]] std::uint32_t loadRegister(
-        std::uint32_t word_offset,
-        const mem::AccessContext& context
-    ) override;
-    void storeRegister(
-        std::uint32_t word_offset,
-        std::uint32_t previous,
-        std::uint32_t value,
-        std::uint32_t write_mask,
-        const mem::AccessContext& context
-    ) override;
+    FIL_REGISTER_HOOKS;
     void onReset() override;
 
 private:
@@ -1416,17 +1378,7 @@ public:
     void setInternalTriggerInput(std::uint32_t source, bool high);
 
 protected:
-    [[nodiscard]] std::uint32_t loadRegister(
-        std::uint32_t word_offset,
-        const mem::AccessContext& context
-    ) override;
-    void storeRegister(
-        std::uint32_t word_offset,
-        std::uint32_t previous,
-        std::uint32_t value,
-        std::uint32_t write_mask,
-        const mem::AccessContext& context
-    ) override;
+    FIL_REGISTER_HOOKS;
     void onReset() override;
 
 private:
@@ -1542,9 +1494,7 @@ public:
     void setGroupReset(bool asserted);
 
 protected:
-    void storeRegister(std::uint32_t word_offset, std::uint32_t previous,
-                       std::uint32_t value, std::uint32_t write_mask,
-                       const mem::AccessContext& context) override;
+    FIL_REGISTER_STORE_HOOK;
     void onReset() override;
 
 private:
@@ -1632,17 +1582,7 @@ public:
     [[nodiscard]] const std::vector<AdcSample>& samples() const noexcept { return samples_; }
 
 protected:
-    [[nodiscard]] std::uint32_t loadRegister(
-        std::uint32_t word_offset,
-        const mem::AccessContext& context
-    ) override;
-    void storeRegister(
-        std::uint32_t word_offset,
-        std::uint32_t previous,
-        std::uint32_t value,
-        std::uint32_t write_mask,
-        const mem::AccessContext& context
-    ) override;
+    FIL_REGISTER_HOOKS;
     void onReset() override;
 
 private:
@@ -1865,17 +1805,7 @@ public:
     [[nodiscard]] bool busy() const noexcept { return shift_active_; }
 
 protected:
-    [[nodiscard]] std::uint32_t loadRegister(
-        std::uint32_t word_offset,
-        const mem::AccessContext& context
-    ) override;
-    void storeRegister(
-        std::uint32_t word_offset,
-        std::uint32_t previous,
-        std::uint32_t value,
-        std::uint32_t write_mask,
-        const mem::AccessContext& context
-    ) override;
+    FIL_REGISTER_HOOKS;
     void onReset() override;
 
 private:
@@ -2001,17 +1931,7 @@ public:
     [[nodiscard]] sim::SimTimeNs byteDurationNs() const noexcept;
 
 protected:
-    [[nodiscard]] std::uint32_t loadRegister(
-        std::uint32_t word_offset,
-        const mem::AccessContext& context
-    ) override;
-    void storeRegister(
-        std::uint32_t word_offset,
-        std::uint32_t previous,
-        std::uint32_t value,
-        std::uint32_t write_mask,
-        const mem::AccessContext& context
-    ) override;
+    FIL_REGISTER_HOOKS;
     void onReset() override;
 
 private:
@@ -2172,13 +2092,7 @@ public:
     void setRoundRobinArbitration(bool enabled) noexcept { round_robin_ = enabled; }
 
 protected:
-    void storeRegister(
-        std::uint32_t word_offset,
-        std::uint32_t previous,
-        std::uint32_t value,
-        std::uint32_t write_mask,
-        const mem::AccessContext& context
-    ) override;
+    FIL_REGISTER_STORE_HOOK;
     void onReset() override;
 
 private:
@@ -2268,13 +2182,7 @@ public:
     [[nodiscard]] std::uint32_t overrunFlags() const noexcept { return overrun_flags_; }
 
 protected:
-    void storeRegister(
-        std::uint32_t word_offset,
-        std::uint32_t previous,
-        std::uint32_t value,
-        std::uint32_t write_mask,
-        const mem::AccessContext& context
-    ) override;
+    FIL_REGISTER_STORE_HOOK;
     void onReset() override;
 
 private:
@@ -2310,17 +2218,7 @@ public:
     }
 
 protected:
-    [[nodiscard]] std::uint32_t loadRegister(
-        std::uint32_t word_offset,
-        const mem::AccessContext& context
-    ) override;
-    void storeRegister(
-        std::uint32_t word_offset,
-        std::uint32_t previous,
-        std::uint32_t value,
-        std::uint32_t write_mask,
-        const mem::AccessContext& context
-    ) override;
+    FIL_REGISTER_HOOKS;
     void onReset() override;
 
 private:
@@ -2380,17 +2278,7 @@ public:
     }
 
 protected:
-    [[nodiscard]] std::uint32_t loadRegister(
-        std::uint32_t word_offset,
-        const mem::AccessContext& context
-    ) override;
-    void storeRegister(
-        std::uint32_t word_offset,
-        std::uint32_t previous,
-        std::uint32_t value,
-        std::uint32_t write_mask,
-        const mem::AccessContext& context
-    ) override;
+    FIL_REGISTER_HOOKS;
     void onReset() override;
 
 private:
@@ -2447,13 +2335,7 @@ public:
     [[nodiscard]] std::uint32_t sram2WriteProtection2() const noexcept;
 
 protected:
-    void storeRegister(
-        std::uint32_t word_offset,
-        std::uint32_t previous,
-        std::uint32_t value,
-        std::uint32_t write_mask,
-        const mem::AccessContext& context
-    ) override;
+    FIL_REGISTER_STORE_HOOK;
     void onReset() override;
 };
 
@@ -2486,13 +2368,7 @@ public:
     void setEventCallback(EventCallback callback) { event_callback_ = std::move(callback); }
 
 protected:
-    void storeRegister(
-        std::uint32_t word_offset,
-        std::uint32_t previous,
-        std::uint32_t value,
-        std::uint32_t write_mask,
-        const mem::AccessContext& context
-    ) override;
+    FIL_REGISTER_STORE_HOOK;
     void onReset() override;
 
 private:
