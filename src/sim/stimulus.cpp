@@ -50,6 +50,18 @@ std::string hexId(const std::uint32_t id) {
     return out.str();
 }
 
+// Results are parsed eagerly by callers; select the first failure in the
+// order they are listed here so diagnostic precedence is unchanged.
+template <typename... Results>
+std::optional<Error> firstError(const Results&... results) {
+    std::optional<Error> error;
+    const auto capture = [&error](const auto& result) {
+        if (!error && !result) error = result.error();
+    };
+    (capture(results), ...);
+    return error;
+}
+
 Result<std::pair<std::uint64_t, std::uint32_t>> parseRepeat(
     const JsonValue::Object& event, const std::filesystem::path& path) {
     const JsonValue* repeat = find(event, "repeat");
@@ -59,8 +71,7 @@ Result<std::pair<std::uint64_t, std::uint32_t>> parseRepeat(
     if (auto u = rejectUnknown(*obj.value(), path, {"every_ms", "count"}); !u) return u.error();
     auto every = requireUnsigned(*obj.value(), path, "every_ms");
     auto count = requireUnsigned(*obj.value(), path, "count");
-    if (!every) return every.error();
-    if (!count) return count.error();
+    if (auto err = firstError(every, count); err) return *err;
     if (every.value() == 0U || count.value() < 2U || count.value() > maximum_repeat_count) {
         return configError(path, "stimulus repeat requires every_ms > 0 and count in [2, 100000]");
     }
@@ -111,9 +122,7 @@ Result<StimulusEvent> parseEvent(const JsonValue& value, const std::filesystem::
     auto type = requireString(o, path, "type");
     auto at_ms = requireUnsigned(o, path, "at_ms");
     auto rep = parseRepeat(o, path);
-    if (!type) return type.error();
-    if (!at_ms) return at_ms.error();
-    if (!rep) return rep.error();
+    if (auto err = firstError(type, at_ms, rep); err) return *err;
     constexpr auto max_ms = std::numeric_limits<std::uint64_t>::max() / ns_per_ms;
     if (at_ms.value() > max_ms || (rep.value().second > 1U
         && rep.value().first > (max_ms - at_ms.value()) / static_cast<std::uint64_t>(rep.value().second - 1U))) {
@@ -126,18 +135,14 @@ Result<StimulusEvent> parseEvent(const JsonValue& value, const std::filesystem::
         auto bus = requireString(o, path, "bus");
         auto id = requireUnsigned(o, path, "id");
         auto df = requireField(o, path, "data");
-        if (!bus) return bus.error();
-        if (!id) return id.error();
-        if (!df) return df.error();
+        if (auto err = firstError(bus, id, df); err) return *err;
         if (id.value() > 0x1fffffffU) return configError(path, "CAN identifier exceeds 29-bit range");
         auto data = parseBytes(*df.value(), path, "data", 64U);
         if (!data) return data.error();
         auto ext = optionalBool(o, path, "extended", id.value() > 0x7ffU);
         auto fd = optionalBool(o, path, "fd", data.value().size() > 8U);
         auto brs = optionalBool(o, path, "brs", false);
-        if (!ext) return ext.error();
-        if (!fd) return fd.error();
-        if (!brs) return brs.error();
+        if (auto err = firstError(ext, fd, brs); err) return *err;
         if (!ext.value() && id.value() > 0x7ffU) return configError(path, "standard CAN identifiers must fit in 11 bits");
         const std::size_t n = data.value().size();
         if ((!fd.value() && n > 8U) || (fd.value() && !isValidFdLength(n))) {
@@ -151,9 +156,7 @@ Result<StimulusEvent> parseEvent(const JsonValue& value, const std::filesystem::
         auto board = requireString(o, path, "board");
         auto pin_str = requireString(o, path, "pin");
         auto vf = requireField(o, path, "value");
-        if (!board) return board.error();
-        if (!pin_str) return pin_str.error();
-        if (!vf) return vf.error();
+        if (auto err = firstError(board, pin_str, vf); err) return *err;
         auto pin = parsePin(pin_str.value(), path);
         if (!pin) return pin.error();
         std::optional<bool> level;
@@ -173,10 +176,7 @@ Result<StimulusEvent> parseEvent(const JsonValue& value, const std::filesystem::
         auto inst = requireString(o, path, "instance");
         auto ch = requireUnsigned(o, path, "channel");
         auto val = requireUnsigned(o, path, "value");
-        if (!board) return board.error();
-        if (!inst) return inst.error();
-        if (!ch) return ch.error();
-        if (!val) return val.error();
+        if (auto err = firstError(board, inst, ch, val); err) return *err;
         if (ch.value() > 19U || val.value() > 4095U) {
             return configError(path, "ADC stimulus requires channel 0..19 and value 0..4095");
         }
@@ -187,9 +187,7 @@ Result<StimulusEvent> parseEvent(const JsonValue& value, const std::filesystem::
         auto board = requireString(o, path, "board");
         auto inst = requireString(o, path, "instance");
         auto bf = requireField(o, path, "bytes");
-        if (!board) return board.error();
-        if (!inst) return inst.error();
-        if (!bf) return bf.error();
+        if (auto err = firstError(board, inst, bf); err) return *err;
         auto bytes = parseBytes(*bf.value(), path, "bytes", maximum_usart_bytes);
         if (!bytes) return bytes.error();
         ev.input = UsartStimulus{std::move(board).value(), std::move(inst).value(), std::move(bytes).value()};
@@ -212,11 +210,7 @@ Result<Expectation> parseExpectation(const JsonValue& value, const std::filesyst
         auto bus = requireString(o, path, "bus");
         auto id = requireUnsigned(o, path, "id");
         auto df = requireField(o, path, "data");
-        if (!bus) return bus.error();
-        if (!id) return id.error();
-        if (!df) return df.error();
-        if (!at_ms) return at_ms.error();
-        if (!win_ms) return win_ms.error();
+        if (auto err = firstError(bus, id, df, at_ms, win_ms); err) return *err;
         if (id.value() > 0x1fffffffU || !validWindow(at_ms.value(), win_ms.value())) {
             return configError(path, "CAN expectation requires type 'can', a 29-bit ID, and a representable inclusive time window");
         }
@@ -236,18 +230,13 @@ Result<Expectation> parseExpectation(const JsonValue& value, const std::filesyst
         auto board = requireString(o, path, "board");
         auto pin_str = requireString(o, path, "pin");
         auto vf = requireField(o, path, "value");
-        if (!board) return board.error();
-        if (!pin_str) return pin_str.error();
-        if (!vf) return vf.error();
-        if (!at_ms) return at_ms.error();
-        if (!win_ms) return win_ms.error();
+        if (auto err = firstError(board, pin_str, vf, at_ms, win_ms); err) return *err;
         if (!validWindow(at_ms.value(), win_ms.value())) {
             return configError(path, "GPIO expectation requires a representable inclusive time window");
         }
         auto pin = parsePin(pin_str.value(), path);
         auto level = booleanValue(*vf.value(), path, "value");
-        if (!pin) return pin.error();
-        if (!level) return level.error();
+        if (auto err = firstError(pin, level); err) return *err;
         return Expectation{GpioExpectation{std::move(board).value(), std::move(pin.value().first),
                                            pin.value().second, level.value(), at_ms.value(), win_ms.value()}};
     }
@@ -310,8 +299,7 @@ Result<StimulusScript> loadStimulusScript(const std::filesystem::path& path) {
     const auto& [source, obj] = doc.value();
     auto name = requireString(obj, source, "name");
     auto ef = requireField(obj, source, "events");
-    if (!name) return name.error();
-    if (!ef) return ef.error();
+    if (auto err = firstError(name, ef); err) return *err;
     auto events = requireArray(*ef.value(), source, "key 'events'");
     if (!events) return events.error();
     if (events.value()->empty()) return configError(source, "stimulus script must contain at least one event");
