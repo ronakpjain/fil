@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <fstream>
 #include <limits>
+#include <optional>
 #include <sstream>
 #include <system_error>
 #include <utility>
@@ -560,6 +561,34 @@ Result<std::vector<Value>> parseNamedObject(
     return result;
 }
 
+/// @brief Reads an optional unsigned field that must fit in 32 bits.
+///
+/// An empty optional means the key was absent, which is distinct from an
+/// explicit zero and matters for `vector_base`. `owner` is the containing
+/// instance name used to form an `owner.key` diagnostic, even if the name is
+/// empty. `rejection` preserves the schema site's range diagnostic.
+Result<std::optional<std::uint32_t>> readOptionalUint32(
+    const JsonValue::Object& object,
+    const std::filesystem::path& path,
+    const std::string_view key,
+    const bool allow_zero,
+    const std::string_view rejection,
+    const std::optional<std::string_view> owner = std::nullopt
+) {
+    const JsonValue* field = find(object, key);
+    if (field == nullptr) return std::optional<std::uint32_t>{};
+
+    const std::string qualified = owner ? std::string(*owner) + "." + std::string(key) : std::string{};
+    const std::string_view label = owner ? std::string_view{qualified} : key;
+    auto parsed = numericValue(*field, path, label);
+    if (!parsed) return parsed.error();
+    if ((!allow_zero && parsed.value() == 0U)
+        || parsed.value() > std::numeric_limits<std::uint32_t>::max()) {
+        return configError(path, std::string(rejection));
+    }
+    return std::optional<std::uint32_t>{static_cast<std::uint32_t>(parsed.value())};
+}
+
 /// @brief Parses the board `gpio` object keyed by pin name.
 Result<std::vector<GpioPinConfig>> parseGpio(
     const JsonValue& value,
@@ -814,14 +843,10 @@ Result<McuConfig> loadMcuConfig(const std::filesystem::path& path) {
     const auto& [source, object] = document.value();
 
     McuConfig config;
-    if (const auto* configured_hse = find(object, "hse_hz")) {
-        const auto parsed = numericValue(*configured_hse, source, "hse_hz");
-        if (!parsed) return parsed.error();
-        if (parsed.value() == 0U || parsed.value() > std::numeric_limits<std::uint32_t>::max()) {
-            return configError(source, "hse_hz must be a nonzero 32-bit frequency");
-        }
-        config.hse_hz = static_cast<std::uint32_t>(parsed.value());
-    }
+    const auto hse = readOptionalUint32(object, source, "hse_hz", false,
+                                        "hse_hz must be a nonzero 32-bit frequency");
+    if (!hse) return hse.error();
+    if (hse.value().has_value()) config.hse_hz = *hse.value();
     auto name = requireString(object, source, "name");
     if (!name) return name.error();
     config.name = std::move(name).value();
@@ -857,14 +882,10 @@ Result<BoardConfig> loadBoardConfig(const std::filesystem::path& path) {
     config.mcu_path = resolveRelative(config.source_path, mcu.value());
     config.elf_path = resolveRelative(config.source_path, elf.value());
 
-    if (const JsonValue* vector = find(object, "vector_base")) {
-        auto parsed = numericValue(*vector, source, "vector_base");
-        if (!parsed) return parsed.error();
-        if (parsed.value() > std::numeric_limits<std::uint32_t>::max()) {
-            return configError(source, "key 'vector_base' exceeds 32-bit range");
-        }
-        config.vector_base = static_cast<std::uint32_t>(parsed.value());
-    }
+    const auto vector = readOptionalUint32(object, source, "vector_base", true,
+                                           "key 'vector_base' exceeds 32-bit range");
+    if (!vector) return vector.error();
+    if (vector.value().has_value()) config.vector_base = *vector.value();
 
     if (const JsonValue* run = find(object, "run")) {
         auto run_object = requireObject(*run, source, "key 'run'");
@@ -929,14 +950,11 @@ Result<NetworkConfig> loadNetworkConfig(const std::filesystem::path& path) {
         if (type.value() != "can") return configError(source, "only CAN network buses are supported");
         CanBusConfig bus_config;
         bus_config.name = bus_name;
-        if (const JsonValue* bitrate = find(*bus.value(), "bitrate")) {
-            auto parsed = numericValue(*bitrate, source, bus_name + ".bitrate");
-            if (!parsed) return parsed.error();
-            if (parsed.value() == 0 || parsed.value() > std::numeric_limits<std::uint32_t>::max()) {
-                return configError(source, "CAN bus bitrate must be a nonzero 32-bit value");
-            }
-            bus_config.bitrate = static_cast<std::uint32_t>(parsed.value());
-        }
+        const auto bitrate = readOptionalUint32(*bus.value(), source, "bitrate", false,
+                                                "CAN bus bitrate must be a nonzero 32-bit value",
+                                                bus_name);
+        if (!bitrate) return bitrate.error();
+        if (bitrate.value().has_value()) bus_config.bitrate = *bitrate.value();
         if (const JsonValue* timing = find(*bus.value(), "timing")) {
             auto parsed = stringValue(*timing, source, bus_name + ".timing");
             if (!parsed) return parsed.error();
@@ -945,14 +963,11 @@ Result<NetworkConfig> loadNetworkConfig(const std::filesystem::path& path) {
                 bus_config.timed_delivery = true;
             else return configError(source, "CAN bus timing must be 'immediate' or 'timed'");
         }
-        if (const JsonValue* capacity = find(*bus.value(), "queue_capacity")) {
-            auto parsed = numericValue(*capacity, source, bus_name + ".queue_capacity");
-            if (!parsed) return parsed.error();
-            if (parsed.value() == 0U || parsed.value() > std::numeric_limits<std::uint32_t>::max()) {
-                return configError(source, "CAN queue_capacity must be a nonzero 32-bit value");
-            }
-            bus_config.queue_capacity = static_cast<std::uint32_t>(parsed.value());
-        }
+        const auto capacity = readOptionalUint32(*bus.value(), source, "queue_capacity", false,
+                                                 "CAN queue_capacity must be a nonzero 32-bit value",
+                                                 bus_name);
+        if (!capacity) return capacity.error();
+        if (capacity.value().has_value()) bus_config.queue_capacity = *capacity.value();
         config.buses.push_back(std::move(bus_config));
     }
     if (boards.value()->empty()) {
