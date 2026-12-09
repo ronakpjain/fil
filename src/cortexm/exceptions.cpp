@@ -202,24 +202,16 @@ Result<void> ExceptionController::enter(cpu::CpuState& state, const std::uint16_
         state.r[15] | 1U,
         state.xpsr | cpu::xpsr_t | (add_padding ? (1U << 9U) : 0U),
     };
-    // Stack the eight-word core frame with one bulk probe. The bulk helper
-    // journals and footprints every word exactly like sequential write32
-    // calls, but performs a single region lookup instead of eight.
-    bool core_stacked = memory_.tryFastWriteWords(new_sp,
-        static_cast<std::uint32_t>(frame.size()), frame.data(),
-        {mem::AccessType::data_write, state.currentInstrAddr()});
-    if (!core_stacked) {
-        core_stacked = true;
-        for (std::size_t index = 0; index < frame.size(); ++index) {
-            auto written = memory_.write32(
-                new_sp + static_cast<std::uint32_t>(index * 4U),
-                frame[index],
-                {mem::AccessType::data_write, state.currentInstrAddr()}
-            );
-            if (!written) {
-                core_stacked = false;
-                break;
-            }
+    bool core_stacked = true;
+    for (std::size_t index = 0; index < frame.size(); ++index) {
+        auto written = memory_.write32(
+            new_sp + static_cast<std::uint32_t>(index * 4U),
+            frame[index],
+            {mem::AccessType::data_write, state.currentInstrAddr()}
+        );
+        if (!written) {
+            core_stacked = false;
+            break;
         }
     }
     if (!core_stacked) {
@@ -334,22 +326,17 @@ Result<void> ExceptionController::exceptionReturn(
     }
 
     std::array<std::uint32_t, 8> frame{};
-    bool core_unstacked = memory_.tryFastReadWords(stack_pointer,
-        static_cast<std::uint32_t>(frame.size()), frame.data(),
-        {mem::AccessType::data_read, state.currentInstrAddr()});
-    if (!core_unstacked) {
-        core_unstacked = true;
-        for (std::size_t index = 0; index < frame.size(); ++index) {
-            auto value = memory_.read32(
-                stack_pointer + core_frame_offset + static_cast<std::uint32_t>(index * 4U),
-                {mem::AccessType::data_read, state.currentInstrAddr()}
-            );
-            if (!value) {
-                core_unstacked = false;
-                break;
-            }
-            frame[index] = value.value();
+    bool core_unstacked = true;
+    for (std::size_t index = 0; index < frame.size(); ++index) {
+        auto value = memory_.read32(
+            stack_pointer + core_frame_offset + static_cast<std::uint32_t>(index * 4U),
+            {mem::AccessType::data_read, state.currentInstrAddr()}
+        );
+        if (!value) {
+            core_unstacked = false;
+            break;
         }
+        frame[index] = value.value();
     }
     if (!core_unstacked) {
         (void)requestFault(state, system_,

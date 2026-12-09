@@ -40,8 +40,6 @@ option(FIL_ENABLE_UBSAN "Enable UndefinedBehaviorSanitizer" OFF)
 option(FIL_ENABLE_IPO "Enable supported interprocedural optimization in non-sanitized builds" ON)
 option(FIL_ENABLE_NATIVE "Optimize for the build host CPU (non-portable binaries)" OFF)
 option(FIL_ENABLE_PCH "Precompile common standard-library headers for faster compiles" ON)
-option(FIL_ENABLE_MICRO_JIT "Build the bespoke FilIR stencil JIT backend" ON)
-option(FIL_MICRO_JIT_DUMP "Enable debug output of emitted micro-JIT words" OFF)
 option(FIL_PGO_GENERATE "Instrument a Clang build to generate a PGO profile" OFF)
 set(FIL_PGO_PROFILE "" CACHE FILEPATH "Clang PGO profile (.profdata) to use when optimizing fil")
 
@@ -294,19 +292,9 @@ add_library(fil_core STATIC
     src/common/format.cpp
     src/config/config.cpp
     src/cpu/cortex_m4.cpp
-    src/cpu/effect_summary.cpp
-    src/cpu/forward_execution.cpp
     src/cpu/decoder.cpp
     src/cpu/execute.cpp
-    src/cpu/jit.cpp
-    src/cpu/micro_jit.cpp
-    src/cpu/native_execution.cpp
     src/cpu/native_jit.cpp
-    src/cpu/native_stack.cpp
-    src/cpu/micro_jit_ir.cpp
-    src/cpu/native_ir.cpp
-    src/cpu/native_trace.cpp
-    src/cpu/native_region.cpp
     src/cortexm/exceptions.cpp
     src/cortexm/system_control.cpp
     src/debug/gdb_server.cpp
@@ -325,7 +313,6 @@ add_library(fil_core STATIC
     src/mem/mmio_router.cpp
     src/net/tcp_listener.cpp
     src/sim/event_loop.cpp
-    src/sim/lane_horizon.cpp
     src/sim/board.cpp
     src/sim/trace.cpp
     src/sim/stimulus.cpp
@@ -353,14 +340,9 @@ target_link_libraries(fil_core PUBLIC Threads::Threads)
 target_include_directories(fil_core PUBLIC include PRIVATE src)
 fil_set_project_options(fil_core)
 
-target_compile_definitions(fil_core PUBLIC FIL_ENABLE_MICRO_JIT=$<BOOL:${FIL_ENABLE_MICRO_JIT}>)
-
 if(FIL_USE_PCH)
     target_compile_options(fil_core PRIVATE ${FIL_PCH_COMPILE_OPTIONS})
     target_precompile_headers(fil_core PRIVATE ${FIL_PCH_HEADERS})
-endif()
-if(FIL_MICRO_JIT_DUMP)
-    target_compile_definitions(fil_core PRIVATE FIL_MICRO_JIT_DUMP=1)
 endif()
 
 add_executable(fil src/main.cpp)

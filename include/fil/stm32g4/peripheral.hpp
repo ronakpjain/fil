@@ -2113,12 +2113,6 @@ struct DmaTiming {
 /** @brief STM32G4 DMA controller with request-driven channel progress. */
 class DmaPeripheral final : public RegisterPeripheral {
 public:
-    [[nodiscard]] DirectWriteWord directWriteWord(std::uint32_t offset) noexcept override {
-        return offset == 4U ? DirectWriteWord{&DmaPeripheral::directClearFlags, this} : DirectWriteWord{};
-    }
-    [[nodiscard]] const std::uint32_t* directReadWord(std::uint32_t offset) const noexcept override {
-        return offset == 0U ? registerStorage(0U) : nullptr;
-    }
     using InterruptCallback = std::function<void(std::uint32_t channel)>;
     using EnableCallback = std::function<void(std::uint32_t channel)>;
     using BeatCallback = std::function<void(std::uint32_t channel)>;
@@ -2199,7 +2193,6 @@ private:
         failed,    ///< Transfer fault stopped the channel; TEIF set.
     };
 
-    static bool directClearFlags(void* context, std::uint32_t value) noexcept;
     [[nodiscard]] bool channelForOffset(std::uint32_t offset, std::uint32_t& channel) const noexcept;
     void initializeChannel(std::uint32_t channel);
     void runChannelRequest(std::uint32_t channel);

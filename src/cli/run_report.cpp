@@ -104,71 +104,20 @@ std::vector<ReportLine> jitReportLines(const cpu::CortexM4& cpu, const ReportSty
             });
         }
     };
-    add("micro", std::array{
-        JitCounter{"compilations", stats.micro_compilations},
-        JitCounter{"executions", stats.micro_executions},
-        JitCounter{"instructions", stats.micro_instructions},
-        JitCounter{"failures", stats.micro_compilation_failures},
-        JitCounter{"cost_ns", stats.micro_compile_cost_ns},
-        JitCounter{"admitted", stats.micro_admitted},
-        JitCounter{"rejected", stats.micro_rejected},
-        JitCounter{"admission_cost_ns", stats.micro_admission_cost_ns},
-    });
     add("native", std::array{
         JitCounter{"compilations", stats.native_compilations},
         JitCounter{"executions", stats.native_executions},
         JitCounter{"instructions", stats.native_instructions},
-        JitCounter{"declines", stats.native_declines},
+        JitCounter{"folded_idle", stats.folded_idle_instructions},
     });
-    add("trace", std::array{
-        JitCounter{"compilations", stats.trace_compilations},
-        JitCounter{"compiled_instructions", stats.trace_compiled_instructions},
-        JitCounter{"executions", stats.trace_executions},
-        JitCounter{"instructions", stats.trace_instructions},
-        JitCounter{"guard_mismatches", stats.trace_guard_mismatches},
-        JitCounter{"memory_declines", stats.trace_memory_declines},
-    });
-    add("horizon", std::array{
-        JitCounter{"summaries", stats.trace_horizon_summaries},
-        JitCounter{"instructions", stats.trace_horizon_instructions},
-        JitCounter{"local_ops", stats.trace_horizon_local_ops},
-        JitCounter{"shared", stats.trace_horizon_shared},
-        JitCounter{"control_flow", stats.trace_horizon_control_flow},
-        JitCounter{"zero_prefix", stats.trace_horizon_zero_prefix},
-        JitCounter{"stack_local_ops", stats.trace_horizon_stack_local_ops},
-        JitCounter{"stack_shared", stats.trace_horizon_stack_shared},
-    });
-    add("blocks", std::array{
-        JitCounter{"executions", stats.block_executions},
-        JitCounter{"instructions", stats.block_instructions},
-        JitCounter{"compilations", stats.compilations},
-        JitCounter{"fallbacks", stats.fallbacks},
-        JitCounter{"decline_guard", stats.block_decline_guard},
-        JitCounter{"decline_empty", stats.block_decline_empty},
-        JitCounter{"prepare_failed", stats.block_prepare_failed},
-        JitCounter{"span_ok", stats.block_native_span_ok},
-    });
-    add("spans", std::array{
-        JitCounter{"skip_boundary", stats.span_skip_boundary},
-        JitCounter{"skip_clock", stats.span_skip_clock},
-        JitCounter{"skip_credit", stats.span_skip_credit},
-        JitCounter{"skip_env", stats.span_skip_env},
-        JitCounter{"skip_retire", stats.span_skip_retire},
-    });
-    add("budget", std::array{
-        JitCounter{"fetch", stats.tb_fetch},
-        JitCounter{"lower", stats.tb_lower},
-        JitCounter{"profile", stats.tb_profile},
-        JitCounter{"limit", stats.tb_limit},
-        JitCounter{"ok", stats.tb_ok},
-        JitCounter{"ops", stats.tb_ops},
-    });
-    add("single", std::array{
-        JitCounter{"fast", stats.single_fast},
-        JitCounter{"generic", stats.single_generic},
-        JitCounter{"block_generic", stats.block_generic},
-        JitCounter{"decline", stats.single_decline},
-    });
+    if (stats.single_generic != 0U || stats.native_instructions != 0U) {
+        groups.push_back(ReportLine{
+            "single",
+            "fast=" + std::to_string(stats.native_instructions)
+                + " generic=" + std::to_string(stats.single_generic),
+            style.dim(), style.dim()
+        });
+    }
     return groups;
 }
 

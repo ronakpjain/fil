@@ -33,8 +33,6 @@ struct Machine {
             bytes[i * 2U + 1U] = static_cast<std::uint8_t>(code[i] >> 8U);
         }
         EXPECT_TRUE(static_cast<bool>(bus.loadBytes(kFlashBase, bytes)));
-        bus.setReadFootprintTracking(false);
-        bus.setWriteJournalTracking(false);
         cpu = std::make_unique<CortexM4>(bus);
         cpu->state().r[15] = kFlashBase;
         cpu->state().msp = kSramBase + kSramSize;

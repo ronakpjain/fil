@@ -12,11 +12,8 @@ add_executable(fil_tests
     unit/dbc_test.cpp
     unit/cpu_step_test.cpp
     unit/decoder_test.cpp
-    unit/deferred_prefix_test.cpp
     unit/elf_loader_test.cpp
     unit/event_loop_test.cpp
-    unit/effect_summary_test.cpp
-    unit/forward_execution_test.cpp
     unit/exceptions_test.cpp
     unit/exti_bank2_event_test.cpp
     unit/fdcan_test.cpp
@@ -29,13 +26,7 @@ add_executable(fil_tests
     unit/hrtim_test.cpp
     unit/i2c_test.cpp
     unit/live_gdb_test.cpp
-    unit/jit_test.cpp
-    unit/micro_jit_test.cpp
-    unit/micro_jit_ir_test.cpp
-    unit/native_execution_test.cpp
-    unit/native_jit_test.cpp
     unit/native_jit_unified_test.cpp
-    unit/native_region_test.cpp
     unit/memory_bus_test.cpp
     unit/monitor_test.cpp
     unit/network_protocol_test.cpp
