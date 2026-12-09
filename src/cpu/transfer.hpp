@@ -4,6 +4,26 @@
 
 namespace fil::cpu::detail {
 
+struct ScalarTransfer {
+    std::uint8_t width{0U};
+    bool load{true};
+    bool sign_extend{false};
+};
+
+[[nodiscard]] constexpr ScalarTransfer scalarTransfer(const InstrKind kind) noexcept {
+    switch (kind) {
+    case InstrKind::ldr:   return {4U, true, false};
+    case InstrKind::ldrh:  return {2U, true, false};
+    case InstrKind::ldrsh: return {2U, true, true};
+    case InstrKind::ldrb:  return {1U, true, false};
+    case InstrKind::ldrsb: return {1U, true, true};
+    case InstrKind::str:   return {4U, false, false};
+    case InstrKind::strh:  return {2U, false, false};
+    case InstrKind::strb:  return {1U, false, false};
+    default:              return {};
+    }
+}
+
 struct TransferAddress {
     std::uint32_t effective;
     std::uint32_t writeback;

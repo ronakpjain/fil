@@ -20,6 +20,7 @@
 
 #include "fil/cpu/cortex_m4.hpp"
 #include "fil/cpu/native_jit.hpp"
+#include "transfer.hpp"
 
 #include <bit>
 #include <cstddef>
@@ -150,6 +151,10 @@ public:
         // ext: 4=SHL, 5=SHR, 7=SAR, 1=ROR
         rex(false, 0U, 0U, dst); b(0xC1U); modrm(3U, ext, dst); b(amt);
     }
+    void shiftCL32(const std::uint8_t ext, const std::uint8_t dst) {
+        // ext: 4=SHL, 5=SHR, 7=SAR, 1=ROR. x86 masks CL to five bits.
+        rex(false, 0U, 0U, dst); b(0xD3U); modrm(3U, ext, dst);
+    }
     void not32(const std::uint8_t dst) { rex(false, 0U, 0U, dst); b(0xF7U); modrm(3U, 2U, dst); }
     void imul32(const std::uint8_t dst, const std::uint8_t src) {
         rex(false, dst, 0U, src); b(0x0FU); b(0xAFU); modrm(3U, dst, src);
@@ -216,12 +221,89 @@ public:
     }
 };
 
-// Emit a complete x86-64 region supporting pure-idle folding, core integer ops,
-// direct SRAM loads/stores, and exact fallback for everything else.
+/**
+ * @brief Returns true when the x86-64 emitter can lower a Thumb shift exactly.
+ *
+ * Standalone LSL/LSR/ASR/ROR/RRX instructions are supported in both the
+ * immediate and register-count forms.  For immediate forms Rm is the source;
+ * for register-count forms Rn is the value and the low byte of Rm is the
+ * count.  Rm may hold any count 0..255: the emitter reproduces the ARM
+ * zero/32/above-32 behaviour rather than relying on x86's five-bit masking.
+ */
+[[nodiscard]] inline bool supportsShift(const DecodedInstruction& d) noexcept {
+    if (d.kind != InstrKind::lsl && d.kind != InstrKind::lsr
+        && d.kind != InstrKind::asr && d.kind != InstrKind::ror
+        && d.kind != InstrKind::rrx) {
+        return false;
+    }
+    if (d.rd >= 15U || d.rd == 13U) return false;
+    if (d.kind == InstrKind::rrx) {
+        // No current decoder emits a standalone RRX; accept the immediate
+        // encoding (Rm source) and let any other form fall back.
+        return d.form == OperandForm::immediate && d.rm < 15U && d.rm != 13U;
+    }
+    if (d.form == OperandForm::immediate) {
+        if (d.rm >= 15U || d.rm == 13U) return false;
+        switch (d.kind) {
+        case InstrKind::lsl: return d.shift_amount <= 31U;
+        case InstrKind::lsr: return d.shift_amount <= 32U;
+        case InstrKind::asr: return d.shift_amount <= 32U;
+        default: return d.shift_amount <= 31U; // ROR
+        }
+    }
+    if (d.form == OperandForm::register_value) {
+        return d.rn < 15U && d.rn != 13U && d.rm < 15U && d.rm != 13U;
+    }
+    return false;
+}
+
+/**
+ * @brief Returns true when a shifted register operand can be emitted exactly.
+ *
+ * MOV/logical forms consume the shifter carry for N,Z,C; ADD/SUB/CMP derive
+ * their flags from the arithmetic result.  A zero LSL amount is a plain
+ * register read; RRX always reads Rm and takes the old carry from APSR.C.
+ */
+[[nodiscard]] inline bool supportsShiftedOperand(const DecodedInstruction& d) noexcept {
+    if (d.form != OperandForm::register_value) return true;
+    if (d.shift_type == ShiftType::rrx) {
+        return d.shift_amount == 0U && d.rm < 15U && d.rm != 13U;
+    }
+    if (d.shift_amount == 0U) return d.shift_type == ShiftType::lsl;
+    if (d.rm >= 15U || d.rm == 13U) return false;
+    switch (d.shift_type) {
+    case ShiftType::lsl: return d.shift_amount <= 31U;
+    case ShiftType::lsr: return d.shift_amount >= 1U && d.shift_amount <= 32U;
+    case ShiftType::asr: return d.shift_amount >= 1U && d.shift_amount <= 32U;
+    case ShiftType::ror: return d.shift_amount >= 1U && d.shift_amount <= 31U;
+    default: return false;
+    }
+}
+
+// The region builder stops before an operation this backend cannot emit,
+// retaining the supported prefix and resuming after the checked step.
+[[nodiscard]] inline bool canEmit(const DecodedInstruction& d) noexcept {
+    if (detail::scalarTransfer(d.kind).width != 0U || supportsShift(d)) return true;
+    switch (d.kind) {
+    case InstrKind::nop: case InstrKind::wfi: case InstrKind::dmb: case InstrKind::dsb: case InstrKind::isb:
+    case InstrKind::b: case InstrKind::bl: case InstrKind::cbz: case InstrKind::cbnz: case InstrKind::bx:
+        return true;
+    case InstrKind::mov: case InstrKind::movw: case InstrKind::add: case InstrKind::sub:
+    case InstrKind::cmp: case InstrKind::and_: case InstrKind::orr: case InstrKind::eor:
+    case InstrKind::mul:
+        if (d.form == OperandForm::register_value) return supportsShiftedOperand(d);
+        return !d.set_flags || !d.immediate_carry_valid;
+    default:
+        return false;
+    }
+}
+
+// Emit a complete x86-64 region with checked scalar memory access.
 inline bool emitRegion(
     const std::vector<JitBasicBlock>& blocks,
     const std::uint32_t code_base,
     const std::uint32_t code_size,
+    const std::uint32_t seq_stall,
     const std::uint32_t nonseq_delta,
     std::vector<std::uint8_t>& out_bytes,
     std::vector<std::size_t>& out_block_byte_offsets
@@ -253,8 +335,8 @@ inline bool emitRegion(
     auto storeGuest = [&](const std::uint8_t reg, const std::uint8_t src) {
         if (reg == 13U) {
             a.movRR(false, kR8, src);
-            a.movImm32(kRax, 1U);
-            a.store8(kR12, static_cast<std::int32_t>(offsetof(NativeRunContext, sp_dirty)), kRax);
+            a.movImm32(kRdi, 1U);
+            a.store8(kR12, static_cast<std::int32_t>(offsetof(NativeRunContext, sp_dirty)), kRdi);
         } else {
             a.store32(kR13, r_off + static_cast<std::int32_t>(reg) * 4, src);
         }
@@ -315,6 +397,166 @@ inline bool emitRegion(
         a.aluRR(false, 0x09U, kR9, kRcx);
     };
 
+    // Shift instructions set N,Z and C from the shifted result and shifter
+    // carry while leaving V untouched. `carry_bit` must hold the carry in bit
+    // 0; it is consumed (clobbered) by the merge.
+    auto updateNZC = [&](const std::uint8_t val, const std::uint8_t carry_bit) {
+        updateNZ(val);                                              // N,Z; keep C,V
+        a.aluRI(false, 4U, kR9, static_cast<std::int32_t>(0xDFFFFFFFU)); // clear C
+        a.aluRI(false, 4U, carry_bit, 1U);
+        a.shiftImm32(4U, carry_bit, 29U);
+        a.aluRR(false, 0x09U, kR9, carry_bit);
+    };
+
+    // Old shifter carry (guest C, bit 29) -> bit 0 of `dst`.
+    auto loadOldCarry = [&](const std::uint8_t dst) {
+        a.movRR(false, dst, kR9);
+        a.shiftImm32(5U, dst, 29U);
+        a.aluRI(false, 4U, dst, 1U);
+    };
+    // Bit 31 of `src` -> bit 0 of `dst` (dst may equal src).
+    auto loadSignBit = [&](const std::uint8_t dst, const std::uint8_t src) {
+        a.movRR(false, dst, src);
+        a.shiftImm32(5U, dst, 31U);
+    };
+    // RRX in place: eax = (guest C << 31) | (eax >> 1). When requested, esi
+    // bit 0 receives the new carry (the old eax bit 0).
+    auto emitRrx = [&](const bool need_carry) {
+        if (need_carry) {
+            a.movRR(false, kRsi, kRax);
+            a.aluRI(false, 4U, kRsi, 1U);
+        }
+        a.movRR(false, kRdx, kR9);
+        a.shiftImm32(5U, kRdx, 29U);
+        a.aluRI(false, 4U, kRdx, 1U);
+        a.shiftImm32(4U, kRdx, 31U);             // old C -> bit 31
+        a.shiftImm32(5U, kRax, 1U);
+        a.aluRR(false, 0x09U, kRax, kRdx);
+    };
+
+    // Immediate amounts 1..31 map directly onto x86's exact CF. ARM defines
+    // 0 as "no shift, keep C" and 32 as "result zero/sign, C = bit 31".
+    auto emitImmShift = [&](const std::uint8_t ext, const InstrKind kind,
+                            const std::uint32_t amt, const bool need_carry) {
+        if (amt == 0U) {
+            if (need_carry) loadOldCarry(kRsi);
+        } else if (amt >= 32U) {
+            if (need_carry) loadSignBit(kRsi, kRax);
+            if (kind == InstrKind::asr) a.shiftImm32(7U, kRax, 31U);
+            else a.movImm32(kRax, 0U);
+        } else {
+            a.shiftImm32(ext, kRax, static_cast<std::uint8_t>(amt));
+            if (need_carry) a.setcc(0x92U, kRsi);
+        }
+    };
+
+    // Compute a shifted register operand into edx; when requested, the
+    // shifter carry is left in esi bit 0.  Immediate shift fields cover the
+    // operand forms too (LSR/ASR #0 arrives as 32 from the decoder).
+    auto emitShiftedOperand = [&](const DecodedInstruction& d, const bool need_carry) {
+        loadGuest(kRax, d.rm);
+        if (d.shift_type == ShiftType::rrx) {
+            emitRrx(need_carry);
+        } else {
+            const std::uint8_t ext = d.shift_type == ShiftType::lsl ? 4U
+                : d.shift_type == ShiftType::lsr ? 5U
+                : d.shift_type == ShiftType::asr ? 7U : 1U;
+            const InstrKind kind = d.shift_type == ShiftType::lsl ? InstrKind::lsl
+                : d.shift_type == ShiftType::lsr ? InstrKind::lsr
+                : d.shift_type == ShiftType::asr ? InstrKind::asr : InstrKind::ror;
+            emitImmShift(ext, kind, d.shift_amount, need_carry);
+        }
+        a.movRR(false, kRdx, kRax);
+    };
+
+    // Register counts are Rm<7:0>. x86's CF is exact for 1..31; the shared
+    // 0/32/above-32 skeleton handles the ARM-specific cases without relying on
+    // x86's five-bit count masking.
+    auto emitRegShift = [&](const std::uint8_t ext, const InstrKind kind,
+                            const bool need_carry) {
+        const bool asr = kind == InstrKind::asr;
+        const auto L_small = a.makeLabel(), L_done = a.makeLabel();
+        a.aluRI(false, 7U, kRcx, 32);
+        a.jcc(0x82U, L_small);                          // count < 32
+        if (asr) {
+            if (need_carry) loadSignBit(kRsi, kRax);
+            a.shiftImm32(7U, kRax, 31U);
+        } else {
+            if (need_carry) {
+                const auto L_above = a.makeLabel(), L_wide = a.makeLabel();
+                a.jcc(0x87U, L_above);                  // count > 32
+                if (kind == InstrKind::lsl) {
+                    a.movRR(false, kRsi, kRax);
+                    a.aluRI(false, 4U, kRsi, 1U);       // count 32: C = Rm<0>
+                } else {
+                    loadSignBit(kRsi, kRax);            // count 32: C = Rm<31>
+                }
+                a.jmp(L_wide);
+                a.bind(L_above);
+                a.movImm32(kRsi, 0U);
+                a.bind(L_wide);
+            }
+            a.movImm32(kRax, 0U);
+        }
+        a.jmp(L_done);
+        a.bind(L_small);
+        if (need_carry) {
+            const auto L_zero = a.makeLabel();
+            a.testRR(kRcx, kRcx);
+            a.jcc(0x84U, L_zero);                       // count 0 keeps old C
+            a.shiftCL32(ext, kRax);
+            a.setcc(0x92U, kRsi);
+            a.jmp(L_done);
+            a.bind(L_zero);
+            loadOldCarry(kRsi);
+        } else {
+            a.shiftCL32(ext, kRax);                     // count 0 is a no-op
+        }
+        a.bind(L_done);
+        if (need_carry) updateNZC(kRax, kRsi);
+    };
+
+    // Thumb shift instructions. Immediate forms read Rm; register forms read
+    // Rn and use Rm<7:0> as the count.
+    auto emitShiftInstruction = [&](const DecodedInstruction& d) {
+        const bool imm_form = d.form == OperandForm::immediate || d.kind == InstrKind::rrx;
+        const bool need_carry = d.set_flags;
+        loadGuest(kRax, imm_form ? d.rm : d.rn);
+        if (imm_form) {
+            if (d.kind == InstrKind::rrx) {
+                emitRrx(need_carry);
+                if (need_carry) updateNZC(kRax, kRsi);
+            } else {
+                const std::uint8_t ext = d.kind == InstrKind::lsl ? 4U
+                    : d.kind == InstrKind::lsr ? 5U : d.kind == InstrKind::asr ? 7U : 1U;
+                emitImmShift(ext, d.kind, d.shift_amount, need_carry);
+                if (need_carry) updateNZC(kRax, kRsi);
+            }
+            storeGuest(d.rd, kRax);
+            return;
+        }
+
+        loadGuest(kRcx, d.rm);
+        a.aluRI(false, 4U, kRcx, 0xFF);              // count = Rm<7:0>
+        if (d.kind == InstrKind::ror) {
+            a.shiftCL32(1U, kRax);
+            if (need_carry) {
+                const auto L_done = a.makeLabel();
+                loadOldCarry(kRsi);                  // count 0 keeps old C
+                a.testRR(kRcx, kRcx);
+                a.jcc(0x84U, L_done);
+                loadSignBit(kRsi, kRax);             // else C = result<31>
+                a.bind(L_done);
+                updateNZC(kRax, kRsi);
+            }
+        } else {
+            const std::uint8_t ext = d.kind == InstrKind::lsl ? 4U
+                : d.kind == InstrKind::lsr ? 5U : 7U;
+            emitRegShift(ext, d.kind, need_carry);
+        }
+        storeGuest(d.rd, kRax);
+    };
+
     // Prologue
     for (const auto r : {kRbx, kRbp, kR12, kR13, kR14, kR15}) a.push(r);
     a.movRR(true, kR12, kRdi);
@@ -347,6 +589,62 @@ inline bool emitRegion(
         if (ins != 0U) a.aluRI(true, 5U, kRbx, static_cast<std::int32_t>(ins));
         if (add_delta && nonseq_delta != 0U) a.aluRR(true, 0x29U, kRbp, kR10);
         if (cyc != 0U) a.aluRI(true, 5U, kRbp, static_cast<std::int32_t>(cyc));
+    };
+
+    struct MemoryWindow {
+        std::int32_t pointer;
+        std::int32_t base;
+        std::int32_t size;
+    };
+    constexpr MemoryWindow sram{offsetof(NativeRunContext, sram_bytes),
+                                offsetof(NativeRunContext, sram_base),
+                                offsetof(NativeRunContext, sram_size)};
+    constexpr MemoryWindow flash{offsetof(NativeRunContext, flash_bytes),
+                                 offsetof(NativeRunContext, flash_base),
+                                 offsetof(NativeRunContext, flash_size)};
+    constexpr MemoryWindow ccm{offsetof(NativeRunContext, ccm_bytes),
+                               offsetof(NativeRunContext, ccm_base),
+                               offsetof(NativeRunContext, ccm_size)};
+    struct MemorySlowPath {
+        std::size_t label;
+        std::size_t done;
+        detail::ScalarTransfer access;
+        std::uint8_t data_reg;
+        std::uint32_t pc;
+        std::uint32_t prefix_count;
+        std::uint32_t prefix_cycles;
+        std::uint32_t last_fetch;
+    };
+    std::vector<MemorySlowPath> memory_slow_paths;
+
+    // eax holds the guest address; ecx receives the offset. Subtracting the
+    // base in 32 bits and adding the width in 64 bits rejects both an address
+    // below the window and an access whose last byte would cross its end.
+    auto checkWindow = [&](const MemoryWindow window, const std::uint32_t width,
+                           const std::size_t miss) {
+        a.movRR(false, kRcx, kRax);
+        a.load32(kRdx, kR12, window.base);
+        a.aluRR(false, 0x29U, kRcx, kRdx);
+        a.movRR(false, kRdi, kRcx);
+        a.aluRI(true, 0U, kRdi, static_cast<std::int32_t>(width));
+        a.load32(kRdx, kR12, window.size);
+        a.aluRR(true, 0x39U, kRdi, kRdx);
+        a.jcc(0x87U, miss); // ja: offset + width > size
+    };
+    auto accessWindow = [&](const detail::ScalarTransfer access, const std::uint8_t host_base,
+                            const std::uint8_t guest_reg) {
+        if (access.load) {
+            a.loadIndexed(kRdx, host_base, kRcx, access.width, access.sign_extend);
+        } else {
+            loadGuest(kRdx, guest_reg);
+            a.storeIndexed(host_base, kRcx, kRdx, access.width);
+        }
+    };
+    auto retirePrefix = [&](const std::uint32_t count, const std::uint32_t cycles,
+                            const std::uint32_t last_fetch) {
+        if (count == 0U) return;
+        emitSubBudget(count, cycles, true);
+        a.movImm32(kR15, last_fetch);
     };
 
     // Emit blocks
@@ -404,32 +702,6 @@ inline bool emitRegion(
             continue;
         }
 
-        // Check if block uses only simple x86-64 supported ops; otherwise fall back cleanly at entry.
-        bool x86_ok = true;
-        for (std::size_t oi = 0U; oi < blk.ops.size(); ++oi) {
-            const auto& op = blk.ops[oi];
-            const auto& d = op.decoded;
-            if (op.is_literal_load) continue;
-            switch (d.kind) {
-            case InstrKind::nop: case InstrKind::wfi: case InstrKind::dmb: case InstrKind::dsb: case InstrKind::isb:
-            case InstrKind::b: case InstrKind::bl: case InstrKind::cbz: case InstrKind::cbnz: case InstrKind::bx:
-                break;
-            case InstrKind::mov: case InstrKind::movw: case InstrKind::add: case InstrKind::sub:
-            case InstrKind::cmp: case InstrKind::and_: case InstrKind::orr: case InstrKind::eor:
-            case InstrKind::mul:
-                if (d.form == OperandForm::register_value && (d.shift_amount != 0U || d.shift_type == ShiftType::rrx)) x86_ok = false;
-                if (d.form == OperandForm::immediate && d.set_flags && d.immediate_carry_valid) x86_ok = false;
-                break;
-            default:
-                x86_ok = false;
-                break;
-            }
-        }
-        if (!x86_ok) {
-            publish(blk.start_pc, NativeExitReason::fallback);
-            continue;
-        }
-
         const std::uint32_t max_cyc = blk.taken_cycles > blk.seq_cycles ? blk.taken_cycles : blk.seq_cycles;
         a.aluRI(true, 7U, kRbx, static_cast<std::int32_t>(n_ops));
         a.jcc(0x82U, L_budget[bi]);
@@ -438,6 +710,8 @@ inline bool emitRegion(
         a.aluRR(true, 0x39U, kRbp, kRcx);
         a.jcc(0x82U, L_budget[bi]);
 
+        std::uint32_t prefix_cycles = 0U;
+        std::uint32_t prefix_last_fetch = 0U;
         for (std::size_t oi = 0U; oi < blk.ops.size(); ++oi) {
             const auto& op = blk.ops[oi];
             const auto& d = op.decoded;
@@ -445,49 +719,91 @@ inline bool emitRegion(
             if (is_last && (d.kind == InstrKind::b || d.kind == InstrKind::bl
                             || d.kind == InstrKind::cbz || d.kind == InstrKind::cbnz
                             || d.kind == InstrKind::bx)) break;
+            const auto completed_cycles = prefix_cycles;
+            const auto completed_fetch = prefix_last_fetch;
+            prefix_cycles += op.base_cycles + seq_stall;
+            prefix_last_fetch = op.pc | (op.size == 4U ? 1U : 0U);
+            if (const auto access = detail::scalarTransfer(d.kind);
+                access.width != 0U && !op.is_literal_load) {
+                loadGuest(kRax, d.rn);
+                const auto adjusted = d.index ? kRax : kRsi;
+                if (!d.index) a.movRR(false, adjusted, kRax);
+                if (d.form == OperandForm::register_value) {
+                    loadGuest(kRdx, d.rm);
+                    if (d.shift_amount != 0U) a.shiftImm32(4U, kRdx, d.shift_amount);
+                    a.aluRR(false, d.add ? 0x01U : 0x29U, adjusted, kRdx);
+                } else if (d.imm != 0U) {
+                    a.aluRI(false, d.add ? 0U : 5U, adjusted, static_cast<std::int32_t>(d.imm));
+                }
+                const auto slow = a.makeLabel();
+                const auto done = a.makeLabel();
+                checkWindow(sram, access.width, slow);
+                accessWindow(access, kR14, d.rd);
+                a.bind(done);
+                memory_slow_paths.push_back({slow, done, access, d.rd, op.pc,
+                    static_cast<std::uint32_t>(oi), completed_cycles, completed_fetch});
+                // Both windows converge here only after a successful access.
+                if (access.load) storeGuest(d.rd, kRdx);
+                if (d.writeback) storeGuest(d.rn, adjusted);
+                continue;
+            }
             if (op.is_literal_load) {
                 a.movImm32(kRax, op.literal_value);
                 storeGuest(d.rd, kRax);
                 continue;
             }
             const bool imm = d.form == OperandForm::immediate;
+            const bool has_shift = !imm && (d.shift_amount != 0U || d.shift_type == ShiftType::rrx);
             switch (d.kind) {
             case InstrKind::nop: case InstrKind::wfi: case InstrKind::dmb: case InstrKind::dsb: case InstrKind::isb:
                 break;
             case InstrKind::mov:
             case InstrKind::movw:
-                if (imm || d.kind == InstrKind::movw) a.movImm32(kRax, d.imm);
-                else loadGuest(kRax, d.rm);
-                storeGuest(d.rd, kRax);
-                if (d.set_flags) updateNZ(kRax);
+                if (has_shift) {
+                    emitShiftedOperand(d, d.set_flags);
+                    a.movRR(false, kRax, kRdx);
+                    storeGuest(d.rd, kRax);
+                    if (d.set_flags) updateNZC(kRax, kRsi);
+                } else {
+                    if (imm || d.kind == InstrKind::movw) a.movImm32(kRax, d.imm);
+                    else loadGuest(kRax, d.rm);
+                    storeGuest(d.rd, kRax);
+                    if (d.set_flags) updateNZ(kRax);
+                }
                 break;
             case InstrKind::add:
             case InstrKind::sub:
-                loadGuest(kRax, d.rn);
-                if (imm) a.movImm32(kRdx, d.imm);
+                if (has_shift) emitShiftedOperand(d, false);
+                else if (imm) a.movImm32(kRdx, d.imm);
                 else loadGuest(kRdx, d.rm);
+                loadGuest(kRax, d.rn);
                 a.aluRR(false, d.kind == InstrKind::add ? 0x01U : 0x29U, kRax, kRdx);
                 if (d.set_flags) captureAllFlags(d.kind == InstrKind::sub);
                 storeGuest(d.rd, kRax);
                 break;
             case InstrKind::cmp:
-                loadGuest(kRax, d.rn);
-                if (imm) a.movImm32(kRdx, d.imm);
+                if (has_shift) emitShiftedOperand(d, false);
+                else if (imm) a.movImm32(kRdx, d.imm);
                 else loadGuest(kRdx, d.rm);
+                loadGuest(kRax, d.rn);
                 a.aluRR(false, 0x39U, kRax, kRdx);
                 captureAllFlags(true);
                 break;
             case InstrKind::and_:
             case InstrKind::orr:
             case InstrKind::eor: {
-                loadGuest(kRax, d.rn);
-                if (imm) a.movImm32(kRdx, d.imm);
+                if (has_shift) emitShiftedOperand(d, d.set_flags);
+                else if (imm) a.movImm32(kRdx, d.imm);
                 else loadGuest(kRdx, d.rm);
+                loadGuest(kRax, d.rn);
                 const std::uint8_t opc = d.kind == InstrKind::and_ ? 0x21U
                     : d.kind == InstrKind::orr ? 0x09U : 0x31U;
                 a.aluRR(false, opc, kRax, kRdx);
                 storeGuest(d.rd, kRax);
-                if (d.set_flags) updateNZ(kRax);
+                if (d.set_flags) {
+                    if (has_shift) updateNZC(kRax, kRsi);
+                    else updateNZ(kRax);
+                }
                 break;
             }
             case InstrKind::mul:
@@ -496,6 +812,13 @@ inline bool emitRegion(
                 a.imul32(kRax, kRdx);
                 storeGuest(d.rd, kRax);
                 if (d.set_flags) updateNZ(kRax);
+                break;
+            case InstrKind::lsl:
+            case InstrKind::lsr:
+            case InstrKind::asr:
+            case InstrKind::ror:
+            case InstrKind::rrx:
+                emitShiftInstruction(d);
                 break;
             default: break;
             }
@@ -601,15 +924,7 @@ inline bool emitRegion(
             if (nonseq_delta != 0U) a.movImm32(kR10, nonseq_delta);
             a.jmp(L_dispatch);
             a.bind(L_fb);
-            if (n_ops > 1U) {
-                std::uint32_t sum_base = 0U;
-                for (const auto& op : blk.ops) sum_base += op.base_cycles;
-                const std::uint32_t ss = (blk.seq_cycles >= sum_base) ? (blk.seq_cycles - sum_base) / n_ops : 0U;
-                std::uint32_t pre_cyc = 0U;
-                for (std::uint32_t k = 0U; k + 1U < n_ops; ++k) pre_cyc += blk.ops[k].base_cycles + ss;
-                emitSubBudget(n_ops - 1U, pre_cyc, true);
-                a.movImm32(kR15, blk.ops[n_ops - 2U].pc | (blk.ops[n_ops - 2U].size == 4U ? 1U : 0U));
-            }
+            retirePrefix(n_ops - 1U, prefix_cycles, prefix_last_fetch);
             publish(last_op.pc, NativeExitReason::fallback);
             break;
         }
@@ -617,6 +932,28 @@ inline bool emitRegion(
 
         a.bind(L_budget[bi]);
         publish(blk.start_pc, NativeExitReason::budget);
+    }
+
+    // Slow accesses resolve the other direct windows; faults and MMIO return
+    // to the checked interpreter without committing the failed instruction.
+    for (const auto& path : memory_slow_paths) {
+        a.bind(path.label);
+        if (path.access.load) {
+            const auto not_flash = a.makeLabel();
+            checkWindow(flash, path.access.width, not_flash);
+            a.load64(kRdi, kR12, flash.pointer);
+            accessWindow(path.access, kRdi, path.data_reg);
+            a.jmp(path.done);
+            a.bind(not_flash);
+        }
+        const auto fallback = a.makeLabel();
+        checkWindow(ccm, path.access.width, fallback);
+        a.load64(kRdi, kR12, ccm.pointer);
+        accessWindow(path.access, kRdi, path.data_reg);
+        a.jmp(path.done);
+        a.bind(fallback);
+        retirePrefix(path.prefix_count, path.prefix_cycles, path.last_fetch);
+        publish(path.pc, NativeExitReason::fallback);
     }
 
     // O(1) indirect dispatch

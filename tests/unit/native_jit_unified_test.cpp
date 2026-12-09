@@ -7,6 +7,8 @@
 #include <array>
 #include <cstdint>
 #include <cstring>
+#include <string_view>
+#include <utility>
 #include <vector>
 
 namespace fil::cpu {
@@ -18,10 +20,30 @@ constexpr std::uint32_t kSramBase = 0x20000000U;
 constexpr std::uint32_t kSramSize = 0x4000U;
 constexpr std::uint32_t kCcmBase = 0x10000000U;
 constexpr std::uint32_t kCcmSize = 0x2000U;
+constexpr std::uint32_t kMmioBase = 0x40000000U;
 
-// The x86-64 emitter handles integer and control-flow blocks and folded
-// literal loads. The AArch64 emitter also handles general loads and stores,
-// stack transfers, and the wider set of Thumb ALU operations.
+/** @brief Counting MMIO window used to prove native exits avoid MMIO. */
+class PrefixMmio final : public mem::MmioDevice {
+public:
+    mem::MemoryResult<std::uint64_t> read(
+        std::uint32_t, mem::AccessSize, const mem::AccessContext&) override {
+        ++reads;
+        return std::uint64_t{0xDEADBEEFU};
+    }
+    mem::MemoryResult<std::uint64_t> write(
+        std::uint32_t, mem::AccessSize, std::uint64_t, const mem::AccessContext&) override {
+        ++writes;
+        return std::uint64_t{0};
+    }
+    std::string_view name() const noexcept override { return "prefix-mmio"; }
+    std::uint32_t reads{0U};
+    std::uint32_t writes{0U};
+};
+
+// Both native emitters handle integer/control-flow blocks, folded literal
+// loads, checked scalar RAM/CCM/Flash accesses, and the simple Thumb shifts.
+// The AArch64 emitter additionally handles stack/multi-register transfers and
+// the wider set of Thumb ALU operations.
 #if defined(__aarch64__) || defined(_M_ARM64)
 constexpr bool kAdvancedNativeOps = true;
 #else
@@ -386,10 +408,17 @@ TEST(NativeJitUnifiedTest, CcmAndFlashLoadsAndWritebackMatchInterpreter) {
         const auto rt = runInterpreter(ref, 50U, 1000U, 0U, 1U);
         const auto gt = runWithJit(got, jit, 50U, 1000U, 0U, 1U);
         expectIdentical(ref, rt, got, gt);
-        if (NativeJit::hostSupported() && kAdvancedNativeOps) {
+        if (!NativeJit::hostSupported()) {
+            // Without an emitter every access must go through checked fallback.
+            EXPECT_EQ(jit.stats().instructions, 0U);
+        } else if (kAdvancedNativeOps) {
+            // The AArch64 path may add region bookkeeping instructions; only
+            // require that the scalar accesses retired natively at all.
             EXPECT_GT(jit.stats().instructions, 0U);
         } else {
-            EXPECT_EQ(jit.stats().instructions, 0U);
+            // x86-64 retires exactly the three scalar accesses (and no more)
+            // before falling back at the trailing BKPT.
+            EXPECT_EQ(jit.stats().instructions, 3U);
         }
     }
 }
@@ -429,6 +458,253 @@ TEST(NativeJitUnifiedTest, LdmStmCbzConditionsAndPspBankingMatchInterpreter) {
         if (NativeJit::hostSupported()) {
             EXPECT_GT(jit.stats().instructions, kAdvancedNativeOps ? 5U : 0U);
         }
+    }
+}
+
+TEST(NativeJitUnifiedTest, ActiveRamArithmeticLoopRetiresNatively) {
+    // Invariant: the whole backed-RAM read/modify/write loop retires natively;
+    // an x86 block containing loads/stores must not fall back at block entry.
+    if (!NativeJit::hostSupported()) GTEST_SKIP() << "native emitter unavailable";
+    const std::vector<std::uint16_t> code = {
+        0x6802U, // 0x00: ldr r2, [r0]
+        0x3201U, // 0x02: adds r2, #1
+        0x6002U, // 0x04: str r2, [r0]
+        0x3901U, // 0x06: subs r1, #1
+        0xD1FAU, // 0x08: bne 0x00
+        0xBE00U, // 0x0A: bkpt #0
+    };
+    constexpr std::uint32_t kData = kSramBase + 0x40U;
+    constexpr std::uint64_t kNative = 40U; // 8 iterations * 5 instructions
+    const auto prepare = [](Machine& machine) {
+        machine.cpu->state().r[0] = kData;
+        machine.cpu->state().r[1] = 8U;
+        EXPECT_TRUE(static_cast<bool>(machine.bus.write32(kData, 0x100U, {})));
+    };
+
+    Machine native(code);
+    prepare(native);
+    NativeJit jit;
+    const auto result = jit.execute(
+        native.cpu->state(), native.bus, 200U, 10000U, 1U, 0U, 1U, false, 0U);
+    EXPECT_EQ(result.reason, NativeExitReason::fallback);
+    EXPECT_EQ(result.instructions, kNative);
+    EXPECT_EQ(result.last_instr_addr, kFlashBase + 0x08U);
+    EXPECT_EQ(result.last_fetch_end, kFlashBase + 0x0AU);
+    EXPECT_EQ(native.cpu->state().r[15], kFlashBase + 0x0AU);
+    EXPECT_EQ(jit.stats().instructions, kNative);
+    EXPECT_EQ(native.cpu->state().xpsr & 0xF0000000U, 0x60000000U); // Z=1, C=1
+    const auto word = native.bus.read32(kData, {});
+    ASSERT_TRUE(static_cast<bool>(word));
+    EXPECT_EQ(word.value(), 0x108U);
+
+    Machine ref(code);
+    prepare(ref);
+    const auto ref_totals = runInterpreter(ref, kNative, 10000U, 0U, 1U);
+    const RunTotals native_totals{
+        result.instructions, result.cycles, true, result.last_fetch_end};
+    expectIdentical(ref, ref_totals, native, native_totals);
+}
+
+TEST(NativeJitUnifiedTest, NarrowWideAndShiftedScalarAccessesRetireNatively) {
+    // Invariant: narrow/wide backed accesses and shifted register offsets all
+    // retire natively. Pre/post indexing and flash reads are covered by the
+    // existing CcmAndFlashLoadsAndWritebackMatchInterpreter case.
+    if (!NativeJit::hostSupported()) GTEST_SKIP() << "native emitter unavailable";
+    const std::vector<std::uint16_t> code = {
+        0x7006U,          // 0x00: strb r6, [r0]
+        0x7802U,          // 0x02: ldrb r2, [r0]
+        0x8046U,          // 0x04: strh r6, [r0, #2]
+        0x8844U,          // 0x06: ldrh r4, [r0, #2]
+        0xF8C5U, 0x1100U, // 0x08: str.w r1, [r5, #0x100]
+        0xF8D5U, 0xC100U, // 0x0C: ldr.w r12, [r5, #0x100]
+        0xF843U, 0x1027U, // 0x10: str.w r1, [r3, r7, lsl #2]
+        0xF853U, 0xB027U, // 0x14: ldr.w r11, [r3, r7, lsl #2]
+        0xF990U, 0x8000U, // 0x18: ldrsb.w r8, [r0]
+        0xF9B0U, 0x9002U, // 0x1C: ldrsh.w r9, [r0, #2]
+        0xBE00U,          // 0x20: bkpt #0
+    };
+    constexpr std::uint64_t kNative = 10U;
+    const auto prepare = [](Machine& machine, const std::uint32_t base) {
+        auto& state = machine.cpu->state();
+        state.r[0] = base;
+        state.r[1] = 0x11223344U;
+        state.r[3] = base + 0x40U;
+        state.r[5] = base + 0x80U;
+        state.r[6] = 0x0000A5C3U;
+        state.r[7] = 4U;
+    };
+    for (const auto& [base, with_ccm] : std::array<std::pair<std::uint32_t, bool>, 2>{
+             {{kSramBase + 0x200U, false}, {kCcmBase + 0x200U, true}}}) {
+        SCOPED_TRACE(base);
+        Machine native(code, with_ccm);
+        prepare(native, base);
+        NativeJit jit;
+        const auto result = jit.execute(
+            native.cpu->state(), native.bus, 100U, 10000U, 1U, 0U, 1U, false, 0U);
+        EXPECT_EQ(result.reason, NativeExitReason::fallback);
+        EXPECT_EQ(result.instructions, kNative);
+        EXPECT_EQ(result.last_instr_addr, kFlashBase + 0x1CU);
+        EXPECT_EQ(result.last_fetch_end, kFlashBase + 0x20U);
+        EXPECT_EQ(jit.stats().instructions, kNative);
+        EXPECT_EQ(native.cpu->state().r[2], 0xC3U);
+        EXPECT_EQ(native.cpu->state().r[4], 0xA5C3U);
+        EXPECT_EQ(native.cpu->state().r[8], 0xFFFFFFC3U);
+        EXPECT_EQ(native.cpu->state().r[9], 0xFFFFA5C3U);
+        EXPECT_EQ(native.cpu->state().r[11], 0x11223344U);
+        EXPECT_EQ(native.cpu->state().r[12], 0x11223344U);
+
+        Machine ref(code, with_ccm);
+        prepare(ref, base);
+        const auto ref_totals = runInterpreter(ref, kNative, 10000U, 0U, 1U);
+        const RunTotals native_totals{
+            result.instructions, result.cycles, true, result.last_fetch_end};
+        expectIdentical(ref, ref_totals, native, native_totals);
+        const auto byte = native.bus.read8(base, {});
+        const auto half = native.bus.read16(base + 2U, {});
+        const auto shifted = native.bus.read32(base + 0x50U, {});
+        const auto wide = native.bus.read32(base + 0x180U, {});
+        ASSERT_TRUE(static_cast<bool>(byte) && static_cast<bool>(half)
+            && static_cast<bool>(shifted) && static_cast<bool>(wide));
+        EXPECT_EQ(byte.value(), 0xC3U);
+        EXPECT_EQ(half.value(), 0xA5C3U);
+        EXPECT_EQ(shifted.value(), 0x11223344U);
+        EXPECT_EQ(wide.value(), 0x11223344U);
+    }
+}
+
+TEST(NativeJitUnifiedTest, RegisterRorAndSimpleThumbShiftsRetireNatively) {
+    // Invariant: each one-op shift case matches the interpreter's value and
+    // exact NZCV, including carry-in and carry-out edges. Falling back for an
+    // unusual register count is allowed; in-range cases must retire natively.
+    if (!NativeJit::hostSupported()) GTEST_SKIP() << "native emitter unavailable";
+
+    const auto run_case = [](const std::uint16_t first, const std::uint16_t second,
+                             const std::uint32_t value, const std::uint32_t count,
+                             const bool carry, const bool value_in_r1,
+                             const bool expect_native) {
+        std::vector<std::uint16_t> code{first};
+        if (second != 0U) code.push_back(second);
+        code.push_back(0xBE00U);
+        Machine ref(code), got(code);
+        for (Machine* machine : {&ref, &got}) {
+            machine->cpu->state().r[0] = value_in_r1 ? 0U : value;
+            machine->cpu->state().r[1] = value_in_r1 ? value : count;
+            machine->cpu->state().xpsr = xpsr_t | (carry ? 0x20000000U : 0U);
+        }
+        NativeJit jit;
+        const auto rt = runInterpreter(ref, 1U, 1000U, 0U, 1U);
+        const auto gt = runWithJit(got, jit, 1U, 1000U, 0U, 1U);
+        expectIdentical(ref, rt, got, gt);
+        if (expect_native) EXPECT_EQ(jit.stats().instructions, 1U);
+    };
+
+    const std::array<std::uint16_t, 4> register_ops{
+        0x4088U, // lsls r0, r1
+        0x40C8U, // lsrs r0, r1
+        0x4108U, // asrs r0, r1
+        0x41C8U, // rors r0, r1
+    };
+    const std::array<std::uint16_t, 3> immediate_bases{
+        0x0000U, // lsls r0, r0, #imm5
+        0x0800U, // lsrs r0, r0, #imm5 (0 means 32)
+        0x1000U, // asrs r0, r0, #imm5 (0 means 32)
+    };
+    const std::array<std::uint32_t, 6> register_counts{0U, 1U, 31U, 32U, 33U, 255U};
+    const std::array<std::uint32_t, 3> immediate_counts{0U, 1U, 31U};
+
+    for (std::size_t kind = 0U; kind < register_ops.size(); ++kind) {
+        for (const std::uint32_t count : register_counts) {
+            for (const bool carry : {false, true}) {
+                SCOPED_TRACE(kind);
+                SCOPED_TRACE(count);
+                SCOPED_TRACE(carry);
+                run_case(register_ops[kind], 0U, 0x80000001U, count, carry, false,
+                         count > 0U && count < 32U);
+            }
+        }
+        if (kind == immediate_bases.size()) continue; // no 16-bit immediate ROR
+        for (const std::uint32_t count : immediate_counts) {
+            for (const bool carry : {false, true}) {
+                SCOPED_TRACE(kind);
+                SCOPED_TRACE(count);
+                SCOPED_TRACE(carry);
+                run_case(static_cast<std::uint16_t>(immediate_bases[kind] | (count << 6U)),
+                         0U, 0x80000001U, 0U, carry, false, count != 0U);
+            }
+        }
+    }
+    for (const std::uint32_t value : {0x80000000U, 1U}) {
+        for (const bool carry : {false, true}) {
+            SCOPED_TRACE(value);
+            SCOPED_TRACE(carry);
+            run_case(0xEA5FU, 0x0031U, value, 0U, carry, true, true); // rrxs r0, r1
+        }
+    }
+}
+
+TEST(NativeJitUnifiedTest, GuardedMemoryAccessRetiresExactPrefix) {
+    // Invariant: a boundary-crossing or MMIO access exits at its own boundary
+    // after the supported prefix retires; it is never a whole-block fallback,
+    // and native code must not read MMIO before the checked tail runs.
+    if (!NativeJit::hostSupported()) GTEST_SKIP() << "native emitter unavailable";
+    const std::vector<std::uint16_t> code = {
+        0x3001U, // 0x00: adds r0, #1
+        0x6008U, // 0x02: str r0, [r1]
+        0x681AU, // 0x04: ldr r2, [r3]  (sram end crossing or MMIO)
+        0x3001U, // 0x06: adds r0, #1  (must not execute)
+        0xBE00U, // 0x08: bkpt #0
+    };
+    struct Case {
+        const char* name;
+        std::uint32_t target;
+        bool mmio;
+    };
+    const std::array<Case, 2> cases{{
+        {"sram-end-crossing", kSramBase + kSramSize - 2U, false},
+        {"mmio", kMmioBase, true},
+    }};
+    const auto prepare = [](Machine& machine, const std::uint32_t target) {
+        auto& state = machine.cpu->state();
+        state.r[0] = 0x10U;
+        state.r[1] = kSramBase + 0x100U;
+        state.r[2] = 0xCAFEBABEU;
+        state.r[3] = target;
+    };
+    for (const auto& test : cases) {
+        SCOPED_TRACE(test.name);
+        Machine native(code);
+        prepare(native, test.target);
+        PrefixMmio device;
+        if (test.mmio) {
+            ASSERT_TRUE(native.bus.mapMmio(kMmioBase, 0x100U, device, "prefix-mmio").hasValue());
+        }
+        NativeJit jit;
+        const auto result = jit.execute(
+            native.cpu->state(), native.bus, 100U, 10000U, 1U, 2U, 5U, false, 0U);
+        EXPECT_EQ(result.reason, NativeExitReason::fallback);
+        EXPECT_TRUE(result.retired_any);
+        EXPECT_EQ(result.instructions, 2U);
+        EXPECT_EQ(result.last_instr_addr, kFlashBase + 0x02U);
+        EXPECT_EQ(result.last_fetch_end, kFlashBase + 0x04U);
+        EXPECT_EQ(native.cpu->state().r[15], kFlashBase + 0x04U);
+        EXPECT_EQ(native.cpu->state().r[0], 0x11U);
+        EXPECT_EQ(native.cpu->state().r[2], 0xCAFEBABEU);
+        EXPECT_EQ(native.cpu->state().xpsr & 0xF0000000U, 0x00000000U);
+        EXPECT_EQ(jit.stats().instructions, 2U);
+        const auto stored = native.bus.read32(kSramBase + 0x100U, {});
+        ASSERT_TRUE(static_cast<bool>(stored));
+        EXPECT_EQ(stored.value(), 0x11U);
+        if (test.mmio) {
+            EXPECT_EQ(device.reads, 0U);
+            EXPECT_EQ(device.writes, 0U);
+        }
+
+        Machine ref(code);
+        prepare(ref, test.target);
+        const auto ref_totals = runInterpreter(ref, 2U, 10000U, 2U, 5U);
+        const RunTotals native_totals{
+            result.instructions, result.cycles, true, result.last_fetch_end};
+        expectIdentical(ref, ref_totals, native, native_totals);
     }
 }
 

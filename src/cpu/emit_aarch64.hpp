@@ -6,6 +6,7 @@
 
 #include "fil/cpu/cortex_m4.hpp"
 #include "fil/cpu/native_jit.hpp"
+#include "transfer.hpp"
 
 #include <bit>
 #include <cstddef>
@@ -300,7 +301,7 @@ inline void updateNZConstCarry(Assembler& a, const std::uint32_t res, const bool
 // Compute shifted Rm into w16; if `need_carry`, sets w1 bit 0 = shifter carry.
 inline void emitShiftedOperand(Assembler& a, const DecodedInstruction& d, const bool need_carry) {
     const auto rm = guestReg(d.rm);
-    if (d.shift_amount == 0U) {
+    if (d.shift_amount == 0U && d.shift_type != ShiftType::rrx) {
         a.movW(16U, rm);
         return;
     }
@@ -645,6 +646,7 @@ inline bool emitRegion(
     const std::vector<JitBasicBlock>& blocks,
     const std::uint32_t code_base,
     const std::uint32_t code_size,
+    const std::uint32_t seq_stall,
     const std::uint32_t nonseq_delta,
     std::vector<std::uint32_t>& out_words,
     std::vector<std::size_t>& out_block_word_offsets
@@ -828,11 +830,8 @@ inline bool emitRegion(
             }
 
             // Memory & stack operations
-            const bool is_scalar_mem = !op.is_literal_load
-                && (d.kind == InstrKind::ldr || d.kind == InstrKind::str
-                    || d.kind == InstrKind::ldrb || d.kind == InstrKind::strb
-                    || d.kind == InstrKind::ldrh || d.kind == InstrKind::strh
-                    || d.kind == InstrKind::ldrsb || d.kind == InstrKind::ldrsh);
+            const auto access = detail::scalarTransfer(d.kind);
+            const bool is_scalar_mem = access.width != 0U && !op.is_literal_load;
             const bool is_stack = d.kind == InstrKind::push || d.kind == InstrKind::pop;
             const bool is_multi = d.kind == InstrKind::ldm || d.kind == InstrKind::stm;
 
@@ -846,10 +845,7 @@ inline bool emitRegion(
                 if (is_scalar_mem) {
                     const auto rn = guestReg(d.rn);
                     const auto rt = guestReg(d.rd);
-                    const bool is_load = d.kind != InstrKind::str && d.kind != InstrKind::strb && d.kind != InstrKind::strh;
-                    const std::uint32_t width = (d.kind == InstrKind::ldrb || d.kind == InstrKind::strb || d.kind == InstrKind::ldrsb) ? 1U
-                        : (d.kind == InstrKind::ldrh || d.kind == InstrKind::strh || d.kind == InstrKind::ldrsh) ? 2U : 4U;
-                    const bool sign_ext = d.kind == InstrKind::ldrsb || d.kind == InstrKind::ldrsh;
+                    const auto [width, is_load, sign_ext] = access;
 
                     // Compute effective address in w0 (and updated base in w1 if post-indexed writeback)
                     if (d.form == OperandForm::register_value) {
@@ -979,28 +975,7 @@ inline bool emitRegion(
             } else {
                 emitAluOp(a, op, host_flags_live);
             }
-            // Account prefix cycles up to this instruction (for fallback stubs of later ops).
-            prefix_cycles += op.base_cycles + (oi == 0U ? 0U : (blk.seq_cycles == 0U ? 0U : 0U));
-            // Note: seq_stall per op is folded into prefix_cycles below!
-            // Recompute exact sequential stall from block total if needed:
-            (void)prefix_cycles;
-        }
-
-        // Fix exact prefix_cycles for any fallback stubs added in this block.
-        if (!fallback_stubs.empty()) {
-            // Compute exact per-op seq stall from blk.seq_cycles - sum(base_cycles).
-            std::uint32_t sum_base = 0U;
-            for (const auto& op : blk.ops) sum_base += op.base_cycles;
-            const std::uint32_t seq_stall = (blk.seq_cycles >= sum_base && n_ops > 0U)
-                ? (blk.seq_cycles - sum_base) / n_ops : 0U;
-            for (auto it = fallback_stubs.rbegin(); it != fallback_stubs.rend(); ++it) {
-                if (it->exit_pc < blk.start_pc || it->exit_pc >= blk.end_pc) break;
-                std::uint32_t pc_cyc = 0U;
-                for (std::uint32_t k = 0U; k < it->prefix_count; ++k) {
-                    pc_cyc += blk.ops[k].base_cycles + seq_stall;
-                }
-                it->prefix_cycles = pc_cyc;
-            }
+            prefix_cycles += op.base_cycles + seq_stall;
         }
 
         // --- Emit block terminator ---

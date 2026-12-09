@@ -85,6 +85,9 @@ std::vector<JitBasicBlock> buildBlocks(
         if (!inCode(pc, size)) return false;
         const auto decoded = wide ? decode32(first, readHalfword(code, off + 2U)) : decode16(first);
         if (!decoded || !NativeJit::supportsInstruction(*decoded)) return false;
+#if defined(FIL_NATIVE_JIT_X86_64)
+        if (!x86_64::canEmit(*decoded)) return false;
+#endif
         out = {};
         out.decoded = *decoded;
         out.pc = pc;
@@ -373,7 +376,8 @@ struct NativeJit::Impl {
 #if defined(FIL_NATIVE_JIT_AARCH64)
         std::vector<std::uint32_t> words;
         std::vector<std::size_t> word_offsets;
-        if (!aarch64::emitRegion(blocks, base, cur_code_size, delta, words, word_offsets)) {
+        if (!aarch64::emitRegion(blocks, base, cur_code_size, cur_seq_stall, delta,
+                                words, word_offsets)) {
             return false;
         }
         installed = installCode(words.data(), words.size() * sizeof(std::uint32_t));
@@ -385,7 +389,8 @@ struct NativeJit::Impl {
         stats.bytes_emitted += words.size() * sizeof(std::uint32_t);
 #elif defined(FIL_NATIVE_JIT_X86_64)
         std::vector<std::uint8_t> code_bytes;
-        if (!x86_64::emitRegion(blocks, base, cur_code_size, delta, code_bytes, block_byte_offsets)) {
+        if (!x86_64::emitRegion(blocks, base, cur_code_size, cur_seq_stall, delta,
+                               code_bytes, block_byte_offsets)) {
             return false;
         }
         installed = installCode(code_bytes.data(), code_bytes.size());

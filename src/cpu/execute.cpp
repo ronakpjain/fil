@@ -410,12 +410,11 @@ StopReason CortexM4::execute(const DecodedInstruction& d, DiagnosticSnapshot& di
     case InstrKind::ldr: case InstrKind::str: case InstrKind::ldrb: case InstrKind::strb:
     case InstrKind::ldrh: case InstrKind::strh: case InstrKind::ldrsb: case InstrKind::ldrsh: {
         const auto [addr, wb] = detail::singleTransferAddress(state_, d);
-        const bool store = d.kind == InstrKind::str || d.kind == InstrKind::strb || d.kind == InstrKind::strh;
-        const std::uint32_t w = (d.kind == InstrKind::ldr || d.kind == InstrKind::str) ? 4U
-            : (d.kind == InstrKind::ldrh || d.kind == InstrKind::strh || d.kind == InstrKind::ldrsh) ? 2U : 1U;
+        const auto access = detail::scalarTransfer(d.kind);
+        const std::uint32_t w = access.width;
         if (unalign_trp && w > 1U && alignFault(addr, w - 1U)) return StopReason::step_complete;
-        const mem::AccessContext ctx{store ? mem::AccessType::data_write : mem::AccessType::data_read, state_.currentInstrAddr(), true};
-        if (store) {
+        const mem::AccessContext ctx{access.load ? mem::AccessType::data_read : mem::AccessType::data_write, state_.currentInstrAddr(), true};
+        if (!access.load) {
             if (const auto err = writeMem(addr, w, state_.readRegister(d.rd), ctx, "store failed")) return *err;
         } else {
             std::uint32_t val = 0U;

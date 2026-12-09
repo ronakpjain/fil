@@ -128,7 +128,7 @@ public:
     /** @brief True when the host architecture has a native code emitter. */
     [[nodiscard]] static bool hostSupported() noexcept;
 
-    /** @brief True when `op` can be emitted natively inside a basic block. */
+    /** @brief True when `op` has a form eligible for native compilation on at least one backend. */
     [[nodiscard]] static bool supportsInstruction(const DecodedInstruction& op) noexcept;
 
     /** @brief Discards all compiled regions (e.g. after reset or flash write). */
@@ -139,6 +139,8 @@ public:
      *
      * Lazily compiles reachable blocks from Flash for the current
      * `(exec_generation, flash_generation, seq_stall, nonseq_stall)` key.
+     * The caller must use checked execution when architectural alignment
+     * traps or detailed data-bus timing are enabled.
      * Always leaves `cpu` at an exact architectural instruction boundary.
      */
     [[nodiscard]] NativeRunResult execute(
