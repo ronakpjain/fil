@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <gtest/gtest.h>
 
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <filesystem>
@@ -133,6 +134,52 @@ bool configureSysTickIdleLoop(
         && board->memory().write32(0xe000e010U, 7U).hasValue();
 }
 
+
+using LoadedWorld = fil::Result<std::unique_ptr<fil::sim::World>>;
+
+/** @brief Loads the same network twice (reference and candidate worlds). */
+std::pair<LoadedWorld, LoadedWorld> loadWorldPair(const fil::config::NetworkConfig& config) {
+    auto first = fil::sim::World::load(config);
+    auto second = fil::sim::World::load(config);
+    EXPECT_TRUE(first && second);
+    return {std::move(first), std::move(second)};
+}
+
+/** @brief Checks the aggregate counters shared by exact/candidate run comparisons. */
+void expectSameRunCounters(const fil::sim::WorldRunResult& actual,
+                           const fil::sim::WorldRunResult& expected,
+                           const bool check_reason = false) {
+    if (check_reason) EXPECT_EQ(actual.reason, expected.reason);
+    EXPECT_EQ(actual.instructions, expected.instructions);
+    EXPECT_EQ(actual.cycles, expected.cycles);
+    EXPECT_EQ(actual.end_time_ns, expected.end_time_ns);
+}
+
+/** @brief Checks byte-identical trace output between two worlds. */
+void expectSameTrace(const fil::sim::World& actual, const fil::sim::World& expected) {
+    EXPECT_EQ(actual.trace().jsonLines(), expected.trace().jsonLines());
+}
+
+/** @brief Checks full CPU state equality for each named board in both worlds. */
+template <typename Names>
+void expectSameBoardStates(fil::sim::World& actual, fil::sim::World& expected, const Names& names) {
+    for (const auto& name : names) {
+        EXPECT_TRUE(fil::cpu::bitwiseEqual(actual.board(name)->cpu().state(),
+                                           expected.board(name)->cpu().state()));
+    }
+}
+
+/** @brief Checks counters, trace, and per-board CPU state for an equivalent run pair. */
+template <typename Names>
+void expectEquivalentRun(const fil::sim::WorldRunResult& actual,
+                         const fil::sim::WorldRunResult& expected,
+                         fil::sim::World& actual_world, fil::sim::World& expected_world,
+                         const Names& names, const bool check_reason = false) {
+    expectSameRunCounters(actual, expected, check_reason);
+    expectSameTrace(actual_world, expected_world);
+    expectSameBoardStates(actual_world, expected_world, names);
+}
+
 TEST(WorldTimeTest, FailedConditionalPreservesInstructionBudgetCuts) {
     TempWorldTimeConfigs files;
     const auto alpha = files.writeBoard("alpha.json", "alpha");
@@ -159,12 +206,8 @@ TEST(WorldTimeTest, FailedConditionalPreservesInstructionBudgetCuts) {
         const auto reference = exact.value()->run(options);
         const auto actual = candidate.value()->run(options);
         ASSERT_TRUE(reference && actual);
-        EXPECT_EQ(actual.value().instructions, reference.value().instructions);
-        EXPECT_EQ(actual.value().cycles, reference.value().cycles);
-        EXPECT_EQ(actual.value().end_time_ns, reference.value().end_time_ns);
-        EXPECT_TRUE(fil::cpu::bitwiseEqual(candidate.value()->board("alpha")->cpu().state(),
-                                         exact.value()->board("alpha")->cpu().state()));
-        EXPECT_EQ(candidate.value()->trace().jsonLines(), exact.value()->trace().jsonLines());
+        expectEquivalentRun(actual.value(), reference.value(),
+                            *candidate.value(), *exact.value(), std::array{"alpha"});
     }
 }
 
@@ -384,10 +427,8 @@ TEST(WorldTimeTest, LockstepRequiresAProvenPureBlock) {
     options.detect_spin = true; // Disables bursts; retains exact dispatch timing.
     const auto exact_result = exact.value()->run(options);
     ASSERT_TRUE(lockstep_result && exact_result);
-    EXPECT_EQ(lockstep_result.value().instructions, exact_result.value().instructions);
-    EXPECT_EQ(lockstep_result.value().cycles, exact_result.value().cycles);
-    EXPECT_EQ(lockstep_result.value().end_time_ns, exact_result.value().end_time_ns);
-    EXPECT_EQ(lockstep.value()->trace().jsonLines(), exact.value()->trace().jsonLines());
+    expectSameRunCounters(lockstep_result.value(), exact_result.value());
+    expectSameTrace(*lockstep.value(), *exact.value());
 }
 
 TEST(WorldTimeTest, SharedEventsKeepTheirExactDeadlines) {
@@ -481,8 +522,6 @@ TEST(WorldTimeTest, AcceleratedPhaseMismatchedLoopsMatchExactExecution) {
 
 
 
-void warmJit(fil::sim::Board&) {}
-
 TEST(WorldTimeTest, CompactFrontierMatchesGeneralSchedulerAcrossPaddingBoundary) {
     for (const std::size_t count : {1U, 6U, 8U, 9U}) {
         SCOPED_TRACE(count);
@@ -517,15 +556,8 @@ TEST(WorldTimeTest, CompactFrontierMatchesGeneralSchedulerAcrossPaddingBoundary)
         const auto result = compact.value()->run(options);
         const auto reference = general.value()->run(options);
         ASSERT_TRUE(result && reference);
-        EXPECT_EQ(result.value().reason, reference.value().reason);
-        EXPECT_EQ(result.value().instructions, reference.value().instructions);
-        EXPECT_EQ(result.value().cycles, reference.value().cycles);
-        EXPECT_EQ(result.value().end_time_ns, reference.value().end_time_ns);
-        EXPECT_EQ(compact.value()->trace().jsonLines(), general.value()->trace().jsonLines());
-        for (const auto& name : names) {
-            EXPECT_TRUE(fil::cpu::bitwiseEqual(compact.value()->board(name)->cpu().state(),
-                general.value()->board(name)->cpu().state()));
-        }
+        expectEquivalentRun(result.value(), reference.value(),
+                            *compact.value(), *general.value(), names, true);
     }
 }
 
@@ -549,91 +581,74 @@ TEST(WorldTimeTest, CompactQuantumMatchesGeneralAtSaturatedClock) {
     const auto result = compact.value()->run(options);
     const auto reference = general.value()->run(options);
     ASSERT_TRUE(result && reference);
-    EXPECT_EQ(result.value().reason, reference.value().reason);
-    EXPECT_EQ(result.value().instructions, reference.value().instructions);
-    EXPECT_EQ(result.value().cycles, reference.value().cycles);
-    EXPECT_EQ(result.value().end_time_ns, reference.value().end_time_ns);
+    expectSameRunCounters(result.value(), reference.value(), true);
     EXPECT_EQ(result.value().dispatches, result.value().instructions);
-    for (const auto name : {"saturated-alpha", "saturated-beta"}) {
-        EXPECT_TRUE(fil::cpu::bitwiseEqual(compact.value()->board(name)->cpu().state(),
-            general.value()->board(name)->cpu().state()));
-    }
+    expectSameBoardStates(*compact.value(), *general.value(),
+                          std::array{"saturated-alpha", "saturated-beta"});
 }
 
-TEST(WorldTimeTest, SynchronizedPureJitBlocksMatchInterpreter) {
-    TempWorldTimeConfigs files;
-    const auto config = files.network({
-        files.writeBoard("sync-alpha.json", "sync-alpha"),
-        files.writeBoard("sync-beta.json", "sync-beta")});
-    auto exact = fil::sim::World::load(config);
-    auto jit = fil::sim::World::load(config);
-    ASSERT_TRUE(exact && jit);
-    for (const auto name : {"sync-alpha", "sync-beta"}) {
-        ASSERT_TRUE(installIdleLoop(*exact.value(), name, 6U));
-        ASSERT_TRUE(installIdleLoop(*jit.value(), name, 6U));
-    }
-    const auto schedule = [](fil::sim::World& world) {
-        static_cast<void>(world.eventLoop().scheduleAt(100U, [&world] {
-            world.trace().record(world.eventLoop().now(), "test", "synchronized-wake",
-                {{"pc", std::to_string(world.board("sync-alpha")->cpu().state().r[15])}});
-            static_cast<void>(world.eventLoop().scheduleAt(150U, [&world] {
-                world.board("sync-beta")->cpu().state().r[0] = 42U;
-                world.trace().record(world.eventLoop().now(), "test", "synchronized-followup",
-                    {{"pc", std::to_string(world.board("sync-beta")->cpu().state().r[15])}});
-            }));
-        }));
+TEST(WorldTimeTest, SynchronizedJitMatchesInterpreterAcrossLaneShapes) {
+    struct LaneShape {
+        const char* label;
+        std::array<std::size_t, 2> nop_counts;
+        bool extreme_clock_on_second;
+        bool schedule_wake;
+        std::uint64_t duration_ns;
+        std::uint64_t max_instructions_per_board;
+        bool check_reason;
+        bool expect_exact_dispatches;
     };
-    schedule(*exact.value());
-    schedule(*jit.value());
-    auto options = runOptions(1'000'000U);
-    options.max_instructions_per_board = 5'003U;
-    options.enable_jit = false;
-    const auto reference = exact.value()->run(options);
-    options.enable_jit = true;
-    const auto result = jit.value()->run(options);
-    ASSERT_TRUE(reference && result);
-    EXPECT_EQ(result.value().reason, reference.value().reason);
-    EXPECT_EQ(result.value().instructions, reference.value().instructions);
-    EXPECT_EQ(result.value().cycles, reference.value().cycles);
-    EXPECT_EQ(result.value().end_time_ns, reference.value().end_time_ns);
-    EXPECT_EQ(result.value().exact_dispatches, result.value().instructions);
-    EXPECT_EQ(jit.value()->trace().jsonLines(), exact.value()->trace().jsonLines());
-    for (const auto name : {"sync-alpha", "sync-beta"}) {
-        EXPECT_TRUE(fil::cpu::bitwiseEqual(jit.value()->board(name)->cpu().state(),
-            exact.value()->board(name)->cpu().state()));
-    }
-}
-
-TEST(WorldTimeTest, SynchronizedJitAdmitsDifferentPurePrefixLengths) {
-    TempWorldTimeConfigs files;
-    const auto config = files.network({
-        files.writeBoard("prefix-long.json", "prefix-long"),
-        files.writeBoard("prefix-short.json", "prefix-short")});
-    auto exact = fil::sim::World::load(config);
-    auto jit = fil::sim::World::load(config);
-    ASSERT_TRUE(exact && jit);
-    for (auto* world : {exact.value().get(), jit.value().get()}) {
+    const std::array<LaneShape, 3> shapes{{
+        // Equal pure blocks with a scheduled wakeup that must not be crossed.
+        {"pure-blocks", {6U, 6U}, false, true, 1'000'000U, 5'003U, true, true},
         // Five one-cycle NOPs cost the same as one NOP plus a taken branch
         // (one + four cycles), but the two lanes need different prefix lengths.
-        ASSERT_TRUE(installIdleLoop(*world, "prefix-long", 5U));
-        ASSERT_TRUE(installIdleLoop(*world, "prefix-short", 1U));
-    }
-    auto options = runOptions(0U);
-    options.max_instructions_per_board = 100U;
-    options.enable_jit = false;
-    const auto reference = exact.value()->run(options);
-    options.enable_jit = true;
-    const auto result = jit.value()->run(options);
-    ASSERT_TRUE(reference && result);
-    EXPECT_EQ(result.value().reason, reference.value().reason);
-    EXPECT_EQ(result.value().instructions, reference.value().instructions);
-    EXPECT_EQ(result.value().cycles, reference.value().cycles);
-    EXPECT_EQ(result.value().end_time_ns, reference.value().end_time_ns);
-    EXPECT_EQ(result.value().exact_dispatches, result.value().instructions);
-    EXPECT_EQ(jit.value()->trace().jsonLines(), exact.value()->trace().jsonLines());
-    for (const auto name : {"prefix-long", "prefix-short"}) {
-        EXPECT_TRUE(fil::cpu::bitwiseEqual(jit.value()->board(name)->cpu().state(),
-            exact.value()->board(name)->cpu().state()));
+        {"different-prefix-lengths", {5U, 1U}, false, false, 0U, 100U, true, true},
+        // Divergent lane clocks: beta holds an extreme 1016 MHz graph rate.
+        {"divergent-clocks", {6U, 4U}, true, false, 100'001U, 501U, false, false},
+    }};
+    for (const auto& shape : shapes) {
+        SCOPED_TRACE(shape.label);
+        TempWorldTimeConfigs files;
+        const auto config = files.network({
+            files.writeBoard("alpha.json", "alpha"), files.writeBoard("beta.json", "beta")});
+        auto [exact, jit] = loadWorldPair(config);
+        ASSERT_TRUE(exact && jit);
+        for (auto* world : {exact.value().get(), jit.value().get()}) {
+            ASSERT_TRUE(installIdleLoop(*world, "alpha", shape.nop_counts[0]));
+            ASSERT_TRUE(installIdleLoop(*world, "beta", shape.nop_counts[1]));
+            if (shape.extreme_clock_on_second) {
+                ASSERT_TRUE(selectExtremePllClock(*world, "beta"));
+            }
+        }
+        if (shape.schedule_wake) {
+            const auto schedule = [](fil::sim::World& world) {
+                static_cast<void>(world.eventLoop().scheduleAt(100U, [&world] {
+                    world.trace().record(world.eventLoop().now(), "test", "synchronized-wake",
+                        {{"pc", std::to_string(world.board("alpha")->cpu().state().r[15])}});
+                    static_cast<void>(world.eventLoop().scheduleAt(150U, [&world] {
+                        world.board("beta")->cpu().state().r[0] = 42U;
+                        world.trace().record(world.eventLoop().now(), "test", "synchronized-followup",
+                            {{"pc", std::to_string(world.board("beta")->cpu().state().r[15])}});
+                    }));
+                }));
+            };
+            schedule(*exact.value());
+            schedule(*jit.value());
+        }
+        auto options = runOptions(shape.duration_ns);
+        options.max_instructions_per_board = shape.max_instructions_per_board;
+        options.enable_jit = false;
+        const auto reference = exact.value()->run(options);
+        options.enable_jit = true;
+        const auto result = jit.value()->run(options);
+        ASSERT_TRUE(reference && result);
+        expectEquivalentRun(result.value(), reference.value(),
+                            *jit.value(), *exact.value(), std::array{"alpha", "beta"},
+                            shape.check_reason);
+        if (shape.expect_exact_dispatches) {
+            EXPECT_EQ(result.value().exact_dispatches, result.value().instructions);
+        }
     }
 }
 
@@ -657,8 +672,6 @@ TEST(WorldTimeTest, SynchronizedJitMatchesMemoryStepToPureBatch) {
         memory_board->cpu().state().r[1] = data_address;
         ASSERT_TRUE(installIdleLoop(*world, "pure-batch", 2U));
     }
-    warmJit(*jit.value()->board("memory-step"));
-    warmJit(*jit.value()->board("pure-batch"));
 
     auto options = runOptions(0U);
     options.max_instructions_per_board = 100U;
@@ -667,49 +680,12 @@ TEST(WorldTimeTest, SynchronizedJitMatchesMemoryStepToPureBatch) {
     options.enable_jit = true;
     const auto result = jit.value()->run(options);
     ASSERT_TRUE(reference && result);
-    EXPECT_EQ(result.value().instructions, reference.value().instructions);
-    EXPECT_EQ(result.value().cycles, reference.value().cycles);
-    EXPECT_EQ(result.value().end_time_ns, reference.value().end_time_ns);
+    expectSameRunCounters(result.value(), reference.value());
     EXPECT_GE(result.value().dispatches, reference.value().dispatches)
         << "a memory step must not share a frontier with another lane's pure batch";
     EXPECT_EQ(jit.value()->board("memory-step")->cpu().state().r[0], 0x12345678U);
-    EXPECT_EQ(jit.value()->trace().jsonLines(), exact.value()->trace().jsonLines());
-    for (const auto name : {"memory-step", "pure-batch"}) {
-        EXPECT_TRUE(fil::cpu::bitwiseEqual(jit.value()->board(name)->cpu().state(),
-            exact.value()->board(name)->cpu().state()));
-    }
-}
-
-TEST(WorldTimeTest, JitPreservesDivergentLaneClocksAndBlockCosts) {
-    TempWorldTimeConfigs files;
-    const auto config = files.network({
-        files.writeBoard("mixed-alpha.json", "mixed-alpha"),
-        files.writeBoard("mixed-beta.json", "mixed-beta")});
-    auto exact = fil::sim::World::load(config);
-    auto jit = fil::sim::World::load(config);
-    ASSERT_TRUE(exact && jit);
-    for (auto* world : {exact.value().get(), jit.value().get()}) {
-        ASSERT_TRUE(installIdleLoop(*world, "mixed-alpha", 6U));
-        ASSERT_TRUE(installIdleLoop(*world, "mixed-beta", 4U));
-        ASSERT_TRUE(selectExtremePllClock(*world, "mixed-beta"));
-    }
-    warmJit(*jit.value()->board("mixed-alpha"));
-    warmJit(*jit.value()->board("mixed-beta"));
-    auto options = runOptions(100'001U);
-    options.max_instructions_per_board = 501U;
-    options.enable_jit = false;
-    const auto reference = exact.value()->run(options);
-    options.enable_jit = true;
-    const auto result = jit.value()->run(options);
-    ASSERT_TRUE(reference && result);
-    EXPECT_EQ(result.value().instructions, reference.value().instructions);
-    EXPECT_EQ(result.value().cycles, reference.value().cycles);
-    EXPECT_EQ(result.value().end_time_ns, reference.value().end_time_ns);
-    for (const auto name : {"mixed-alpha", "mixed-beta"}) {
-        EXPECT_TRUE(fil::cpu::bitwiseEqual(jit.value()->board(name)->cpu().state(),
-            exact.value()->board(name)->cpu().state()));
-    }
-    EXPECT_EQ(jit.value()->trace().jsonLines(), exact.value()->trace().jsonLines());
+    expectSameTrace(*jit.value(), *exact.value());
+    expectSameBoardStates(*jit.value(), *exact.value(), std::array{"memory-step", "pure-batch"});
 }
 
 TEST(WorldTimeTest, StandaloneJitBlocksPreserveSysTickBoundaries) {
@@ -720,7 +696,6 @@ TEST(WorldTimeTest, StandaloneJitBlocksPreserveSysTickBoundaries) {
     ASSERT_TRUE(exact && jit);
     ASSERT_TRUE(configureSysTickIdleLoop(*exact.value(), "jit-tick", 6U));
     ASSERT_TRUE(configureSysTickIdleLoop(*jit.value(), "jit-tick", 6U));
-    warmJit(*jit.value()->board("jit-tick"));
     fil::sim::BoardRunOptions options;
     options.max_instructions = 1'000U;
     options.duration_ns = 10'001U;
@@ -754,7 +729,6 @@ TEST(WorldTimeTest, JitPreservesSmallBudgetsEventsAndSysTick) {
                 ASSERT_TRUE(installIdleLoop(*exact.value(), name, 6U));
                 ASSERT_TRUE(installIdleLoop(*jit.value(), name, 6U));
             }
-            warmJit(*jit.value()->board(name));
         }
         const auto schedule = [](fil::sim::World& world) {
             static_cast<void>(world.eventLoop().scheduleAt(100U, [&world] {
@@ -779,15 +753,8 @@ TEST(WorldTimeTest, JitPreservesSmallBudgetsEventsAndSysTick) {
         options.enable_jit = true;
         const auto result = jit.value()->run(options);
         ASSERT_TRUE(reference && result);
-        EXPECT_EQ(result.value().reason, reference.value().reason);
-        EXPECT_EQ(result.value().instructions, reference.value().instructions);
-        EXPECT_EQ(result.value().cycles, reference.value().cycles);
-        EXPECT_EQ(result.value().end_time_ns, reference.value().end_time_ns);
-        for (const auto name : {"jit-alpha", "jit-beta"}) {
-            EXPECT_TRUE(fil::cpu::bitwiseEqual(jit.value()->board(name)->cpu().state(),
-                exact.value()->board(name)->cpu().state()));
-        }
-        EXPECT_EQ(jit.value()->trace().jsonLines(), exact.value()->trace().jsonLines());
+        expectEquivalentRun(result.value(), reference.value(),
+                            *jit.value(), *exact.value(), std::array{"jit-alpha", "jit-beta"}, true);
         if (tick) EXPECT_GT(jit.value()->board("jit-alpha")->cpu().state().r[6], 0U);
         else for (const auto& board : result.value().boards) {
             EXPECT_EQ(board.result.instructions, 3U);
@@ -834,10 +801,7 @@ TEST(WorldTimeTest, CompactExactSchedulerMatchesGeneralWithEventsAndZeroTimeStep
             options.spin_threshold = std::numeric_limits<std::uint64_t>::max();
             const auto reference = general.value()->run(options);
             ASSERT_TRUE(candidate && reference);
-            EXPECT_EQ(candidate.value().reason, reference.value().reason);
-            EXPECT_EQ(candidate.value().end_time_ns, reference.value().end_time_ns);
-            EXPECT_EQ(candidate.value().instructions, reference.value().instructions);
-            EXPECT_EQ(candidate.value().cycles, reference.value().cycles);
+            expectSameRunCounters(candidate.value(), reference.value(), true);
             if (!jit) {
                 EXPECT_EQ(candidate.value().rounds, reference.value().rounds);
                 EXPECT_EQ(candidate.value().dispatches, reference.value().dispatches);
@@ -846,7 +810,7 @@ TEST(WorldTimeTest, CompactExactSchedulerMatchesGeneralWithEventsAndZeroTimeStep
                 EXPECT_LE(candidate.value().dispatches, reference.value().dispatches);
             }
             EXPECT_EQ(candidate.value().event_callbacks, reference.value().event_callbacks);
-            EXPECT_EQ(exact.value()->trace().jsonLines(), general.value()->trace().jsonLines());
+            expectSameTrace(*exact.value(), *general.value());
             for (std::size_t index = 0U; index < candidate.value().boards.size(); ++index) {
                 const auto& actual = candidate.value().boards[index];
                 const auto& expected = reference.value().boards[index];
@@ -891,11 +855,8 @@ TEST(WorldTimeTest, CompactExactSchedulerPreservesFailureDrainingAndBudgets) {
             options.spin_threshold = std::numeric_limits<std::uint64_t>::max();
             const auto reference = general.value()->run(options);
             ASSERT_TRUE(candidate && reference);
-            EXPECT_EQ(candidate.value().reason, reference.value().reason);
-            EXPECT_EQ(candidate.value().end_time_ns, reference.value().end_time_ns);
-            EXPECT_EQ(candidate.value().instructions, reference.value().instructions);
-            EXPECT_EQ(candidate.value().cycles, reference.value().cycles);
-            EXPECT_EQ(exact.value()->trace().jsonLines(), general.value()->trace().jsonLines());
+            expectSameRunCounters(candidate.value(), reference.value(), true);
+            expectSameTrace(*exact.value(), *general.value());
             for (std::size_t index = 0U; index < candidate.value().boards.size(); ++index) {
                 const auto& actual = candidate.value().boards[index];
                 const auto& expected = reference.value().boards[index];
@@ -916,14 +877,27 @@ TEST(WorldTimeTest, CompactExactSchedulerPreservesFailureDrainingAndBudgets) {
 
 TEST(WorldTimeTest, AdaptiveLaneSlotPolicyUsesMeasuredWorkAndSafeFallbacks) {
     using fil::sim::detail::laneActiveExecutionSlots;
-    EXPECT_EQ(laneActiveExecutionSlots({}, 8U), 0U);
-    EXPECT_EQ(laneActiveExecutionSlots({10U, 10U, 10U, 10U}, 8U), 4U);
-    EXPECT_EQ(laneActiveExecutionSlots({100U, 100U, 10U, 10U, 10U, 10U}, 8U), 3U);
-    EXPECT_EQ(laneActiveExecutionSlots({100U, 1U, 1U, 1U}, 3U), 2U);
-    EXPECT_EQ(laneActiveExecutionSlots({1U, 2U, 3U}, 2U), 2U);
-    EXPECT_EQ(laneActiveExecutionSlots({0U, 100U}, 8U), 8U);
-    EXPECT_EQ(laneActiveExecutionSlots({UINT64_MAX, 1U}, 8U), 8U);
-    EXPECT_EQ(laneActiveExecutionSlots({100U, 100U}, 0U), 0U);
+    struct SlotCase {
+        std::vector<std::uint64_t> work;
+        std::size_t available;
+        std::size_t expected;
+    };
+    const std::vector<SlotCase> cases{
+        {{}, 8U, 0U},
+        {{10U, 10U, 10U, 10U}, 8U, 4U},
+        {{100U, 100U, 10U, 10U, 10U, 10U}, 8U, 3U},
+        {{100U, 1U, 1U, 1U}, 3U, 2U},
+        {{1U, 2U, 3U}, 2U, 2U},
+        {{0U, 100U}, 8U, 8U},
+        {{UINT64_MAX, 1U}, 8U, 8U},
+        {{100U, 100U}, 0U, 0U},
+    };
+    for (const auto& slot_case : cases) {
+        SCOPED_TRACE(::testing::Message() << "work=" << slot_case.work.size()
+                                          << " available=" << slot_case.available);
+        EXPECT_EQ(laneActiveExecutionSlots(slot_case.work, slot_case.available),
+                  slot_case.expected);
+    }
 }
 
 TEST(WorldTimeTest, PersistentLaneWorkersJoinEveryWindowAndPropagateExceptions) {
@@ -1115,10 +1089,8 @@ TEST(WorldTimeTest, ParallelOwnerWindowsMatchSerialOwnerExecution) {
             EXPECT_EQ(actual.value().parallel_lanes, 2U);
         }
         EXPECT_EQ(expected.value().parallel_lanes, 0U);
-        EXPECT_EQ(actual.value().instructions, expected.value().instructions);
-        EXPECT_EQ(actual.value().cycles, expected.value().cycles);
+        expectSameRunCounters(actual.value(), expected.value());
         EXPECT_EQ(actual.value().event_callbacks, expected.value().event_callbacks);
-        EXPECT_EQ(actual.value().end_time_ns, expected.value().end_time_ns);
         for (const auto name : {"alpha", "beta"}) {
             EXPECT_TRUE(fil::cpu::bitwiseEqual(parallel.value()->board(name)->cpu().state(),
                                               serial.value()->board(name)->cpu().state()));
@@ -1232,10 +1204,7 @@ TEST(WorldTimeTest, OwnerRamRunnerMatchesCheckedMmioAndInterruptsAfterWarmup) {
         options.enable_jit = false;
         const auto expected = checked.value()->run(options);
         ASSERT_TRUE(actual && expected);
-        EXPECT_EQ(actual.value().reason, expected.value().reason);
-        EXPECT_EQ(actual.value().instructions, expected.value().instructions);
-        EXPECT_EQ(actual.value().cycles, expected.value().cycles);
-        EXPECT_EQ(actual.value().end_time_ns, expected.value().end_time_ns);
+        expectSameRunCounters(actual.value(), expected.value(), true);
         EXPECT_EQ(actual.value().event_callbacks, expected.value().event_callbacks);
         EXPECT_EQ(fast_observations, checked_observations);
         for (const auto name : {"alpha", "beta"}) {
@@ -1325,13 +1294,10 @@ TEST(WorldTimeTest, OwnerMmioReadsKeepUnchangedEventHorizonAndExactClock) {
         options.enable_jit = true;
         const auto result = jit.value()->run(options);
         ASSERT_TRUE(reference && result);
-        EXPECT_EQ(result.value().reason, reference.value().reason);
-        EXPECT_EQ(result.value().instructions, reference.value().instructions);
-        EXPECT_EQ(result.value().cycles, reference.value().cycles);
-        EXPECT_EQ(result.value().end_time_ns, reference.value().end_time_ns);
+        expectSameRunCounters(result.value(), reference.value(), true);
+        expectSameBoardStates(*jit.value(), *exact.value(), std::array{"alpha"});
         auto& a = *jit.value()->board("alpha");
         auto& b = *exact.value()->board("alpha");
-        EXPECT_TRUE(fil::cpu::bitwiseEqual(a.cpu().state(), b.cpu().state()));
         EXPECT_EQ(a.cpu().state().r, b.cpu().state().r);
         EXPECT_EQ(a.cpu().state().xpsr, b.cpu().state().xpsr);
         if (fil::cpu::NativeJit::hostSupported()) {
@@ -1368,14 +1334,9 @@ TEST(WorldTimeTest, IndependentWindowsPreserveLocalInterruptsAndInstructionBudge
         options.enable_parallel_lanes = false;
         const auto expected = lanes_reference.value()->run(options);
         ASSERT_TRUE(actual && expected);
-        EXPECT_EQ(actual.value().reason, expected.value().reason);
-        EXPECT_EQ(actual.value().instructions, expected.value().instructions);
-        EXPECT_EQ(actual.value().cycles, expected.value().cycles);
-        EXPECT_EQ(actual.value().end_time_ns, expected.value().end_time_ns);
-        for (const auto name : {"alpha", "beta"}) {
-            EXPECT_TRUE(fil::cpu::bitwiseEqual(independent.value()->board(name)->cpu().state(),
-                                              lanes_reference.value()->board(name)->cpu().state()));
-        }
+        expectSameRunCounters(actual.value(), expected.value(), true);
+        expectSameBoardStates(*independent.value(), *lanes_reference.value(),
+                              std::array{"alpha", "beta"});
         // The window-0 world is a different scheduler: it fast-forwards idle
         // time at every instruction boundary that the batched committed-span
         // executor in the independent path reaches later. Byte equality with it is

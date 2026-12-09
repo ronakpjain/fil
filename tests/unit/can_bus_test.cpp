@@ -4,12 +4,40 @@
 #include <gtest/gtest.h>
 
 #include <cstdint>
+#include <array>
+#include <string>
+#include <string_view>
 #include <limits>
 #include <vector>
 #include <thread>
 #include <algorithm>
 
 namespace {
+
+
+fil::devices::CanFrame makeFrame(const std::uint32_t id, const std::uint8_t dlc = 0U) {
+    fil::devices::CanFrame frame;
+    frame.id = id;
+    frame.dlc = dlc;
+    return frame;
+}
+
+/** @brief Attaches a node that ignores received frames. */
+auto attachSilent(fil::devices::VirtualCanBus& bus, const std::string_view name) {
+    return bus.attach(std::string(name), false, [](const auto&, auto) {});
+}
+
+/** @brief Timed bus wired to its own event loop. */
+struct TimedBusRig {
+    fil::sim::EventLoop loop;
+    fil::devices::VirtualCanBus bus;
+    explicit TimedBusRig(const std::string_view name, const std::uint32_t bitrate = 500'000U,
+                         const std::size_t capacity = 8U)
+        : bus(std::string(name), bitrate,
+              fil::devices::VirtualCanBus::DeliveryMode::timed, capacity) {
+        bus.setEventLoop(&loop);
+    }
+};
 
 TEST(CanBusTest, BroadcastsDeterministically) {
     fil::devices::VirtualCanBus bus("vehicle");
@@ -21,9 +49,7 @@ TEST(CanBusTest, BroadcastsDeterministically) {
     EXPECT_TRUE(first && second) << "attaches virtual CAN nodes";
     if (!first || !second) return;
 
-    fil::devices::CanFrame frame;
-    frame.id = 0x123U;
-    frame.dlc = 2;
+    auto frame = makeFrame(0x123U, 2U);
     frame.data[0] = 0xaaU;
     frame.data[1] = 0x55U;
     EXPECT_TRUE(bus.send(first.value(), frame, 100U).hasValue()) << "sends valid CAN frame";
@@ -50,8 +76,7 @@ TEST(CanBusTest, DeliveryBarrierPrecedesObserversAndCanBeRestored) {
         order.push_back(1);
     });
     EXPECT_FALSE(original);
-    fil::devices::CanFrame frame;
-    frame.id = 0x123U;
+    const auto frame = makeFrame(0x123U);
     EXPECT_FALSE(bus.send(999U, frame, 100U));
     EXPECT_TRUE(order.empty());
     ASSERT_TRUE(bus.send(sender.value(), frame, 100U));
@@ -64,9 +89,7 @@ TEST(CanBusTest, DeliveryBarrierPrecedesObserversAndCanBeRestored) {
 }
 
 TEST(CanBusTest, CountsStuffedClassicFramesAndIncludesIntermission) {
-    fil::devices::CanFrame frame;
-    frame.id = 0x123U;
-    frame.dlc = 7U;
+    auto frame = makeFrame(0x123U, 7U);
     for (std::size_t i = 0; i < 7U; ++i) frame.data[i] = 0U;
     const auto standard = fil::devices::classicCanStuffedFrameBits(frame);
     ASSERT_TRUE(standard);
@@ -88,19 +111,16 @@ TEST(CanBusTest, CountsStuffedClassicFramesAndIncludesIntermission) {
 }
 
 TEST(CanBusTest, TimedBusArbitratesAndBoundsQueuedRequests) {
-    fil::sim::EventLoop loop;
-    fil::devices::VirtualCanBus bus("timed", 500'000U,
-        fil::devices::VirtualCanBus::DeliveryMode::timed, 2U);
-    bus.setEventLoop(&loop);
+    TimedBusRig rig("timed", 500'000U, 2U);
+    auto& loop = rig.loop;
+    auto& bus = rig.bus;
     std::vector<std::uint64_t> received;
     std::vector<fil::devices::CanTraceRecord> records;
     bus.setTraceCallback([&](const auto& record) { records.push_back(record); });
     const auto node = bus.attach("receiver", false,
         [&](const auto&, const auto time) { received.push_back(time); });
     ASSERT_TRUE(node);
-    fil::devices::CanFrame frame;
-    frame.id = 0x123U;
-    frame.dlc = 7U;
+    auto frame = makeFrame(0x123U, 7U);
     for (std::size_t i = 0; i < 7U; ++i) frame.data[i] = 0U;
     ASSERT_TRUE(bus.inject(frame, 0U));
     ASSERT_TRUE(bus.inject(frame, 0U));
@@ -129,17 +149,15 @@ TEST(CanBusTest, TimedBusArbitratesAndBoundsQueuedRequests) {
 }
 
 TEST(CanBusTest, DetachingSenderCancelsItsInFlightFrame) {
-    fil::sim::EventLoop loop;
-    fil::devices::VirtualCanBus bus("timed", 500'000U,
-        fil::devices::VirtualCanBus::DeliveryMode::timed, 2U);
-    bus.setEventLoop(&loop);
+    TimedBusRig rig("timed", 500'000U, 2U);
+    auto& loop = rig.loop;
+    auto& bus = rig.bus;
     std::vector<std::uint64_t> received;
     const auto sender = bus.attach("sender", false, [](const auto&, const auto) {});
     ASSERT_TRUE(sender);
     ASSERT_TRUE(bus.attach("receiver", false,
         [&](const auto&, const auto at) { received.push_back(at); }));
-    fil::devices::CanFrame frame;
-    frame.id = 0x123U;
+    const auto frame = makeFrame(0x123U);
     ASSERT_TRUE(bus.send(sender.value(), frame, 0U));
     bus.detach(sender.value());
     static_cast<void>(loop.runDueEvents(1'000'000U));
@@ -150,18 +168,17 @@ TEST(CanBusTest, DetachingSenderCancelsItsInFlightFrame) {
 TEST(CanBusTest, SofCancellationCannotCompleteReplacementAtStaleEof) {
     for (const bool detach : {false, true}) {
         SCOPED_TRACE(detach);
-        fil::sim::EventLoop loop;
-        fil::devices::VirtualCanBus bus("timed", 7U,
-            fil::devices::VirtualCanBus::DeliveryMode::timed);
-        bus.setEventLoop(&loop);
+        TimedBusRig rig("timed", 7U, 256U);
+        auto& loop = rig.loop;
+        auto& bus = rig.bus;
         const auto a = bus.attach("a", false, [](const auto&, auto) {});
         const auto b = bus.attach("b", false, [](const auto&, auto) {});
         ASSERT_TRUE(a && b);
         std::vector<std::uint64_t> received;
         ASSERT_TRUE(bus.attach("receiver", false,
             [&](const auto&, auto time) { received.push_back(time); }));
-        fil::devices::CanFrame short_frame; short_frame.id = 0x123U;
-        fil::devices::CanFrame long_frame; long_frame.id = 0x300U; long_frame.dlc = 8U;
+        const auto short_frame = makeFrame(0x123U);
+        const auto long_frame = makeFrame(0x300U, 8U);
         const auto short_bits = fil::devices::classicCanStuffedFrameBits(short_frame);
         const auto long_bits = fil::devices::classicCanStuffedFrameBits(long_frame);
         ASSERT_TRUE(short_bits && long_bits);
@@ -212,60 +229,76 @@ TEST(CanBusTest, ReceiveTraceMayDetachItsReceiver) {
     EXPECT_EQ(received, 0U);
 }
 
-TEST(CanBusTest, TimedArbitrationUsesSenderHeadsAndStandardFormatPriority) {
-    fil::sim::EventLoop loop;
-    fil::devices::VirtualCanBus bus("arb", 500'000U,
-        fil::devices::VirtualCanBus::DeliveryMode::timed, 8U);
-    bus.setEventLoop(&loop);
-    std::vector<std::uint32_t> transmitted;
-    std::vector<std::string> transmitters;
-    bus.setTraceCallback([&](const auto& record) {
-        if (record.direction == fil::devices::CanTraceRecord::Direction::transmit) {
-            transmitters.push_back(record.node);
-            transmitted.push_back(record.frame.id);
+TEST(CanBusTest, TimedArbitrationOrdersSenderHeadsBeforeNextFrames) {
+    struct ArbitrationCase {
+        const char* label;
+        bool external_injection;
+    };
+    const std::array<ArbitrationCase, 2> cases{{
+        {"sender-heads", false},
+        {"external-injection", true},
+    }};
+    for (const auto& arb_case : cases) {
+        SCOPED_TRACE(arb_case.label);
+        TimedBusRig rig("arb", 500'000U, 8U);
+        auto& loop = rig.loop;
+        auto& bus = rig.bus;
+        std::vector<std::uint32_t> transmitted;
+        bus.setTraceCallback([&](const auto& record) {
+            if (record.direction == fil::devices::CanTraceRecord::Direction::transmit)
+                transmitted.push_back(record.frame.id);
+        });
+        const auto head = makeFrame(0x300U);
+        const auto next = makeFrame(0x001U);
+        const auto first = makeFrame(0x200U);
+        if (arb_case.external_injection) {
+            const auto sender = attachSilent(bus, "firmware");
+            ASSERT_TRUE(sender);
+            ASSERT_TRUE(bus.inject(head, 0U));
+            ASSERT_TRUE(bus.inject(next, 0U));
+            ASSERT_TRUE(bus.send(sender.value(), first, 0U));
+        } else {
+            const auto a = attachSilent(bus, "a");
+            const auto b = attachSilent(bus, "b");
+            ASSERT_TRUE(a && b);
+            ASSERT_TRUE(bus.send(a.value(), head, 0U));
+            ASSERT_TRUE(bus.send(a.value(), next, 0U));
+            ASSERT_TRUE(bus.send(b.value(), first, 0U));
         }
-    });
-    const auto a = bus.attach("a", false, [](const auto&, auto) {});
-    const auto b = bus.attach("b", false, [](const auto&, auto) {});
-    ASSERT_TRUE(a && b);
-    fil::devices::CanFrame a_head; a_head.id = 0x300U;
-    fil::devices::CanFrame a_next; a_next.id = 0x001U;
-    fil::devices::CanFrame b_frame; b_frame.id = 0x200U;
-    ASSERT_TRUE(bus.send(a.value(), a_head, 0U));
-    ASSERT_TRUE(bus.send(a.value(), a_next, 0U));
-    ASSERT_TRUE(bus.send(b.value(), b_frame, 0U));
-    static_cast<void>(loop.runDueEvents(10'000'000U));
-    ASSERT_EQ(transmitted.size(), 3U);
-    EXPECT_EQ(transmitted[0], 0x200U);
-    EXPECT_EQ(transmitted[1], 0x300U); // a_next cannot overtake a_head.
-    EXPECT_EQ(transmitted[2], 0x001U);
+        static_cast<void>(loop.runDueEvents(10'000'000U));
+        ASSERT_EQ(transmitted.size(), 3U);
+        EXPECT_EQ(transmitted[0], 0x200U);
+        EXPECT_EQ(transmitted[1], 0x300U); // second frame cannot overtake its head.
+        EXPECT_EQ(transmitted[2], 0x001U);
+    }
+}
 
-    fil::sim::EventLoop second_loop;
-    fil::devices::VirtualCanBus format_bus("format", 500'000U,
-        fil::devices::VirtualCanBus::DeliveryMode::timed, 4U);
-    format_bus.setEventLoop(&second_loop);
+TEST(CanBusTest, TimedArbitrationPrefersStandardFormatOverExtended) {
+    TimedBusRig rig("format", 500'000U, 4U);
+    auto& loop = rig.loop;
+    auto& bus = rig.bus;
     std::vector<std::string> format_winners;
-    const auto standard = format_bus.attach("standard", false, [](const auto&, auto) {});
-    const auto extended = format_bus.attach("extended", false, [](const auto&, auto) {});
+    const auto standard = attachSilent(bus, "standard");
+    const auto extended = attachSilent(bus, "extended");
     ASSERT_TRUE(standard && extended);
-    format_bus.setTraceCallback([&](const auto& record) {
+    bus.setTraceCallback([&](const auto& record) {
         if (record.direction == fil::devices::CanTraceRecord::Direction::transmit)
             format_winners.push_back(record.node);
     });
-    fil::devices::CanFrame ext; ext.extended = true; ext.id = 0x123U << 18U;
-    fil::devices::CanFrame std; std.id = 0x123U;
-    ASSERT_TRUE(format_bus.send(extended.value(), ext, 0U));
-    ASSERT_TRUE(format_bus.send(standard.value(), std, 0U));
-    static_cast<void>(second_loop.runDueEvents(2'000'000U));
+    auto ext = makeFrame(0x123U << 18U);
+    ext.extended = true;
+    const auto std_frame = makeFrame(0x123U);
+    ASSERT_TRUE(bus.send(extended.value(), ext, 0U));
+    ASSERT_TRUE(bus.send(standard.value(), std_frame, 0U));
+    static_cast<void>(loop.runDueEvents(2'000'000U));
     ASSERT_EQ(format_winners.size(), 2U);
     EXPECT_EQ(format_winners[0], "standard");
 }
 
 TEST(CanBusTest, TimedEqualIdTieUsesStableAdmissionOrder) {
-    fil::sim::EventLoop loop;
-    fil::devices::VirtualCanBus bus("tie", 500'000U,
-        fil::devices::VirtualCanBus::DeliveryMode::timed, 4U);
-    bus.setEventLoop(&loop);
+    TimedBusRig rig("tie", 500'000U, 4U);
+    auto& loop = rig.loop;
+    auto& bus = rig.bus;
     std::vector<std::string> winners;
     bus.setTraceCallback([&](const auto& record) {
         if (record.direction == fil::devices::CanTraceRecord::Direction::transmit)
@@ -274,7 +307,7 @@ TEST(CanBusTest, TimedEqualIdTieUsesStableAdmissionOrder) {
     const auto later = bus.attach("first-admitted", false, [](const auto&, auto) {});
     const auto earlier_id = bus.attach("second-admitted", false, [](const auto&, auto) {});
     ASSERT_TRUE(later && earlier_id);
-    fil::devices::CanFrame frame; frame.id = 0x321U;
+    const auto frame = makeFrame(0x321U);
     ASSERT_TRUE(bus.send(later.value(), frame, 0U));
     ASSERT_TRUE(bus.send(earlier_id.value(), frame, 0U));
     static_cast<void>(loop.runDueEvents(2'000'000U));
@@ -283,43 +316,17 @@ TEST(CanBusTest, TimedEqualIdTieUsesStableAdmissionOrder) {
     EXPECT_EQ(winners[1], "second-admitted");
 }
 
-TEST(CanBusTest, TimedArbitrationKeepsExternalInjectionOrder) {
-    fil::sim::EventLoop loop;
-    fil::devices::VirtualCanBus bus("arb", 500'000U,
-        fil::devices::VirtualCanBus::DeliveryMode::timed, 8U);
-    bus.setEventLoop(&loop);
-    std::vector<std::uint32_t> transmitted;
-    bus.setTraceCallback([&](const auto& record) {
-        if (record.direction == fil::devices::CanTraceRecord::Direction::transmit)
-            transmitted.push_back(record.frame.id);
-    });
-    const auto sender = bus.attach("firmware", false, [](const auto&, auto) {});
-    ASSERT_TRUE(sender);
-    fil::devices::CanFrame external_first; external_first.id = 0x300U;
-    fil::devices::CanFrame external_next; external_next.id = 0x001U;
-    fil::devices::CanFrame firmware; firmware.id = 0x200U;
-    ASSERT_TRUE(bus.inject(external_first, 0U));
-    ASSERT_TRUE(bus.inject(external_next, 0U));
-    ASSERT_TRUE(bus.send(sender.value(), firmware, 0U));
-    static_cast<void>(loop.runDueEvents(10'000'000U));
-    ASSERT_EQ(transmitted.size(), 3U);
-    EXPECT_EQ(transmitted[0], 0x200U);
-    EXPECT_EQ(transmitted[1], 0x300U); // second external frame cannot overtake its head.
-    EXPECT_EQ(transmitted[2], 0x001U);
-}
-
 TEST(CanBusTest, CancellingFutureHeadReschedulesSurvivingRequestAndZeroBitrateRejects) {
-    fil::sim::EventLoop loop;
-    fil::devices::VirtualCanBus bus("arb", 500'000U,
-        fil::devices::VirtualCanBus::DeliveryMode::timed, 8U);
-    bus.setEventLoop(&loop);
+    TimedBusRig rig("arb", 500'000U, 8U);
+    auto& loop = rig.loop;
+    auto& bus = rig.bus;
     const auto canceled = bus.attach("canceled", false, [](const auto&, auto) {});
     const auto survivor = bus.attach("survivor", false, [](const auto&, auto) {});
     ASSERT_TRUE(canceled && survivor);
     std::vector<std::uint32_t> received;
     ASSERT_TRUE(bus.attach("receiver", false, [&](const auto& f, auto) { received.push_back(f.id); }));
-    fil::devices::CanFrame future; future.id = 0x100U;
-    fil::devices::CanFrame now; now.id = 0x200U;
+    const auto future = makeFrame(0x100U);
+    const auto now = makeFrame(0x200U);
     ASSERT_TRUE(bus.send(canceled.value(), future, 100'000U));
     ASSERT_TRUE(bus.send(survivor.value(), now, 0U));
     bus.cancelSender(canceled.value());
@@ -348,10 +355,9 @@ TEST(CanBusTest, CancellingFutureHeadReschedulesSurvivingRequestAndZeroBitrateRe
 }
 
 TEST(CanBusTest, NewlyEligibleSenderAdvancesFutureArbitrationFrontier) {
-    fil::sim::EventLoop loop;
-    fil::devices::VirtualCanBus bus("future", 500'000U,
-        fil::devices::VirtualCanBus::DeliveryMode::timed, 4U);
-    bus.setEventLoop(&loop);
+    TimedBusRig rig("future", 500'000U, 4U);
+    auto& loop = rig.loop;
+    auto& bus = rig.bus;
     const auto future_sender = bus.attach("future", false, [](const auto&, auto) {});
     const auto ready_sender = bus.attach("ready", false, [](const auto&, auto) {});
     ASSERT_TRUE(future_sender && ready_sender);
@@ -360,8 +366,8 @@ TEST(CanBusTest, NewlyEligibleSenderAdvancesFutureArbitrationFrontier) {
         if (record.direction == fil::devices::CanTraceRecord::Direction::transmit)
             transmitted.push_back(record.frame.id);
     });
-    fil::devices::CanFrame future; future.id = 1U;
-    fil::devices::CanFrame ready; ready.id = 2U;
+    const auto future = makeFrame(1U);
+    const auto ready = makeFrame(2U);
     ASSERT_TRUE(bus.send(future_sender.value(), future, 1'000'000U));
     ASSERT_TRUE(bus.send(ready_sender.value(), ready, 0U));
     static_cast<void>(loop.runDueEvents(0U));
@@ -370,15 +376,13 @@ TEST(CanBusTest, NewlyEligibleSenderAdvancesFutureArbitrationFrontier) {
 }
 
 TEST(CanBusTest, TimedQueueCarriesFractionalBitTimeRemainder) {
-    fil::sim::EventLoop loop;
-    fil::devices::VirtualCanBus bus("timed", 7U,
-        fil::devices::VirtualCanBus::DeliveryMode::timed, 16U);
-    bus.setEventLoop(&loop);
+    TimedBusRig rig("timed", 7U, 16U);
+    auto& loop = rig.loop;
+    auto& bus = rig.bus;
     std::vector<std::uint64_t> times;
     ASSERT_TRUE(bus.attach("receiver", false,
         [&](const auto&, const auto time) { times.push_back(time); }));
-    fil::devices::CanFrame frame;
-    frame.id = 0x123U;
+    const auto frame = makeFrame(0x123U);
     constexpr std::uint64_t bits = 48U;
     constexpr std::uint64_t expected_second = (2U * bits - 3U) * 1'000'000'000ULL / 7U;
     ASSERT_TRUE(bus.inject(frame, 0U));
@@ -401,14 +405,12 @@ TEST(CanBusTest, DeferredCommandsStageOnWorkersAndReplayInDeterministicOrder) {
   fil::devices::DeferredCanOutbox outbox_a, outbox_b;
   std::thread first([&] {
     fil::devices::DeferredCanScope scope(outbox_b, 2U, clock, 2U);
-    fil::devices::CanFrame f;
-    f.id = 0x200U;
+    const auto f = makeFrame(0x200U);
     ASSERT_TRUE(bus.send(b.value(), f, 999U));
   });
   std::thread second([&] {
     fil::devices::DeferredCanScope scope(outbox_a, 1U, clock, 1U);
-    fil::devices::CanFrame f;
-    f.id = 0x100U;
+    const auto f = makeFrame(0x100U);
     ASSERT_TRUE(bus.send(a.value(), f, 999U));
   });
   first.join();
@@ -430,15 +432,12 @@ TEST(CanBusTest, DeferredCommandsStageOnWorkersAndReplayInDeterministicOrder) {
 }
 
 TEST(CanBusTest, DeferredCancellationIsOrderedAndDoesNotMutateBusUntilReplay) {
-  fil::sim::EventLoop clock;
-  fil::devices::VirtualCanBus bus(
-      "deferred-cancel", 500'000U,
-      fil::devices::VirtualCanBus::DeliveryMode::timed, 4U);
-  bus.setEventLoop(&clock);
+  TimedBusRig rig("deferred-cancel", 500'000U, 4U);
+  auto& clock = rig.loop;
+  auto& bus = rig.bus;
   const auto sender = bus.attach("sender", false, [](const auto &, auto) {});
   ASSERT_TRUE(sender);
-  fil::devices::CanFrame frame;
-  frame.id = 0x123U;
+  const auto frame = makeFrame(0x123U);
   ASSERT_TRUE(bus.send(sender.value(), frame, 0U));
   ASSERT_EQ(bus.queuedTransmissions(), 1U);
   fil::devices::DeferredCanOutbox outbox;
@@ -460,8 +459,7 @@ TEST(CanBusTest, DeferredCommandsKeepIssuingTimesRatherThanWindowStart) {
     const auto sender = bus.attach("sender", false, [](const auto&, auto) {});
     ASSERT_TRUE(sender);
     fil::devices::DeferredCanOutbox outbox;
-    fil::devices::CanFrame frame;
-    frame.id = 1U;
+    const auto frame = makeFrame(1U);
     {
         fil::devices::DeferredCanScope scope(outbox, 0U, clock, 0U);
         ASSERT_TRUE(bus.send(sender.value(), frame, 17U));
@@ -479,15 +477,12 @@ TEST(CanBusTest, DeferredCommandsKeepIssuingTimesRatherThanWindowStart) {
 }
 
 TEST(CanBusTest, DeferredQueueAdmissionFailureInvokesCompletion) {
-  fil::sim::EventLoop clock;
-  fil::devices::VirtualCanBus bus(
-      "deferred-full", 500'000U,
-      fil::devices::VirtualCanBus::DeliveryMode::timed, 0U);
-  bus.setEventLoop(&clock);
+  TimedBusRig rig("deferred-full", 500'000U, 0U);
+  auto& clock = rig.loop;
+  auto& bus = rig.bus;
   bool completed = false;
   fil::devices::DeferredCanOutbox outbox;
-  fil::devices::CanFrame frame;
-  frame.id = 1U;
+  const auto frame = makeFrame(1U);
   {
     fil::devices::DeferredCanScope scope(outbox, 0U, clock, 0U);
     ASSERT_TRUE(bus.inject(frame, 123U,
@@ -500,9 +495,7 @@ TEST(CanBusTest, DeferredQueueAdmissionFailureInvokesCompletion) {
 }
 
 TEST(CanBusTest, AccountsForRemoteAndFdWireTime) {
-  fil::devices::CanFrame classic;
-  classic.id = 0x123U;
-  classic.dlc = 8U;
+  auto classic = makeFrame(0x123U, 8U);
   for (std::size_t i = 0; i < 8U; ++i) classic.data[i] = 0x5aU;
   const auto classic_bits = fil::devices::canStuffedFrameBits(classic);
   const auto legacy_bits = fil::devices::classicCanStuffedFrameBits(classic);
@@ -536,10 +529,9 @@ TEST(CanBusTest, AccountsForRemoteAndFdWireTime) {
 }
 
 TEST(CanBusTest, MissingAckRetriesUntilSenderReportsBusOff) {
-  fil::sim::EventLoop loop;
-  fil::devices::VirtualCanBus bus("error", 500'000U,
-      fil::devices::VirtualCanBus::DeliveryMode::timed, 4U);
-  bus.setEventLoop(&loop);
+  TimedBusRig rig("error", 500'000U, 4U);
+  auto& loop = rig.loop;
+  auto& bus = rig.bus;
   std::uint32_t attempts = 0U;
   std::uint32_t completions = 0U;
   const auto sender = bus.attach("sender", false, [](const auto&, auto) {});
@@ -556,8 +548,7 @@ TEST(CanBusTest, MissingAckRetriesUntilSenderReportsBusOff) {
   bus.setNodeStateProvider(silent.value(), [] {
     return fil::devices::VirtualCanBus::NodeState::bus_off;
   });
-  fil::devices::CanFrame frame;
-  frame.id = 0x123U;
+  const auto frame = makeFrame(0x123U);
   ASSERT_TRUE(bus.send(sender.value(), frame, 0U,
       [&](auto, bool success) {
         ++completions;
@@ -570,10 +561,9 @@ TEST(CanBusTest, MissingAckRetriesUntilSenderReportsBusOff) {
 }
 
 TEST(CanBusTest, ErrorPassiveNodesStillAcknowledgeFrames) {
-  fil::sim::EventLoop loop;
-  fil::devices::VirtualCanBus bus("passive-ack", 500'000U,
-      fil::devices::VirtualCanBus::DeliveryMode::timed, 4U);
-  bus.setEventLoop(&loop);
+  TimedBusRig rig("passive-ack", 500'000U, 4U);
+  auto& loop = rig.loop;
+  auto& bus = rig.bus;
   const auto sender = bus.attach("sender", false, [](const auto&, auto) {});
   const auto receiver = bus.attach("receiver", false, [](const auto&, auto) {});
   ASSERT_TRUE(sender && receiver);
@@ -584,8 +574,7 @@ TEST(CanBusTest, ErrorPassiveNodesStillAcknowledgeFrames) {
     return fil::devices::VirtualCanBus::NodeState::error_passive;
   });
   std::uint32_t failures = 0U;
-  fil::devices::CanFrame frame;
-  frame.id = 0x321U;
+  const auto frame = makeFrame(0x321U);
   ASSERT_TRUE(bus.send(sender.value(), frame, 0U,
       [&](auto, bool success) { if (!success) ++failures; }));
   static_cast<void>(loop.runDueEvents(1'000'000U));
@@ -595,9 +584,7 @@ TEST(CanBusTest, ErrorPassiveNodesStillAcknowledgeFrames) {
 }
 
 TEST(CanBusTest, ClassicDlcNineToFifteenCarryEightDataBytes) {
-  fil::devices::CanFrame eight;
-  eight.id = 0x123U;
-  eight.dlc = 8U;
+  auto eight = makeFrame(0x123U, 8U);
   for (std::size_t i = 0; i < 8U; ++i) eight.data[i] = static_cast<std::uint8_t>(0x30U + i);
   fil::devices::CanFrame long_dlc = eight;
   long_dlc.dlc = 15U;
@@ -627,8 +614,7 @@ TEST(CanBusTest, ValidatesFramesAndAttachments) {
   EXPECT_TRUE(node.hasValue()) << "attaches validation node";
   EXPECT_TRUE(!bus.attach("node", false, [](const auto &, std::uint64_t) {}))
       << "rejects duplicate CAN node";
-  fil::devices::CanFrame invalid;
-  invalid.id = 0x800U;
+  const auto invalid = makeFrame(0x800U);
   EXPECT_TRUE(node && !bus.send(node.value(), invalid, 0))
       << "rejects oversized standard CAN ID";
   EXPECT_TRUE(fil::devices::dlcToLength(15) == 64)

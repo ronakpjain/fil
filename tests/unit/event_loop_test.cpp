@@ -27,6 +27,12 @@ public:
     using ScheduledPeripheral::scheduleAt;
 };
 
+/** @brief Spins (yielding) until the predicate holds; used for thread handshakes. */
+template <typename Predicate>
+void spinUntil(Predicate&& predicate) {
+    while (!predicate()) std::this_thread::yield();
+}
+
 TEST(ScheduledPeripheralTest, ReplacesDeadlineInInsertionOrderAndMatchesTraceFixture) {
     fil::sim::EventLoop loop;
     fil::sim::TraceRecorder trace;
@@ -183,13 +189,13 @@ TEST(EventLoopTest, StandaloneExecutionStillSerializesOtherThreadScheduling) {
         while (!release_callback.load(std::memory_order_acquire)) std::this_thread::yield();
     }));
     std::thread runner([&] { static_cast<void>(loop.runDueEvents(0U)); });
-    while (!callback_entered.load(std::memory_order_acquire)) std::this_thread::yield();
+    spinUntil([&] { return callback_entered.load(std::memory_order_acquire); });
     std::thread scheduler([&] {
         attempted.store(true, std::memory_order_release);
         static_cast<void>(loop.scheduleAfter(0U, [] {}));
         completed.store(true, std::memory_order_release);
     });
-    while (!attempted.load(std::memory_order_acquire)) std::this_thread::yield();
+    spinUntil([&] { return attempted.load(std::memory_order_acquire); });
     EXPECT_FALSE(completed.load(std::memory_order_acquire));
     release_callback.store(true, std::memory_order_release);
     runner.join();
@@ -210,7 +216,7 @@ TEST(EventLoopTest, ExclusiveExecutionBlocksOtherThreadsUntilReleased) {
             static_cast<void>(loop.scheduleAfter(0U, [] {}));
             completed.store(true, std::memory_order_release);
         });
-        while (!attempted.load(std::memory_order_acquire)) std::this_thread::yield();
+        spinUntil([&] { return attempted.load(std::memory_order_acquire); });
         // The worker has announced its attempt while this scope owns the mutex.
         EXPECT_FALSE(completed.load(std::memory_order_acquire));
         EXPECT_EQ(loop.pending(), 0U);
@@ -407,9 +413,9 @@ TEST(EventLoopTest, ObservationBarrierReportsDefaultGlobalEventsAndNestedOrder) 
     EXPECT_EQ(loop.runDueEvents(4U).events_executed, 3U);
     EXPECT_EQ(callbacks, (std::vector<std::int32_t>{1, 2, 3}));
     EXPECT_EQ(observed.size(), 3U);
-    EXPECT_EQ(observed[0], (std::tuple{4U, 7U, Observation::global}));
-    EXPECT_EQ(observed[1], (std::tuple{4U, 7U, Observation::global}));
-    EXPECT_EQ(observed[2], (std::tuple{4U, 7U, Observation::global}));
+    for (const auto& entry : observed) {
+        EXPECT_EQ(entry, (std::tuple{4U, 7U, Observation::global}));
+    }
 }
 
 TEST(EventLoopTest, SelfClearingObserverSnapshotSurvivesNestedEventScheduling) {
@@ -676,7 +682,7 @@ TEST(EventLoopTest, LaneDomainsRunConcurrentlyPreserveHandlesAndReturnToExactMod
             auto lane = loop.useLaneDomain(0U);
             auto exclusive = loop.useExclusiveExecution();
             ready.fetch_add(1U, std::memory_order_release);
-            while (!start.load(std::memory_order_acquire)) std::this_thread::yield();
+            spinUntil([&] { return start.load(std::memory_order_acquire); });
             EXPECT_EQ(loop.now(0U), 10U);
             EXPECT_THROW(static_cast<void>(loop.now(1U)), std::logic_error);
             canceled_handle.cancel();
@@ -692,7 +698,7 @@ TEST(EventLoopTest, LaneDomainsRunConcurrentlyPreserveHandlesAndReturnToExactMod
             auto lane = loop.useLaneDomain(1U);
             auto exclusive = loop.useExclusiveExecution();
             ready.fetch_add(1U, std::memory_order_release);
-            while (!start.load(std::memory_order_acquire)) std::this_thread::yield();
+            spinUntil([&] { return start.load(std::memory_order_acquire); });
             EXPECT_EQ(loop.now(1U), 15U);
             EXPECT_THROW(static_cast<void>(loop.runDueEvents(100U)), std::logic_error);
             EXPECT_THROW(static_cast<void>(loop.runSharedEvents(100U)), std::logic_error);
@@ -700,7 +706,7 @@ TEST(EventLoopTest, LaneDomainsRunConcurrentlyPreserveHandlesAndReturnToExactMod
             EXPECT_EQ(loop.runOwnedEvents(1U, 18U).events_executed, 1U);
             EXPECT_EQ(loop.now(1U), 18U);
         });
-        while (ready.load(std::memory_order_acquire) != 2U) std::this_thread::yield();
+        spinUntil([&] { return ready.load(std::memory_order_acquire) == 2U; });
         // The coordinator holds the root lease while workers use only their
         // private lane mutexes and still make progress.
         start.store(true, std::memory_order_release);
@@ -756,7 +762,7 @@ TEST(EventLoopTest, OrdinaryConcurrentSchedulingSerializesOwnerContextSafely) {
     std::atomic<unsigned> calls{0U};
     auto worker = [&] {
         ready.fetch_add(1U, std::memory_order_release);
-        while (!start.load(std::memory_order_acquire)) std::this_thread::yield();
+        spinUntil([&] { return start.load(std::memory_order_acquire); });
         for (unsigned i = 0U; i < 100U; ++i) {
             static_cast<void>(loop.scheduleAfter(0U, [&] {
                 calls.fetch_add(1U, std::memory_order_relaxed);
@@ -765,7 +771,7 @@ TEST(EventLoopTest, OrdinaryConcurrentSchedulingSerializesOwnerContextSafely) {
     };
     std::thread first(worker);
     std::thread second(worker);
-    while (ready.load(std::memory_order_acquire) != 2U) std::this_thread::yield();
+    spinUntil([&] { return ready.load(std::memory_order_acquire) == 2U; });
     start.store(true, std::memory_order_release);
     first.join();
     second.join();
@@ -814,7 +820,7 @@ TEST(EventLoopTest, LaneDomainCloseFailureIsRetryableAndWorkerExceptionUnwinds) 
             entered.store(true, std::memory_order_release);
             while (!leave.load(std::memory_order_acquire)) std::this_thread::yield();
         });
-        while (!entered.load(std::memory_order_acquire)) std::this_thread::yield();
+        spinUntil([&] { return entered.load(std::memory_order_acquire); });
         EXPECT_THROW(domains.close(), std::logic_error);
         leave.store(true, std::memory_order_release);
         worker.join();
@@ -867,7 +873,7 @@ TEST(EventLoopTest, LaneDomainDestructorOrphansAndLaterRecoversPendingEvents) {
             entered.store(true, std::memory_order_release);
             while (!leave.load(std::memory_order_acquire)) std::this_thread::yield();
         });
-        while (!entered.load(std::memory_order_acquire)) std::this_thread::yield();
+        spinUntil([&] { return entered.load(std::memory_order_acquire); });
         // Destruction cannot merge while a worker is active; it leaves the
         // domain state orphaned rather than discarding callbacks or terminating.
     }
@@ -929,6 +935,7 @@ TEST(EventLoopTest, AdvancesOneOwnerIndependently) {
 
 TEST(EventLoopTest, DenseAndSparseOwnerClocksPreserveSharedClamp) {
     for (const fil::sim::EventOwner owner : {0U, 63U, 64U, 1000U}) {
+        SCOPED_TRACE(owner);
         fil::sim::EventLoop loop;
         static_cast<void>(loop.runOwnedEvents(owner, 20U));
         EXPECT_EQ(loop.now(owner), 20U);
@@ -944,6 +951,7 @@ TEST(EventLoopTest, DenseAndSparseOwnerClocksPreserveSharedClamp) {
 
 TEST(EventLoopTest, DenseAndSparseQueuesPreserveCancellationAndClear) {
     for (const fil::sim::EventOwner owner : {0U, 63U, 64U, 1000U}) {
+        SCOPED_TRACE(owner);
         fil::sim::EventLoop loop;
         std::uint32_t calls = 0U;
         {

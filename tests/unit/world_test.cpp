@@ -12,6 +12,8 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <array>
+#include <span>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -163,33 +165,125 @@ void installDebugLoop(fil::sim::Board& board) {
     board.cpu().state().halted = false;
 }
 
-TEST(WorldTest, DebugHeldCpuDoesNotStopPeersOrSharedEvents) {
-    TempWorldConfigs files;
-    auto world = fil::sim::World::load(files.network({
-        files.writeBoard("alpha.json", "alpha"), files.writeBoard("beta.json", "beta")}));
-    ASSERT_TRUE(world);
-    auto& alpha = *world.value()->board("alpha");
-    auto& beta = *world.value()->board("beta");
-    installDebugLoop(alpha);
-    installDebugLoop(beta);
-    auto* bus = world.value()->canBus("vehicle");
-    unsigned received = 0;
-    ASSERT_TRUE(bus->attach("observer", false, [&](const auto&, const auto) { ++received; }));
-    fil::devices::CanFrame frame;
-    frame.id = 0x123U;
-    ASSERT_TRUE(bus->inject(frame, 0U));
-    fil::sim::WorldRunOptions options;
-    options.debug_board = &alpha;
-    options.duration_ns = 1'000'000U;
-    options.cross_board_window_ns = 0U; // exact serial debug oracle
-    auto result = world.value()->run(options);
-    ASSERT_TRUE(result);
-    EXPECT_EQ(alpha.cpu().state().r[0], 0U);
-    EXPECT_EQ(alpha.cpu().state().r[15], 0x08000100U);
-    EXPECT_GT(beta.cpu().state().r[0], 0U);
-    EXPECT_EQ(result.value().boards[0].result.instructions, 0U);
-    EXPECT_GE(world.value()->eventLoop().now(), 1'000'000U);
-    EXPECT_EQ(received, 1U);
+
+struct CliRunResult {
+    fil::cli::ExitCode result{fil::cli::ExitCode::internal_error};
+    std::string out;
+    std::string err;
+};
+
+/** @brief Runs the CLI capturing stdout/stderr without touching stdin. */
+CliRunResult runCli(const std::span<const std::string_view> args) {
+    std::ostringstream out;
+    std::ostringstream err;
+    return {fil::cli::run(args, out, err), out.str(), err.str()};
+}
+
+/** @brief Runs the CLI capturing stdout/stderr while feeding the given stdin. */
+CliRunResult runCliWithStdin(const std::span<const std::string_view> args,
+                             const std::string_view input) {
+    std::istringstream stream{std::string(input)};
+    std::ostringstream out;
+    std::ostringstream err;
+    std::streambuf* const original_input = std::cin.rdbuf(stream.rdbuf());
+    const auto result = fil::cli::run(args, out, err);
+    std::cin.rdbuf(original_input);
+    std::cin.clear();
+    return {result, out.str(), err.str()};
+}
+
+void appendProtocolString(std::vector<std::uint8_t>& payload, const std::string_view value) {
+    payload.push_back(static_cast<std::uint8_t>(value.size() & 0xffU));
+    payload.push_back(static_cast<std::uint8_t>((value.size() >> 8U) & 0xffU));
+    for (const char byte : value) payload.push_back(static_cast<std::uint8_t>(byte));
+}
+
+void appendProtocolU32(std::vector<std::uint8_t>& payload, const std::uint32_t value) {
+    for (std::uint32_t index = 0U; index < 4U; ++index) {
+        payload.push_back(static_cast<std::uint8_t>((value >> (index * 8U)) & 0xffU));
+    }
+}
+
+void appendProtocolFrame(std::vector<std::uint8_t>& bytes,
+                         const fil::cli::network_protocol::Frame& frame) {
+    std::ostringstream encoded(std::ios::out | std::ios::binary);
+    EXPECT_TRUE(fil::cli::network_protocol::writeFrame(encoded, frame));
+    for (const char byte : encoded.str()) bytes.push_back(static_cast<std::uint8_t>(byte));
+}
+
+std::vector<std::uint8_t> bytesOf(const std::string& text) {
+    std::vector<std::uint8_t> bytes;
+    bytes.reserve(text.size());
+    for (const char byte : text) bytes.push_back(static_cast<std::uint8_t>(byte));
+    return bytes;
+}
+
+/** @brief Decodes every complete protocol frame from captured serve output. */
+std::vector<fil::cli::network_protocol::Frame> decodeFrames(
+    const std::vector<std::uint8_t>& bytes) {
+    fil::cli::network_protocol::FrameDecoder decoder;
+    EXPECT_TRUE(decoder.append(bytes));
+    std::vector<fil::cli::network_protocol::Frame> frames;
+    while (true) {
+        auto next = decoder.next();
+        EXPECT_TRUE(next.hasValue()) << (next ? "" : next.error().message);
+        if (!next || !next.value()) break;
+        frames.push_back(std::move(*next.value()));
+    }
+    EXPECT_TRUE(decoder.finish().hasValue());
+    return frames;
+}
+
+std::uint16_t replyStatus(const fil::cli::network_protocol::Frame& frame) {
+    return static_cast<std::uint16_t>(frame.payload[0U])
+        | static_cast<std::uint16_t>(static_cast<std::uint16_t>(frame.payload[1U]) << 8U);
+}
+
+TEST(WorldTest, DebugHoldDoesNotStopPeersOrSharedEvents) {
+    struct HoldCase {
+        const char* label;
+        fil::sim::SimTimeNs window_ns;
+        bool windowed;
+    };
+    const std::array<HoldCase, 2> cases{{
+        {"exact-serial", 0U, false},
+        {"windowed", fil::sim::WorldRunOptions{}.cross_board_window_ns, true},
+    }};
+    for (const auto& hold_case : cases) {
+        SCOPED_TRACE(hold_case.label);
+        TempWorldConfigs files;
+        auto world = fil::sim::World::load(files.network({
+            files.writeBoard("alpha.json", "alpha"), files.writeBoard("beta.json", "beta")}));
+        ASSERT_TRUE(world);
+        auto& alpha = *world.value()->board("alpha");
+        auto& beta = *world.value()->board("beta");
+        installDebugLoop(alpha);
+        installDebugLoop(beta);
+        auto* bus = world.value()->canBus("vehicle");
+        unsigned received = 0;
+        ASSERT_TRUE(bus->attach("observer", false, [&](const auto&, const auto) { ++received; }));
+        fil::devices::CanFrame frame;
+        frame.id = 0x123U;
+        ASSERT_TRUE(bus->inject(frame, 0U));
+        fil::sim::WorldRunOptions options;
+        options.debug_board = &alpha;
+        options.duration_ns = 1'000'000U;
+        options.cross_board_window_ns = hold_case.window_ns;
+        auto result = world.value()->run(options);
+        ASSERT_TRUE(result);
+        EXPECT_EQ(alpha.cpu().state().r[0], 0U);
+        EXPECT_EQ(alpha.cpu().state().r[15], 0x08000100U);
+        EXPECT_GT(beta.cpu().state().r[0], 0U);
+        EXPECT_EQ(result.value().boards[0].result.instructions, 0U);
+        if (hold_case.windowed) {
+            EXPECT_EQ(result.value().boards[0].result.reason, fil::sim::BoardStopReason::halted);
+            if (std::thread::hardware_concurrency() > 1U) {
+                EXPECT_GT(result.value().parallel_lanes, 0U) << "peers use parallel lanes";
+            }
+        }
+        EXPECT_GE(world.value()->eventLoop().now(), 1'000'000U);
+        EXPECT_EQ(received, 1U);
+    }
 }
 
 TEST(WorldTest, StreamsPeripheralDiagnosticsWithoutRetainingCopies) {
@@ -230,198 +324,130 @@ TEST(WorldTest, StreamsPeripheralDiagnosticsWithoutRetainingCopies) {
 }
 
 TEST(WorldTest, DebugStepAndBreakpointOnlyControlSelectedCpu) {
-    TempWorldConfigs files;
-    auto world = fil::sim::World::load(files.network({
-        files.writeBoard("alpha.json", "alpha"), files.writeBoard("beta.json", "beta")}));
-    ASSERT_TRUE(world);
-    auto& alpha = *world.value()->board("alpha");
-    auto& beta = *world.value()->board("beta");
-    installDebugLoop(alpha);
-    installDebugLoop(beta);
-    fil::sim::BoardRunOptions run;
-    run.max_instructions = 1U;
-    fil::sim::WorldRunOptions options;
-    options.debug_board = &alpha;
-    options.debug_run = &run;
-    options.cross_board_window_ns = 0U; // exact serial debug oracle
-    auto result = world.value()->run(options);
-    ASSERT_TRUE(result);
-    ASSERT_EQ(result.value().boards[0].result.instructions, 1U)
-        << fil::sim::boardStopReasonName(result.value().boards[0].result.reason)
-        << ": " << result.value().boards[0].result.message;
-    EXPECT_EQ(alpha.cpu().state().r[15], 0x08000102U);
-    EXPECT_EQ(alpha.cpu().state().r[0], 1U);
-    EXPECT_GT(result.value().boards[1].result.instructions, 0U);
-    const std::uint32_t stop = 0x08000100U;
-    run.max_instructions = 100U;
-    run.breakpoints = std::span(&stop, 1U);
-    result = world.value()->run(options);
-    ASSERT_TRUE(result);
-    EXPECT_EQ(result.value().boards[0].result.reason, fil::sim::BoardStopReason::target_reached);
-    EXPECT_EQ(alpha.cpu().state().r[15], stop);
-    const auto stopped_at = world.value()->eventLoop().now();
-    options.debug_run = nullptr;
-    options.duration_ns = 1'000'000U;
-    result = world.value()->run(options);
-    ASSERT_TRUE(result);
-    EXPECT_EQ(alpha.cpu().state().r[0], 1U);
-    EXPECT_GE(world.value()->eventLoop().now(), stopped_at + 1'000'000U);
-    options.debug_run = &run;
-    run.breakpoints = {};
-    run.max_instructions = 1U;
-    result = world.value()->run(options);
-    ASSERT_TRUE(result);
-    EXPECT_EQ(result.value().boards[0].result.instructions, 1U);
-    EXPECT_EQ(alpha.cpu().state().r[0], 2U); // no CPU catch-up after the halt
+    struct StepCase {
+        const char* label;
+        fil::sim::SimTimeNs window_ns;
+        bool windowed;
+    };
+    const std::array<StepCase, 2> cases{{
+        {"exact-serial", 0U, false},
+        {"windowed", fil::sim::WorldRunOptions{}.cross_board_window_ns, true},
+    }};
+    for (const auto& step_case : cases) {
+        SCOPED_TRACE(step_case.label);
+        TempWorldConfigs files;
+        auto world = fil::sim::World::load(files.network({
+            files.writeBoard("alpha.json", "alpha"), files.writeBoard("beta.json", "beta")}));
+        ASSERT_TRUE(world);
+        auto& alpha = *world.value()->board("alpha");
+        auto& beta = *world.value()->board("beta");
+        installDebugLoop(alpha);
+        installDebugLoop(beta);
+        fil::sim::BoardRunOptions run;
+        run.max_instructions = 1U;
+        fil::sim::WorldRunOptions options;
+        options.debug_board = &alpha;
+        options.debug_run = &run;
+        options.cross_board_window_ns = step_case.window_ns;
+        auto result = world.value()->run(options);
+        ASSERT_TRUE(result);
+        ASSERT_EQ(result.value().boards[0].result.instructions, 1U)
+            << fil::sim::boardStopReasonName(result.value().boards[0].result.reason)
+            << ": " << result.value().boards[0].result.message;
+        EXPECT_EQ(alpha.cpu().state().r[15], 0x08000102U);
+        EXPECT_EQ(alpha.cpu().state().r[0], 1U);
+        EXPECT_GT(result.value().boards[1].result.instructions, 0U);
+        const std::uint32_t stop = 0x08000100U;
+        run.max_instructions = 100U;
+        run.breakpoints = std::span(&stop, 1U);
+        result = world.value()->run(options);
+        ASSERT_TRUE(result);
+        EXPECT_EQ(result.value().boards[0].result.reason, fil::sim::BoardStopReason::target_reached);
+        if (step_case.windowed) {
+            EXPECT_EQ(alpha.cpu().state().r[0], 1U); // CPU catch-up happened only up to the breakpoint
+        }
+        EXPECT_EQ(alpha.cpu().state().r[15], stop);
+        if (!step_case.windowed) {
+            const auto stopped_at = world.value()->eventLoop().now();
+            options.debug_run = nullptr;
+            options.duration_ns = 1'000'000U;
+            result = world.value()->run(options);
+            ASSERT_TRUE(result);
+            EXPECT_EQ(alpha.cpu().state().r[0], 1U);
+            EXPECT_GE(world.value()->eventLoop().now(), stopped_at + 1'000'000U);
+            options.debug_run = &run;
+            run.breakpoints = {};
+            run.max_instructions = 1U;
+            result = world.value()->run(options);
+            ASSERT_TRUE(result);
+            EXPECT_EQ(result.value().boards[0].result.instructions, 1U);
+            EXPECT_EQ(alpha.cpu().state().r[0], 2U); // no CPU catch-up after the halt
+        }
+    }
 }
 
 TEST(WorldTest, DebugWatchpointStopsAfterSelectedInstruction) {
-    TempWorldConfigs files;
-    auto world = fil::sim::World::load(files.network({
-        files.writeBoard("alpha.json", "alpha"), files.writeBoard("beta.json", "beta")}));
-    ASSERT_TRUE(world);
-    auto& alpha = *world.value()->board("alpha");
-    installDebugLoop(alpha);
-    installDebugLoop(*world.value()->board("beta"));
-    const std::vector<std::uint8_t> store{0x08U, 0x60U}; // str r0, [r1]
-    ASSERT_TRUE(alpha.memory().loadBytes(0x08000100U, store));
-    alpha.cpu().state().r[0] = 42U;
-    alpha.cpu().state().r[1] = 0x20000000U;
-    const fil::sim::Watchpoint watch{0x20000000U, 4U, fil::sim::Watchpoint::Access::write};
-    fil::sim::BoardRunOptions run;
-    run.watchpoints = std::span(&watch, 1U);
-    fil::sim::WorldRunOptions options;
-    options.debug_board = &alpha;
-    options.debug_run = &run;
-    options.cross_board_window_ns = 0U; // exact serial debug oracle
-    auto result = world.value()->run(options);
-    ASSERT_TRUE(result);
-    EXPECT_EQ(result.value().boards[0].result.reason, fil::sim::BoardStopReason::watchpoint);
-    EXPECT_EQ(result.value().boards[0].result.instructions, 1U);
-    ASSERT_TRUE(result.value().boards[0].result.watchpoint);
-    EXPECT_EQ(result.value().boards[0].result.watchpoint->address, 0x20000000U);
-    EXPECT_EQ(alpha.memory().read32(0x20000000U).value(), 42U);
-    EXPECT_EQ(alpha.cpu().state().r[15], 0x08000102U);
-    EXPECT_FALSE(alpha.memory().accessWatchLogEnabled());
+    struct WatchCase {
+        const char* label;
+        fil::sim::SimTimeNs window_ns;
+        std::uint64_t max_instructions;
+        bool windowed;
+    };
+    const std::array<WatchCase, 2> cases{{
+        {"exact-serial", 0U, 50'000'000U, false},
+        {"windowed", fil::sim::WorldRunOptions{}.cross_board_window_ns, 1'000U, true},
+    }};
+    for (const auto& watch_case : cases) {
+        SCOPED_TRACE(watch_case.label);
+        TempWorldConfigs files;
+        auto world = fil::sim::World::load(files.network({
+            files.writeBoard("alpha.json", "alpha"), files.writeBoard("beta.json", "beta")}));
+        ASSERT_TRUE(world);
+        auto& alpha = *world.value()->board("alpha");
+        installDebugLoop(alpha);
+        installDebugLoop(*world.value()->board("beta"));
+        const std::vector<std::uint8_t> store{0x08U, 0x60U}; // str r0, [r1]
+        ASSERT_TRUE(alpha.memory().loadBytes(0x08000100U, store));
+        alpha.cpu().state().r[0] = 42U;
+        alpha.cpu().state().r[1] = 0x20000000U;
+        const fil::sim::Watchpoint watch{0x20000000U, 4U, fil::sim::Watchpoint::Access::write};
+        fil::sim::BoardRunOptions run;
+        run.max_instructions = watch_case.max_instructions;
+        run.watchpoints = std::span(&watch, 1U);
+        fil::sim::WorldRunOptions options;
+        options.debug_board = &alpha;
+        options.debug_run = &run;
+        options.cross_board_window_ns = watch_case.window_ns; // exact serial debug oracle when zero
+        auto result = world.value()->run(options);
+        ASSERT_TRUE(result);
+        EXPECT_EQ(result.value().boards[0].result.reason, fil::sim::BoardStopReason::watchpoint);
+        EXPECT_EQ(result.value().boards[0].result.instructions, 1U);
+        ASSERT_TRUE(result.value().boards[0].result.watchpoint);
+        EXPECT_EQ(result.value().boards[0].result.watchpoint->address, 0x20000000U);
+        EXPECT_EQ(alpha.memory().read32(0x20000000U).value(), 42U);
+        if (!watch_case.windowed) EXPECT_EQ(alpha.cpu().state().r[15], 0x08000102U);
+        EXPECT_FALSE(alpha.memory().accessWatchLogEnabled());
+    }
 }
 
 // Windowed debugging keeps peers on parallel lanes; only the selected CPU is exact.
 const fil::sim::SimTimeNs debug_window_ns = fil::sim::WorldRunOptions{}.cross_board_window_ns;
 
-TEST(WorldTest, WindowedDebugHoldRunsPeersInParallelLanes) {
-    TempWorldConfigs files;
-    auto world = fil::sim::World::load(files.network({
-        files.writeBoard("alpha.json", "alpha"), files.writeBoard("beta.json", "beta")}));
-    ASSERT_TRUE(world);
-    auto& alpha = *world.value()->board("alpha");
-    auto& beta = *world.value()->board("beta");
-    installDebugLoop(alpha);
-    installDebugLoop(beta);
-    fil::sim::WorldRunOptions options;
-    options.debug_board = &alpha;
-    options.duration_ns = 1'000'000U;
-    options.cross_board_window_ns = debug_window_ns;
-    auto result = world.value()->run(options);
-    ASSERT_TRUE(result);
-    EXPECT_EQ(alpha.cpu().state().r[0], 0U);
-    EXPECT_EQ(alpha.cpu().state().r[15], 0x08000100U);
-    EXPECT_GT(beta.cpu().state().r[0], 0U);
-    EXPECT_EQ(result.value().boards[0].result.instructions, 0U);
-    EXPECT_EQ(result.value().boards[0].result.reason, fil::sim::BoardStopReason::halted);
-    EXPECT_GE(world.value()->eventLoop().now(), 1'000'000U);
-    if (std::thread::hardware_concurrency() > 1U) {
-        EXPECT_GT(result.value().parallel_lanes, 0U) << "peers use parallel lanes";
+TEST(WorldTest, DebugHoldAdvancesTimeWhenAllCpusStopped) {
+    for (const fil::sim::SimTimeNs window_ns : std::array<fil::sim::SimTimeNs, 2>{0U, debug_window_ns}) {
+        SCOPED_TRACE(window_ns);
+        TempWorldConfigs files;
+        auto world = fil::sim::World::load(files.network({files.writeBoard("alpha.json", "alpha")}));
+        ASSERT_TRUE(world);
+        fil::sim::WorldRunOptions options;
+        options.debug_board = world.value()->board("alpha");
+        options.duration_ns = 10'000U;
+        options.cross_board_window_ns = window_ns;
+        auto result = world.value()->run(options);
+        ASSERT_TRUE(result);
+        EXPECT_EQ(world.value()->eventLoop().now(), 10'000U);
+        EXPECT_EQ(result.value().instructions, 0U);
     }
-}
-
-TEST(WorldTest, WindowedDebugStepAndBreakpointStopExactly) {
-    TempWorldConfigs files;
-    auto world = fil::sim::World::load(files.network({
-        files.writeBoard("alpha.json", "alpha"), files.writeBoard("beta.json", "beta")}));
-    ASSERT_TRUE(world);
-    auto& alpha = *world.value()->board("alpha");
-    installDebugLoop(alpha);
-    installDebugLoop(*world.value()->board("beta"));
-    fil::sim::BoardRunOptions run;
-    run.max_instructions = 1U;
-    fil::sim::WorldRunOptions options;
-    options.debug_board = &alpha;
-    options.debug_run = &run;
-    options.cross_board_window_ns = debug_window_ns;
-    auto result = world.value()->run(options);
-    ASSERT_TRUE(result);
-    ASSERT_EQ(result.value().boards[0].result.instructions, 1U)
-        << fil::sim::boardStopReasonName(result.value().boards[0].result.reason)
-        << ": " << result.value().boards[0].result.message;
-    EXPECT_EQ(alpha.cpu().state().r[0], 1U);
-    EXPECT_EQ(alpha.cpu().state().r[15], 0x08000102U);
-    EXPECT_GT(result.value().boards[1].result.instructions, 0U);
-    const std::uint32_t stop = 0x08000100U;
-    run.max_instructions = 100U;
-    run.breakpoints = std::span(&stop, 1U);
-    result = world.value()->run(options);
-    ASSERT_TRUE(result);
-    EXPECT_EQ(result.value().boards[0].result.reason, fil::sim::BoardStopReason::target_reached);
-    EXPECT_EQ(alpha.cpu().state().r[0], 1U); // CPU catch-up happened only up to the breakpoint
-    EXPECT_EQ(alpha.cpu().state().r[15], stop);
-}
-
-TEST(WorldTest, WindowedDebugWatchpointStopsExactly) {
-    TempWorldConfigs files;
-    auto world = fil::sim::World::load(files.network({
-        files.writeBoard("alpha.json", "alpha"), files.writeBoard("beta.json", "beta")}));
-    ASSERT_TRUE(world);
-    auto& alpha = *world.value()->board("alpha");
-    installDebugLoop(alpha);
-    installDebugLoop(*world.value()->board("beta"));
-    const std::vector<std::uint8_t> store{0x08U, 0x60U}; // str r0, [r1]
-    ASSERT_TRUE(alpha.memory().loadBytes(0x08000100U, store));
-    alpha.cpu().state().r[0] = 42U;
-    alpha.cpu().state().r[1] = 0x20000000U;
-    const fil::sim::Watchpoint watch{0x20000000U, 4U, fil::sim::Watchpoint::Access::write};
-    fil::sim::BoardRunOptions run;
-    run.max_instructions = 1'000U;
-    run.watchpoints = std::span(&watch, 1U);
-    fil::sim::WorldRunOptions options;
-    options.debug_board = &alpha;
-    options.debug_run = &run;
-    options.cross_board_window_ns = debug_window_ns;
-    auto result = world.value()->run(options);
-    ASSERT_TRUE(result);
-    EXPECT_EQ(result.value().boards[0].result.reason, fil::sim::BoardStopReason::watchpoint);
-    EXPECT_EQ(result.value().boards[0].result.instructions, 1U);
-    ASSERT_TRUE(result.value().boards[0].result.watchpoint);
-    EXPECT_EQ(result.value().boards[0].result.watchpoint->address, 0x20000000U);
-    EXPECT_EQ(alpha.memory().read32(0x20000000U).value(), 42U);
-    EXPECT_FALSE(alpha.memory().accessWatchLogEnabled());
-}
-
-TEST(WorldTest, WindowedDebugHoldAdvancesTimeWhenAllCpusStopped) {
-    TempWorldConfigs files;
-    auto world = fil::sim::World::load(files.network({files.writeBoard("alpha.json", "alpha")}));
-    ASSERT_TRUE(world);
-    fil::sim::WorldRunOptions options;
-    options.debug_board = world.value()->board("alpha");
-    options.duration_ns = 10'000U;
-    options.cross_board_window_ns = debug_window_ns;
-    auto result = world.value()->run(options);
-    ASSERT_TRUE(result);
-    EXPECT_EQ(world.value()->eventLoop().now(), 10'000U);
-    EXPECT_EQ(result.value().instructions, 0U);
-}
-
-TEST(WorldTest, DebugHoldAdvancesTimeEvenWhenAllOtherCpusStopped) {
-    TempWorldConfigs files;
-    auto world = fil::sim::World::load(files.network({files.writeBoard("alpha.json", "alpha")}));
-    ASSERT_TRUE(world);
-    fil::sim::WorldRunOptions options;
-    options.debug_board = world.value()->board("alpha");
-    options.duration_ns = 10'000U;
-    options.cross_board_window_ns = 0U; // exact serial debug oracle
-    auto result = world.value()->run(options);
-    ASSERT_TRUE(result);
-    EXPECT_EQ(world.value()->eventLoop().now(), 10'000U);
-    EXPECT_EQ(result.value().instructions, 0U);
 }
 
 TEST(WorldTest, LoadsSharedCanFabric) {
@@ -582,14 +608,11 @@ TEST(WorldTest, StopsWatchNetworkWhenAllBoardsReachTerminalBoundaries) {
         "watch", path, "--duration", "5ms", "--refresh-ms", "2",
         "--adc-decimation", "4", "--trace-instr", "--live-filter", "can_rx",
     };
-    std::ostringstream out;
-    std::ostringstream err;
+    const auto run = runCli(args);
 
-    const auto result = fil::cli::run(args, out, err);
-
-    EXPECT_EQ(result, fil::cli::ExitCode::success);
-    EXPECT_NE(out.str().find("watching network fixture-network"), std::string::npos);
-    EXPECT_TRUE(err.str().empty());
+    EXPECT_EQ(run.result, fil::cli::ExitCode::success);
+    EXPECT_NE(run.out.find("watching network fixture-network"), std::string::npos);
+    EXPECT_TRUE(run.err.empty());
 }
 
 TEST(WorldTest, WatchNetworkStreamsExpectationPendingAndIncompleteLive) {
@@ -606,19 +629,13 @@ TEST(WorldTest, WatchNetworkStreamsExpectationPendingAndIncompleteLive) {
     const std::string path = network_path.string();
     const std::string_view args[]{"watch", path, "--no-wall-pacing",
         "--trace-type", "expectation_pending", "--trace-type", "expectation_incomplete"};
-    std::istringstream input{"quit\n"};
-    std::ostringstream out;
-    std::ostringstream err;
-    std::streambuf* const original_input = std::cin.rdbuf(input.rdbuf());
-    const auto result = fil::cli::run(args, out, err);
-    std::cin.rdbuf(original_input);
-    std::cin.clear();
+    const auto run = runCliWithStdin(args, "quit\n");
 
-    EXPECT_EQ(result, fil::cli::ExitCode::success);
-    EXPECT_NE(out.str().find("expectation_pending"), std::string::npos);
-    EXPECT_NE(out.str().find("expectation_incomplete"), std::string::npos);
-    EXPECT_NE(out.str().find("live/expect/0"), std::string::npos);
-    EXPECT_TRUE(err.str().empty());
+    EXPECT_EQ(run.result, fil::cli::ExitCode::success);
+    EXPECT_NE(run.out.find("expectation_pending"), std::string::npos);
+    EXPECT_NE(run.out.find("expectation_incomplete"), std::string::npos);
+    EXPECT_NE(run.out.find("live/expect/0"), std::string::npos);
+    EXPECT_TRUE(run.err.empty());
 }
 
 TEST(WorldTest, ExpectationCheckIdsDistinguishDuplicateScriptsAndAttachments) {
@@ -638,29 +655,38 @@ TEST(WorldTest, ExpectationCheckIdsDistinguishDuplicateScriptsAndAttachments) {
     const std::string path = network_path.string();
     const std::string_view args[]{"watch", path, "--no-wall-pacing",
         "--trace-type", "expectation_pending", "--trace-type", "expectation_incomplete"};
-    std::istringstream input{"quit\n"};
-    std::ostringstream out;
-    std::ostringstream err;
-    std::streambuf* const original_input = std::cin.rdbuf(input.rdbuf());
-    const auto result = fil::cli::run(args, out, err);
-    std::cin.rdbuf(original_input);
-    std::cin.clear();
+    const auto run = runCliWithStdin(args, "quit\n");
 
-    EXPECT_EQ(result, fil::cli::ExitCode::success);
+    EXPECT_EQ(run.result, fil::cli::ExitCode::success);
     for (const std::string_view check_id : {
             "stimulus/0/same-name/expect/0", "stimulus/1/same-name/expect/0",
             "stimulus/2/same-name/expect/0"}) {
-        EXPECT_NE(out.str().find(check_id), std::string::npos);
+        EXPECT_NE(run.out.find(check_id), std::string::npos);
     }
-    EXPECT_TRUE(err.str().empty());
+    EXPECT_TRUE(run.err.empty());
 }
 
-TEST(WorldTest, RejectsInvalidWatchNetworkAdcDecimation) {
-    const std::string_view args[]{"watch", "missing.json", "--adc-decimation", "0"};
-    std::ostringstream out;
-    std::ostringstream err;
-    EXPECT_EQ(fil::cli::run(args, out, err), fil::cli::ExitCode::usage_error);
-    EXPECT_NE(err.str().find("[1, 1024]"), std::string::npos);
+TEST(WorldTest, CliRejectsInvalidServeAndWatchArguments) {
+    struct RejectCase {
+        const char* label;
+        std::vector<std::string_view> args;
+        std::string_view err_part;
+        bool expect_out_empty;
+    };
+    const std::vector<RejectCase> cases{
+        {"watch adc decimation", {"watch", "missing.json", "--adc-decimation", "0"}, "[1, 1024]", false},
+        {"serve zero refresh-us", {"serve", "missing.json", "--refresh-us", "0"},
+            "--refresh-us must be between 1 and", true},
+        {"serve unknown transport", {"serve", "network.json", "--transport", "udp"},
+            "stdio or tcp", true},
+    };
+    for (const auto& reject_case : cases) {
+        SCOPED_TRACE(reject_case.label);
+        const auto run = runCli(reject_case.args);
+        EXPECT_EQ(run.result, fil::cli::ExitCode::usage_error);
+        EXPECT_NE(run.err.find(reject_case.err_part), std::string::npos);
+        if (reject_case.expect_out_empty) EXPECT_TRUE(run.out.empty());
+    }
 }
 
 TEST(WorldTest, StopsWatchNetworkFromStdin) {
@@ -668,36 +694,11 @@ TEST(WorldTest, StopsWatchNetworkFromStdin) {
     const auto network_path = files.writeNetwork({files.writeBoard("watch-quit.json", "watch")});
     const std::string path = network_path.string();
     const std::string_view args[]{"watch", path, "--refresh-ms", "1"};
-    std::istringstream input{"quit\n"};
-    std::ostringstream out;
-    std::ostringstream err;
+    const auto run = runCliWithStdin(args, "quit\n");
 
-    std::streambuf* const original_input = std::cin.rdbuf(input.rdbuf());
-    const auto result = fil::cli::run(args, out, err);
-    std::cin.rdbuf(original_input);
-    std::cin.clear();
-
-    EXPECT_EQ(result, fil::cli::ExitCode::success);
-    EXPECT_EQ(out.str().find("expectation_"), std::string::npos);
-    EXPECT_TRUE(err.str().empty());
-}
-
-TEST(WorldTest, NetworkMonitorRejectsZeroMicrosecondSlices) {
-    const std::string_view args[]{"serve", "missing.json", "--refresh-us", "0"};
-    std::ostringstream out;
-    std::ostringstream err;
-    EXPECT_EQ(fil::cli::run(args, out, err), fil::cli::ExitCode::usage_error);
-    EXPECT_NE(err.str().find("--refresh-us must be between 1 and"), std::string::npos);
-    EXPECT_TRUE(out.str().empty());
-}
-
-TEST(WorldTest, ServeRejectsUnknownTransport) {
-    const std::string_view args[]{"serve", "network.json", "--transport", "udp"};
-    std::ostringstream out;
-    std::ostringstream err;
-    EXPECT_EQ(fil::cli::run(args, out, err), fil::cli::ExitCode::usage_error);
-    EXPECT_TRUE(out.str().empty());
-    EXPECT_NE(err.str().find("stdio or tcp"), std::string::npos);
+    EXPECT_EQ(run.result, fil::cli::ExitCode::success);
+    EXPECT_EQ(run.out.find("expectation_"), std::string::npos);
+    EXPECT_TRUE(run.err.empty());
 }
 
 TEST(WorldTest, ServeNetworkRejectsBinaryOutputToATerminalBeforeLoadingNetwork) {
@@ -752,60 +753,41 @@ TEST(WorldTest, ServeNetworkUsesBinaryStdioFramesForControlsAndTraces) {
     const std::string path = network_path.string();
 
     std::vector<std::uint8_t> request_bytes;
-    const auto appendString = [](std::vector<std::uint8_t>& payload, const std::string_view value) {
-        payload.push_back(static_cast<std::uint8_t>(value.size() & 0xffU));
-        payload.push_back(static_cast<std::uint8_t>((value.size() >> 8U) & 0xffU));
-        for (const char byte : value) {
-            payload.push_back(static_cast<std::uint8_t>(static_cast<std::uint8_t>(byte)));
-        }
-    };
-    const auto appendU32 = [](std::vector<std::uint8_t>& payload, const std::uint32_t value) {
-        for (std::uint32_t index = 0U; index < 4U; ++index) {
-            payload.push_back(static_cast<std::uint8_t>((value >> (index * 8U)) & 0xffU));
-        }
-    };
-    const auto appendFrame = [&](const fil::cli::network_protocol::Frame& frame) {
-        std::ostringstream encoded(std::ios::out | std::ios::binary);
-        EXPECT_TRUE(fil::cli::network_protocol::writeFrame(encoded, frame));
-        for (const char byte : encoded.str()) {
-            request_bytes.push_back(static_cast<std::uint8_t>(static_cast<std::uint8_t>(byte)));
-        }
-    };
 
     std::vector<std::uint8_t> can_payload;
-    appendString(can_payload, "vehicle");
-    appendU32(can_payload, 0x123U);
+    appendProtocolString(can_payload, "vehicle");
+    appendProtocolU32(can_payload, 0x123U);
     can_payload.insert(can_payload.end(), {0U, 1U, 0x5aU});
-    appendFrame({fil::cli::network_protocol::MessageKind::can_inject, 1U,
+    appendProtocolFrame(request_bytes, {fil::cli::network_protocol::MessageKind::can_inject, 1U,
                  std::move(can_payload)});
 
     std::vector<std::uint8_t> adc_payload;
-    appendString(adc_payload, "serve");
-    appendString(adc_payload, "ADC1");
+    appendProtocolString(adc_payload, "serve");
+    appendProtocolString(adc_payload, "ADC1");
     adc_payload.insert(adc_payload.end(), {5U, 0U, 8U}); // channel 5, value 2048.
-    appendFrame({fil::cli::network_protocol::MessageKind::adc_set, 2U,
+    appendProtocolFrame(request_bytes, {fil::cli::network_protocol::MessageKind::adc_set, 2U,
                  std::move(adc_payload)});
 
     std::vector<std::uint8_t> gpio_payload;
-    appendString(gpio_payload, "serve");
-    appendString(gpio_payload, "GPIOA");
+    appendProtocolString(gpio_payload, "serve");
+    appendProtocolString(gpio_payload, "GPIOA");
     gpio_payload.insert(gpio_payload.end(), {5U, 1U}); // pin 5 driven high.
-    appendFrame({fil::cli::network_protocol::MessageKind::gpio_set, 3U,
+    appendProtocolFrame(request_bytes, {fil::cli::network_protocol::MessageKind::gpio_set, 3U,
                  std::move(gpio_payload)});
 
     std::vector<std::uint8_t> gpio_read;
-    appendString(gpio_read, "serve");
-    appendString(gpio_read, "GPIOA");
-    appendFrame({fil::cli::network_protocol::MessageKind::gpio_read, 7U, std::move(gpio_read)});
+    appendProtocolString(gpio_read, "serve");
+    appendProtocolString(gpio_read, "GPIOA");
+    appendProtocolFrame(request_bytes, {fil::cli::network_protocol::MessageKind::gpio_read, 7U, std::move(gpio_read)});
 
     std::vector<std::uint8_t> missing_bus_payload;
-    appendString(missing_bus_payload, "missing-bus");
-    appendU32(missing_bus_payload, 0x123U);
+    appendProtocolString(missing_bus_payload, "missing-bus");
+    appendProtocolU32(missing_bus_payload, 0x123U);
     missing_bus_payload.insert(missing_bus_payload.end(), {0U, 0U});
-    appendFrame({fil::cli::network_protocol::MessageKind::can_inject, 4U,
+    appendProtocolFrame(request_bytes, {fil::cli::network_protocol::MessageKind::can_inject, 4U,
                  std::move(missing_bus_payload)});
-    appendFrame({fil::cli::network_protocol::MessageKind::describe, 6U, {}});
-    appendFrame({fil::cli::network_protocol::MessageKind::stop, 5U, {}});
+    appendProtocolFrame(request_bytes, {fil::cli::network_protocol::MessageKind::describe, 6U, {}});
+    appendProtocolFrame(request_bytes, {fil::cli::network_protocol::MessageKind::stop, 5U, {}});
 
     ScopedStdinPipe stdin_pipe;
     ASSERT_TRUE(stdin_pipe.redirect(request_bytes)) << "redirects test protocol requests to stdin";
@@ -816,23 +798,9 @@ TEST(WorldTest, ServeNetworkUsesBinaryStdioFramesForControlsAndTraces) {
 
     EXPECT_EQ(result, fil::cli::ExitCode::success);
     EXPECT_NE(err.str().find("request 4"), std::string::npos);
-    const std::string output_bytes = out.str();
-    std::vector<std::uint8_t> output;
-    output.reserve(output_bytes.size());
-    for (const char byte : output_bytes) {
-        output.push_back(static_cast<std::uint8_t>(static_cast<std::uint8_t>(byte)));
-    }
 
-    fil::cli::network_protocol::FrameDecoder decoder;
-    ASSERT_TRUE(decoder.append(output));
-    std::vector<fil::cli::network_protocol::Frame> frames;
-    while (true) {
-        auto next = decoder.next();
-        ASSERT_TRUE(next) << (next ? "" : next.error().message);
-        if (!next.value()) break;
-        frames.push_back(std::move(*next.value()));
-    }
-    ASSERT_TRUE(decoder.finish());
+    const auto decoded = decodeFrames(bytesOf(out.str()));
+    const auto& frames = decoded;
     ASSERT_EQ(frames.size(), 9U);
     EXPECT_EQ(frames[0].kind, fil::cli::network_protocol::MessageKind::hello);
     // Queue acceptance is acknowledged synchronously; no wire/RX trace exists
@@ -841,10 +809,6 @@ TEST(WorldTest, ServeNetworkUsesBinaryStdioFramesForControlsAndTraces) {
         EXPECT_EQ(frames[index + 1U].kind, fil::cli::network_protocol::MessageKind::reply);
         EXPECT_EQ(frames[index + 1U].request_id, index + 1U);
     }
-    const auto replyStatus = [](const fil::cli::network_protocol::Frame& frame) {
-        return static_cast<std::uint16_t>(frame.payload[0U])
-            | static_cast<std::uint16_t>(static_cast<std::uint16_t>(frame.payload[1U]) << 8U);
-    };
     EXPECT_EQ(replyStatus(frames[1]), 0U);
     EXPECT_EQ(replyStatus(frames[2]), 0U);
     EXPECT_EQ(replyStatus(frames[3]), 0U);
@@ -862,10 +826,10 @@ TEST(WorldTest, ServeNetworkUsesBinaryStdioFramesForControlsAndTraces) {
     EXPECT_EQ(frames[6].kind, fil::cli::network_protocol::MessageKind::targets);
     EXPECT_EQ(frames[6].request_id, 6U);
     std::vector<std::uint8_t> targets;
-    appendU32(targets, 1U);
-    appendString(targets, "serve");
-    appendU32(targets, 1U);
-    appendString(targets, "vehicle");
+    appendProtocolU32(targets, 1U);
+    appendProtocolString(targets, "serve");
+    appendProtocolU32(targets, 1U);
+    appendProtocolString(targets, "vehicle");
     EXPECT_EQ(frames[6].payload, targets);
     EXPECT_EQ(frames[7].kind, fil::cli::network_protocol::MessageKind::reply);
     EXPECT_EQ(frames[7].request_id, 5U);
@@ -879,26 +843,17 @@ TEST(WorldTest, ServeNetworkReportsTimedCanQueueFullStatus) {
     const auto network_path = files.writeNetwork(
         {files.writeBoard("serve-queue.json", "serve-queue")}, {}, false, true, 1U);
     const std::string path = network_path.string();
-    const auto appendString = [](std::vector<std::uint8_t>& payload, const std::string_view value) {
-        payload.push_back(static_cast<std::uint8_t>(value.size() & 0xffU));
-        payload.push_back(static_cast<std::uint8_t>((value.size() >> 8U) & 0xffU));
-        for (const char byte : value) payload.push_back(static_cast<std::uint8_t>(byte));
-    };
     std::vector<std::uint8_t> requests;
     for (std::uint32_t id = 1U; id <= 3U; ++id) {
         std::vector<std::uint8_t> payload;
-        appendString(payload, "vehicle");
+        appendProtocolString(payload, "vehicle");
         for (unsigned i = 0; i < 4U; ++i) payload.push_back(static_cast<std::uint8_t>(0x23U >> (8U * i)));
         payload.insert(payload.end(), {0U, 0U});
-        std::ostringstream encoded(std::ios::out | std::ios::binary);
-        ASSERT_TRUE(fil::cli::network_protocol::writeFrame(encoded,
-            {fil::cli::network_protocol::MessageKind::can_inject, id, std::move(payload)}));
-        for (const char byte : encoded.str()) requests.push_back(static_cast<std::uint8_t>(byte));
+        appendProtocolFrame(requests,
+            {fil::cli::network_protocol::MessageKind::can_inject, id, std::move(payload)});
     }
-    std::ostringstream stop(std::ios::out | std::ios::binary);
-    ASSERT_TRUE(fil::cli::network_protocol::writeFrame(stop,
-        {fil::cli::network_protocol::MessageKind::stop, 4U, {}}));
-    for (const char byte : stop.str()) requests.push_back(static_cast<std::uint8_t>(byte));
+    appendProtocolFrame(requests,
+        {fil::cli::network_protocol::MessageKind::stop, 4U, {}});
 
     ScopedStdinPipe input;
     ASSERT_TRUE(input.redirect(requests));
@@ -907,23 +862,12 @@ TEST(WorldTest, ServeNetworkReportsTimedCanQueueFullStatus) {
     std::ostringstream errors;
     EXPECT_EQ(fil::cli::run(args, output, errors), fil::cli::ExitCode::success);
 
-    std::vector<std::uint8_t> bytes;
-    for (const char byte : output.str()) bytes.push_back(static_cast<std::uint8_t>(byte));
-    fil::cli::network_protocol::FrameDecoder decoder;
-    ASSERT_TRUE(decoder.append(bytes));
-    std::vector<fil::cli::network_protocol::Frame> frames;
-    for (;;) {
-        auto next = decoder.next();
-        ASSERT_TRUE(next);
-        if (!next.value()) break;
-        frames.push_back(std::move(*next.value()));
-    }
+    const auto frames = decodeFrames(bytesOf(output.str()));
     std::vector<std::uint16_t> statuses;
     for (const auto& frame : frames) {
         if (frame.kind != fil::cli::network_protocol::MessageKind::reply) continue;
         ASSERT_GE(frame.payload.size(), 2U);
-        statuses.push_back(static_cast<std::uint16_t>(frame.payload[0])
-            | static_cast<std::uint16_t>(static_cast<std::uint16_t>(frame.payload[1]) << 8U));
+        statuses.push_back(replyStatus(frame));
     }
     ASSERT_EQ(statuses.size(), 4U);
     EXPECT_EQ(statuses[0], 0U);
@@ -946,13 +890,8 @@ TEST(WorldTest, ServeNetworkStopsOnCleanUnlimitedStdioEof) {
     EXPECT_EQ(fil::cli::run(args, out, err), fil::cli::ExitCode::success);
     EXPECT_TRUE(err.str().empty());
 
-    const std::string encoded = out.str();
-    std::vector<std::uint8_t> bytes;
-    for (const char byte : encoded) {
-        bytes.push_back(static_cast<std::uint8_t>(static_cast<std::uint8_t>(byte)));
-    }
     fil::cli::network_protocol::FrameDecoder decoder;
-    ASSERT_TRUE(decoder.append(bytes));
+    ASSERT_TRUE(decoder.append(bytesOf(out.str())));
     auto hello = decoder.next();
     ASSERT_TRUE(hello && hello.value().has_value());
     EXPECT_EQ(hello.value()->kind, fil::cli::network_protocol::MessageKind::hello);
@@ -981,13 +920,12 @@ TEST(WorldTest, NestedBusInjectionDoesNotSatisfyParentBusExpectation) {
     const std::string path = network.string();
     const std::string_view args[]{"run", path, "--duration", "0",
         "--instruction-budget", "10", "--inject-can", "vehicle/sub@0:0x123:01"};
-    std::ostringstream out;
-    std::ostringstream err;
-    EXPECT_EQ(fil::cli::run(args, out, err), fil::cli::ExitCode::runtime_error);
-    EXPECT_NE(out.str().find("[FAIL]"), std::string::npos);
-    EXPECT_NE(out.str().find("CAN vehicle id=0x123 data=01"), std::string::npos);
-    EXPECT_NE(out.str().find("[0, 0] ms"), std::string::npos);
-    EXPECT_EQ(err.str().find("unmet"), std::string::npos)
+    const auto run = runCli(args);
+    EXPECT_EQ(run.result, fil::cli::ExitCode::runtime_error);
+    EXPECT_NE(run.out.find("[FAIL]"), std::string::npos);
+    EXPECT_NE(run.out.find("CAN vehicle id=0x123 data=01"), std::string::npos);
+    EXPECT_NE(run.out.find("[0, 0] ms"), std::string::npos);
+    EXPECT_EQ(run.err.find("unmet"), std::string::npos)
         << "expectation details stay on stdout, not stderr";
 }
 
@@ -1007,14 +945,13 @@ TEST(WorldTest, RunNetworkEvaluatesGpioExpectationWithParallelLanes) {
     const std::string path = network_path.string();
     const std::string_view args[]{"run", path, "--duration", "0",
         "--instruction-budget", "10"};
-    std::ostringstream out;
-    std::ostringstream err;
-    EXPECT_EQ(fil::cli::run(args, out, err), fil::cli::ExitCode::runtime_error);
-    EXPECT_EQ(fil::test::reportValue(out.str(), "parallel_lanes"), "2");
-    EXPECT_NE(out.str().find("GPIO gpio-par-a.GPIOB pin 14 level 1"), std::string::npos);
-    EXPECT_NE(out.str().find("[FAIL]"), std::string::npos);
-    EXPECT_NE(out.str().find("[0, 0] ms"), std::string::npos);
-    EXPECT_EQ(err.str().find("unmet"), std::string::npos)
+    const auto run = runCli(args);
+    EXPECT_EQ(run.result, fil::cli::ExitCode::runtime_error);
+    EXPECT_EQ(fil::test::reportValue(run.out, "parallel_lanes"), "2");
+    EXPECT_NE(run.out.find("GPIO gpio-par-a.GPIOB pin 14 level 1"), std::string::npos);
+    EXPECT_NE(run.out.find("[FAIL]"), std::string::npos);
+    EXPECT_NE(run.out.find("[0, 0] ms"), std::string::npos);
+    EXPECT_EQ(run.err.find("unmet"), std::string::npos)
         << "expectation details stay on stdout, not stderr";
 }
 
@@ -1066,15 +1003,15 @@ TEST(WorldTest, NetworkDefaultsUseParallelLanesAndHundredMicrosecondWindows) {
             "run", path, "--duration", "0", "--instruction-budget", "1",
         };
         args.insert(args.end(), overrides[i].begin(), overrides[i].end());
-        std::ostringstream out, err;
-        ASSERT_EQ(fil::cli::run(args, out, err), fil::cli::ExitCode::success) << err.str();
-        EXPECT_EQ(fil::test::reportValue(out.str(), "cross_board_window_ns"),
+        const auto run = runCli(args);
+        ASSERT_EQ(run.result, fil::cli::ExitCode::success) << run.err;
+        EXPECT_EQ(fil::test::reportValue(run.out, "cross_board_window_ns"),
                   i == 3U ? "0" : "100000");
         const bool parallel = (i == 0U || i == 2U)
             && std::thread::hardware_concurrency() > 1U;
-        EXPECT_EQ(fil::test::reportValue(out.str(), "parallel_lanes"),
+        EXPECT_EQ(fil::test::reportValue(run.out, "parallel_lanes"),
                   parallel ? "2" : "0");
-        EXPECT_TRUE(err.str().empty());
+        EXPECT_TRUE(run.err.empty());
     }
 }
 
@@ -1085,14 +1022,9 @@ TEST(WorldTest, WatchNetworkAcceptsParallelLaneOverrides) {
         SCOPED_TRACE(option);
         const std::string_view args[]{"watch", path, "--duration", "1ms",
                                      "--no-wall-pacing", option};
-        std::istringstream input{"quit\n"};
-        std::ostringstream out, err;
-        auto* const original_input = std::cin.rdbuf(input.rdbuf());
-        const auto result = fil::cli::run(args, out, err);
-        std::cin.rdbuf(original_input);
-        std::cin.clear();
-        EXPECT_EQ(result, fil::cli::ExitCode::success) << err.str();
-        EXPECT_TRUE(err.str().empty());
+        const auto run = runCliWithStdin(args, "quit\n");
+        EXPECT_EQ(run.result, fil::cli::ExitCode::success) << run.err;
+        EXPECT_TRUE(run.err.empty());
     }
 }
 
@@ -1110,17 +1042,15 @@ TEST(WorldTest, ExecutesRunNetworkCli) {
         "--quantum", "1", "--inject-can", "vehicle@0:0x123:01", "--trace", trace_path_text,
         "--trace-instr", "--allow-breakpoint",
     };
-    std::ostringstream out;
-    std::ostringstream err;
-    const auto result = fil::cli::run(args, out, err);
-    EXPECT_TRUE(result == fil::cli::ExitCode::success)
+    const auto run = runCli(args);
+    EXPECT_TRUE(run.result == fil::cli::ExitCode::success)
         << "run CLI executes a fixture world";
-    EXPECT_TRUE(out.str().find("network: fixture-network") != std::string::npos)
+    EXPECT_TRUE(run.out.find("network: fixture-network") != std::string::npos)
         << "run CLI prints an aggregate summary";
-    EXPECT_TRUE(out.str().find("board: cli-alpha") != std::string::npos &&
-                out.str().find("board: cli-beta") != std::string::npos)
+    EXPECT_TRUE(run.out.find("board: cli-alpha") != std::string::npos &&
+                run.out.find("board: cli-beta") != std::string::npos)
         << "run CLI prints per-board results";
-    EXPECT_TRUE(err.str().empty()) << "successful run CLI has no error output";
+    EXPECT_TRUE(run.err.empty()) << "successful run CLI has no error output";
     std::ifstream trace_input(trace_path, std::ios::binary);
     const std::string trace_text{
         std::istreambuf_iterator<char>(trace_input), std::istreambuf_iterator<char>()

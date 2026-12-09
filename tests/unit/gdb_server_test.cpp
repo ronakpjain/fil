@@ -9,6 +9,7 @@
 
 #include <gtest/gtest.h>
 
+#include <array>
 #include <chrono>
 #include <cstdint>
 #include <deque>
@@ -148,6 +149,49 @@ GdbSessionEnd serve(
     return result.hasValue() ? result.value() : GdbSessionEnd::disconnected;
 }
 
+/** @brief Runs a session expecting detach and returns the reply payloads. */
+std::vector<std::string> serveAndReplies(
+    fil::sim::Board& board,
+    ScriptedTransport& transport,
+    const GdbServerOptions& options = {},
+    fil::debug::DebugEndpoint* monitor = nullptr,
+    fil::debug::DebugEndpoint* live = nullptr
+) {
+    EXPECT_EQ(serve(board, transport, options, monitor, live), GdbSessionEnd::detached);
+    return repliesOf(transport.output());
+}
+
+/** @brief Runs a fresh fixture for @p instructions and returns the resulting PC. */
+std::uint32_t probePcAfter(const std::uint32_t max_instructions) {
+    auto probe = loadFixture();
+    EXPECT_NE(probe, nullptr);
+    if (!probe) return 0U;
+    fil::sim::BoardRunOptions probe_options;
+    probe_options.max_instructions = max_instructions;
+    probe_options.duration_ns = 0U;
+    probe_options.detect_spin = false;
+    static_cast<void>(probe->run(probe_options));
+    return probe->cpu().state().r[15];
+}
+
+/** @brief Installs a semihosting BKPT (SYS_WRITE0 of the message at 0x20000000). */
+bool installSemihostingBreakpoint(fil::sim::Board& board) {
+    const std::uint32_t pc = board.cpu().state().r[15];
+    const bool loaded = board.memory().loadBytes(pc, std::array<std::uint8_t, 2>{0xabU, 0xbeU})
+        .hasValue();
+    board.cpu().state().r[0] = 0x04U; // SYS_WRITE0
+    board.cpu().state().r[1] = 0x20000000U;
+    return loaded;
+}
+
+/** @brief Dirties r0/PC away from reset state and returns the reset PC. */
+std::uint32_t dirtyResetState(fil::sim::Board& board) {
+    const std::uint32_t entry = board.cpu().state().r[15];
+    board.cpu().state().r[0] = 0xfeedfaceU;
+    board.cpu().state().r[15] = entry + 8U;
+    return entry;
+}
+
 /** @brief Monitor endpoint that executes one command on the first running service. */
 class FakeMonitorEndpoint final : public fil::debug::MonitorEndpoint {
 public:
@@ -200,8 +244,7 @@ TEST(GdbServerTest, ServesIdentificationQueries) {
     transport.send("!");
     transport.send("D");
 
-    EXPECT_EQ(serve(*board, transport), GdbSessionEnd::detached);
-    const auto replies = repliesOf(transport.output());
+    const auto replies = serveAndReplies(*board, transport);
     ASSERT_GE(replies.size(), 11U);
     EXPECT_EQ(replies[0], "S05");
     EXPECT_NE(replies[1].find("qXfer:features:read+"), std::string::npos);
@@ -227,8 +270,7 @@ TEST(GdbServerTest, ServesTargetDescriptionInChunks) {
     transport.send("qXfer:features:read:other.xml:0,10");
     transport.send("D");
 
-    EXPECT_EQ(serve(*board, transport), GdbSessionEnd::detached);
-    const auto replies = repliesOf(transport.output());
+    const auto replies = serveAndReplies(*board, transport);
     ASSERT_GE(replies.size(), 5U);
     EXPECT_EQ(replies[0].substr(0U, 5U), "m<?xm");
     EXPECT_EQ(replies[1].front(), 'l');
@@ -252,8 +294,7 @@ TEST(GdbServerTest, ServesFullAndSingleRegisters) {
     transport.send("p100");
     transport.send("D");
 
-    EXPECT_EQ(serve(*board, transport), GdbSessionEnd::detached);
-    const auto replies = repliesOf(transport.output());
+    const auto replies = serveAndReplies(*board, transport);
     ASSERT_GE(replies.size(), 8U);
     EXPECT_EQ(replies[0].size(), 448U);
     EXPECT_EQ(replies[0].substr(0U, 8U), "78563412"); // r0 bytes in target order.
@@ -275,8 +316,7 @@ TEST(GdbServerTest, WritesEveryRegister) {
     transport.send("p0");
     transport.send("D");
 
-    EXPECT_EQ(serve(*board, transport), GdbSessionEnd::detached);
-    const auto replies = repliesOf(transport.output());
+    const auto replies = serveAndReplies(*board, transport);
     ASSERT_GE(replies.size(), 3U);
     EXPECT_EQ(replies[0], "OK");
     EXPECT_EQ(board->cpu().state().r[0], 0U);
@@ -296,8 +336,7 @@ TEST(GdbServerTest, ReadsAndWritesMemory) {
     transport.send("X20000020,2:0");
     transport.send("D");
 
-    EXPECT_EQ(serve(*board, transport), GdbSessionEnd::detached);
-    const auto replies = repliesOf(transport.output());
+    const auto replies = serveAndReplies(*board, transport);
     ASSERT_GE(replies.size(), 7U);
     EXPECT_EQ(replies[0], "OK");
     EXPECT_EQ(replies[1], "efbeadde");
@@ -322,8 +361,7 @@ TEST(GdbServerTest, WritesLargeBinaryBlocks) {
     transport.send("m20003fff,1");
     transport.send("D");
 
-    EXPECT_EQ(serve(*board, transport), GdbSessionEnd::detached);
-    const auto replies = repliesOf(transport.output());
+    const auto replies = serveAndReplies(*board, transport);
     ASSERT_GE(replies.size(), 4U);
     EXPECT_EQ(replies[0], "OK");
     EXPECT_EQ(replies[1], "41");
@@ -343,8 +381,7 @@ TEST(GdbServerTest, ServesMemoryMap) {
     transport.send("qXfer:memory-map:read::0,1000");
     transport.send("D");
 
-    EXPECT_EQ(serve(*board, transport), GdbSessionEnd::detached);
-    const auto replies = repliesOf(transport.output());
+    const auto replies = serveAndReplies(*board, transport);
     ASSERT_GE(replies.size(), 2U);
     EXPECT_EQ(replies[0].front(), 'l');
     EXPECT_NE(replies[0].find("<memory type=\"flash\""), std::string::npos);
@@ -365,8 +402,7 @@ TEST(GdbServerTest, ErasesAndWritesFlash) {
     transport.send("vFlashDone");
     transport.send("D");
 
-    EXPECT_EQ(serve(*board, transport), GdbSessionEnd::detached);
-    const auto replies = repliesOf(transport.output());
+    const auto replies = serveAndReplies(*board, transport);
     ASSERT_GE(replies.size(), 7U);
     EXPECT_EQ(replies[0], "OK");
     EXPECT_EQ(replies[1], "ffffffff") << "erased flash reads as 0xff";
@@ -384,20 +420,14 @@ TEST(GdbServerTest, SemihostingWritesThroughTheConsole) {
         std::span<const std::uint8_t>(
             reinterpret_cast<const std::uint8_t*>(message.data()), message.size()
         )).hasValue());
-    const std::uint32_t pc = board->cpu().state().r[15];
-    // bkpt 0xab
-    ASSERT_TRUE(board->memory().loadBytes(pc, std::array<std::uint8_t, 2>{0xabU, 0xbeU})
-        .hasValue());
-    board->cpu().state().r[0] = 0x04U; // SYS_WRITE0
-    board->cpu().state().r[1] = 0x20000000U;
+    ASSERT_TRUE(installSemihostingBreakpoint(*board));
 
     ScriptedTransport transport;
     transport.send("qRcmd,61726d2073656d69686f7374696e6720656e61626c65");
     transport.send("s");
     transport.send("D");
 
-    EXPECT_EQ(serve(*board, transport), GdbSessionEnd::detached);
-    const auto replies = repliesOf(transport.output());
+    const auto replies = serveAndReplies(*board, transport);
     ASSERT_GE(replies.size(), 3U);
     EXPECT_EQ(replies[0], "OK");
     EXPECT_EQ(replies[1].front(), 'O');
@@ -408,18 +438,13 @@ TEST(GdbServerTest, SemihostingWritesThroughTheConsole) {
 TEST(GdbServerTest, SemihostingRequiresOptIn) {
     auto board = loadFixture();
     ASSERT_NE(board, nullptr);
-    const std::uint32_t pc = board->cpu().state().r[15];
-    ASSERT_TRUE(board->memory().loadBytes(pc, std::array<std::uint8_t, 2>{0xabU, 0xbeU})
-        .hasValue());
-    board->cpu().state().r[0] = 0x04U;
-    board->cpu().state().r[1] = 0x20000000U;
+    ASSERT_TRUE(installSemihostingBreakpoint(*board));
 
     ScriptedTransport transport;
     transport.send("s");
     transport.send("D");
 
-    EXPECT_EQ(serve(*board, transport), GdbSessionEnd::detached);
-    const auto replies = repliesOf(transport.output());
+    const auto replies = serveAndReplies(*board, transport);
     ASSERT_GE(replies.size(), 2U);
     EXPECT_EQ(replies[0], "T05") << "a plain BKPT is reported, not serviced";
 }
@@ -434,8 +459,7 @@ TEST(GdbServerTest, MonitorSupportsOpenOcdCommands) {
     transport.send("m20000000,4");
     transport.send("D");
 
-    EXPECT_EQ(serve(*board, transport), GdbSessionEnd::detached);
-    const auto replies = repliesOf(transport.output());
+    const auto replies = serveAndReplies(*board, transport);
     ASSERT_GE(replies.size(), 5U);
     EXPECT_EQ(replies[0], "OK") << "gdb_sync is a no-op";
     EXPECT_EQ(replies[1].front(), 'O');
@@ -464,8 +488,7 @@ TEST(GdbServerTest, StopsAtSoftwareAndHardwareBreakpoints) {
     transport.send("c");
     transport.send("D");
 
-    EXPECT_EQ(serve(*board, transport), GdbSessionEnd::detached);
-    const auto replies = repliesOf(transport.output());
+    const auto replies = serveAndReplies(*board, transport);
     ASSERT_GE(replies.size(), 6U);
     EXPECT_EQ(replies[0], "OK");
     EXPECT_EQ(replies[1], "T05swbreak:;");
@@ -478,14 +501,7 @@ TEST(GdbServerTest, StopsAtSoftwareAndHardwareBreakpoints) {
 }
 
 TEST(GdbServerTest, MonitorReadsDoNotHaltRunningTarget) {
-    auto probe = loadFixture();
-    ASSERT_NE(probe, nullptr);
-    fil::sim::BoardRunOptions probe_options;
-    probe_options.max_instructions = 2U;
-    probe_options.duration_ns = 0U;
-    probe_options.detect_spin = false;
-    static_cast<void>(probe->run(probe_options));
-    const std::uint32_t target = probe->cpu().state().r[15];
+    const std::uint32_t target = probePcAfter(2U);
 
     auto board = loadFixture();
     ASSERT_NE(board, nullptr);
@@ -504,14 +520,7 @@ TEST(GdbServerTest, MonitorReadsDoNotHaltRunningTarget) {
 }
 
 TEST(GdbServerTest, ServicesLiveEndpointWhileRunning) {
-    auto probe = loadFixture();
-    ASSERT_NE(probe, nullptr);
-    fil::sim::BoardRunOptions probe_options;
-    probe_options.max_instructions = 2U;
-    probe_options.duration_ns = 0U;
-    probe_options.detect_spin = false;
-    static_cast<void>(probe->run(probe_options));
-    const std::uint32_t target = probe->cpu().state().r[15];
+    const std::uint32_t target = probePcAfter(2U);
 
     auto board = loadFixture();
     ASSERT_NE(board, nullptr);
@@ -527,14 +536,7 @@ TEST(GdbServerTest, ServicesLiveEndpointWhileRunning) {
 }
 
 TEST(GdbServerTest, StepsOneInstruction) {
-    auto probe = loadFixture();
-    ASSERT_NE(probe, nullptr);
-    fil::sim::BoardRunOptions probe_options;
-    probe_options.max_instructions = 1U;
-    probe_options.duration_ns = 0U;
-    probe_options.detect_spin = false;
-    static_cast<void>(probe->run(probe_options));
-    const std::uint32_t next = probe->cpu().state().r[15];
+    const std::uint32_t next = probePcAfter(1U);
 
     auto board = loadFixture();
     ASSERT_NE(board, nullptr);
@@ -542,8 +544,7 @@ TEST(GdbServerTest, StepsOneInstruction) {
     transport.send("s");
     transport.send("D");
 
-    EXPECT_EQ(serve(*board, transport), GdbSessionEnd::detached);
-    const auto replies = repliesOf(transport.output());
+    const auto replies = serveAndReplies(*board, transport);
     ASSERT_GE(replies.size(), 2U);
     EXPECT_EQ(replies[0], "T05");
     EXPECT_EQ(board->cpu().state().r[15], next);
@@ -581,8 +582,7 @@ TEST(GdbServerTest, NetworkSessionStepsBreaksAndInspectsWhilePeersRun) {
         transport.send("c");
         transport.send("p0");
         transport.send("D");
-        EXPECT_EQ(serve(alpha, transport, options), GdbSessionEnd::detached);
-        const auto replies = repliesOf(transport.output());
+        const auto replies = serveAndReplies(alpha, transport, options);
         ASSERT_EQ(replies.size(), 5U);
         EXPECT_EQ(replies[0], "T05");
         EXPECT_EQ(replies[1], "OK");
@@ -610,8 +610,7 @@ TEST(GdbServerTest, InterruptStopsRunningTarget) {
     transport.send("c");
     transport.send("D");
 
-    EXPECT_EQ(serve(*board, transport, options), GdbSessionEnd::detached);
-    const auto replies = repliesOf(transport.output());
+    const auto replies = serveAndReplies(*board, transport, options);
     ASSERT_GE(replies.size(), 2U);
     EXPECT_EQ(replies[0], "T02");
     EXPECT_EQ(replies[1], "OK");
@@ -626,8 +625,7 @@ TEST(GdbServerTest, RecoversFromCorruptChecksum) {
     transport.send("qC");
     transport.send("D");
 
-    EXPECT_EQ(serve(*board, transport), GdbSessionEnd::detached);
-    const auto replies = repliesOf(transport.output());
+    const auto replies = serveAndReplies(*board, transport);
     ASSERT_GE(replies.size(), 2U);
     EXPECT_EQ(replies[0], "QC1");
     EXPECT_EQ(replies[1], "OK");
@@ -637,17 +635,14 @@ TEST(GdbServerTest, RecoversFromCorruptChecksum) {
 TEST(GdbServerTest, ResetMonitorCommandRestoresResetState) {
     auto board = loadFixture();
     ASSERT_NE(board, nullptr);
-    const std::uint32_t reset_pc = board->cpu().state().r[15];
-    board->cpu().state().r[0] = 0xfeedfaceU;
-    board->cpu().state().r[15] = reset_pc + 8U;
+    const std::uint32_t reset_pc = dirtyResetState(*board);
 
     ScriptedTransport transport;
     transport.send("qRcmd,7265736574");
     transport.send("qRcmd,6e6f7065");
     transport.send("D");
 
-    EXPECT_EQ(serve(*board, transport), GdbSessionEnd::detached);
-    const auto replies = repliesOf(transport.output());
+    const auto replies = serveAndReplies(*board, transport);
     ASSERT_GE(replies.size(), 5U);
     EXPECT_EQ(decodeMonitorOutput(replies[0]), "reset complete\n");
     EXPECT_EQ(replies[1], "OK");
@@ -662,17 +657,14 @@ TEST(GdbServerTest, ResetMonitorCommandRestoresResetState) {
 TEST(GdbServerTest, ExtendedRunRestartsFromResetState) {
     auto board = loadFixture();
     ASSERT_NE(board, nullptr);
-    const std::uint32_t reset_pc = board->cpu().state().r[15];
-    board->cpu().state().r[0] = 0xfeedfaceU;
-    board->cpu().state().r[15] = reset_pc + 8U;
+    const std::uint32_t reset_pc = dirtyResetState(*board);
 
     ScriptedTransport transport;
     transport.send("vKill;1");
     transport.send("vRun;");
     transport.send("D");
 
-    EXPECT_EQ(serve(*board, transport), GdbSessionEnd::detached);
-    const auto replies = repliesOf(transport.output());
+    const auto replies = serveAndReplies(*board, transport);
     ASSERT_GE(replies.size(), 3U);
     EXPECT_EQ(replies[0], "OK");
     EXPECT_EQ(replies[1], "T05");
@@ -691,8 +683,7 @@ TEST(GdbServerTest, MonitorCommandsShareTheTelnetLayer) {
     transport.send("qRcmd,6d647720307832303030303030302031"); // mdw 0x20000000 1
     transport.send("D");
 
-    EXPECT_EQ(serve(*board, transport), GdbSessionEnd::detached);
-    const auto replies = repliesOf(transport.output());
+    const auto replies = serveAndReplies(*board, transport);
     ASSERT_GE(replies.size(), 7U);
     EXPECT_EQ(decodeMonitorOutput(replies[0]), "reset complete\n");
     EXPECT_EQ(replies[1], "OK");
@@ -712,8 +703,7 @@ TEST(GdbServerTest, NoAckModeSuppressesAcknowledgements) {
     transport.send("p0");
     transport.send("D");
 
-    EXPECT_EQ(serve(*board, transport), GdbSessionEnd::detached);
-    const auto replies = repliesOf(transport.output());
+    const auto replies = serveAndReplies(*board, transport);
     ASSERT_GE(replies.size(), 3U);
     EXPECT_EQ(replies[0], "OK");
     EXPECT_EQ(replies[1], "00000000");

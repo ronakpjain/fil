@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <gtest/gtest.h>
 
+#include <array>
 #include <filesystem>
 #include <fstream>
 #include <memory>
@@ -77,6 +78,20 @@ struct AdcDmaRig : fil::test::SimulationRig {
             }));
     }
 };
+
+/** @brief Enters/leaves an exception twice, expecting re-pend until @p clear runs. */
+template <typename Clear>
+void expectRependsUntilCleared(fil::cortexm::SystemControl& system,
+                               const std::uint16_t exception, Clear&& clear) {
+    ASSERT_EQ(system.nextPending(0U, 0U, 0U), exception);
+    system.enter(exception);
+    system.leave(exception);
+    EXPECT_EQ(system.nextPending(0U, 0U, 0U), exception);
+    system.enter(exception);
+    clear();
+    system.leave(exception);
+    EXPECT_FALSE(system.nextPending(0U, 0U, 0U));
+}
 
 TEST(Stm32G4Test, TimerPwmDrivesSelectedGpioAlternateFunction) {
     fil::test::SimulationRig rig;
@@ -269,17 +284,14 @@ TEST(Stm32G4Test, AdcCommonCkmodeClocksSeparateGroupsAndHonorsPartialCcrWrites) 
     EXPECT_EQ(events.nextScheduledTime(), 89U)
         << "ADC3/4 use 170 MHz HCLK (15 conversion cycles, rounded up)";
     ASSERT_EQ(events.runDueEvents(1000U).events_executed, 5U);
-    EXPECT_EQ(adc1.samples().size(), 1U);
-    EXPECT_EQ(adc2.samples().size(), 1U);
-    EXPECT_EQ(adc3.samples().size(), 1U);
-    EXPECT_EQ(adc4.samples().size(), 1U);
-    EXPECT_EQ(adc5.samples().size(), 1U);
-    EXPECT_EQ(adc1.samples().front().time_ns, 353U)
-        << "ADC1/2 use 42.5 MHz HCLK/4 without suppressing conversions";
-    EXPECT_EQ(adc2.samples().front().time_ns, 353U);
-    EXPECT_EQ(adc3.samples().front().time_ns, 89U);
-    EXPECT_EQ(adc4.samples().front().time_ns, 89U);
-    EXPECT_EQ(adc5.samples().front().time_ns, 89U);
+    const std::array<fil::stm32g4::AdcPeripheral*, 5> adcs{&adc1, &adc2, &adc3, &adc4, &adc5};
+    const std::array<std::uint32_t, 5> sample_times{353U, 353U, 89U, 89U, 89U};
+    for (std::size_t index = 0U; index < adcs.size(); ++index) {
+        SCOPED_TRACE(index);
+        EXPECT_EQ(adcs[index]->samples().size(), 1U);
+        EXPECT_EQ(adcs[index]->samples().front().time_ns, sample_times[index])
+            << (index < 2U ? "ADC1/2 use 42.5 MHz HCLK/4 without suppressing conversions" : "");
+    }
 
     // A mid-conversion CCR change carries forward elapsed clock cycles rather
     // than leaving the already-armed event at its old timestamp.
@@ -539,14 +551,9 @@ TEST(Stm32G4Test, TimerInterruptRependsUntilSourceCleared) {
     ASSERT_TRUE(rig.system.write(0xe100U, fil::mem::AccessSize::word, 1U << 28U, {}));
     ASSERT_TRUE(timer.write(0x0cU, fil::mem::AccessSize::word, 1U, {})); // DIER.UIE
     ASSERT_TRUE(timer.write(0x14U, fil::mem::AccessSize::word, 1U, {})); // EGR.UG
-    ASSERT_EQ(rig.system.nextPending(0U, 0U, 0U), 44U);
-    rig.system.enter(44U);
-    rig.system.leave(44U);
-    EXPECT_EQ(rig.system.nextPending(0U, 0U, 0U), 44U);
-    rig.system.enter(44U);
-    ASSERT_TRUE(timer.write(0x10U, fil::mem::AccessSize::word, 0U, {})); // Clear SR.UIF.
-    rig.system.leave(44U);
-    EXPECT_FALSE(rig.system.nextPending(0U, 0U, 0U));
+    expectRependsUntilCleared(rig.system, 44U, [&] {
+        ASSERT_TRUE(timer.write(0x10U, fil::mem::AccessSize::word, 0U, {})); // Clear SR.UIF.
+    });
 }
 
 TEST(Stm32G4Test, UsartInterruptStopsRependingAfterReceiveConsumed) {
@@ -559,15 +566,11 @@ TEST(Stm32G4Test, UsartInterruptStopsRependingAfterReceiveConsumed) {
     ASSERT_TRUE(usart->write(0U, fil::mem::AccessSize::word, 1U | (1U << 5U), {}));
     usart->injectRx(0x42U);
     ASSERT_EQ(rig.system.nextPending(0U, 0U, 0U), 53U);
-    rig.system.enter(53U);
-    rig.system.leave(53U);
-    EXPECT_EQ(rig.system.nextPending(0U, 0U, 0U), 53U);
-    rig.system.enter(53U);
-    const auto received = usart->read(0x24U, fil::mem::AccessSize::word, {});
-    ASSERT_TRUE(received);
-    EXPECT_EQ(received.value(), 0x42U);
-    rig.system.leave(53U);
-    EXPECT_FALSE(rig.system.nextPending(0U, 0U, 0U));
+    expectRependsUntilCleared(rig.system, 53U, [&] {
+        const auto received = usart->read(0x24U, fil::mem::AccessSize::word, {});
+        ASSERT_TRUE(received);
+        EXPECT_EQ(received.value(), 0x42U);
+    });
 }
 
 TEST(Stm32G4Test, SharedTimerIrqRemainsAssertedUntilAllSourcesClear) {
