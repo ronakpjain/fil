@@ -37,8 +37,7 @@ void initializeSnapshot(
 
 /** @param terminal Whether this stop is a boundary of the board itself. */
 void stopBoard(
-    WorldBoardRunResult& output, const Board& board, const BoardStopReason reason,
-    std::string message, const SimTimeNs now, const bool terminal = true ) {
+    WorldBoardRunResult& output, const Board& board, const BoardStopReason reason, std::string message, const SimTimeNs now, const bool terminal = true ) {
     output.result.reason = reason;
     output.result.time_ns = now;
     output.result.message = std::move(message);
@@ -413,8 +412,7 @@ Result<WorldRunResult> World::runIndependent(const WorldRunOptions& options) {
     for (std::size_t i = 0U; i < boards_.size(); ++i) {
         auto& result = output.boards[i].result;
         if (runnable[i]) {
-            result.reason = failed && options.stop_on_board_failure
-                ? BoardStopReason::synchronization_required : BoardStopReason::time_budget;
+            result.reason = failed && options.stop_on_board_failure ? BoardStopReason::synchronization_required : BoardStopReason::time_budget;
             result.message = failed && options.stop_on_board_failure ? "world stopped after another board failed"
                 : "bounded-skew simulated-time budget exhausted";
             result.time_ns = event_loop_.now(static_cast<EventOwner>(i));
@@ -632,8 +630,7 @@ Result<WorldRunResult> World::run(const WorldRunOptions& options) {
                         if (earliest_after == std::numeric_limits<SimTimeNs>::max()) {
                             for (const auto& st : states) { latest_stopped = std::max(latest_stopped, st.ready_time_ns); }
                         }
-                        const SimTimeNs advance_to = earliest_after != std::numeric_limits<SimTimeNs>::max()
-                            ? earliest_after : latest_stopped;
+                        const SimTimeNs advance_to = earliest_after != std::numeric_limits<SimTimeNs>::max() ? earliest_after : latest_stopped;
                         if (advance_to > now) {
                             const auto ev = event_loop_.runDueEvents(advance_to);
                             output.event_callbacks = saturatingAdd(output.event_callbacks, ev.events_executed);

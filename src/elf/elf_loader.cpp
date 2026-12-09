@@ -106,8 +106,7 @@ Result<std::vector<std::uint8_t>> readFile(const std::filesystem::path& path) {
 
 /// @brief Reads a null-terminated string from an ELF string table.
 Result<std::string> stringAt(
-    const std::span<const std::uint8_t> table, const std::uint32_t offset,
-    const std::filesystem::path& path, const std::string_view description ) {
+    const std::span<const std::uint8_t> table, const std::uint32_t offset, const std::filesystem::path& path, const std::string_view description ) {
     if (offset >= table.size()) { return elfError(path, std::string(description) + " string offset is outside its string table"); }
     std::size_t end = offset;
     while (end < table.size() && table[end] != 0) { ++end; }
@@ -123,8 +122,7 @@ Result<std::vector<Section>> parseSections(
     if (count == 0) { return std::vector<Section>{}; }
     if (entry_size < 40) { return elfError(path, "ELF section-header entry is smaller than ELF32 requires"); }
     const std::uint64_t table_size = static_cast<std::uint64_t>(entry_size) * count;
-    if (table_size > std::numeric_limits<std::size_t>::max()
-        || !rangeFits(table_offset, static_cast<std::size_t>(table_size), file.size())) {
+    if (table_size > std::numeric_limits<std::size_t>::max() || !rangeFits(table_offset, static_cast<std::size_t>(table_size), file.size())) {
         return elfError(path, "ELF section-header table is outside the file");
     }
     if (names_index >= count) { return elfError(path, "ELF section-name string-table index is out of range"); }
@@ -197,8 +195,7 @@ Result<std::vector<ElfSymbol>> parseSymbols(
             auto name = stringAt(string_table.value(), name_offset.value(), path, "symbol name");
             if (!name) { return name.error(); }
             if (name.value().empty()) { continue; }
-            if (name.value().size() >= 2U && name.value()[0] == '$'
-                && (name.value()[1] == 'a' || name.value()[1] == 'd' || name.value()[1] == 't')
+            if (name.value().size() >= 2U && name.value()[0] == '$' && (name.value()[1] == 'a' || name.value()[1] == 'd' || name.value()[1] == 't')
                 && (name.value().size() == 2U || name.value()[2] == '.')) {
                 continue; // ARM mapping symbols are disassembly metadata, not user diagnostics.
             }
@@ -464,8 +461,7 @@ Result<ElfImage> load(
         if (!rangeFits(file_offset.value(), file_size.value(), image.file_bytes_.size())) {
             return elfError(path, "PT_LOAD " + std::to_string(index) + " file range is outside the ELF");
         }
-        if (!addressRangeFits(physical_address.value(), file_size.value())
-            || !addressRangeFits(virtual_address.value(), memory_size.value())) {
+        if (!addressRangeFits(physical_address.value(), file_size.value()) || !addressRangeFits(virtual_address.value(), memory_size.value())) {
             return elfError(path, "PT_LOAD " + std::to_string(index) + " address range wraps 32-bit space");
         }
 

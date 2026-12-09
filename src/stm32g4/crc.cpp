@@ -18,8 +18,7 @@ void updateCrc(std::uint32_t& crc, const std::uint32_t polynomial,
 }
 } // namespace
 
-CrcPeripheral::CrcPeripheral(sim::EventLoop* const event_loop, sim::TraceRecorder* const trace)
-    : RegisterPeripheral("CRC", 0x18U, event_loop, trace) {
+CrcPeripheral::CrcPeripheral(sim::EventLoop* const event_loop, sim::TraceRecorder* const trace) : RegisterPeripheral("CRC", 0x18U, event_loop, trace) {
     setResetValue(init_register, 0xffffffffU);
     setResetValue(pol_register, 0x04c11db7U);
     reset();

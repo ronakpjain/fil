@@ -41,8 +41,7 @@ class Stm32G4 {
 public:
     /** @brief Constructs, routes, and IRQ-wires a complete peripheral set. */
     [[nodiscard]] static Result<std::unique_ptr<Stm32G4>> create(
-        sim::EventLoop& event_loop, sim::TraceRecorder& trace, cortexm::SystemControl& system, bool hse_present = true,
-        std::uint64_t hse_hz = 8'000'000U );
+        sim::EventLoop& event_loop, sim::TraceRecorder& trace, cortexm::SystemControl& system, bool hse_present = true, std::uint64_t hse_hz = 8'000'000U );
 
     ~Stm32G4();
     Stm32G4(const Stm32G4&) = delete;

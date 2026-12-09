@@ -175,8 +175,7 @@ std::uint32_t SpiPeripheral::loadRegister(
 }
 
 void SpiPeripheral::storeRegister(
-    const std::uint32_t word_offset, const std::uint32_t previous,
-    const std::uint32_t value, const std::uint32_t write_mask, const mem::AccessContext& ) {
+    const std::uint32_t word_offset, const std::uint32_t previous, const std::uint32_t value, const std::uint32_t write_mask, const mem::AccessContext& ) {
     switch (word_offset) {
     case dr:
         if (timingEnabled() && eventLoop() != nullptr) {

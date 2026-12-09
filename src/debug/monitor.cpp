@@ -163,8 +163,7 @@ std::optional<std::uint64_t> registerByName(
 
 /** @brief Reads one memory item, refusing side-effecting MMIO while running. */
 bool readItem(
-    sim::Board& board, const std::uint32_t address, const std::uint32_t width, const bool running,
-    std::uint32_t& value, std::string& error ) {
+    sim::Board& board, const std::uint32_t address, const std::uint32_t width, const bool running, std::uint32_t& value, std::string& error ) {
     if (running && !board.memory().isBackedRange(address, width, false)) {
         error = "error: target is running; only RAM/ROM/flash reads are allowed ("
             + hex32(address) + ")\n";
@@ -446,8 +445,7 @@ MonitorReply executeMonitorCommand(
         const auto address = static_cast<std::uint32_t>(parsed_address.value());
         const mem::AccessContext context{mem::AccessType::debug, 0U};
         const bool ok = command == "mww" ? static_cast<bool>(board.memory().write32(
-                  address, static_cast<std::uint32_t>(parsed_value.value()), context)) : command == "mwh"
-            ? static_cast<bool>(board.memory().write16(
+                  address, static_cast<std::uint32_t>(parsed_value.value()), context)) : command == "mwh" ? static_cast<bool>(board.memory().write16(
                   address, static_cast<std::uint16_t>(parsed_value.value()), context)) : static_cast<bool>(board.memory().write8(
                   address, static_cast<std::uint8_t>(parsed_value.value()), context));
         if (!ok) return {"error: write failed at " + hex32(address) + "\n"};

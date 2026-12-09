@@ -80,8 +80,7 @@ inline std::size_t laneActiveExecutionSlots(
 /** @brief Persistent worker pool that executes board lanes across rendezvous windows. */
 class LaneWorkers {
 public:
-    LaneWorkers(std::size_t count, std::function<void(std::size_t)> work)
-        : LaneWorkers(count, std::move(work), count == 0U ? 0U : count - 1U) {}
+    LaneWorkers(std::size_t count, std::function<void(std::size_t)> work) : LaneWorkers(count, std::move(work), count == 0U ? 0U : count - 1U) {}
 
     LaneWorkers(std::size_t count, std::function<void(std::size_t)> work, std::size_t bg)
         : work_(std::move(work)), failures_(count), order_(count), costs_(count),

@@ -12,8 +12,7 @@
 
 namespace {
 bool setupExceptionTest(
-    fil::mem::MemoryBus& memory, fil::cpu::CpuState& state, const std::uint32_t vector_address, const std::span<const std::uint8_t> handlers
-) {
+    fil::mem::MemoryBus& memory, fil::cpu::CpuState& state, const std::uint32_t vector_address, const std::span<const std::uint8_t> handlers ) {
     if (!memory.mapRom(0x08000000U, 0x200U, "flash") ||
         !memory.mapRam(0x20000000U, 0x1000U, "ram") || !memory.loadBytes(vector_address, handlers)) {
         return false;
@@ -128,8 +127,7 @@ TEST(ExceptionTest, StacksAndReturnsExtendedFloatingPointFrame) {
     EXPECT_TRUE(returned.hasValue()) << "returns from an extended floating-point frame";
     EXPECT_TRUE(state.s[0] == 1.5F && state.s[15] == -2.25F && state.fpscr == 0x01000000U) << "restores S0-S15 and FPSCR";
     EXPECT_TRUE((state.control & 4U) != 0U) << "FPCA is restored from EXC_RETURN[4] on return";
-    EXPECT_TRUE(state.msp == 0x20001000U && state.r[15] == 0x08000080U)
-        << "restores the pre-exception stack and PC after an extended frame";
+    EXPECT_TRUE(state.msp == 0x20001000U && state.r[15] == 0x08000080U) << "restores the pre-exception stack and PC after an extended frame";
 }
 
 TEST(ExceptionTest, RestoresThreadStackSelectionFromExcReturn) {
@@ -166,8 +164,7 @@ TEST(ExceptionTest, DefersFloatingPointStackingUntilHandlerTouch) {
     EXPECT_TRUE((system.fpccr() & 0x40000000U) != 0U) << "firmware-style FPCCR write enables LSPEN";
     EXPECT_TRUE(exceptions.enter(state, 15U).hasValue()) << "enters an exception with active FP context";
     EXPECT_TRUE(state.r[14] == 0xffffffe9U && state.msp == 0x20000f98U) << "reserves the full extended frame including the FP area";
-    EXPECT_TRUE(state.fp_lazy_active && state.fp_lazy_base == 0x20000fb8U)
-        << "records a pending lazy FP reservation at the S0 slot (SP+0x20)";
+    EXPECT_TRUE(state.fp_lazy_active && state.fp_lazy_base == 0x20000fb8U) << "records a pending lazy FP reservation at the S0 slot (SP+0x20)";
     EXPECT_TRUE(system.fpccr() & fil::cortexm::SystemControl::fpccr_lspact) << "lazy entry sets FPCCR.LSPACT";
     EXPECT_EQ(system.fpcar(), 0x20000fb8U) << "FPCAR points at the S0 slot";
     const auto reserved_s0 = memory.read32(state.msp + 0x20U);

@@ -56,8 +56,7 @@ TEST(ElfLoaderTest, LoadsSplitAddressImage) {
     EXPECT_TRUE(data_segment.virtual_address == 0x20000000U) << "preserves .data runtime address";
     const auto initializer = image.value().readLoadImage(0x08000018U, 4);
     EXPECT_TRUE(
-        initializer && initializer.value() == std::vector<std::uint8_t>({0x78, 0x56, 0x34, 0x12}))
-        << "reads .data initializer from flash load address";
+        initializer && initializer.value() == std::vector<std::uint8_t>({0x78, 0x56, 0x34, 0x12})) << "reads .data initializer from flash load address";
     EXPECT_TRUE(!image.value().readLoadImage(0x20000000U, 4)) << "does not confuse .data runtime address with load address";
 }
 
@@ -114,8 +113,7 @@ TEST(ElfLoaderTest, RejectsMalformedImages) {
     EXPECT_TRUE(!overlap && overlap.error().message.find("overlap") != std::string::npos) << "rejects conflicting load-address overlap";
     EXPECT_TRUE(!wrap && wrap.error().message.find("wraps") != std::string::npos) << "rejects target address wraparound";
     EXPECT_TRUE(!short_file && short_file.error().message.find("smaller") != std::string::npos) << "rejects truncated ELF headers";
-    EXPECT_TRUE(!bad_vector && bad_vector.error().message.find("vector table") != std::string::npos)
-        << "rejects vector bases outside load memory";
+    EXPECT_TRUE(!bad_vector && bad_vector.error().message.find("vector table") != std::string::npos) << "rejects vector bases outside load memory";
 }
 
 /// @brief Exercises a broader malformed-corpus table for structural ELF fields.

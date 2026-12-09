@@ -430,8 +430,7 @@ TEST(Stm32G4Test, CertifiesOnlyTrustedAdcEventsAndRechecksPendingHooks) {
     rig.adc->setChannelProvider([](std::uint32_t, fil::sim::SimTimeNs) { return std::uint16_t{123U}; });
     ASSERT_EQ(rig.events.runOwnedEvents(rig.owner, 20U).events_executed, 1U);
     ASSERT_EQ(rig.observations.size(), 1U);
-    EXPECT_EQ(rig.observations.back(), fil::sim::EventObservation::global)
-        << "a public provider replacement invalidates certification before dispatch";
+    EXPECT_EQ(rig.observations.back(), fil::sim::EventObservation::global) << "a public provider replacement invalidates certification before dispatch";
 }
 
 class Stm32G4HookMutationTest : public testing::TestWithParam<std::uint32_t> {};
@@ -450,8 +449,7 @@ TEST_P(Stm32G4HookMutationTest, PublicAdcHookChangesForceGlobalDispatch) {
     rig.observe();
     ASSERT_EQ(rig.events.runOwnedEvents(rig.owner, 10U).events_executed, 1U);
     ASSERT_EQ(rig.observations.size(), 1U);
-    EXPECT_EQ(rig.observations.front(), fil::sim::EventObservation::global)
-        << "public ADC hook mutation " << mutation << " invalidates owner-local trust";
+    EXPECT_EQ(rig.observations.front(), fil::sim::EventObservation::global) << "public ADC hook mutation " << mutation << " invalidates owner-local trust";
 }
 
 INSTANTIATE_TEST_SUITE_P(Stm32G4Test, Stm32G4HookMutationTest, testing::Values(0U, 1U, 2U),
@@ -492,8 +490,7 @@ TEST(Stm32G4Test, ReplacingAttachedMemoryBusInvalidatesAdcDmaLocality) {
     rig.observe();
     ASSERT_EQ(rig.events.runOwnedEvents(rig.owner, 10U).events_executed, 1U);
     ASSERT_EQ(rig.observations.size(), 1U);
-    EXPECT_EQ(rig.observations.front(), fil::sim::EventObservation::global)
-        << "an equivalent source-fake mapping is not the trusted router MemoryBus";
+    EXPECT_EQ(rig.observations.front(), fil::sim::EventObservation::global) << "an equivalent source-fake mapping is not the trusted router MemoryBus";
 }
 
 TEST(Stm32G4Test, PartiallyConsumedAdcDmaRechecksNextDestinationRange) {
@@ -508,8 +505,7 @@ TEST(Stm32G4Test, PartiallyConsumedAdcDmaRechecksNextDestinationRange) {
     rig.observations.clear();
     EXPECT_EQ(rig.events.runOwnedEvents(rig.owner, 20U).events_executed, 1U);
     ASSERT_EQ(rig.observations.size(), 1U);
-    EXPECT_EQ(rig.observations.back(), fil::sim::EventObservation::global)
-        << "the effective next halfword is outside RAM, despite a RAM starting address";
+    EXPECT_EQ(rig.observations.back(), fil::sim::EventObservation::global) << "the effective next halfword is outside RAM, despite a RAM starting address";
 }
 
 TEST(Stm32G4Test, FdcanInterruptRependsUntilSourceCleared) {
@@ -702,8 +698,7 @@ TEST(Stm32G4Test, RoutesIntegratedPeripherals) {
     const std::int32_t logged_byte = uart_input.get();
     EXPECT_TRUE(uart_write && logged_byte == 0x5a) << "writes configured USART TX byte log";
     auto fdcan_read = mcu.value()->router().read(
-        fil::stm32g4::FdcanPeripheral::baseAddresses[0] - 0x40000000U + fil::stm32g4::FdcanPeripheral::cccrOffset,
-        fil::mem::AccessSize::word, {}
+        fil::stm32g4::FdcanPeripheral::baseAddresses[0] - 0x40000000U + fil::stm32g4::FdcanPeripheral::cccrOffset, fil::mem::AccessSize::word, {}
     );
     EXPECT_TRUE(fdcan_read && mcu.value()->fdcan("FDCAN1") != nullptr) << "routes and exposes FDCAN controllers";
     auto ram_write = mcu.value()->router().write(
@@ -845,8 +840,7 @@ TEST_P(Stm32G4SyscfgReservedTest, SyscfgRejectsReservedSelectorsForEveryLine) {
 }
 
 INSTANTIATE_TEST_SUITE_P(Stm32G4Test, Stm32G4SyscfgReservedTest,
-    testing::Combine(testing::Range(0U, 16U), testing::Range(7U, 16U)),
-    [](const testing::TestParamInfo<std::tuple<std::uint32_t, std::uint32_t>>& info) {
+    testing::Combine(testing::Range(0U, 16U), testing::Range(7U, 16U)), [](const testing::TestParamInfo<std::tuple<std::uint32_t, std::uint32_t>>& info) {
         return "line_" + std::to_string(std::get<0>(info.param)) + "_reserved_" + std::to_string(std::get<1>(info.param));
     });
 

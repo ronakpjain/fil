@@ -163,8 +163,7 @@ TEST(SmokeTest, HonorsRunStopControls) {
     std::ostringstream default_out;
     std::ostringstream default_err;
     EXPECT_TRUE(
-        fil::cli::run(default_args, default_out, default_err) == fil::cli::ExitCode::runtime_error)
-        << "run rejects an unrequested firmware BKPT";
+        fil::cli::run(default_args, default_out, default_err) == fil::cli::ExitCode::runtime_error) << "run rejects an unrequested firmware BKPT";
     EXPECT_TRUE(default_err.str().find("breakpoint") != std::string::npos) << "unrequested BKPT produces an explicit diagnostic";
     EXPECT_TRUE(default_out.str().find("jit:") == std::string::npos) << "JIT diagnostics stay hidden without --jit-stats";
 
@@ -175,8 +174,7 @@ TEST(SmokeTest, HonorsRunStopControls) {
     std::ostringstream allowed_out;
     std::ostringstream allowed_err;
     EXPECT_TRUE(
-        fil::cli::run(allowed_args, allowed_out, allowed_err) == fil::cli::ExitCode::success)
-        << "--allow-breakpoint explicitly accepts a firmware BKPT";
+        fil::cli::run(allowed_args, allowed_out, allowed_err) == fil::cli::ExitCode::success) << "--allow-breakpoint explicitly accepts a firmware BKPT";
     EXPECT_TRUE(allowed_err.str().empty()) << "an explicitly accepted BKPT has no error diagnostic";
     EXPECT_NE(allowed_out.str().find("jit:"), std::string::npos);
     EXPECT_NE(allowed_out.str().find("single:"), std::string::npos);

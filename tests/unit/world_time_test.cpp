@@ -26,8 +26,7 @@ public:
         const std::string_view file_name, const std::string_view board_name ) const {
         const auto fixture = fil::test::fixtureBoardConfig(board_name);
         std::ostringstream json;
-        json << "{\n" << "  \"schema_version\": 1,\n"
-             << "  \"name\": \"" << board_name << "\",\n" << "  \"mcu\": \"" << fixture.mcu_path.string() << "\",\n"
+        json << "{\n" << "  \"schema_version\": 1,\n" << "  \"name\": \"" << board_name << "\",\n" << "  \"mcu\": \"" << fixture.mcu_path.string() << "\",\n"
              << "  \"elf\": \"" << fixture.elf_path.string() << "\",\n" << "  \"vector_base\": \"0x08000000\"\n" << "}\n";
         return directory_.write(file_name, json.str());
     }
@@ -110,8 +109,7 @@ bool configureSysTickIdleLoop(
         static_cast<std::uint8_t>(vector >> 16U),
         static_cast<std::uint8_t>(vector >> 24U),
     };
-    if (!board->memory().loadBytes(handler, handler_code)
-        || !board->memory().loadBytes(board->image().vectorBase() + 15U * 4U, vector_bytes)) {
+    if (!board->memory().loadBytes(handler, handler_code) || !board->memory().loadBytes(board->image().vectorBase() + 15U * 4U, vector_bytes)) {
         return false;
     }
     return board->memory().write32(0xe000e014U, 31U).hasValue() && board->memory().write32(0xe000e018U, 0U).hasValue()
@@ -211,8 +209,7 @@ TEST(WorldTimeTest, BoardCountDoesNotScaleGlobalTime) {
     EXPECT_TRUE(one_result.hasValue() && three_result.hasValue()) << "runs one- and three-board virtual-time worlds";
     if (!one_result || !three_result) return;
 
-    EXPECT_TRUE(one_result.value().end_time_ns == three_result.value().end_time_ns)
-        << "adding identical boards does not multiply shared simulated time";
+    EXPECT_TRUE(one_result.value().end_time_ns == three_result.value().end_time_ns) << "adding identical boards does not multiply shared simulated time";
 
     fil::config::BoardConfig standalone_config;
     standalone_config.name = "standalone";
@@ -230,8 +227,7 @@ TEST(WorldTimeTest, BoardCountDoesNotScaleGlobalTime) {
     standalone_options.detect_spin = false;
     const auto standalone_result = standalone ? standalone.value()->run(standalone_options) : fil::sim::BoardRunResult{};
     EXPECT_TRUE(standalone.hasValue() &&
-                standalone_result.reason == fil::sim::BoardStopReason::breakpoint &&
-                standalone_result.time_ns == one_result.value().end_time_ns)
+                standalone_result.reason == fil::sim::BoardStopReason::breakpoint && standalone_result.time_ns == one_result.value().end_time_ns)
         << "standalone Board timing remains identical to a one-board world";
     // Real-timing model (docs/real_timing_audit.md): the split-image fixture
     // executes LDR, LDR, BKPT from flash at 16 MHz/0 WS, costing 2+2+1 = 5
@@ -244,8 +240,7 @@ TEST(WorldTimeTest, BoardCountDoesNotScaleGlobalTime) {
             && board.result.cycles == one_result.value().boards[0].result.cycles && board.result.time_ns == one_result.value().end_time_ns;
     }
     EXPECT_TRUE(every_board_matches) << "each concurrent board receives the same CPU progress and completion time";
-    EXPECT_TRUE(three_result.value().cycles == 3U * one_result.value().cycles)
-        << "world cycle totals remain the sum of independent board cycles";
+    EXPECT_TRUE(three_result.value().cycles == 3U * one_result.value().cycles) << "world cycle totals remain the sum of independent board cycles";
 }
 
 TEST(WorldTimeTest, ExactNativeAdmissionRespectsDataTimingAndAlignmentTraps) {
@@ -313,10 +308,8 @@ TEST(WorldTimeTest, TimeBudgetProgressIsIndependentOfBoardCount) {
     if (!one_result || !three_result) return;
 
     EXPECT_TRUE(one_result.value().reason == fil::sim::WorldStopReason::time_budget &&
-                three_result.value().reason == fil::sim::WorldStopReason::time_budget)
-        << "one- and three-board worlds reach the same time-budget boundary";
-    EXPECT_TRUE(one_result.value().end_time_ns == three_result.value().end_time_ns)
-        << "atomic deadline overshoot is independent of board count";
+                three_result.value().reason == fil::sim::WorldStopReason::time_budget) << "one- and three-board worlds reach the same time-budget boundary";
+    EXPECT_TRUE(one_result.value().end_time_ns == three_result.value().end_time_ns) << "atomic deadline overshoot is independent of board count";
     const auto& reference = one_result.value().boards[0].result;
     // Real-timing model: the first fixture LDR costs 2 cycles (125 ns at
     // 16 MHz), so the 100 ns budget is exhausted atomically after 1
@@ -360,8 +353,7 @@ TEST(WorldTimeTest, ConcurrentScheduleIsByteDeterministic) {
     // the old 62.5 ns single-cycle grid. Order per frontier is unchanged.
     EXPECT_TRUE((starts ==
                  std::vector<std::string>{
-                     "0:alpha", "0:beta", "125:alpha", "125:beta",
-                     "250:alpha", "250:beta",
+                     "0:alpha", "0:beta", "125:alpha", "125:beta", "250:alpha", "250:beta",
                  })) << "same-time CPU starts use stable configuration order at each virtual frontier";
 }
 
@@ -448,8 +440,7 @@ TEST(WorldTimeTest, AcceleratedPhaseMismatchedLoopsMatchExactExecution) {
     EXPECT_TRUE(exact_result.value().reason == accelerated_result.value().reason &&
                 exact_result.value().end_time_ns == accelerated_result.value().end_time_ns &&
                 exact_result.value().instructions == accelerated_result.value().instructions &&
-                exact_result.value().cycles == accelerated_result.value().cycles)
-        << "capsule execution preserves world stop boundary and logical counters";
+                exact_result.value().cycles == accelerated_result.value().cycles) << "capsule execution preserves world stop boundary and logical counters";
     EXPECT_TRUE(fil::cpu::bitwiseEqual(exact.value()->board("alpha")->cpu().state(),
                     accelerated.value()->board("alpha")->cpu().state()) &&
                 fil::cpu::bitwiseEqual(exact.value()->board("beta")->cpu().state(), accelerated.value()->board("beta")->cpu().state()))
@@ -612,8 +603,7 @@ TEST(WorldTimeTest, SynchronizedJitMatchesMemoryStepToPureBatch) {
     const auto result = jit.value()->run(options);
     ASSERT_TRUE(reference && result);
     expectSameRunCounters(result.value(), reference.value());
-    EXPECT_GE(result.value().dispatches, reference.value().dispatches)
-        << "a memory step must not share a frontier with another lane's pure batch";
+    EXPECT_GE(result.value().dispatches, reference.value().dispatches) << "a memory step must not share a frontier with another lane's pure batch";
     EXPECT_EQ(jit.value()->board("memory-step")->cpu().state().r[0], 0x12345678U);
     expectSameTrace(*jit.value(), *exact.value());
     expectSameBoardStates(*jit.value(), *exact.value(), std::array{"memory-step", "pure-batch"});
@@ -765,8 +755,7 @@ TEST(WorldTimeTest, CompactExactSchedulerPreservesFailureDrainingAndBudgets) {
                     // Replace alpha's next branch with an undefined instruction
                     // while beta still has an instruction in flight.
                     auto* board = world->board("drain-alpha");
-                    ASSERT_TRUE(board->memory().loadBytes(board->cpu().state().r[15],
-                        std::vector<std::uint8_t>{0xffU, 0xffU, 0xffU, 0xffU}).hasValue());
+                    ASSERT_TRUE(board->memory().loadBytes(board->cpu().state().r[15], std::vector<std::uint8_t>{0xffU, 0xffU, 0xffU, 0xffU}).hasValue());
                 }));
             }
             auto options = runOptions(10'000U);

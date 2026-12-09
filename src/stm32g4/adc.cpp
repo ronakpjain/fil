@@ -62,8 +62,7 @@ void suspendDeadline(const sim::SimTimeNs deadline, const sim::SimTimeNs now,
 }
 
 sim::SimTimeNs rescaleDeadline(const sim::SimTimeNs deadline, const sim::SimTimeNs now,
-                               const std::uint64_t prev_hz, const std::uint64_t next_hz,
-                               const char* mul_msg, const char* round_msg, const char* add_msg) {
+                               const std::uint64_t prev_hz, const std::uint64_t next_hz, const char* mul_msg, const char* round_msg, const char* add_msg) {
     const sim::SimTimeNs rem = deadline > now ? deadline - now : 0U;
     if (prev_hz != 0U && rem > std::numeric_limits<sim::SimTimeNs>::max() / prev_hz) { throw std::overflow_error(mul_msg); }
     const std::uint64_t prod = rem * prev_hz;
@@ -145,8 +144,7 @@ void AdcCommonPeripheral::updateMemberClocks() {
     static constexpr std::uint16_t async_divs[16]{1, 2, 4, 6, 8, 10, 12, 16, 32, 64, 128, 256, 0, 0, 0, 0};
     const std::uint32_t presc = (ccr >> 18U) & 0x0fU;
     const std::uint64_t async_clk = presc < 12U ? async_kernel_hz_ / async_divs[presc] : 0U;
-    const std::uint64_t sync_clk = mode == 1U ? (hclk_div1_allowed_ ? hclk_hz_ : 0U)
-        : mode == 2U ? hclk_hz_ / 2U : mode == 3U ? hclk_hz_ / 4U : async_clk;
+    const std::uint64_t sync_clk = mode == 1U ? (hclk_div1_allowed_ ? hclk_hz_ : 0U) : mode == 2U ? hclk_hz_ / 2U : mode == 3U ? hclk_hz_ / 4U : async_clk;
     const std::uint64_t clk = reset_asserted_ ? 0U : mode == 0U ? async_clk : clock_enabled_ ? sync_clk : 0U;
     for (AdcPeripheral* member : members_) if (member != nullptr) member->setInputClockHz(clk);
 }
@@ -258,8 +256,7 @@ void AdcPeripheral::notifyGroupTrigger(const bool injected, const std::uint8_t s
 
     const std::uint32_t seq = registerValue(jsqr);
     const std::uint32_t pol = (seq >> 7U) & 0x3U;
-    if (pol == 0U || ((seq >> 2U) & 0x1fU) != selection || !edgeMatches(pol, level)
-        || (control & jadstart) == 0U || injected_active_) return;
+    if (pol == 0U || ((seq >> 2U) & 0x1fU) != selection || !edgeMatches(pol, level) || (control & jadstart) == 0U || injected_active_) return;
     const std::uint32_t cfg = registerValue(cfgr);
     if ((cfg & jqdis) == 0U && !modelState(this).queue_active_valid && (cfg & jm) != 0U) return;
     startInjectedSequence(time_ns);
@@ -324,8 +321,7 @@ void AdcPeripheral::setInputClockHz(const std::uint64_t next_hz) {
         injected_resume_time = checkedAddTime(now, delay, "ADC injected time overflow during clock resume");
         next_injected_ns_ = *injected_resume_time;
         injected_state_ = InjectedState::scheduled;
-    } else if (injected_active_ && injected_state_ == InjectedState::scheduled
-               && next_injected_ns_ && conversion_delay_override_ns_ == 0U) {
+    } else if (injected_active_ && injected_state_ == InjectedState::scheduled && next_injected_ns_ && conversion_delay_override_ns_ == 0U) {
         const sim::SimTimeNs next_t = rescaleDeadline(*next_injected_ns_, now, prev_hz, next_hz,
                                                       "ADC injected clock reschedule overflow", "ADC injected clock rounding overflow",
                                                       "ADC injected time overflow during clock change");
@@ -474,8 +470,7 @@ void AdcPeripheral::storeRegister(const std::uint32_t word_offset, const std::ui
     if (now_enabled && (control & adstart) != 0U && !was_reg_start && (registerValue(cfgr) & exten_mask) == 0U) {
         if (ready) beginRegularSequence(currentTime()); else pending_regular_start_ = true;
     }
-    if (now_enabled && (control & jadstart) != 0U && !was_inj_start
-        && (registerValue(cfgr) & jqdis) != 0U && (registerValue(jsqr) & jexten_mask) == 0U) {
+    if (now_enabled && (control & jadstart) != 0U && !was_inj_start && (registerValue(cfgr) & jqdis) != 0U && (registerValue(jsqr) & jexten_mask) == 0U) {
         if (ready) startInjectedSequence(currentTime()); else pending_injected_start_ = true;
     }
 }
@@ -601,8 +596,7 @@ bool AdcPeripheral::conversionObservable() const noexcept {
 }
 
 bool AdcPeripheral::lazyConversionEligible() const noexcept {
-    return eventLoop() != nullptr && sequenceLength() == 1U && continuousMode()
-        && (registerValue(cr) & adstart) != 0U && !conversionObservable();
+    return eventLoop() != nullptr && sequenceLength() == 1U && continuousMode() && (registerValue(cr) & adstart) != 0U && !conversionObservable();
 }
 
 void AdcPeripheral::beginRegularSequence(const sim::SimTimeNs start_time) {
@@ -852,12 +846,7 @@ void AdcPeripheral::completeConversion() {
     if (keep && !result_ready) { stopForTrigger(); return; }
 
     sequence_rank_ = seq_done ? 0U : sequence_rank_ + 1U;
-    if (seq_done) {
-        ++scan_index_;
-        st.triggered_oversample_sequence = false;
-        beginNextScan();
-        return;
-    }
+    if (seq_done) { ++scan_index_; st.triggered_oversample_sequence = false; beginNextScan(); return; }
     if (triggeredRegularOversampling(registerValue(cfgr2))) { stopForTrigger(); return; }
     if (input_clock_hz_ == 0U) return;
     if ((registerValue(cr) & adstart) != 0U) {
@@ -945,8 +934,7 @@ void AdcPeripheral::materializeConversion(const sim::SimTimeNs completion_time, 
 }
 
 void AdcPeripheral::synchronizeLazyConversions() {
-    if (regular_preempted_ || !next_conversion_ns_
-        || (conversion_state_ != ConversionState::lazy && conversion_state_ != ConversionState::lazy_gap)) return;
+    if (regular_preempted_ || !next_conversion_ns_ || (conversion_state_ != ConversionState::lazy && conversion_state_ != ConversionState::lazy_gap)) return;
     const sim::SimTimeNs now = currentTime();
     if (now < *next_conversion_ns_) return;
     if (conversion_state_ == ConversionState::lazy_gap) {
@@ -1004,8 +992,7 @@ void AdcPeripheral::skippedScanEventThunk(void* const context) {
 void AdcPeripheral::scheduleConversionEvent() {
     if (eventLoop() == nullptr || !next_conversion_ns_) return;
     if (conversion_state_ != ConversionState::skipped_gap && conversion_state_ != ConversionState::scheduled) return;
-    const auto thunk = conversion_state_ == ConversionState::skipped_gap
-        ? &AdcPeripheral::skippedScanEventThunk : &AdcPeripheral::conversionEventThunk;
+    const auto thunk = conversion_state_ == ConversionState::skipped_gap ? &AdcPeripheral::skippedScanEventThunk : &AdcPeripheral::conversionEventThunk;
     static_cast<void>(conversion_event_.scheduleOwnerLocalBuiltinAt(
         *next_conversion_ns_, {thunk, this}, [this]() { return ownerLocalTrusted(); }));
 }

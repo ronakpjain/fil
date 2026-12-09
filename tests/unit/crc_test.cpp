@@ -49,8 +49,7 @@ TEST(CrcPeripheralTest, MatchesCrc32Mpeg2Reference) {
     EXPECT_EQ(referenceCrc32Mpeg2(check), 0x0376e6e7U) << "reference implements CRC-32/MPEG-2";
 
     // Feed "123456789" as 32-bit words; the final word is zero-padded.
-    EXPECT_TRUE(crc.write(crc_cr, fil::mem::AccessSize::word, 1U, write_context).hasValue())
-        << "CR RESET reloads the default initial value";
+    EXPECT_TRUE(crc.write(crc_cr, fil::mem::AccessSize::word, 1U, write_context).hasValue()) << "CR RESET reloads the default initial value";
     EXPECT_TRUE(
         crc.write(crc_dr, fil::mem::AccessSize::word, 0x31323334U, write_context).hasValue());
     EXPECT_TRUE(
@@ -83,8 +82,7 @@ TEST(CrcPeripheralTest, ResetsFromConfiguredInit) {
     const auto reset = crc.read(crc_dr, fil::mem::AccessSize::word, read_context);
     EXPECT_TRUE(reset && reset.value() == 0xffffffffU) << "CR RESET restores the initial value";
 
-    EXPECT_TRUE(crc.write(crc_init, fil::mem::AccessSize::word, 0xaaaaaaaaU, write_context) .hasValue())
-        << "stores a new INIT register value";
+    EXPECT_TRUE(crc.write(crc_init, fil::mem::AccessSize::word, 0xaaaaaaaaU, write_context) .hasValue()) << "stores a new INIT register value";
     EXPECT_TRUE(
         crc.write(crc_dr, fil::mem::AccessSize::word, 0x12345678U, write_context).hasValue());
     const auto before_config = crc.read(crc_dr, fil::mem::AccessSize::word, read_context);
@@ -110,8 +108,7 @@ TEST(CrcPeripheralTest, ResetsFromConfiguredInit) {
 TEST(CrcPeripheralTest, HonorsPolynomialRegister) {
     fil::stm32g4::CrcPeripheral crc;
     constexpr std::uint32_t custom_poly = 0x1021U; // CRC-16/CCITT-style width kept as 32-bit
-    EXPECT_TRUE(crc.write(crc_pol, fil::mem::AccessSize::word, custom_poly, write_context) .hasValue())
-        << "stores a custom POL register value";
+    EXPECT_TRUE(crc.write(crc_pol, fil::mem::AccessSize::word, custom_poly, write_context) .hasValue()) << "stores a custom POL register value";
     EXPECT_TRUE(crc.write(crc_cr, fil::mem::AccessSize::word, 1U, write_context).hasValue()) << "resets before the custom computation";
     EXPECT_TRUE(
         crc.write(crc_dr, fil::mem::AccessSize::word, 0x31323334U, write_context).hasValue());

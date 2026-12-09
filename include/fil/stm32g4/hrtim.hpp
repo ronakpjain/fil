@@ -119,8 +119,7 @@ public:
     [[nodiscard]] static constexpr std::uint32_t unitBase(const std::uint32_t unit) noexcept { return firstUnitBase + unit * unitStride; }
 
     explicit HrtimPeripheral(
-        std::string name = "HRTIM1", std::uint64_t input_clock_hz = 144'000'000U,
-        sim::EventLoop* event_loop = nullptr, sim::TraceRecorder* trace = nullptr );
+        std::string name = "HRTIM1", std::uint64_t input_clock_hz = 144'000'000U, sim::EventLoop* event_loop = nullptr, sim::TraceRecorder* trace = nullptr );
 
     ~HrtimPeripheral() override = default;
 
@@ -189,8 +188,7 @@ private:
      *
      * RM0440 gives the master block the same offset layout as a timing unit
      * for CR/ISR/ICR/DIER/CNT/PER/REP/CMP1..CMP4 (only the CMP1C compound
-     * register and the dead-time/output registers are unit-only). The helpers
-     * below therefore address either core with a register-block base of 0
+     * register and the dead-time/output registers are unit-only). The helpers * below therefore address either core with a register-block base of 0
      * (master) or unitBase(unit) (timer A..F), using the same relative offsets.
      */
     struct TimerCoreState {
@@ -236,8 +234,7 @@ private:
      * @brief Internal event source selector.
      *
      * Compare kinds are contiguous per core (master_compare1..4 and
-     * compare1..4) and external kinds are contiguous external1..10, so event
-     * synthesis may use index arithmetic instead of per-index switches. Keep
+     * compare1..4) and external kinds are contiguous external1..10, so event * synthesis may use index arithmetic instead of per-index switches. Keep
      * those runs together when editing this enum.
      */
     enum class EventKind : std::uint8_t {

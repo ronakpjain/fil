@@ -236,8 +236,7 @@ void editText(TextFocus& focus, std::string& value, std::size_t limit, bool digi
     if (keyPressed(KEY_BACKSPACE)) { if (focus.anchor == focus.caret) focus.anchor = glyphBoundary(value, focus.caret, -1); replace({}); }
     if (keyPressed(KEY_DELETE)) { if (focus.anchor == focus.caret) focus.anchor = glyphBoundary(value, focus.caret, 1); replace({}); }
 
-    const bool shortcut = IsKeyDown(KEY_LEFT_CONTROL) || IsKeyDown(KEY_RIGHT_CONTROL)
-        || IsKeyDown(KEY_LEFT_SUPER) || IsKeyDown(KEY_RIGHT_SUPER);
+    const bool shortcut = IsKeyDown(KEY_LEFT_CONTROL) || IsKeyDown(KEY_RIGHT_CONTROL) || IsKeyDown(KEY_LEFT_SUPER) || IsKeyDown(KEY_RIGHT_SUPER);
     if (shortcut) {
         if (IsKeyPressed(KEY_A)) { focus.anchor = 0U; focus.caret = value.size(); }
         const bool cut = IsKeyPressed(KEY_X);
@@ -333,8 +332,7 @@ PlotScale autoScale(std::span<const fil::gui::PlotPoint> points) {
 }
 
 void drawPlot(int left, int top, int width, int height, std::span<const fil::gui::PlotPoint> points,
-              PlotScale scale, std::uint64_t end, unsigned seconds, Color color,
-              const std::string& unit, std::optional<float> cursor = {}) {
+              PlotScale scale, std::uint64_t end, unsigned seconds, Color color, const std::string& unit, std::optional<float> cursor = {}) {
     const int right = left + width;
     const int bottom = top + height;
     const auto bounds = rect(left, top, width, height);
@@ -389,8 +387,7 @@ void drawPlot(int left, int top, int width, int height, std::span<const fil::gui
     else if (previous) DrawCircleV(*previous, 2.7F, color);
     if (!previous) text("No samples in this window", left + 7, top + 9, 12, muted);
 
-    const auto readout = nearest != nullptr
-        ? timeLabel(nearest->time_ns) + "  ·  " + plotNumber(nearest->value) + (unit.empty() ? "" : " " + unit)
+    const auto readout = nearest != nullptr ? timeLabel(nearest->time_ns) + "  ·  " + plotNumber(nearest->value) + (unit.empty() ? "" : " " + unit)
         : "Last " + std::to_string(seconds) + " s" + (unit.empty() ? "" : "  ·  " + unit);
     clippedText(readout, left, bottom + 8, width, 11, muted);
 }
@@ -428,8 +425,7 @@ constexpr std::array pane_titles{"GPIO", "ADC", "CAN"};
 
 class Dashboard {
 public:
-    Dashboard(Connection& connection, fil::gui::CanDecoderPaths default_decoders)
-        : connection_(connection), default_decoders_(std::move(default_decoders)) {}
+    Dashboard(Connection& connection, fil::gui::CanDecoderPaths default_decoders) : connection_(connection), default_decoders_(std::move(default_decoders)) {}
 
     void update() {
         if (closed_) return;
@@ -495,8 +491,7 @@ private:
     void pollGpio() {
         const auto target = GpioTarget{board_, port_};
         const auto now = GetTime();
-        if (!active() || boards_.empty() || gpio_unavailable_ || gpio_request_ != 0U
-            || workspace_ != Workspace::monitor || !layout_.shows(PaneKind::gpio)
+        if (!active() || boards_.empty() || gpio_unavailable_ || gpio_request_ != 0U || workspace_ != Workspace::monitor || !layout_.shows(PaneKind::gpio)
             || (gpio_snapshot_ && gpio_snapshot_->target == target && now < next_gpio_poll_)) return;
 
         std::vector<std::uint8_t> payload;
@@ -556,8 +551,7 @@ private:
             const auto request = outstanding_.find(frame.request_id);
             if (request == outstanding_.end()) throw std::runtime_error("Unexpected REPLY");
             failed_ = result != 0U;
-            status_ = request->second + (failed_ ? ": " + (message.empty() ? std::to_string(result) : message)
-                : " accepted at " + timeLabel(when));
+            status_ = request->second + (failed_ ? ": " + (message.empty() ? std::to_string(result) : message) : " accepted at " + timeLabel(when));
             if (frame.request_id == describe_id_) describe_id_ = 0U;
             if (request->second == "Stop" && failed_) stopping_ = false;
             outstanding_.erase(request);
@@ -583,8 +577,7 @@ private:
             for (std::uint64_t index = 0; index < count; ++index) {
                 const auto key = payload.text();
                 const auto value = payload.text();
-                if ((event.type == "adc_sample" && key == "channel")
-                    || ((event.type == "gpio_input" || event.type == "gpio_output") && key == "pin")) {
+                if ((event.type == "adc_sample" && key == "channel") || ((event.type == "gpio_input" || event.type == "gpio_output") && key == "pin")) {
                     event.annotation = AnnotationKey{network_name_, event.source, value};
                 }
                 if (!event.fields.empty()) event.fields += "  ";
@@ -599,8 +592,7 @@ private:
                         for (auto& plot : signal_plots_) plot.observe(*logged, *decoder);
                     }
                 }
-                if (event.type == "adc_sample" && !adc_chosen_ && !boards_.empty()
-                    && event.source == boards_[board_] + "." + adcName() && event.annotation) {
+                if (event.type == "adc_sample" && !adc_chosen_ && !boards_.empty() && event.source == boards_[board_] + "." + adcName() && event.annotation) {
                     const auto channel = fil::config::parseUnsigned((*event.annotation)[2]);
                     if (channel && channel.value() < 20U) { channel_ = static_cast<std::size_t>(channel.value()); adc_chosen_ = true; }
                 }
@@ -1142,8 +1134,7 @@ private:
         if (toggle_hold && held_can_log_) { held_can_log_.reset(); can_scroll_ = 0.0F; }
         auto matching = fil::gui::filterCanLog(held_can_log_ ? *held_can_log_ : live,
                                               can_direction_, can_query_, decoder);
-        if (!held_can_log_ && ((toggle_hold && !live.empty())
-            || (wheel < 0.0F && matching.size() > static_cast<std::size_t>(visible_rows)))) {
+        if (!held_can_log_ && ((toggle_hold && !live.empty()) || (wheel < 0.0F && matching.size() > static_cast<std::size_t>(visible_rows)))) {
             held_can_log_ = live;
             matching = fil::gui::filterCanLog(*held_can_log_, can_direction_, can_query_, decoder);
         }
@@ -1229,8 +1220,7 @@ private:
         for (std::size_t index = 0; index < ranges.size(); ++index) {
             const auto seconds = ranges[index];
             if (button(x + width - 171 + static_cast<int>(index) * 54, y + 4, 50,
-                       std::to_string(seconds) + " s", true, lavender,
-                       signal_span_ == seconds ? ButtonStyle::selected : ButtonStyle::quiet)) {
+                       std::to_string(seconds) + " s", true, lavender, signal_span_ == seconds ? ButtonStyle::selected : ButtonStyle::quiet)) {
                 signal_span_ = seconds;
             }
         }
@@ -1344,8 +1334,7 @@ private:
         }
         if (count == 0) {
             const std::string headline = events_.empty() ? "No trace events yet" : "No matching events";
-            const std::string hint = events_.empty() ? "Events appear here as the simulator emits them."
-                                                    : "Choose another filter to see recent events.";
+            const std::string hint = events_.empty() ? "Events appear here as the simulator emits them." : "Choose another filter to see recent events.";
             const int center = (x + right) / 2;
             const int middle = (first_y + details_y) / 2;
             text(headline, center - textWidth(headline, 17, true) / 2, middle - 16, 17, foreground, true);
@@ -1442,8 +1431,7 @@ int main(int argc, char** argv) {
     for (int index = 1; index < argc; ++index) {
         const auto argument = std::string_view(argv[index]);
         if (argument == "--help" || argument == "-h") {
-            std::cout << "Usage: fil-gui [HOST [PORT]] [--dbc BUS=FILE]...\n"
-                      << "Default endpoint: 127.0.0.1:5555. Saved decoders override --dbc.\n";
+            std::cout << "Usage: fil-gui [HOST [PORT]] [--dbc BUS=FILE]...\n" << "Default endpoint: 127.0.0.1:5555. Saved decoders override --dbc.\n";
             return 0;
         }
         if (argument == "--dbc") {
@@ -1477,12 +1465,7 @@ int main(int argc, char** argv) {
         bold_font = loadUiFont("HackNerdFont-Bold.ttf");
         SetWindowMinSize(980, 746);
         SetTargetFPS(60);
-        while (!WindowShouldClose()) {
-            dashboard.update();
-            BeginDrawing();
-            dashboard.draw();
-            EndDrawing();
-        }
+        while (!WindowShouldClose()) { dashboard.update(); BeginDrawing(); dashboard.draw(); EndDrawing(); }
         UnloadFont(bold_font);
         UnloadFont(regular_font);
         CloseWindow();

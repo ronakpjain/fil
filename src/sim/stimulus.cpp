@@ -316,8 +316,7 @@ Result<void> scheduleStimulusScript(const StimulusScript& script, World& world) 
         if (ev.repeat_count == 0U || (ev.repeat_count > 1U && ev.repeat_every_ms == 0U)) {
             return targetError(script, "stimulus '" + script.name + "' has an invalid repeat schedule");
         }
-        if (ev.at_ms > max_ms || (ev.repeat_count > 1U
-            && ev.repeat_every_ms > (max_ms - ev.at_ms) / static_cast<std::uint64_t>(ev.repeat_count - 1U))) {
+        if (ev.at_ms > max_ms || (ev.repeat_count > 1U && ev.repeat_every_ms > (max_ms - ev.at_ms) / static_cast<std::uint64_t>(ev.repeat_count - 1U))) {
             return targetError(script, "stimulus '" + script.name + "' event time is too large");
         }
         auto apply = bindInput(script, ev.input, world);
@@ -503,8 +502,7 @@ void ExpectationEvaluator::emit(
 
 std::string normalizeStimulusScript(const StimulusScript& script) {
     std::ostringstream out;
-    out << "type: stimulus\nname: " << script.name << "\nsource: " << script.source_path.string()
-        << "\nevents: " << script.events.size() << '\n';
+    out << "type: stimulus\nname: " << script.name << "\nsource: " << script.source_path.string() << "\nevents: " << script.events.size() << '\n';
     for (const auto& ev : script.events) {
         out << "event: at_ms=" << ev.at_ms;
         if (ev.repeat_count > 1U) out << " every_ms=" << ev.repeat_every_ms << " count=" << ev.repeat_count;

@@ -288,8 +288,7 @@ void FdcanPeripheral::applyControllerControl(const std::uint32_t previous, const
         if ((ctrl & cccrInit) != 0U) cancelBusOffRecovery();
         else if (recovery_event_ == 0U) scheduleBusOffRecovery(currentTime());
     } else if (controller_mode_ != ControllerMode::bus_off) {
-        controller_mode_ = (ctrl & cccrCsr) != 0U ? ControllerMode::sleep
-            : (ctrl & cccrInit) != 0U ? ControllerMode::initialization : ControllerMode::normal;
+        controller_mode_ = (ctrl & cccrCsr) != 0U ? ControllerMode::sleep : (ctrl & cccrInit) != 0U ? ControllerMode::initialization : ControllerMode::normal;
     }
     updateErrorStatus();
 }
@@ -298,8 +297,7 @@ FdcanPeripheral::FilterDecision FdcanPeripheral::filter(const devices::CanFrame&
     const std::uint32_t gfc = registerValue(rxgfc);
     if (frame.remote && (gfc & (frame.extended ? 1U : 2U)) != 0U) { return {false, false, false, 0x7fU, RxDestination::reject, false}; }
     const auto decisionFor = [](const std::uint32_t act, const std::uint8_t idx) -> FilterDecision {
-        const auto dst = (act == 2U || act == 6U) ? RxDestination::fifo1
-                       : (act == 1U || act == 5U) ? RxDestination::fifo0 : RxDestination::reject;
+        const auto dst = (act == 2U || act == 6U) ? RxDestination::fifo1 : (act == 1U || act == 5U) ? RxDestination::fifo0 : RxDestination::reject;
         return {dst != RxDestination::reject, false, act == 4U, idx, dst, act >= 4U && act <= 6U};
     };
     const auto nonmatchFor = [](const std::uint32_t act) -> FilterDecision {
@@ -374,18 +372,8 @@ bool FdcanPeripheral::receiveInto(RxFifoState& fifo, const std::uint32_t element
 
 bool FdcanPeripheral::receiveFrame(const devices::CanFrame& frame, const std::uint64_t time_ns) {
     if (!operational()) return false;
-    if (!devices::validate(frame)) {
-        last_error_code_ = last_error_form;
-        addReceiveError(1U);
-        updateErrorStatus();
-        return false;
-    }
-    if (frame.fd) {
-        psr_rfdf_ = true;
-        psr_rbrs_ = frame.brs;
-        psr_resi_ = frame.esi;
-        if (frame.brs) psr_dlec_ = 0U;
-    }
+    if (!devices::validate(frame)) { last_error_code_ = last_error_form; addReceiveError(1U); updateErrorStatus(); return false; }
+    if (frame.fd) { psr_rfdf_ = true; psr_rbrs_ = frame.brs; psr_resi_ = frame.esi; if (frame.brs) psr_dlec_ = 0U; }
     last_error_code_ = last_error_none;
     addReceiveError(0U);
     updateErrorStatus();
@@ -489,8 +477,7 @@ void FdcanPeripheral::completeTransmission(const std::uint32_t idx, const std::u
     updateErrorStatus();
     updateTxFifoStatus();
     if ((registerValue(txbtie) & bit) != 0U) setInterruptFlags(interruptTransmissionComplete);
-    const std::string_view type = bus_ != nullptr && bus_->deliveryMode() == devices::VirtualCanBus::DeliveryMode::timed
-        ? "can_tx_complete" : "can_tx";
+    const std::string_view type = bus_ != nullptr && bus_->deliveryMode() == devices::VirtualCanBus::DeliveryMode::timed ? "can_tx_complete" : "can_tx";
     if (tracePasses(type)) traceEvent(std::string(type), frameTraceFields(frame));
 }
 

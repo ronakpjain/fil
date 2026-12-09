@@ -698,8 +698,7 @@ TEST(AdcOversamplingTest, RatioShiftAndTimingApplyToRegularResults) {
     EXPECT_NE(adcRead(rig.adc, 0x00U) & (1U << 3U), 0U) << "EOS follows the completed oversampled sequence";
     EXPECT_EQ(adcRead(rig.adc, 0x08U) & (1U << 2U), 0U) << "a software-triggered TROVS sequence clears ADSTART at EOS";
     EXPECT_EQ(adcRead(rig.adc, 0x40U), 1000U) << "(4 * 1000) >> 2";
-    ASSERT_TRUE(rig.loop.runDueEvents(rig.loop.now() + 1'000U).events_executed == 0U)
-        << "TROVS does not auto-relaunch the oversampled sequence";
+    ASSERT_TRUE(rig.loop.runDueEvents(rig.loop.now() + 1'000U).events_executed == 0U) << "TROVS does not auto-relaunch the oversampled sequence";
 }
 
 TEST(AdcOversamplingTest, OffsetAndAlignmentApplyToRegularResults) {

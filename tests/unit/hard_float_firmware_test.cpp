@@ -64,8 +64,7 @@ TEST(HardFloatFirmwareTest, ExecutesCompiledHardFloatFirmware) {
     options.detect_spin = false;
     const auto result = board.run(options);
 
-    EXPECT_TRUE(result.reason != fil::sim::BoardStopReason::unimplemented_instruction)
-        << "compiled hard-float firmware uses no unsupported instruction";
+    EXPECT_TRUE(result.reason != fil::sim::BoardStopReason::unimplemented_instruction) << "compiled hard-float firmware uses no unsupported instruction";
     EXPECT_TRUE(result.reason == fil::sim::BoardStopReason::breakpoint) << "compiled hard-float firmware completes and stops at BKPT";
 
     const std::array<std::uint32_t, 4> expected_float_bits{

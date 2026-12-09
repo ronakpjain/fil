@@ -108,8 +108,7 @@ struct PhaseAdvance {
 };
 
 PhaseAdvance advancePrescalerPhase(const sim::SimTimeNs elapsed_ns, const std::uint64_t clock_hz,
-                                   const std::uint64_t epoch_phase, const std::uint64_t prescaler_rem,
-                                   const std::uint32_t psc_val) noexcept {
+                                   const std::uint64_t epoch_phase, const std::uint64_t prescaler_rem, const std::uint32_t psc_val) noexcept {
     sim::WideProduct product = sim::wideMultiply(elapsed_ns, clock_hz);
     product.low += epoch_phase;
     product.high += (product.low < epoch_phase) ? 1U : 0U;
@@ -322,8 +321,7 @@ void TimerPeripheral::storeRegister(const std::uint32_t word_offset, const std::
     }
     case ccmr1: case ccmr2: case ccmr3: case ccer: {
         const bool is_ccer = word_offset == ccer;
-        setRegister(word_offset, lockLevel() >= (is_ccer ? 2U : 3U)
-            ? mergeBits(value, previous, is_ccer ? 0x00aaaaaaU : 0x00007878U) : value);
+        setRegister(word_offset, lockLevel() >= (is_ccer ? 2U : 3U) ? mergeBits(value, previous, is_ccer ? 0x00aaaaaaU : 0x00007878U) : value);
         refreshChannelConfig();
         refreshOutputs(now, -1, false);
         if (!is_ccer) scheduleNextEvent();
@@ -450,8 +448,7 @@ void TimerPeripheral::applyBdtr(const std::uint32_t value, const sim::SimTimeNs)
         extra.dtgf_ticks = deadTimeTicks(registerValue(dtr2) & 0xffU);
     }
     for (auto& ch : channels_) ch.idle_off_state = ossi_;
-    extra.break1_previous = extra.break1_filtered = break_enabled_
-        && (extra.break1_level == break_polarity_) && breakArmed(value, bdtr_bkbid, bdtr_bkdsrm);
+    extra.break1_previous = extra.break1_filtered = break_enabled_ && (extra.break1_level == break_polarity_) && breakArmed(value, bdtr_bkbid, bdtr_bkdsrm);
     extra.break2_previous = extra.break2_filtered = (value & bdtr_bk2e) != 0U
         && (extra.break2_level == ((value & bdtr_bk2p) != 0U)) && breakArmed(value, bdtr_bk2bid, bdtr_bk2dsrm);
     break_state_ = extra.break1_filtered || extra.break2_filtered;
@@ -491,8 +488,7 @@ void TimerPeripheral::refreshChannelConfig() {
 
 void TimerPeripheral::refreshInterruptLevel() {
     const std::uint32_t status = registerValue(sr), enable = registerValue(dier);
-    const bool adv = (((status & sr_advanced_irq_mask) & (enable & dier_advanced_irq_mask)) != 0U)
-        || ((status & sr_b2if) != 0U && (enable & dier_bie) != 0U);
+    const bool adv = (((status & sr_advanced_irq_mask) & (enable & dier_advanced_irq_mask)) != 0U) || ((status & sr_b2if) != 0U && (enable & dier_bie) != 0U);
     const bool cmp = ((status & sr_ccif_mask) & (enable & sr_ccif_mask)) != 0U;
     const bool combined = irq_layout_ == TimerIrqLayout::Combined;
     setInterruptLevel(0U, combined ? (adv || cmp) : adv);
@@ -567,8 +563,7 @@ void TimerPeripheral::scheduleNextEvent() {
             if (counting_up_ ? (target <= pos) : (target >= pos)) continue;
             delta = counting_up_ ? (target - pos) : (pos - target);
         } else {
-            delta = direction_up_ ? (target > pos ? target - pos : period - pos + target)
-                                  : (target < pos ? pos - target : pos + period - target);
+            delta = direction_up_ ? (target > pos ? target - pos : period - pos + target) : (target < pos ? pos - target : pos + period - target);
             if (delta == 0U) delta = period;
         }
         if (delta < best) { best = delta; compare_mask = 1U << ch; }
@@ -674,8 +669,7 @@ void TimerPeripheral::processUpdate(const bool forced, const sim::SimTimeNs now,
 
     if (advanced_timer_ && automatic_output_) {
         auto& extra = extrasFor(this);
-        const bool input_active = (break_enabled_ && extra.break1_filtered)
-            || ((registerValue(bdtr) & bdtr_bk2e) != 0U && extra.break2_filtered);
+        const bool input_active = (break_enabled_ && extra.break1_filtered) || ((registerValue(bdtr) & bdtr_bk2e) != 0U && extra.break2_filtered);
         if (!input_active) {
             break_state_ = extra.break1_previous = extra.break2_previous = false;
             moe_ = true;

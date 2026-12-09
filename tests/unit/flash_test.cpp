@@ -64,8 +64,7 @@ void unlockFlash(fil::stm32g4::FlashPeripheral& flash) {
 /** @brief A flash peripheral wired to an erased-initialized mapped backing store. */
 struct FlashMemory {
     explicit FlashMemory(
-        const std::uint32_t size = 8U * 1024U, fil::sim::EventLoop* loop = nullptr,
-        fil::sim::TraceRecorder* trace = nullptr ) : flash(loop, trace) {
+        const std::uint32_t size = 8U * 1024U, fil::sim::EventLoop* loop = nullptr, fil::sim::TraceRecorder* trace = nullptr ) : flash(loop, trace) {
         EXPECT_TRUE(memory.mapFlash(0x08000000U, size, "flash", true).hasValue()) << "maps writable flash";
         attachEraseToMemory(flash, memory, 0x08000000U, 4096U, size);
     }

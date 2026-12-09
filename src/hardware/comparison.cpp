@@ -288,8 +288,7 @@ std::span<const std::string_view> comparableRegisterNames() noexcept { return re
 
 Result<MemoryRange> parseMemoryRange(const std::string_view text) {
     const std::size_t separator = text.find(':');
-    if (separator == 0U || separator == std::string_view::npos
-        || separator + 1U == text.size() || text.find(':', separator + 1U) != std::string_view::npos) {
+    if (separator == 0U || separator == std::string_view::npos || separator + 1U == text.size() || text.find(':', separator + 1U) != std::string_view::npos) {
         return error(ErrorCategory::invalid_argument, "memory range must be ADDRESS:LENGTH");
     }
     auto address = config::parseUnsigned(text.substr(0U, separator));
@@ -490,8 +489,7 @@ void writeJson(const Snapshot& snapshot, std::ostream& output) {
 }
 
 void writeJson(const Comparison& comparison, std::ostream& output) {
-    output << "{\n  \"schema_version\": 1,\n  \"match\": " << (comparison.matches() ? "true" : "false")
-           << ",\n  \"register_differences\": [";
+    output << "{\n  \"schema_version\": 1,\n  \"match\": " << (comparison.matches() ? "true" : "false") << ",\n  \"register_differences\": [";
     for (std::size_t index = 0U; index < comparison.register_differences.size(); ++index) {
         const RegisterDifference& difference = comparison.register_differences[index];
         output << (index == 0U ? "\n    " : ",\n    ") << "{\"register\": ";

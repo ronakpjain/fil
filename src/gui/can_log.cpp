@@ -41,8 +41,7 @@ void appendCsvField(std::string& output, std::string_view field) {
     rows.reserve(frames.size());
     for (const auto& frame : frames) {
         if (direction != CanDirection::all && frame.transmit != (direction == CanDirection::tx)) continue;
-        if (query.empty() || (id && frame.payload && frame.payload->id == *id)
-            || contains(frame.id, query) || contains(frame.source, query)) {
+        if (query.empty() || (id && frame.payload && frame.payload->id == *id) || contains(frame.id, query) || contains(frame.source, query)) {
             rows.push_back(&frame);
         } else if (decoder != nullptr && frame.payload && contains(decoder->messageName(frame.payload->id, frame.payload->extended,
                                                     frame.payload->data.size()), query)) {

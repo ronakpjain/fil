@@ -127,8 +127,7 @@ void IwdgPeripheral::requestReset(const char* const reason) {
 }
 
 WwdgPeripheral::WwdgPeripheral(const bool reset_enabled, const std::uint64_t peripheral_clock_hz,
-                               sim::EventLoop* const event_loop, sim::TraceRecorder* const trace)
-    : RegisterPeripheral("WWDG", 0x0c, event_loop, trace),
+                               sim::EventLoop* const event_loop, sim::TraceRecorder* const trace) : RegisterPeripheral("WWDG", 0x0c, event_loop, trace),
       reset_enabled_(reset_enabled),
       peripheral_clock_hz_(peripheral_clock_hz == 0U ? 1U : peripheral_clock_hz),
       timeout_event_(event_loop), early_event_(event_loop) {

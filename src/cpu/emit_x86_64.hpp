@@ -150,12 +150,7 @@ public:
         rex(true, 0U, 0U, divisor); b(0xF7U); modrm(3U, 6U, divisor);
     }
     void imul64(const std::uint8_t dst, const std::uint8_t src) { rex(true, dst, 0U, src); b(0x0FU); b(0xAFU); modrm(3U, dst, src); }
-    void jmp(const std::size_t label) {
-        b(0xE9U);
-        const auto pos = bytes.size();
-        i32(0);
-        fixups.push_back({pos, bytes.size(), label});
-    }
+    void jmp(const std::size_t label) { b(0xE9U); const auto pos = bytes.size(); i32(0); fixups.push_back({pos, bytes.size(), label}); }
     void jcc(const std::uint8_t cc, const std::size_t label) {
         // cc: 0x84=E, 0x85=NE, 0x82=B/C, 0x83=AE/NC, 0x86=BE, 0x87=A, 0x8C=L, 0x8D=GE, 0x8E=LE, 0x8F=G, 0x88=S, 0x89=NS, 0x80=O, 0x81=NO
         b(0x0FU); b(cc);
@@ -212,8 +207,7 @@ public:
  * zero/32/above-32 behaviour rather than relying on x86's five-bit masking.
  */
 [[nodiscard]] inline bool supportsShift(const DecodedInstruction& d) noexcept {
-    if (d.kind != InstrKind::lsl && d.kind != InstrKind::lsr && d.kind != InstrKind::asr && d.kind != InstrKind::ror
-        && d.kind != InstrKind::rrx) {
+    if (d.kind != InstrKind::lsl && d.kind != InstrKind::lsr && d.kind != InstrKind::asr && d.kind != InstrKind::ror && d.kind != InstrKind::rrx) {
         return false;
     }
     if (d.rd >= 15U || d.rd == 13U) return false;
@@ -274,8 +268,7 @@ public:
     case InstrKind::pop:
         return d.register_list != 0U && (d.register_list & (1U << 13U)) == 0U;
     case InstrKind::ldm: case InstrKind::stm:
-        return d.register_list != 0U && d.rn < 15U && (d.register_list & (1U << 15U)) == 0U
-            && !(d.writeback && (d.register_list & (1U << d.rn)) != 0U);
+        return d.register_list != 0U && d.rn < 15U && (d.register_list & (1U << 15U)) == 0U && !(d.writeback && (d.register_list & (1U << d.rn)) != 0U);
     default:
         return false;
     }
@@ -424,8 +417,7 @@ inline bool emitRegion(
         if (d.shift_type == ShiftType::rrx) {
             emitRrx(need_carry);
         } else {
-            const std::uint8_t ext = d.shift_type == ShiftType::lsl ? 4U : d.shift_type == ShiftType::lsr ? 5U
-                : d.shift_type == ShiftType::asr ? 7U : 1U;
+            const std::uint8_t ext = d.shift_type == ShiftType::lsl ? 4U : d.shift_type == ShiftType::lsr ? 5U : d.shift_type == ShiftType::asr ? 7U : 1U;
             const InstrKind kind = d.shift_type == ShiftType::lsl ? InstrKind::lsl : d.shift_type == ShiftType::lsr ? InstrKind::lsr
                 : d.shift_type == ShiftType::asr ? InstrKind::asr : InstrKind::ror;
             emitImmShift(ext, kind, d.shift_amount, need_carry);

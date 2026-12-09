@@ -162,8 +162,7 @@ bool writeProtocolFrame(
 }
 
 bool writeProtocolReply(
-    std::ostream& out, const std::uint32_t request_id, const ProtocolReplyStatus status, const std::uint64_t time_ns,
-    const std::string_view message ) {
+    std::ostream& out, const std::uint32_t request_id, const ProtocolReplyStatus status, const std::uint64_t time_ns, const std::string_view message ) {
     BinaryPayloadWriter payload;
     payload.u16(static_cast<std::uint16_t>(status));
     payload.u64(time_ns);
@@ -196,8 +195,7 @@ bool writeProtocolTrace(std::ostream& out, const sim::TraceRecord& record) {
 }
 
 bool writeProtocolEnd(
-    std::ostream& out, const std::uint64_t time_ns, const ProtocolEndReason reason, const ExitCode exit_code,
-    const std::string_view message ) {
+    std::ostream& out, const std::uint64_t time_ns, const ProtocolEndReason reason, const ExitCode exit_code, const std::string_view message ) {
     BinaryPayloadWriter payload;
     payload.u64(time_ns);
     payload.u8(static_cast<std::uint8_t>(reason));
@@ -251,8 +249,7 @@ ProtocolRequestOutcome handleProtocolRequest(
                 } else {
                     const auto injected = bus->inject(frame, world.eventLoop().now());
                     if (!injected) {
-                        status = injected.error().message == "CAN transmit queue full" ? ProtocolReplyStatus::queue_full
-                            : ProtocolReplyStatus::invalid_request;
+                        status = injected.error().message == "CAN transmit queue full" ? ProtocolReplyStatus::queue_full : ProtocolReplyStatus::invalid_request;
                         message = injected.error().message;
                     }
                 }

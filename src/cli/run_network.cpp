@@ -95,8 +95,7 @@ std::vector<ExpectationRow> buildExpectationRows(
     return rows;
 }
 
-/** @brief Counts expectation outcomes, capitalizing any failures. */
-std::string summarizeExpectationRows(const std::vector<ExpectationRow>& rows) {
+/** @brief Counts expectation outcomes, capitalizing any failures. */ std::string summarizeExpectationRows(const std::vector<ExpectationRow>& rows) {
     std::size_t failed = 0U, incomplete = 0U, passed = 0U, other = 0U;
     for (const ExpectationRow& row : rows) {
         if (row.status == "fail") ++failed;
@@ -223,8 +222,7 @@ std::string summarizeExpectationRows(const std::vector<ExpectationRow>& rows) {
     const bool run_succeeded = result.value().succeeded() && !unexpected_breakpoint && !unmet_expectation;
     std::vector<ExpectationRow> expectation_rows = buildExpectationRows( expectations, expectation_evaluator );
  std::vector<ReportLine> summary;
-    summary.push_back({"stop", std::string(sim::worldStopReasonName(result.value().reason)), {},
-        run_succeeded ? style.green() : style.red()});
+    summary.push_back({"stop", std::string(sim::worldStopReasonName(result.value().reason)), {}, run_succeeded ? style.green() : style.red()});
     if (!result.value().message.empty()) summary.push_back({"message", result.value().message});
     summary.push_back({"boards", std::to_string(result.value().boards.size())});
     summary.push_back({"instructions", std::to_string(result.value().instructions)});
@@ -232,14 +230,12 @@ std::string summarizeExpectationRows(const std::vector<ExpectationRow>& rows) {
     summary.push_back({"time", formatSimTime(result.value().end_time_ns)});
     summary.push_back({"rounds", std::to_string(result.value().rounds)});
     summary.push_back({"parallel_lanes", std::to_string(result.value().parallel_lanes)});
-    summary.push_back({"cross_board_window_ns", std::to_string(options.trace_instructions || options.detect_spin
-        ? 0U : options.cross_board_window_ns)});
+    summary.push_back({"cross_board_window_ns", std::to_string(options.trace_instructions || options.detect_spin ? 0U : options.cross_board_window_ns)});
     summary.push_back({"dispatches", std::to_string(result.value().dispatches)});
     summary.push_back({"exact_dispatches", std::to_string(result.value().exact_dispatches)});
     summary.push_back({"event_callbacks", std::to_string(result.value().event_callbacks)});
     if (!expectation_rows.empty()) {
-        summary.push_back({"expectations", summarizeExpectationRows(expectation_rows), {},
-            expectationSummaryColor(expectation_rows, style)});
+        summary.push_back({"expectations", summarizeExpectationRows(expectation_rows), {}, expectationSummaryColor(expectation_rows, style)});
     }
     out << style.bold() << "network: " << network_config.value().name << style.reset() << '\n';
     printReportLines(out, 2U, summary, style);
@@ -256,8 +252,7 @@ std::string summarizeExpectationRows(const std::vector<ExpectationRow>& rows) {
         if (!board.result.message.empty() && !board.result.succeeded()) {
             out << "  message: " << style.yellow() << board.result.message << style.reset();
         }
-        out << "  instructions: " << board.result.instructions
-            << "  pc: " << style.cyan() << formatHexWord(board.result.diagnostic.next_pc) << style.reset();
+        out << "  instructions: " << board.result.instructions << "  pc: " << style.cyan() << formatHexWord(board.result.diagnostic.next_pc) << style.reset();
         sim::Board* instance = world->board(board.name);
         std::vector<mem::UnknownMmioAccess> unknown;
         if (instance != nullptr) {

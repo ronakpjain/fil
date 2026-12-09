@@ -27,8 +27,7 @@ TEST(ConfigTest, ChecksNumericHelpers) {
     EXPECT_TRUE(fil::saturatingAdd(std::uint8_t{250U}, std::uint8_t{10U}) == 255U) << "saturating addition clamps unsigned overflow";
     EXPECT_TRUE(fil::saturatingAdd(std::uint64_t{40U}, std::uint8_t{2U}) == 42U) << "saturating addition accepts narrower operands";
     EXPECT_TRUE(
-        fil::rangeFits(4U, 4U, 8U) && !fil::rangeFits(5U, 4U, 8U) && !fil::rangeFits(-1, 1U, 8U))
-        << "range checks handle boundaries and signed rejection";
+        fil::rangeFits(4U, 4U, 8U) && !fil::rangeFits(5U, 4U, 8U) && !fil::rangeFits(-1, 1U, 8U)) << "range checks handle boundaries and signed rejection";
 }
 
 /// @brief Verifies supported numeric formats and overflow handling.
@@ -89,8 +88,7 @@ TEST(ConfigTest, LoadsMcuAndBoardConfig) {
     EXPECT_TRUE(board && board.value().name == "test-board") << "loads board name";
     EXPECT_TRUE(board && board.value().mcu_path == mcu_path.lexically_normal()) << "resolves MCU path against config directory";
     EXPECT_TRUE(
-        board && board.value().elf_path == (files.root() / "firmware/test.elf").lexically_normal())
-        << "resolves ELF path against config directory";
+        board && board.value().elf_path == (files.root() / "firmware/test.elf").lexically_normal()) << "resolves ELF path against config directory";
     EXPECT_TRUE(board && board.value().run.max_instructions == 9000) << "loads run limits";
     EXPECT_TRUE(board && board.value().gpio.size() == 2 && board.value().gpio[1].trace) << "loads GPIO pin definitions";
     EXPECT_TRUE(board && board.value().can.size() == 1 && board.value().can[0].bus == "vehicle") << "loads CAN attachment";
@@ -119,8 +117,7 @@ TEST(ConfigTest, LoadsNetworkConfig) {
         << "loads timed FIFO mode and bounded capacity";
     EXPECT_NE(fil::config::normalize(network.value()).find("timing=timed"), std::string::npos);
     EXPECT_TRUE(network && network.value().board_paths[1] ==
-                               (files.root() / "boards/b.json").lexically_normal())
-        << "resolves network board paths against network config";
+                               (files.root() / "boards/b.json").lexically_normal()) << "resolves network board paths against network config";
     EXPECT_TRUE(network && network.value().stimulus_paths.size() == 1U &&
                 network.value().stimulus_paths[0] == (files.root() / "stimuli/startup.json").lexically_normal())
         << "resolves network stimulus-script paths against network config";
@@ -170,8 +167,7 @@ TEST(ConfigTest, RejectsMalformedConfigs) {
         !bad_address && bad_address.error().message.find("invalid value") != std::string::npos) << "rejects malformed addresses";
     EXPECT_TRUE(!absent && absent.error().category == fil::ErrorCategory::io) << "reports missing config files as IO errors";
     EXPECT_TRUE(
-        !duplicate && duplicate.error().source.has_value() && duplicate.error().source->line == 1)
-        << "parse errors contain source locations";
+        !duplicate && duplicate.error().source.has_value() && duplicate.error().source->line == 1) << "parse errors contain source locations";
 }
 
 /// @brief Exercises a malformed-config corpus table for parser and schema cases.

@@ -62,8 +62,7 @@ struct WideQuotient {
  *  divisor, and divisors below 2^63 keep every intermediate (rem * 2 + bit)
  *  inside 64 bits. A divisor of exactly 2^63 is an exact shift. Divisors
  *  above 2^63 cannot be a clock rate or counter divisor (that would be a
- *  sub-attosecond period); they saturate the quotient instead of widening *  beyond 64-bit operations. */
-[[nodiscard]] constexpr WideQuotient wideDivide(
+ *  sub-attosecond period); they saturate the quotient instead of widening *  beyond 64-bit operations. */ [[nodiscard]] constexpr WideQuotient wideDivide(
     const WideProduct value, const std::uint64_t divisor ) noexcept {
     constexpr std::uint64_t two_to_63 = std::uint64_t{1} << 63U;
     constexpr std::uint64_t all_ones = ~std::uint64_t{0};

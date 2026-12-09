@@ -175,8 +175,7 @@ void RegisterPeripheral::diagnoseReservedWrite(const std::uint32_t word_offset, 
     };
     if (!tracePasses("register_reserved_write")) return;
     traceEvent("register_reserved_write", {
-        {"offset", hexValue(word_offset)}, {"previous", hexValue(previous)},
-        {"value", hexValue(written)}, {"write_mask", hexValue(write_mask)},
+        {"offset", hexValue(word_offset)}, {"previous", hexValue(previous)}, {"value", hexValue(written)}, {"write_mask", hexValue(write_mask)},
         {"reserved", hexValue(written & reserved_mask)}, {"pc", hexValue(context.pc)},
     });
 }
@@ -201,8 +200,7 @@ void RegisterPeripheral::traceEvent(std::string type, std::vector<sim::TraceFiel
 }
 
 UnknownMmioDevice::UnknownMmioDevice(std::string name, const std::uint32_t absolute_base, const bool strict,
-                                     const std::uint64_t default_read_value, sim::EventLoop* const event_loop,
-                                     sim::TraceRecorder* const trace)
+                                     const std::uint64_t default_read_value, sim::EventLoop* const event_loop, sim::TraceRecorder* const trace)
     : name_(std::move(name)), trace_source_(name_), absolute_base_(absolute_base), strict_(strict),
       default_read_value_(default_read_value), event_loop_(event_loop), trace_(trace) {}
 

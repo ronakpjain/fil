@@ -97,8 +97,7 @@ std::vector<ReportLine> jitReportLines(const cpu::CortexM4& cpu, const ReportSty
     });
     if (stats.single_generic != 0U || stats.native_instructions != 0U) {
         groups.push_back(ReportLine{
-            "single", "fast=" + std::to_string(stats.native_instructions)
-                + " generic=" + std::to_string(stats.single_generic), style.dim(), style.dim()
+            "single", "fast=" + std::to_string(stats.native_instructions) + " generic=" + std::to_string(stats.single_generic), style.dim(), style.dim()
         });
     }
     return groups;

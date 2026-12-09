@@ -90,8 +90,7 @@ void CpuState::setItState(const std::uint8_t v) noexcept {
 void CpuState::advanceIt() noexcept { setItState(advanceItState(it_state)); }
 
 bool bitwiseEqual(const CpuState& a, const CpuState& b) noexcept {
-    return a.r == b.r && a.xpsr == b.xpsr && a.msp == b.msp && a.psp == b.psp
-        && a.primask == b.primask && a.basepri == b.basepri && a.faultmask == b.faultmask
+    return a.r == b.r && a.xpsr == b.xpsr && a.msp == b.msp && a.psp == b.psp && a.primask == b.primask && a.basepri == b.basepri && a.faultmask == b.faultmask
         && a.control == b.control && a.thumb == b.thumb && a.halted == b.halted && a.fpscr == b.fpscr && a.it_state == b.it_state
         && a.fp_lazy_active == b.fp_lazy_active && a.fp_lazy_base == b.fp_lazy_base
         && a.exclusive_valid == b.exclusive_valid && a.exclusive_address == b.exclusive_address
@@ -276,8 +275,7 @@ FastStepResult CortexM4::stepFast() {
         }
         capture(last_diagnostic_);
     }
-    if (dec->kind != InstrKind::it && was_in_it
-        && (!passed || (stop == StopReason::step_complete && !precise_fault && res.instructions != 0U))) {
+    if (dec->kind != InstrKind::it && was_in_it && (!passed || (stop == StopReason::step_complete && !precise_fault && res.instructions != 0U))) {
         state_.advanceIt();
     }
     return res;

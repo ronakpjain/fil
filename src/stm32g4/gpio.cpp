@@ -203,8 +203,7 @@ void GpioPeripheral::recomputePins(const bool emit_events) {
             ++contention_counts_[pin];
             if (tracePasses("gpio_contention")) {
                 traceEvent("gpio_contention", {
-                    {"pin", std::to_string(pin)}, {"internal", res.internal_level ? "1" : "0"},
-                    {"external", res.external_level ? "1" : "0"},
+                    {"pin", std::to_string(pin)}, {"internal", res.internal_level ? "1" : "0"}, {"external", res.external_level ? "1" : "0"},
                 });
             }
         }

@@ -49,8 +49,7 @@ mem::BusFault missingMemoryFault(const std::string_view dev, const std::uint32_t
 DmaPeripheral::DmaPeripheral(std::string name, const std::uint32_t channel_count, mem::MemoryBus* const memory,
                              sim::EventLoop* const event_loop, sim::TraceRecorder* const trace)
     : RegisterPeripheral(std::move(name), first_channel + std::clamp(channel_count, 1U, 8U) * channel_stride,
-                         event_loop, trace),
-      channel_count_(std::clamp(channel_count, 1U, 8U)), memory_(memory), beat_event_(event_loop) { reset(); }
+                         event_loop, trace), channel_count_(std::clamp(channel_count, 1U, 8U)), memory_(memory), beat_event_(event_loop) { reset(); }
 
 void DmaPeripheral::setInterruptCallback(InterruptCallback callback) { interrupt_callback_ = std::move(callback); }
 sim::SimTimeNs DmaPeripheral::dmaTime() const noexcept { return forced_now_ ? *forced_now_ : currentTime(); }
@@ -102,20 +101,17 @@ void DmaPeripheral::runDue(const sim::SimTimeNs now) {
 bool DmaPeripheral::ownerLocalAdcTransferSafe(
     const std::uint32_t channel, const mem::MemoryBus* const expected_bus,
     const std::uint32_t expected_source, const std::uint64_t trusted_interrupt_generation ) const {
-    if (channel == 0U || channel > channel_count_ || expected_bus == nullptr
-        || memory_ != expected_bus || interrupt_callback_ || traceObserverActive()
+    if (channel == 0U || channel > channel_count_ || expected_bus == nullptr || memory_ != expected_bus || interrupt_callback_ || traceObserverActive()
         || interruptLevelCallbackGeneration() != trusted_interrupt_generation) return false;
     const std::uint32_t base = chBase(channel - 1U);
     const std::uint32_t ctrl = peekRegister(base);
     const std::uint32_t rem = peekRegister(base + 0x04U) & 0xffffU;
     const std::uint32_t reload = reload_counts_[channel - 1U];
-    if ((ctrl & ch_en) == 0U || rem == 0U || reload == 0U || rem > reload
-        || (ctrl & (ch_dir | ch_pinc)) != 0U || ((ctrl >> 8U) & 0xfU) != 0x5U
+    if ((ctrl & ch_en) == 0U || rem == 0U || reload == 0U || rem > reload || (ctrl & (ch_dir | ch_pinc)) != 0U || ((ctrl >> 8U) & 0xfU) != 0x5U
         || peekRegister(base + 0x08U) != expected_source) return false;
     const std::uint64_t next = static_cast<std::uint64_t>(peekRegister(base + 0x0cU))
         + ((ctrl & ch_minc) != 0U ? static_cast<std::uint64_t>(reload - rem) * 2U : 0U);
-    return next <= std::numeric_limits<std::uint32_t>::max()
-        && expected_bus->containsWritableRamRange(static_cast<std::uint32_t>(next), 2U);
+    return next <= std::numeric_limits<std::uint32_t>::max() && expected_bus->containsWritableRamRange(static_cast<std::uint32_t>(next), 2U);
 }
 
 bool DmaPeripheral::request(const std::uint32_t channel) {
@@ -202,8 +198,7 @@ std::uint32_t DmaPeripheral::beatCycles(const std::uint32_t channel) const {
     const std::uint32_t reload = reload_counts_[channel - 1U];
     const auto beat = resolveBeat(registerValue(base), reload > rem ? reload - rem : 0U,
                                   registerValue(base + 0x08U), registerValue(base + 0x0cU));
-    const std::uint64_t bridge = timing_.pclk_hz == 0U
-        ? 0U : std::max<std::uint64_t>(1U, clampU32(ceilDiv(timing_.hclk_hz, timing_.pclk_hz)));
+    const std::uint64_t bridge = timing_.pclk_hz == 0U ? 0U : std::max<std::uint64_t>(1U, clampU32(ceilDiv(timing_.hclk_hz, timing_.pclk_hz)));
     const auto leg = [this, bridge](const std::uint32_t addr, const std::uint32_t w,
                                     const mem::AccessType type) -> std::uint64_t {
         if (memory_ == nullptr) return 1U;
@@ -256,8 +251,7 @@ void DmaPeripheral::serviceArbitratedBeat() {
     last_arbitrated_channel_ = ch % channel_count_;
     runChannelRequest(ch);
     const std::uint32_t base = chBase(ch - 1U);
-    if ((registerValue(base) & (ch_mem2mem | ch_en)) == (ch_mem2mem | ch_en)
-        && (registerValue(base + 0x04U) & 0xffffU) != 0U) pending_requests_ |= bit;
+    if ((registerValue(base) & (ch_mem2mem | ch_en)) == (ch_mem2mem | ch_en) && (registerValue(base + 0x04U) & 0xffffU) != 0U) pending_requests_ |= bit;
     scheduleNextBeat();
 }
 

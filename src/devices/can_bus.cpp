@@ -10,8 +10,7 @@
 namespace fil::devices {
 namespace { thread_local DeferredCanScope::State* active_can_scope = nullptr; }
 DeferredCanScope::DeferredCanScope(DeferredCanOutbox& outbox, const std::uint32_t board,
-                                   sim::EventLoop& clock, const std::uint32_t owner)
-    : previous_(active_can_scope), state_{&outbox, board, &clock, owner, 0U} {
+                                   sim::EventLoop& clock, const std::uint32_t owner) : previous_(active_can_scope), state_{&outbox, board, &clock, owner, 0U} {
     active_can_scope = &state_;
 }
 DeferredCanScope::~DeferredCanScope() { active_can_scope = previous_; }
@@ -562,12 +561,7 @@ void VirtualCanBus::completeInFlight() {
         bool retry = sender != nullptr && sender->error ? sender->error(BusError::no_acknowledgement) : false;
         const bool sender_bus_off = sender != nullptr && sender->state && sender->state() == NodeState::bus_off;
         if (sender_bus_off) { retry = false; }
-        if (retry) {
-            completed.requested_ns = at;
-            pending_.insert(pending_.begin(), std::move(completed));
-            scheduleArbitration();
-            return;
-        }
+        if (retry) { completed.requested_ns = at; pending_.insert(pending_.begin(), std::move(completed)); scheduleArbitration(); return; }
         if (sender_bus_off) {
             // A bus-off controller drops its queued requests as well.
             failSender(*completed.sender, at);

@@ -279,8 +279,7 @@ TEST(BoardTest, JitStopsBeforeInteriorTargetAndHonorsSmallBudget) {
         options.enable_jit = true;
         if (stop_at_target) options.stop_address = start + 2U;
         const auto result = board.value()->run(options);
-        EXPECT_EQ(result.reason, stop_at_target ? fil::sim::BoardStopReason::target_reached
-            : fil::sim::BoardStopReason::instruction_budget);
+        EXPECT_EQ(result.reason, stop_at_target ? fil::sim::BoardStopReason::target_reached : fil::sim::BoardStopReason::instruction_budget);
         EXPECT_EQ(result.instructions, stop_at_target ? 1U : 2U);
         EXPECT_EQ(board.value()->cpu().state().r[15], start + (stop_at_target ? 2U : 4U));
     }

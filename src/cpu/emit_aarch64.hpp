@@ -209,8 +209,7 @@ public:
     // Load / Store with 64-bit register index [Xn, Xm]
     void ldrIndexed(const std::uint32_t rt, const std::uint32_t rn, const std::uint32_t rm,
                     const std::uint32_t width, const bool sign) {
-        const std::uint32_t op = width == 1U ? (sign ? 0x38E06800U : 0x38606800U)
-            : width == 2U ? (sign ? 0x78E06800U : 0x78606800U) : 0xB8606800U;
+        const std::uint32_t op = width == 1U ? (sign ? 0x38E06800U : 0x38606800U) : width == 2U ? (sign ? 0x78E06800U : 0x78606800U) : 0xB8606800U;
         emit(op | (rm << 16U) | (rn << 5U) | rt);
     }
     void strIndexed(const std::uint32_t rt, const std::uint32_t rn, const std::uint32_t rm,
@@ -417,8 +416,7 @@ inline void emitAluOp(Assembler& a, const JitBlockOp& op, bool& host_flags_live)
             : (d.kind == InstrKind::orr || d.kind == InstrKind::orn) ? 1U : 2U;
         const bool inv = d.kind == InstrKind::bic || d.kind == InstrKind::orn;
         if (!imm && !need_carry && has_shift && d.shift_type != ShiftType::rrx && d.shift_amount < 32U) {
-            const std::uint32_t st = d.shift_type == ShiftType::lsl ? 0U : d.shift_type == ShiftType::lsr ? 1U
-                : d.shift_type == ShiftType::asr ? 2U : 3U;
+            const std::uint32_t st = d.shift_type == ShiftType::lsl ? 0U : d.shift_type == ShiftType::lsr ? 1U : d.shift_type == ShiftType::asr ? 2U : 3U;
             a.logicReg32(opc, inv, dst, rn, rm, st, d.shift_amount);
         } else { const auto rhs = loadRhs(need_carry); a.logicReg32(opc, inv, dst, rn, rhs); }
         if (!is_test) emitMarkSpDirty(a, d.rd);
@@ -932,8 +930,7 @@ inline bool emitRegion(
             }
             // BX rm / BLX rm
             const auto fb = a.makeLabel();
-            const std::uint32_t prev_packed = n_ops > 1U
-                ? (blk.ops[n_ops - 2U].pc | (blk.ops[n_ops - 2U].size == 4U ? 1U : 0U)) : 0xFFFFFFFFU;
+            const std::uint32_t prev_packed = n_ops > 1U ? (blk.ops[n_ops - 2U].pc | (blk.ops[n_ops - 2U].size == 4U ? 1U : 0U)) : 0xFFFFFFFFU;
             std::uint32_t sum_base = 0U;
             for (const auto& op : blk.ops) sum_base += op.base_cycles;
             const std::uint32_t seq_stall = (blk.seq_cycles >= sum_base && n_ops > 0U) ? (blk.seq_cycles - sum_base) / n_ops : 0U;

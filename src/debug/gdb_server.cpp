@@ -261,8 +261,7 @@ bool GdbSession::Implementation::handleBreakpoint(
     const auto comma = packet.find(',');
     if (comma == std::string_view::npos) return replyError();
     const auto kind = packet.find(',', comma + 1U);
-    const auto address = parseHex32(kind == std::string_view::npos ? packet.substr(comma + 1U)
-        : packet.substr(comma + 1U, kind - comma - 1U));
+    const auto address = parseHex32(kind == std::string_view::npos ? packet.substr(comma + 1U) : packet.substr(comma + 1U, kind - comma - 1U));
     if (!address) return replyError();
     std::uint32_t kind_value = 4U;
     if (kind != std::string_view::npos) {
@@ -385,8 +384,7 @@ bool GdbSession::Implementation::resumeTarget(const bool step) {
         run.max_instructions = options.slice_instructions == 0U ? std::numeric_limits<std::uint64_t>::max() : options.slice_instructions;
         run.duration_ns = options.slice_time_ns;
     }
-    const std::span<const std::uint32_t> stops = step
-        ? std::span<const std::uint32_t>{} : std::span<const std::uint32_t>{combined_breakpoints};
+    const std::span<const std::uint32_t> stops = step ? std::span<const std::uint32_t>{} : std::span<const std::uint32_t>{combined_breakpoints};
 
     for (;;) {
         // Service monitor and live-session clients at instruction boundaries;

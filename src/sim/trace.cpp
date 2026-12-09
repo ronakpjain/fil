@@ -114,12 +114,7 @@ std::uint64_t TraceRecorder::recordCanFrame(
     return record(time_ns, std::move(source), type, std::move(fields));
 }
 
-void TraceRecorder::clear() noexcept {
-    records_.clear();
-    lane_records_.clear();
-    capture_mode_ = CaptureMode::live;
-    next_sequence_ = 0;
-}
+void TraceRecorder::clear() noexcept { records_.clear(); lane_records_.clear(); capture_mode_ = CaptureMode::live; next_sequence_ = 0; }
 
 void TraceRecorder::writeJsonLines(std::ostream& out) const {
     for (const TraceRecord& rec : records_) {

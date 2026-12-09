@@ -83,8 +83,7 @@ class RegisterPeripheral : public mem::MmioDevice {
 public:
     using InterruptLevelCallback = std::function<void(std::uint32_t line, bool asserted)>;
     using RegisterWriteHook = std::function<void(
-        std::uint32_t word_offset, std::uint32_t previous, std::uint32_t value, std::uint32_t write_mask,
-        const mem::AccessContext& context )>;
+        std::uint32_t word_offset, std::uint32_t previous, std::uint32_t value, std::uint32_t write_mask, const mem::AccessContext& context )>;
     using RegisterReadHook = std::function<std::uint32_t(
         std::uint32_t word_offset, std::uint32_t value, const mem::AccessContext& context )>;
 
@@ -176,8 +175,7 @@ protected:
         std::uint32_t word_offset, const mem::AccessContext& context );
 
     virtual void storeRegister(
-        std::uint32_t word_offset, std::uint32_t previous, std::uint32_t value, std::uint32_t write_mask,
-        const mem::AccessContext& context );
+        std::uint32_t word_offset, std::uint32_t previous, std::uint32_t value, std::uint32_t write_mask, const mem::AccessContext& context );
 
     virtual void onReset();
 
@@ -323,8 +321,7 @@ public:
     };
 
     explicit RccPeripheral(
-        bool hse_present = true, std::uint64_t hse_hz = 8000000,
-        sim::EventLoop* event_loop = nullptr, sim::TraceRecorder* trace = nullptr );
+        bool hse_present = true, std::uint64_t hse_hz = 8000000, sim::EventLoop* event_loop = nullptr, sim::TraceRecorder* trace = nullptr );
 
     [[nodiscard]] std::uint64_t systemClockHz() const noexcept { return system_clock_hz_; }
     [[nodiscard]] std::uint64_t hclkHz() const noexcept { return hclk_hz_; }
@@ -1196,8 +1193,7 @@ public:
     using DmaRequestCallback = std::function<void(TimerDmaRequest request, sim::SimTimeNs time_ns)>;
 
     explicit TimerPeripheral(
-        std::string name = "TIM", std::uint64_t input_clock_hz = 16000000,
-        sim::EventLoop* event_loop = nullptr, sim::TraceRecorder* trace = nullptr );
+        std::string name = "TIM", std::uint64_t input_clock_hz = 16000000, sim::EventLoop* event_loop = nullptr, sim::TraceRecorder* trace = nullptr );
     ~TimerPeripheral() override;
 
     void setInputClockHz(std::uint64_t frequency_hz);
@@ -1874,8 +1870,7 @@ public:
     void setBeatCallback(BeatCallback callback) { beat_callback_ = std::move(callback); }
     /** @brief Certifies this channel's next ADC peripheral-to-RAM halfword transfer. */
     [[nodiscard]] bool ownerLocalAdcTransferSafe(
-        std::uint32_t channel, const mem::MemoryBus* expected_bus, std::uint32_t expected_source,
-        std::uint64_t trusted_interrupt_generation ) const;
+        std::uint32_t channel, const mem::MemoryBus* expected_bus, std::uint32_t expected_source, std::uint64_t trusted_interrupt_generation ) const;
     void setEnableCallback(EnableCallback callback) { enable_callback_ = std::move(callback); }
     void setTransferHistoryEnabled(bool enabled) noexcept { transfer_history_enabled_ = enabled; }
     /**
@@ -1969,8 +1964,7 @@ private:
 class DmamuxPeripheral final : public RegisterPeripheral {
 public:
     explicit DmamuxPeripheral(
-        std::string name = "DMAMUX", std::uint32_t channel_count = 16,
-        sim::EventLoop* event_loop = nullptr, sim::TraceRecorder* trace = nullptr );
+        std::string name = "DMAMUX", std::uint32_t channel_count = 16, sim::EventLoop* event_loop = nullptr, sim::TraceRecorder* trace = nullptr );
 
     [[nodiscard]] std::uint8_t requestForChannel(std::uint32_t channel) const noexcept;
     [[nodiscard]] std::uint64_t routingGeneration() const noexcept { return routing_generation_; }
@@ -2058,8 +2052,7 @@ public:
     using EarlyWakeupCallback = std::function<void(sim::SimTimeNs time_ns)>;
 
     explicit WwdgPeripheral(
-        bool reset_enabled = false, std::uint64_t peripheral_clock_hz = 16000000,
-        sim::EventLoop* event_loop = nullptr, sim::TraceRecorder* trace = nullptr );
+        bool reset_enabled = false, std::uint64_t peripheral_clock_hz = 16000000, sim::EventLoop* event_loop = nullptr, sim::TraceRecorder* trace = nullptr );
     ~WwdgPeripheral() override = default;
 
     void setResetCallback(ResetCallback callback) { reset_callback_ = std::move(callback); }

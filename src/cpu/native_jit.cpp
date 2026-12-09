@@ -301,8 +301,7 @@ struct NativeJit::Impl {
 
     bool compileFor(
         const std::span<const std::uint8_t> code, const std::uint32_t base, const std::uint32_t entry_pc, const std::uint64_t cur_exec_gen,
-        const std::uint64_t cur_flash_gen, const std::uint32_t cur_seq_stall,
-        const std::uint32_t cur_nonseq_stall, NativeJitStats& stats ) {
+        const std::uint64_t cur_flash_gen, const std::uint32_t cur_seq_stall, const std::uint32_t cur_nonseq_stall, NativeJitStats& stats ) {
         const std::uint32_t cur_code_size = static_cast<std::uint32_t>(
             std::min<std::size_t>(code.size(), kMaxDispatchCodeSize));
         if (entry_pc < base || entry_pc - base >= cur_code_size || (entry_pc & 1U) != 0U) { return false; }
@@ -453,8 +452,7 @@ bool NativeJit::supportsInstruction(const DecodedInstruction& d) noexcept {
 
     case InstrKind::mla:
     case InstrKind::mls:
-        return !d.set_flags && d.rd < 15U && d.rd != 13U && d.rn < 15U && d.rn != 13U
-            && d.rm < 15U && d.rm != 13U && d.ra < 15U && d.ra != 13U;
+        return !d.set_flags && d.rd < 15U && d.rd != 13U && d.rn < 15U && d.rn != 13U && d.rm < 15U && d.rm != 13U && d.ra < 15U && d.ra != 13U;
 
     case InstrKind::umull:
     case InstrKind::smull:
@@ -464,8 +462,7 @@ bool NativeJit::supportsInstruction(const DecodedInstruction& d) noexcept {
     case InstrKind::sxth:
     case InstrKind::uxtb:
     case InstrKind::uxth:
-        return !d.set_flags && d.rd < 13U && d.rm < 13U
-            && (d.shift_amount == 0U || d.shift_amount == 8U || d.shift_amount == 16U || d.shift_amount == 24U);
+        return !d.set_flags && d.rd < 13U && d.rm < 13U && (d.shift_amount == 0U || d.shift_amount == 8U || d.shift_amount == 16U || d.shift_amount == 24U);
 
     case InstrKind::ubfx:
     case InstrKind::sbfx:
@@ -562,8 +559,7 @@ NativeRunResult NativeJit::execute(
 
     // Look up or lazily compile entry_pc.
     const std::uint64_t cur_exec_gen = memory.executionGeneration();
-    const bool cache_match = impl_->valid && impl_->exec_gen == cur_exec_gen
-        && impl_->flash_gen == flash_generation && impl_->seq_stall == seq_stall
+    const bool cache_match = impl_->valid && impl_->exec_gen == cur_exec_gen && impl_->flash_gen == flash_generation && impl_->seq_stall == seq_stall
         && impl_->nonseq_stall == nonseq_stall && impl_->code_base == code_window.begin
         && entry_pc >= impl_->code_base && (entry_pc - impl_->code_base) < impl_->code_size;
     if (!cache_match || impl_->dispatch_table[(entry_pc - impl_->code_base) >> 1U] == nullptr) {

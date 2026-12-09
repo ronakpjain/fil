@@ -92,8 +92,7 @@ std::optional<DecodedInstruction> decodeDataProc16(const std::uint16_t raw) {
     r.rd = r.rn = static_cast<std::uint8_t>(raw & 7U);
     r.rm = static_cast<std::uint8_t>((raw >> 3U) & 7U);
     r.set_flags = true;
-    r.shift_type = k == InstrKind::lsr ? ShiftType::lsr : k == InstrKind::asr ? ShiftType::asr
-                 : k == InstrKind::ror ? ShiftType::ror : ShiftType::lsl;
+    r.shift_type = k == InstrKind::lsr ? ShiftType::lsr : k == InstrKind::asr ? ShiftType::asr : k == InstrKind::ror ? ShiftType::ror : ShiftType::lsl;
     return r;
 }
 
@@ -386,8 +385,7 @@ std::optional<DecodedInstruction> decodeSaturate32(const std::uint16_t f, const 
     const auto amt = static_cast<std::uint8_t>(((s >> 10U) & 0x1cU) | ((s >> 6U) & 3U));
     if (rn == 15U || rd == 15U) return std::nullopt;
     const bool sat16 = (sh_enc == 2U && amt == 0U);
-    auto r = base32(f, s, sat16 ? (uns ? InstrKind::usat16 : InstrKind::ssat16)
-                                : (uns ? InstrKind::usat : InstrKind::ssat), OperandForm::immediate);
+    auto r = base32(f, s, sat16 ? (uns ? InstrKind::usat16 : InstrKind::ssat16) : (uns ? InstrKind::usat : InstrKind::ssat), OperandForm::immediate);
     r.rn = rn; r.rd = rd; r.shift_type = sh_enc == 2U ? ShiftType::asr : ShiftType::lsl;
     r.shift_amount = amt; r.imm = (s & 0x1fU) + (uns ? 0U : 1U);
     return r;

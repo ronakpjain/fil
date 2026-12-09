@@ -52,8 +52,7 @@ TEST(CortexMTest, AllDeviceInterruptPrioritiesImplementExactlyFourBits) {
 TEST(CortexMTest, ModelsSysTick) {
     fil::cortexm::SystemControl system;
     EXPECT_TRUE(system.write(0xe014U, fil::mem::AccessSize::word, 3U, {}).hasValue()) << "writes SysTick LOAD";
-    EXPECT_TRUE(system.write(0xe010U, fil::mem::AccessSize::word, 7U, {}).hasValue())
-        << "enables SysTick interrupt with CLKSOURCE=1 (processor clock)";
+    EXPECT_TRUE(system.write(0xe010U, fil::mem::AccessSize::word, 7U, {}).hasValue()) << "enables SysTick interrupt with CLKSOURCE=1 (processor clock)";
     system.advanceCycles(3);
     EXPECT_TRUE(!system.nextPending(0, 0, 0).has_value()) << "SysTick does not pend before LOAD+1 cycles";
     system.advanceCycles(1);

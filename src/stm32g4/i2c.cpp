@@ -29,8 +29,7 @@ enum CrBit : std::uint32_t {
 };
 
 void flushWriteBuffer(
-    const I2cPeripheral::TargetCallback& target_cb, const I2cPeripheral::WriteCallback& write_cb,
-    std::vector<I2cTransaction>& log, const bool retain,
+    const I2cPeripheral::TargetCallback& target_cb, const I2cPeripheral::WriteCallback& write_cb, std::vector<I2cTransaction>& log, const bool retain,
     const std::uint16_t address, std::vector<std::uint8_t>& buf, const sim::SimTimeNs now ) {
     if (buf.empty()) return;
     if (target_cb) static_cast<void>(target_cb(address, false, buf, now));
@@ -116,8 +115,7 @@ std::uint32_t I2cPeripheral::loadRegister(
 }
 
 void I2cPeripheral::storeRegister(
-    const std::uint32_t word_offset, const std::uint32_t previous,
-    const std::uint32_t value, const std::uint32_t, const mem::AccessContext& ) {
+    const std::uint32_t word_offset, const std::uint32_t previous, const std::uint32_t value, const std::uint32_t, const mem::AccessContext& ) {
     switch (word_offset) {
     case cr1:
         if ((value & pe) == 0U) onReset(); // RM0440 §39.4.6: PE=0 releases bus & resets flags.
@@ -141,8 +139,7 @@ void I2cPeripheral::storeRegister(
                 setRegister(isr, registerValue(isr) & ~(tc | tcr));
             }
             const bool ten_bit = (value & add10) != 0U;
-            const std::uint16_t address = ten_bit ? static_cast<std::uint16_t>(value & 0x03ffU)
-                : static_cast<std::uint16_t>((value >> 1U) & 0x007fU);
+            const std::uint16_t address = ten_bit ? static_cast<std::uint16_t>(value & 0x03ffU) : static_cast<std::uint16_t>((value >> 1U) & 0x007fU);
             startTransaction((value & rd_wrn) != 0U, address, ten_bit,
                 (value & autoend_bit) != 0U, (value & reload_bit) != 0U);
         }
@@ -167,8 +164,7 @@ void I2cPeripheral::storeRegister(
     }
     case txdr: {
         const std::uint32_t nbytes = (registerValue(cr2) & nbytes_mask) >> nbytes_shift;
-        if (nbytes != 0U && write_buffer_.size() < nbytes && !current_read_
-            && (state_ == State::write_wait || state_ == State::address_wait)) {
+        if (nbytes != 0U && write_buffer_.size() < nbytes && !current_read_ && (state_ == State::write_wait || state_ == State::address_wait)) {
             write_buffer_.push_back(static_cast<std::uint8_t>(value & 0xffU));
             setRegister(isr, registerValue(isr) & ~(txe | txis));
             state_ = State::write_phase;
@@ -271,8 +267,7 @@ void I2cPeripheral::processDeadline(const sim::SimTimeNs now) {
         return;
     case State::address_phase: {
         const std::uint16_t mask = current_ten_bit_ ? 0x03ffU : 0x007fU;
-        const bool match = !configured_target_ || (current_ten_bit_ == target_ten_bit_
-            && (current_address_ & mask) == (target_address_ & mask));
+        const bool match = !configured_target_ || (current_ten_bit_ == target_ten_bit_ && (current_address_ & mask) == (target_address_ & mask));
         bool ack = match && target_acknowledge_;
         if (ack && current_read_) {
             if (target_callback_) {

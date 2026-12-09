@@ -116,8 +116,7 @@ ExitCode runBoardCommand(
     printReportLines(out, 2U, summary, style);
     if (!jit_groups.empty()) printReportLines(out, 4U, jit_groups, style);
     for (const auto& access : unknown) {
-        out << "    " << style.red() << formatHexWord(access.address)
-            << "  reads=" << access.reads << " writes=" << access.writes << style.reset() << '\n';
+        out << "    " << style.red() << formatHexWord(access.address) << "  reads=" << access.reads << " writes=" << access.writes << style.reset() << '\n';
     }
     if (run.trace_path && !writeRunTrace(*run.trace_path, board.value()->trace(), err)) { return ExitCode::runtime_error; }
     if (!result.succeeded() || unexpected_breakpoint) {

@@ -13,8 +13,7 @@ Error routeError(std::string message) { return Error{ErrorCategory::invalid_argu
 
 MmioRouter::MmioRouter(
     const std::uint32_t absolute_base, const std::uint32_t window_size, std::string name, const bool lenient,
-    const std::uint64_t unknown_read_value ) : absolute_base_(absolute_base), window_size_(window_size), name_(std::move(name)),
-    lenient_(lenient),
+    const std::uint64_t unknown_read_value ) : absolute_base_(absolute_base), window_size_(window_size), name_(std::move(name)), lenient_(lenient),
     unknown_read_value_(unknown_read_value) {}
 
 Result<void> MmioRouter::map(

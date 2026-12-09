@@ -31,10 +31,8 @@ inline constexpr auto instruction_specs = [] {
     using enum InstrKind;
     using enum InstructionRole;
     return std::to_array<InstructionSpec>({
-        {undefined, "undefined", {1, unsupported}}, {mov, "mov", {1, pc_destination}},
-        {movw, "movw", {1, pc_destination}}, {movt, "movt", {1, pc_destination}},
-        {add, "add", {1, pc_destination}}, {adc, "adc", {1, pc_destination}},
-        {sub, "sub", {1, pc_destination}}, {sbc, "sbc", {1, pc_destination}},
+        {undefined, "undefined", {1, unsupported}}, {mov, "mov", {1, pc_destination}}, {movw, "movw", {1, pc_destination}}, {movt, "movt", {1, pc_destination}},
+        {add, "add", {1, pc_destination}}, {adc, "adc", {1, pc_destination}}, {sub, "sub", {1, pc_destination}}, {sbc, "sbc", {1, pc_destination}},
         {rsb, "rsb", {1, integer}}, {cmp, "cmp", {1, integer}}, {cmn, "cmn", {1, integer}}, {tst, "tst", {1, integer}},
         {and_, "and", {1, integer}}, {orr, "orr", {1, integer}}, {eor, "eor", {1, integer}}, {bic, "bic", {1, integer}},
         {mvn, "mvn", {1, integer}}, {orn, "orn", {1, integer}}, {mul, "mul", {1, integer}}, {mla, "mla", {2, integer}},
@@ -66,20 +64,16 @@ inline constexpr auto instruction_specs = [] {
         {vcmp, "vcmp.f32", {1, fp_register}}, {vneg, "vneg.f32", {1, fp_register}},
         {vabs, "vabs.f32", {1, fp_register}}, {vsqrt, "vsqrt.f32", {14, fp_register}},
         {vmrs, "vmrs", {2, fp_status}}, {bkpt, "bkpt", {1, system}}, {ldrex, "ldrex", {2, transfer}}, {strex, "strex", {2, transfer}},
-        {smlal, "smlal", {5, integer}}, {umlal, "umlal", {5, integer}},
-        {ssat, "ssat", {1, pc_destination}}, {usat, "usat", {1, pc_destination}},
+        {smlal, "smlal", {5, integer}}, {umlal, "umlal", {5, integer}}, {ssat, "ssat", {1, pc_destination}}, {usat, "usat", {1, pc_destination}},
         {pkh, "pkh", {1, pc_destination}}, {sadd8, "sadd8", {1, integer}}, {sadd16, "sadd16", {1, integer}}, {ssub8, "ssub8", {1, integer}},
         {ssub16, "ssub16", {1, integer}}, {uadd16, "uadd16", {1, integer}},
         {usub8, "usub8", {1, integer}}, {usub16, "usub16", {1, integer}}, {sasx, "sasx", {1, integer}}, {ssax, "ssax", {1, integer}},
-        {uasx, "uasx", {1, integer}}, {usax, "usax", {1, integer}},
-        {qadd, "qadd", {1, pc_destination}}, {qsub, "qsub", {1, pc_destination}},
+        {uasx, "uasx", {1, integer}}, {usax, "usax", {1, integer}}, {qadd, "qadd", {1, pc_destination}}, {qsub, "qsub", {1, pc_destination}},
         {qdadd, "qdadd", {1, pc_destination}}, {qdsub, "qdsub", {1, pc_destination}},
         {usad8, "usad8", {1, integer}}, {usada8, "usada8", {1, integer}}, {rbit, "rbit", {1, integer}}, {bfi, "bfi", {1, pc_destination}},
-        {sbfx, "sbfx", {1, pc_destination}}, {clrex, "clrex", {1, system}},
-        {vmsr, "vmsr", {2, fp_status}}, {vmrs_core, "vmrs", {2, fp_status}},
+        {sbfx, "sbfx", {1, pc_destination}}, {clrex, "clrex", {1, system}}, {vmsr, "vmsr", {2, fp_status}}, {vmrs_core, "vmrs", {2, fp_status}},
         {vcvtr_s32_f32, "vcvtr.s32.f32", {2, fp_register}}, {vcvtr_u32_f32, "vcvtr.u32.f32", {2, fp_register}},
-        {teq, "teq", {1, integer}}, {ssat16, "ssat16", {1, pc_destination}},
-        {usat16, "usat16", {1, pc_destination}}, {vfnma, "vfnma.f32", {3, fp_register}},
+        {teq, "teq", {1, integer}}, {ssat16, "ssat16", {1, pc_destination}}, {usat16, "usat16", {1, pc_destination}}, {vfnma, "vfnma.f32", {3, fp_register}},
         {vcvtb_f32_f16, "vcvtb.f32.f16", {2, fp_register}}, {vcvtt_f32_f16, "vcvtt.f32.f16", {2, fp_register}},
         {vcvtb_f16_f32, "vcvtb.f16.f32", {2, fp_register}}, {vcvtt_f16_f32, "vcvtt.f16.f32", {2, fp_register}},
         {vmov_core_pair_to_fp, "vmov", {1, fp_register}}, {vmov_fp_to_core_pair, "vmov", {1, fp_register}},
@@ -93,8 +87,7 @@ inline constexpr auto instruction_specs = [] {
 [[nodiscard]] constexpr bool isFpRegisterAccess(const InstrKind kind) noexcept {
     return (kind >= InstrKind::vstm && kind <= InstrKind::vsqrt)
         || kind == InstrKind::vcvtr_s32_f32 || kind == InstrKind::vcvtr_u32_f32 || kind == InstrKind::vfnma
-        || kind == InstrKind::vcvtb_f32_f16 || kind == InstrKind::vcvtt_f32_f16
-        || kind == InstrKind::vcvtb_f16_f32 || kind == InstrKind::vcvtt_f16_f32
+        || kind == InstrKind::vcvtb_f32_f16 || kind == InstrKind::vcvtt_f32_f16 || kind == InstrKind::vcvtb_f16_f32 || kind == InstrKind::vcvtt_f16_f32
         || kind == InstrKind::vmov_core_pair_to_fp || kind == InstrKind::vmov_fp_to_core_pair;
 }
 

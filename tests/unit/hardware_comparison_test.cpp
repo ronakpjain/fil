@@ -19,16 +19,14 @@ std::filesystem::path writeFakeOpenOcd(
     std::ostringstream script;
     script << "#!/bin/sh\n" << "capture=$2\n" << "while IFS= read -r line; do\n" << "  case \"$line\" in\n"
            << "    dump_image*)\n" << "      path=$(printf '%s\\n' \"$line\" | sed -E 's/^dump_image \\{([^}]*)\\}.*/\\1/')\n"
-           << "      printf '\\000\\000\\000\\000' > \"$path\"\n" << "      ;;\n" << "  esac\n" << "done < \"$capture\"\n"
-           << "echo FIL_CHIP_ID=0x10000469\n";
+           << "      printf '\\000\\000\\000\\000' > \"$path\"\n" << "      ;;\n" << "  esac\n" << "done < \"$capture\"\n" << "echo FIL_CHIP_ID=0x10000469\n";
     for (const std::string_view name : fil::hardware::comparableRegisterNames()) {
         const std::uint32_t value = name == "r0" ? r0 : 0U;
         script << "echo FIL_REG_" << name << "='" << name << " (/32): 0x" << std::hex << value << std::dec << "'\n";
     }
     const auto path = directory.write("fake-openocd", script.str());
     std::filesystem::permissions(
-        path, std::filesystem::perms::owner_read | std::filesystem::perms::owner_write | std::filesystem::perms::owner_exec
-    );
+        path, std::filesystem::perms::owner_read | std::filesystem::perms::owner_write | std::filesystem::perms::owner_exec );
     return path;
 }
 

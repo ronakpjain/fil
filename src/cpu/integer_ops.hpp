@@ -183,19 +183,16 @@ inline void setGeLane(CpuState& s, const std::uint32_t lane, const bool ge) noex
 inline std::int64_t laneVal(const std::uint32_t w, const std::uint32_t sh, const std::uint32_t bits, const bool sgn) noexcept {
     const std::uint32_t raw = (w >> sh) & (bits == 8U ? 0xffU : 0xffffU);
     if (!sgn) return static_cast<std::int64_t>(raw);
-    return bits == 8U ? static_cast<std::int64_t>(static_cast<std::int8_t>(raw))
-                      : static_cast<std::int64_t>(static_cast<std::int16_t>(raw));
+    return bits == 8U ? static_cast<std::int64_t>(static_cast<std::int8_t>(raw)) : static_cast<std::int64_t>(static_cast<std::int16_t>(raw));
 }
 
 inline void parallelAddSubtract(CpuState& s, const DecodedInstruction& op) noexcept {
     const auto a = s.readRegister(op.rn), b = s.readRegister(op.rm);
-    const bool sub = op.kind == InstrKind::ssub8 || op.kind == InstrKind::ssub16
-        || op.kind == InstrKind::usub8 || op.kind == InstrKind::usub16;
+    const bool sub = op.kind == InstrKind::ssub8 || op.kind == InstrKind::ssub16 || op.kind == InstrKind::usub8 || op.kind == InstrKind::usub16;
     const bool uns = op.kind == InstrKind::uadd16 || op.kind == InstrKind::usub8
         || op.kind == InstrKind::usub16 || op.kind == InstrKind::uasx || op.kind == InstrKind::usax;
     const bool exch = op.kind == InstrKind::sasx || op.kind == InstrKind::ssax || op.kind == InstrKind::uasx || op.kind == InstrKind::usax;
-    const bool hw = exch || op.kind == InstrKind::sadd16 || op.kind == InstrKind::ssub16
-        || op.kind == InstrKind::uadd16 || op.kind == InstrKind::usub16;
+    const bool hw = exch || op.kind == InstrKind::sadd16 || op.kind == InstrKind::ssub16 || op.kind == InstrKind::uadd16 || op.kind == InstrKind::usub16;
     const std::uint32_t bits = hw ? 16U : 8U;
     const std::uint32_t lanes = hw ? 2U : 4U;
     const std::uint32_t mask = hw ? 0xffffU : 0xffU;
@@ -249,8 +246,7 @@ inline void parallelSaturatingHalving(CpuState& s, const DecodedInstruction& op)
     for (std::uint32_t i = 0U; i < lanes; ++i) {
         const std::uint32_t sh = i * bits, b_sh = exch ? ((1U - i) * 16U) : sh;
         const bool is_sub = exch ? (asx ? (i == 0U) : (i == 1U)) : sub;
-        const std::int64_t r = is_sub ? (laneVal(a, sh, bits, sgn) - laneVal(b, b_sh, bits, sgn))
-                                      : (laneVal(a, sh, bits, sgn) + laneVal(b, b_sh, bits, sgn));
+        const std::int64_t r = is_sub ? (laneVal(a, sh, bits, sgn) - laneVal(b, b_sh, bits, sgn)) : (laneVal(a, sh, bits, sgn) + laneVal(b, b_sh, bits, sgn));
         std::uint32_t v = static_cast<std::uint32_t>(r);
         if (halv) v = static_cast<std::uint32_t>(sgn ? static_cast<std::uint64_t>(r >> 1) : (static_cast<std::uint64_t>(r) >> 1));
         else if (sat) v = saturateVal(r, bits, sgn);

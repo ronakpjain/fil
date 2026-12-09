@@ -532,8 +532,7 @@ EventLoop::Impl* EventLoop::resolvedImpl() const {
         root.finishLaneDomains();
     }
     Impl::Lock lock(root);
-    if (root.lane_domains_active && (std::this_thread::get_id() != root.lane_coordinator
-        || root.active_lane_scopes.load(std::memory_order_acquire) != 0U)) {
+    if (root.lane_domains_active && (std::this_thread::get_id() != root.lane_coordinator || root.active_lane_scopes.load(std::memory_order_acquire) != 0U)) {
         throw std::logic_error("root EventLoop operation requires parked lane workers");
     }
     return &root;
@@ -566,8 +565,7 @@ void EventLoop::LaneDomainsScope::close() { if (loop_ == nullptr) return; loop_-
 EventLoop::LaneDomainScope::LaneDomainScope(EventLoop& loop, const EventOwner owner)
     : loop_(&loop), previous_loop_(laneBindingLoop()), previous_impl_(laneBindingImpl()), owner_(owner) {
     if (previous_loop_ != nullptr) {
-        throw std::logic_error(previous_loop_ == &loop ? "lane domain scopes cannot be nested"
-            : "cannot nest lane domains from different EventLoops");
+        throw std::logic_error(previous_loop_ == &loop ? "lane domain scopes cannot be nested" : "cannot nest lane domains from different EventLoops");
     }
     Impl& root = *loop.impl_;
     std::unique_lock<std::recursive_mutex> gate;
@@ -698,12 +696,7 @@ void EventLoop::clear() {
         for (auto& q : d.dense_owner_events) q = {};
         d.owner_events.clear();
         d.live_events.clear();
-        for (auto& slot : d.slots) {
-            slot.state = Impl::SlotState::free;
-            slot.callback = {};
-            slot.builtin = {};
-            slot.locality_guard = {};
-        }
+        for (auto& slot : d.slots) { slot.state = Impl::SlotState::free; slot.callback = {}; slot.builtin = {}; slot.locality_guard = {}; }
         d.free_slots.resize(d.slots.size());
         std::iota(d.free_slots.begin(), d.free_slots.end(), 0U);
     };

@@ -165,8 +165,7 @@ void RccPeripheral::setAdcClockChangedCallback(
     if (!adc_clock_changed_) return;
     const std::uint32_t ahb2 = registerValue(ahb2enr);
     adc_clock_changed_(
-        hclk_hz_, adc12_clock_hz_, adc345_clock_hz_, (ahb2 & (1U << 13U)) != 0U, (ahb2 & (1U << 14U)) != 0U,
-        ((registerValue(cfgr) >> 4U) & 0x0fU) < 8U );
+        hclk_hz_, adc12_clock_hz_, adc345_clock_hz_, (ahb2 & (1U << 13U)) != 0U, (ahb2 & (1U << 14U)) != 0U, ((registerValue(cfgr) >> 4U) & 0x0fU) < 8U );
 }
 
 void RccPeripheral::setAdcResetChangedCallback(std::function<void(bool, bool)> cb) {
@@ -249,8 +248,7 @@ void RccPeripheral::setHsePresent(const bool present) {
 void RccPeripheral::setClockDiagnosticCallback(ClockDiagnosticCallback cb) { clock_diagnostic_callback_ = std::move(cb); }
 
 void RccPeripheral::storeRegister(
-    const std::uint32_t word_offset, const std::uint32_t previous,
-    const std::uint32_t value, const std::uint32_t, const mem::AccessContext& ) {
+    const std::uint32_t word_offset, const std::uint32_t previous, const std::uint32_t value, const std::uint32_t, const mem::AccessContext& ) {
     if (word_offset == pllcfgr && (registerValue(cr) & pllon) != 0U) {
         // RM0440 §7.4.4: PLLCFGR fields are write-protected while PLLON=1.
         diagnoseClock(word_offset, value, "PLLCFGR write ignored while PLLON");

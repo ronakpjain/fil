@@ -26,8 +26,7 @@ public:
 
     /** @brief Records one MMIO write. */
     fil::mem::MemoryResult<std::uint64_t> write(
-        const std::uint32_t offset, const fil::mem::AccessSize size, const std::uint64_t value, const fil::mem::AccessContext& context
-    ) override {
+        const std::uint32_t offset, const fil::mem::AccessSize size, const std::uint64_t value, const fil::mem::AccessContext& context ) override {
         ++write_count;
         last_offset = offset;
         last_size = size;
@@ -59,8 +58,7 @@ public:
     fil::mem::MemoryResult<std::uint64_t> read(
         std::uint32_t, fil::mem::AccessSize, const fil::mem::AccessContext& ) override { return std::uint64_t{0}; }
     fil::mem::MemoryResult<std::uint64_t> write(
-        std::uint32_t, fil::mem::AccessSize, std::uint64_t, const fil::mem::AccessContext&
-    ) override { return std::uint64_t{0}; }
+        std::uint32_t, fil::mem::AccessSize, std::uint64_t, const fil::mem::AccessContext& ) override { return std::uint64_t{0}; }
     std::string_view name() const noexcept override { return "zero-mmio"; }
 };
 
@@ -220,8 +218,7 @@ TEST(MemoryBusTest, ReportsStructuredFaults) {
         !execute_ram && execute_ram.fault().reason == fil::mem::BusFaultReason::execute_protected) << "enforces execute permission";
     EXPECT_TRUE(execute_flash.hasValue()) << "allows instruction fetch from executable flash";
     EXPECT_TRUE(
-        !execute_ram && fil::mem::formatBusFault(execute_ram.fault()).find("pc=0x08000100") != std::string::npos)
-        << "fault formatting includes originating PC";
+        !execute_ram && fil::mem::formatBusFault(execute_ram.fault()).find("pc=0x08000100") != std::string::npos) << "fault formatting includes originating PC";
 }
 
 /** @brief Verifies MMIO accesses retain width and dispatch exactly once. */
@@ -262,8 +259,7 @@ TEST(MemoryBusTest, ValidatesAccessWidthUtilities) {
                 !fil::mem::validAccessSize(static_cast<AccessSize>(3U))) << "recognizes only supported access widths";
     EXPECT_TRUE(fil::mem::accessWidthMask(AccessSize::byte) == 0xffU &&
                 fil::mem::accessWidthMask(AccessSize::halfword) == 0xffffU && fil::mem::accessWidthMask(AccessSize::word) == 0xffffffffU &&
-                fil::mem::accessWidthMask(AccessSize::doubleword) == 0xffffffffffffffffULL)
-        << "builds width masks without full-width shifts";
+                fil::mem::accessWidthMask(AccessSize::doubleword) == 0xffffffffffffffffULL) << "builds width masks without full-width shifts";
 }
 
 /** @brief Verifies compact memory results preserve values and deep-copy faults. */

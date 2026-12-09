@@ -89,8 +89,7 @@ TEST(SchedulerTickTest, StartsPspTaskAndDeliversSysTick) {
     if (exception_trace.size() == expected_trace.size()) {
         for (std::size_t index = 0; index < expected_trace.size(); ++index) {
             EXPECT_TRUE(exception_trace[index].first == expected_trace[index].first &&
-                        exception_trace[index].second == expected_trace[index].second)
-                << "scheduler exception trace preserves SVC/PendSV/SysTick order";
+                        exception_trace[index].second == expected_trace[index].second) << "scheduler exception trace preserves SVC/PendSV/SysTick order";
         }
     }
 }

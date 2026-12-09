@@ -203,8 +203,7 @@ public:
     static constexpr std::uint32_t aperture_size = 0x80U;       ///< Thirty-two 32-bit ports.
 
     explicit ItmStimulusPorts(
-        ItmStimulus& stimulus, sim::EventLoop* clock = nullptr,
-        std::string name = "itm" ) : stimulus_(stimulus), clock_(clock), name_(std::move(name)) {}
+        ItmStimulus& stimulus, sim::EventLoop* clock = nullptr, std::string name = "itm" ) : stimulus_(stimulus), clock_(clock), name_(std::move(name)) {}
 
     [[nodiscard]] mem::MemoryResult<std::uint64_t> read(
         const std::uint32_t offset, const mem::AccessSize size, const mem::AccessContext& context ) override {

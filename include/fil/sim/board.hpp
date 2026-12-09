@@ -105,8 +105,7 @@ public:
 
     /** @brief Loads config references, ELF, MCU map, CPU, and peripherals. */
     [[nodiscard]] static Result<std::unique_ptr<Board>> load(
-        const config::BoardConfig& config, bool strict_mmio = false,
-        EventLoop* shared_event_loop = nullptr, TraceRecorder* shared_trace = nullptr );
+        const config::BoardConfig& config, bool strict_mmio = false, EventLoop* shared_event_loop = nullptr, TraceRecorder* shared_trace = nullptr );
 
     ~Board();
     Board(const Board&) = delete;

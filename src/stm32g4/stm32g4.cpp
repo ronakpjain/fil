@@ -195,8 +195,7 @@ void Stm32G4::wireInterrupts() {
     for (std::size_t i = 0; i < adc_.size(); ++i) {
         connect(*adc_[i], std::array{adc_specs[i].irq});
         adc_[i]->setCertifiedSampleCallback(
-            [this, req = adc_specs[i].dma_request](const AdcSample&) { serviceDmaRequest(req); },
-            [this, i] { return adcOwnerLocalSafe(i); });
+            [this, req = adc_specs[i].dma_request](const AdcSample&) { serviceDmaRequest(req); }, [this, i] { return adcOwnerLocalSafe(i); });
         adc_[i]->setCertifiedChannelProvider({});
     }
     constexpr std::array<std::uint16_t, 2> fdcan_irqs[3]{{{21U, 22U}}, {{86U, 87U}}, {{88U, 89U}}};
@@ -270,8 +269,7 @@ void Stm32G4::wireClockTree() {
     for (std::size_t i = 0; i < gpio_.size(); ++i) bindReset(*gpio_[i], 0x2cU, static_cast<std::uint32_t>(i));
     struct ResetSpec { RegisterPeripheral* dev; std::uint32_t rstr; std::uint32_t bit; };
     for (const auto& r : std::array<ResetSpec, 7>{{
-        {&crc_, 0x28U, 12U}, {&pwr_, 0x38U, 28U}, {&wwdg_, 0x38U, 11U}, {&syscfg_, 0x40U, 0U},
-        {&dma1_, 0x28U, 0U}, {&dma2_, 0x28U, 1U}, {&dmamux_, 0x28U, 2U},
+        {&crc_, 0x28U, 12U}, {&pwr_, 0x38U, 28U}, {&wwdg_, 0x38U, 11U}, {&syscfg_, 0x40U, 0U}, {&dma1_, 0x28U, 0U}, {&dma2_, 0x28U, 1U}, {&dmamux_, 0x28U, 2U},
     }}) bindReset(*r.dev, r.rstr, r.bit);
 
     const auto dma_rates = [this](DmaPeripheral& dma) {
@@ -293,8 +291,7 @@ void Stm32G4::wireClockTree() {
     rcc_.subscribePeripheralReset("FDCAN", 0x38U, 25U, [this] { for (auto& c : fdcan_) c->reset(); });
     rcc_.subscribeClockDomain("fdcan_clk", [this](const ClockDomain& clk) { for (auto& c : fdcan_) c->setClockHz(clk.hz); });
     rcc_.setAdcClockChangedCallback(
-        [this](const std::uint64_t hclk, const std::uint64_t a12, const std::uint64_t a345,
-               const bool e12, const bool e345, const bool hpre_div1) {
+        [this](const std::uint64_t hclk, const std::uint64_t a12, const std::uint64_t a345, const bool e12, const bool e345, const bool hpre_div1) {
             adc_common_[0]->setClockInputs(hclk, a12, e12, hpre_div1);
             adc_common_[1]->setClockInputs(hclk, a345, e345, hpre_div1);
         });
@@ -363,8 +360,7 @@ void Stm32G4::wireTimerPins() {
             const auto& pin = detail::hrtim_pins[u][o];
             gpio_[portIndex(pin)]->attachAlternateFunction(pin.pin, pin.af, {
                 [this, u, o](sim::SimTimeNs) -> std::optional<bool> {
-                    return (hrtim_->peekRegister(hrtim_oenr) & (1U << (u * 2U + o))) != 0U
-                        ? std::optional{hrtim_->pinLevel(u, o)} : std::nullopt;
+                    return (hrtim_->peekRegister(hrtim_oenr) & (1U << (u * 2U + o))) != 0U ? std::optional{hrtim_->pinLevel(u, o)} : std::nullopt;
                 }, {},
             });
         }
@@ -632,8 +628,7 @@ Result<void> Stm32G4::configure(const config::BoardConfig& board) {
             const double period_ns = static_cast<double>(src.period_ms) * 1'000'000.0;
             const double phase = static_cast<double>(now % static_cast<std::uint64_t>(period_ns)) / period_ns;
             const double norm = (std::sin(phase * 2.0 * std::numbers::pi) + 1.0) * 0.5;
-            return static_cast<std::uint16_t>(
-                static_cast<double>(src.minimum) + norm * static_cast<double>(src.maximum - src.minimum) + 0.5);
+            return static_cast<std::uint16_t>( static_cast<double>(src.minimum) + norm * static_cast<double>(src.maximum - src.minimum) + 0.5);
         });
     }
     return {};

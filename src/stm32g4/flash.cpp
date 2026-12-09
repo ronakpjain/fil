@@ -85,8 +85,7 @@ const char* eraseSequenceError(const std::uint32_t next, const bool dual_bank) n
 }
 } // namespace
 
-FlashPeripheral::FlashPeripheral(sim::EventLoop* const event_loop, sim::TraceRecorder* const trace)
-    : RegisterPeripheral("FLASH", 0x40, event_loop, trace),
+FlashPeripheral::FlashPeripheral(sim::EventLoop* const event_loop, sim::TraceRecorder* const trace) : RegisterPeripheral("FLASH", 0x40, event_loop, trace),
       operation_event_(event_loop) {
     // RM0440 §3.7.1 category-3 reset: 1 WS, prefetch off, I/D caches enabled.
     setResetValue(acr, 0x00040601U);
@@ -188,8 +187,7 @@ std::uint32_t FlashPeripheral::loadRegister(
 }
 
 void FlashPeripheral::storeRegister(
-    const std::uint32_t word_offset, const std::uint32_t previous,
-    const std::uint32_t value, const std::uint32_t write_mask, const mem::AccessContext& ) {
+    const std::uint32_t word_offset, const std::uint32_t previous, const std::uint32_t value, const std::uint32_t write_mask, const mem::AccessContext& ) {
     switch (word_offset) {
     case acr: {
         constexpr std::uint32_t writable =

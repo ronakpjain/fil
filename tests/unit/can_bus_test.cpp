@@ -30,8 +30,7 @@ struct TimedBusRig {
     fil::sim::EventLoop loop;
     fil::devices::VirtualCanBus bus;
     explicit TimedBusRig(const std::string_view name, const std::uint32_t bitrate = 500'000U,
-                         const std::size_t capacity = 8U) : bus(std::string(name), bitrate,
-              fil::devices::VirtualCanBus::DeliveryMode::timed, capacity) {
+                         const std::size_t capacity = 8U) : bus(std::string(name), bitrate, fil::devices::VirtualCanBus::DeliveryMode::timed, capacity) {
         bus.setEventLoop(&loop);
     }
 };

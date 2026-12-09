@@ -104,16 +104,14 @@ RunTotals runInterpreter(
 }
 
 RunTotals runWithJit(
-    Machine& m, NativeJit& jit, const std::uint64_t ins_budget, const std::uint64_t cyc_budget,
-    const std::uint32_t seq_stall, const std::uint32_t nonseq_stall,
+    Machine& m, NativeJit& jit, const std::uint64_t ins_budget, const std::uint64_t cyc_budget, const std::uint32_t seq_stall, const std::uint32_t nonseq_stall,
     const bool init_have_fetch = false, const std::uint32_t init_fetch_end = 0U ) {
     RunTotals t;
     t.have_fetch = init_have_fetch;
     t.fetch_end = init_fetch_end;
     while (t.instructions < ins_budget && t.cycles < cyc_budget) {
         const auto res = jit.execute(
-            m.cpu->state(), m.bus, ins_budget - t.instructions, cyc_budget - t.cycles,
-            1U, seq_stall, nonseq_stall, t.have_fetch, t.fetch_end);
+            m.cpu->state(), m.bus, ins_budget - t.instructions, cyc_budget - t.cycles, 1U, seq_stall, nonseq_stall, t.have_fetch, t.fetch_end);
         if (res.retired_any) {
             t.instructions += res.instructions;
             t.cycles += res.cycles;
@@ -345,8 +343,7 @@ TEST(NativeJitUnifiedTest, ShiftsBitfieldsAndFlagsMatchInterpreterAcrossSeeds) {
     for (std::uint32_t trial = 0U; trial < 32U; ++trial) {
         Machine ref(code), got(code);
         for (std::uint32_t r = 0U; r < 13U; ++r) {
-            const std::uint32_t v = (trial == 0U && r == 3U) ? 32U : (trial == 1U && r == 3U) ? 0U
-                : (trial == 2U && r == 3U) ? 40U : nextRand();
+            const std::uint32_t v = (trial == 0U && r == 3U) ? 32U : (trial == 1U && r == 3U) ? 0U : (trial == 2U && r == 3U) ? 40U : nextRand();
             ref.cpu->state().r[r] = v;
             got.cpu->state().r[r] = v;
         }
@@ -551,8 +548,7 @@ TEST(NativeJitUnifiedTest, RegisterRorAndSimpleThumbShiftsRetireNatively) {
     if (!NativeJit::hostSupported()) GTEST_SKIP() << "native emitter unavailable";
 
     const auto run_case = [](const std::uint16_t first, const std::uint16_t second,
-                             const std::uint32_t value, const std::uint32_t count,
-                             const bool carry, const bool value_in_r1, const bool expect_native) {
+                             const std::uint32_t value, const std::uint32_t count, const bool carry, const bool value_in_r1, const bool expect_native) {
         std::vector<std::uint16_t> code{first};
         if (second != 0U) code.push_back(second);
         code.push_back(0xBE00U);

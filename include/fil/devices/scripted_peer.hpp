@@ -34,8 +34,7 @@ namespace detail {
 }
 
 [[nodiscard]] inline bool framesEqual(const CanFrame& left, const CanFrame& right) noexcept {
-    if (left.id != right.id || left.extended != right.extended || left.fd != right.fd
-        || left.brs != right.brs || left.dlc != right.dlc) return false;
+    if (left.id != right.id || left.extended != right.extended || left.fd != right.fd || left.brs != right.brs || left.dlc != right.dlc) return false;
     const auto length = dlcToLength(left.dlc);
     return std::equal(left.data.begin(), left.data.begin() + length, right.data.begin());
 }
@@ -141,8 +140,7 @@ private:
 /** @brief Deterministic SPI slave with queued MISO bytes and request scripts. */
 class ScriptedSpiPeer {
 public:
-    explicit ScriptedSpiPeer(std::string name, std::size_t maximum_transfer = 4'096U)
-        : name_(std::move(name)), maximum_transfer_(maximum_transfer) {}
+    explicit ScriptedSpiPeer(std::string name, std::size_t maximum_transfer = 4'096U) : name_(std::move(name)), maximum_transfer_(maximum_transfer) {}
 
     [[nodiscard]] const std::string& name() const noexcept { return name_; }
 

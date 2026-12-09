@@ -154,8 +154,7 @@ private:
 };
 } // namespace
 
-LiveGdbSession::LiveGdbSession(sim::Board& board, RspTransport& transport)
-    : implementation_(std::make_unique<Implementation>(board, transport)) {}
+LiveGdbSession::LiveGdbSession(sim::Board& board, RspTransport& transport) : implementation_(std::make_unique<Implementation>(board, transport)) {}
 
 LiveGdbSession::~LiveGdbSession() = default;
 

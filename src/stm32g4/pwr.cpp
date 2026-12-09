@@ -49,8 +49,7 @@ void scheduleOrImmediate(sim::EventLoop* const loop, sim::ScheduledEvent& event,
 }
 } // namespace
 
-PwrPeripheral::PwrPeripheral(sim::EventLoop* const event_loop, sim::TraceRecorder* const trace)
-    : RegisterPeripheral("PWR", 0x84U, event_loop, trace),
+PwrPeripheral::PwrPeripheral(sim::EventLoop* const event_loop, sim::TraceRecorder* const trace) : RegisterPeripheral("PWR", 0x84U, event_loop, trace),
       scaling_event_(event_loop), regulator_event_(event_loop) {
     // Reset in Range 1 normal mode (CR1.VOS=01, CR5.R1MODE=1) with CR3.EIWUL set.
     setResetValue(cr1, vos_range1);

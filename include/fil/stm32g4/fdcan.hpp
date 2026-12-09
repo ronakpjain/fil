@@ -91,8 +91,7 @@ private:
 };
 
 static_assert(FdcanMessageRam::standardFilterOffset
-                  + FdcanMessageRam::standardFilterCount * FdcanMessageRam::standardFilterElementSize
-              == FdcanMessageRam::extendedFilterOffset);
+                  + FdcanMessageRam::standardFilterCount * FdcanMessageRam::standardFilterElementSize == FdcanMessageRam::extendedFilterOffset);
 static_assert(FdcanMessageRam::extendedFilterOffset
                   + FdcanMessageRam::extendedFilterCount * FdcanMessageRam::extendedFilterElementSize == FdcanMessageRam::rxFifo0Offset);
 static_assert(FdcanMessageRam::rxFifo0Offset

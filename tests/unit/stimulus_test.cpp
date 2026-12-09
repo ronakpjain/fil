@@ -32,8 +32,7 @@ public:
     [[nodiscard]] std::filesystem::path writeBoard(const std::string_view name) const {
         const auto fixture = fil::test::fixtureBoardConfig(name);
         std::ostringstream json;
-        json << "{\n" << "  \"schema_version\": 1,\n"
-             << "  \"name\": \"" << name << "\",\n" << "  \"mcu\": \"" << fixture.mcu_path.string() << "\",\n"
+        json << "{\n" << "  \"schema_version\": 1,\n" << "  \"name\": \"" << name << "\",\n" << "  \"mcu\": \"" << fixture.mcu_path.string() << "\",\n"
              << "  \"elf\": \"" << fixture.elf_path.string() << "\",\n" << "  \"vector_base\": \"0x08000000\",\n"
              << "  \"can\": {\"FDCAN1\": {\"bus\": \"vehicle\", \"loopback\": false}}\n" << "}\n";
         return write(std::string(name) + ".json", json.str());

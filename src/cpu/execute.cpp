@@ -245,8 +245,7 @@ StopReason CortexM4::execute(const DecodedInstruction& d, DiagnosticSnapshot& di
         return std::nullopt;
     };
 
-    const bool is_fpu = detail::isFpRegisterAccess(d.kind) || d.kind == InstrKind::vmrs
-        || d.kind == InstrKind::vmrs_core || d.kind == InstrKind::vmsr;
+    const bool is_fpu = detail::isFpRegisterAccess(d.kind) || d.kind == InstrKind::vmrs || d.kind == InstrKind::vmrs_core || d.kind == InstrKind::vmsr;
     if (is_fpu && system_ && !system_->fpuAccessAllowed()) {
         raiseUsageFault(cortexm::SystemControl::cfsr_nocp, state_.currentInstrAddr());
         return StopReason::step_complete;

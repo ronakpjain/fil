@@ -33,8 +33,7 @@ public:
         const std::string_view file_name, const std::string_view board_name, const std::string_view bus_name = "vehicle" ) const {
         const auto fixture = fil::test::fixtureBoardConfig(board_name);
         std::ostringstream json;
-        json << "{\n" << "  \"schema_version\": 1,\n"
-             << "  \"name\": \"" << board_name << "\",\n" << "  \"mcu\": \"" << fixture.mcu_path.string() << "\",\n"
+        json << "{\n" << "  \"schema_version\": 1,\n" << "  \"name\": \"" << board_name << "\",\n" << "  \"mcu\": \"" << fixture.mcu_path.string() << "\",\n"
              << "  \"elf\": \"" << fixture.elf_path.string() << "\",\n" << "  \"vector_base\": \"0x08000000\",\n"
              << "  \"can\": {\"FDCAN1\": {\"bus\": \"" << bus_name << "\", \"loopback\": false}}\n" << "}\n";
         return directory_.write(file_name, json.str());
@@ -71,8 +70,7 @@ public:
         const std::vector<std::filesystem::path>& boards, const std::vector<std::filesystem::path>& stimuli,
         const bool include_nested_bus = false, const bool timed = true, const std::uint32_t queue_capacity = 256U ) const {
         std::ostringstream json;
-        json << "{\n  \"schema_version\": 1,\n  \"name\": \"fixture-network\",\n"
-             << "  \"buses\": {\"vehicle\": {\"type\": \"can\", \"bitrate\": 500000";
+        json << "{\n  \"schema_version\": 1,\n  \"name\": \"fixture-network\",\n" << "  \"buses\": {\"vehicle\": {\"type\": \"can\", \"bitrate\": 500000";
         if (timed) json << ", \"timing\": \"timed\", \"queue_capacity\": " << queue_capacity;
         json << "}";
         if (include_nested_bus) json << ", \"vehicle/sub\": {\"type\": \"can\", \"bitrate\": 500000}";
@@ -544,8 +542,7 @@ TEST(WorldTest, EnforcesBudgetsAndValidatesTopology) {
     options.instruction_quantum = 1U;
     const auto exhausted = world.value()->run(options);
     EXPECT_TRUE(
-        exhausted && exhausted.value().reason == fil::sim::WorldStopReason::instruction_budget)
-        << "enforces an independent board instruction budget";
+        exhausted && exhausted.value().reason == fil::sim::WorldStopReason::instruction_budget) << "enforces an independent board instruction budget";
 
     options.instruction_quantum = 0U;
     EXPECT_TRUE(!world.value()->run(options)) << "rejects a zero scheduling quantum";

@@ -117,12 +117,10 @@ TEST(CanEndToEndTest, ScheduledExternalFrameReachesMessageRamAndNvic) {
     const auto payload0 = board->memory().read32(element + 8U);
     const auto payload1 = board->memory().read32(element + 12U);
     const auto payload2 = board->memory().read32(element + 16U);
-    EXPECT_TRUE(header0 && header1 && payload0 && payload1 && payload2)
-        << "reads the received element through the board's CPU-visible message RAM";
+    EXPECT_TRUE(header0 && header1 && payload0 && payload1 && payload2) << "reads the received element through the board's CPU-visible message RAM";
     if (header0 && header1 && payload0 && payload1 && payload2) {
         EXPECT_TRUE(header0.value() == (frame.id << 18U) &&
-                    ((header1.value() >> 16U) & 0x0fU) == frame.dlc &&
-                    (header1.value() & (1U << 20U)) != 0U && (header1.value() & (1U << 21U)) != 0U)
+                    ((header1.value() >> 16U) & 0x0fU) == frame.dlc && (header1.value() & (1U << 20U)) != 0U && (header1.value() & (1U << 21U)) != 0U)
             << "stores the injected identifier, encoded DLC, BRS, and FD flags in the RX header";
         EXPECT_TRUE(payload0.value() == 0x03020100U && payload1.value() == 0x07060504U &&
                     payload2.value() == 0x0b0a0908U) << "stores all 12 bytes of the injected CAN-FD payload in message RAM";

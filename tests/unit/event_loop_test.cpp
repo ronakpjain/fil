@@ -362,13 +362,11 @@ TEST(EventLoopTest, TracksLocalAndSharedEventOwnership) {
         observed.push_back(loop.activeOwner());
     }));
     EXPECT_TRUE(loop.nextScheduledTime(3U) == 5U &&
-                loop.nextScheduledTime(fil::sim::shared_event_owner) == 5U && !loop.nextScheduledTime(4U))
-        << "owner queues expose independent event horizons";
+                loop.nextScheduledTime(fil::sim::shared_event_owner) == 5U && !loop.nextScheduledTime(4U)) << "owner queues expose independent event horizons";
 
     const auto result = loop.runDueEvents(5U);
     EXPECT_TRUE(result.events_executed == 3U &&
-                result.local_owner_mask == (std::uint64_t{1U} << 3U) && result.shared_event_executed)
-        << "event runs report local and shared ownership";
+                result.local_owner_mask == (std::uint64_t{1U} << 3U) && result.shared_event_executed) << "event runs report local and shared ownership";
     EXPECT_TRUE((observed ==
                  std::vector<fil::sim::EventOwner>{
                      3U, fil::sim::shared_event_owner, 3U,
@@ -856,14 +854,11 @@ TEST(EventLoopTest, AdvancesOneOwnerIndependently) {
     static_cast<void>(loop.scheduleAt(7U, [&]() { calls.push_back(3U); }));
 
     const auto local = loop.runOwnedEvents(1U, 7U);
-    EXPECT_TRUE(local.events_executed == 1U && calls == std::vector<std::uint32_t>{1U})
-        << "owner-local execution drains only the selected lane";
-    EXPECT_TRUE(loop.now() == 0U && loop.now(1U) == 7U && loop.pending() == 2U)
-        << "owner-local execution leaves the shared clock and other lanes untouched";
+    EXPECT_TRUE(local.events_executed == 1U && calls == std::vector<std::uint32_t>{1U}) << "owner-local execution drains only the selected lane";
+    EXPECT_TRUE(loop.now() == 0U && loop.now(1U) == 7U && loop.pending() == 2U) << "owner-local execution leaves the shared clock and other lanes untouched";
     const auto remaining = loop.runDueEvents(7U);
     EXPECT_TRUE((remaining.events_executed == 2U &&
-                 calls == std::vector<std::uint32_t>{1U, 2U, 3U} && loop.pending() == 0U))
-        << "global execution skips an owner event already committed locally";
+                 calls == std::vector<std::uint32_t>{1U, 2U, 3U} && loop.pending() == 0U)) << "global execution skips an owner event already committed locally";
 }
 
 TEST_P(EventLoopTest, DenseAndSparseOwnerClocksPreserveSharedClamp) {
@@ -969,8 +964,7 @@ TEST(EventLoopTest, SerializesStableTraceRecords) {
     EXPECT_TRUE(json.find("board\\\"one") != std::string::npos) << "trace JSON escapes strings";
     EXPECT_TRUE(json.find("\"sequence\":0") != std::string::npos) << "trace starts stable sequence numbering";
     EXPECT_TRUE(json.find("\"type\":\"can_tx\"") != std::string::npos) << "trace records CAN direction";
-    EXPECT_TRUE(json.find("\"dlc\":\"9\",\"length\":\"12\"") != std::string::npos)
-        << "CAN-FD trace distinguishes encoded DLC from payload length";
+    EXPECT_TRUE(json.find("\"dlc\":\"9\",\"length\":\"12\"") != std::string::npos) << "CAN-FD trace distinguishes encoded DLC from payload length";
     EXPECT_TRUE(json.find("\"data\":\"000102030405060708090a0b\"") != std::string::npos) << "trace encodes every CAN-FD payload byte";
 }
 
@@ -1007,7 +1001,6 @@ TEST(EventLoopTest, DisablesTraceCollectionWithoutDisturbingSequence) {
 
     trace.setEnabled(true);
     static_cast<void>(trace.record(3, "board", "visible"));
-    EXPECT_TRUE(trace.records().size() == 1 && trace.records().front().sequence == 0)
-        << "reenabling trace preserves contiguous sequence numbering";
+    EXPECT_TRUE(trace.records().size() == 1 && trace.records().front().sequence == 0) << "reenabling trace preserves contiguous sequence numbering";
 }
 } // namespace

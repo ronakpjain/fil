@@ -255,8 +255,7 @@ const JsonValue* find(const JsonValue::Object& object, const std::string_view ke
 }
 
 /// @brief Validates that a JSON value is an object.
-Result<const JsonValue::Object*> requireObject( const JsonValue& value,
-    const std::filesystem::path& path, const std::string_view description ) {
+Result<const JsonValue::Object*> requireObject( const JsonValue& value, const std::filesystem::path& path, const std::string_view description ) {
     const auto* object = std::get_if<JsonValue::Object>(&value.storage);
     if (object == nullptr) { return configError(path, std::string(description) + " must be an object"); }
     return object;
@@ -270,8 +269,7 @@ Result<const JsonValue*> requireField( const JsonValue::Object& object, const st
 }
 
 /// @brief Rejects object keys outside an explicit schema allowlist.
-Result<void> rejectUnknown( const JsonValue::Object& object,
-    const std::filesystem::path& path, const std::initializer_list<std::string_view> allowed ) {
+Result<void> rejectUnknown( const JsonValue::Object& object, const std::filesystem::path& path, const std::initializer_list<std::string_view> allowed ) {
     for (const auto& [key, value] : object) {
         if (std::ranges::find(allowed, key) == allowed.end()) return configError(path, "unknown key '" + key + "'");
     }
@@ -300,8 +298,7 @@ Result<bool> booleanValue( const JsonValue& value, const std::filesystem::path& 
 }
 
 /// @brief Validates that a JSON value is an array.
-Result<const JsonValue::Array*> requireArray( const JsonValue& value,
-    const std::filesystem::path& path, const std::string_view description ) {
+Result<const JsonValue::Array*> requireArray( const JsonValue& value, const std::filesystem::path& path, const std::string_view description ) {
     const auto* array = std::get_if<JsonValue::Array>(&value.storage);
     if (array == nullptr) { return configError(path, std::string(description) + " must be an array"); }
     return array;
@@ -340,8 +337,7 @@ static Result<void> validateSchema(const JsonValue::Object& object, const std::f
     auto version = requireUint32(object, path, "schema_version");
     if (!version) { return version.error(); }
     if (version.value() != current_schema_version) {
-        return configError( path, "unsupported schema_version " + std::to_string(version.value())
-                + "; expected " + std::to_string(current_schema_version) );
+        return configError( path, "unsupported schema_version " + std::to_string(version.value()) + "; expected " + std::to_string(current_schema_version) );
     }
     return {};
 }
@@ -440,8 +436,7 @@ Result<void> parseFields(const JsonValue::Object& object, const std::filesystem:
                 auto value = numericValue(*raw, path, label);
                 if (!value) return value.error();
                 if (value.value() > std::min(spec.limit, static_cast<std::uint64_t>(std::numeric_limits<Dest>::max()))) {
-                    return configError(path, spec.rejection.empty()
-                        ? "key '" + std::string(spec.key) + "' exceeds 32-bit range" : std::string(spec.rejection));
+                    return configError(path, spec.rejection.empty() ? "key '" + std::string(spec.key) + "' exceeds 32-bit range" : std::string(spec.rejection));
                 }
                 *dest = static_cast<Dest>(value.value());
             } else if constexpr (std::is_same_v<Dest, std::string> || std::is_same_v<Dest, std::filesystem::path>
@@ -473,8 +468,7 @@ Result<void> parseObjectFields(const JsonValue& definition, const std::filesyste
 
 /// @brief Parses the board `gpio` object keyed by pin name.
 Result<std::vector<GpioPinConfig>> parseGpio(const JsonValue& value, const std::filesystem::path& path) {
-    return parseNamedObject<GpioPinConfig>(value, path, "key 'gpio'",
-        [&](const std::string& pin, const JsonValue& definition) -> Result<GpioPinConfig> {
+    return parseNamedObject<GpioPinConfig>(value, path, "key 'gpio'", [&](const std::string& pin, const JsonValue& definition) -> Result<GpioPinConfig> {
             GpioPinConfig config{pin};
             auto fields = parseObjectFields(definition, path, "GPIO pin '" + pin + "'", pin, {"mode", "value", "trace"}, {
                 {.key = "mode", .dest = &config.mode, .qualified = true, .check = [&](const std::string& mode) -> Result<void> {
@@ -502,8 +496,7 @@ Result<std::vector<CanControllerConfig>> parseCan(const JsonValue& value, const 
 
 /// @brief Parses the board `usart` object keyed by peripheral name.
 Result<std::vector<UsartConfig>> parseUsart(const JsonValue& value, const std::filesystem::path& path) {
-    return parseNamedObject<UsartConfig>(value, path, "key 'usart'",
-        [&](const std::string& instance, const JsonValue& definition) -> Result<UsartConfig> {
+    return parseNamedObject<UsartConfig>(value, path, "key 'usart'", [&](const std::string& instance, const JsonValue& definition) -> Result<UsartConfig> {
             UsartConfig config;
             config.instance = instance;
             auto fields = parseObjectFields(definition, path, "USART '" + instance + "'", instance, {"tx_log", "rx"}, {
@@ -567,8 +560,7 @@ Result<AdcChannelConfig> parseAdcChannel(const JsonValue& value, const std::file
 
 /// @brief Parses the board `adc` object keyed by peripheral name.
 Result<std::vector<AdcConfig>> parseAdc(const JsonValue& value, const std::filesystem::path& path) {
-    return parseNamedObject<AdcConfig>(value, path, "key 'adc'",
-        [&](const std::string& instance, const JsonValue& definition) -> Result<AdcConfig> {
+    return parseNamedObject<AdcConfig>(value, path, "key 'adc'", [&](const std::string& instance, const JsonValue& definition) -> Result<AdcConfig> {
         auto object = requireObject(definition, path, "ADC '" + instance + "'");
         if (!object) return object.error();
         auto unknown = rejectUnknown(*object.value(), path, {"channels"});
@@ -592,8 +584,7 @@ Result<std::vector<AdcConfig>> parseAdc(const JsonValue& value, const std::files
 
 /// @brief Parses the board `spi` object keyed by peripheral name.
 Result<std::vector<SpiConfig>> parseSpi(const JsonValue& value, const std::filesystem::path& path) {
-    return parseNamedObject<SpiConfig>(value, path, "key 'spi'",
-        [&](const std::string& instance, const JsonValue& definition) -> Result<SpiConfig> {
+    return parseNamedObject<SpiConfig>(value, path, "key 'spi'", [&](const std::string& instance, const JsonValue& definition) -> Result<SpiConfig> {
             SpiConfig config{instance};
             auto fields = parseObjectFields(definition, path, "SPI '" + instance + "'", instance, {"device"}, {
                 {.key = "device", .dest = &config.device, .qualified = true},
@@ -645,12 +636,9 @@ Result<std::vector<SpiConfig>> parseSpi(const JsonValue& value, const std::files
     auto fields = parseFields(object, source, std::nullopt, {
         {.key = "hse_hz", .dest = &config.hse_hz, .rejection = "hse_hz must be a nonzero 32-bit frequency",
          .allow_zero = false, .optional_u32 = true}, {.key = "name", .dest = &config.name, .required = true},
-        {.key = "flash_base", .dest = &config.flash_base, .required = true},
-        {.key = "flash_size", .dest = &config.flash_size, .required = true},
-        {.key = "sram_base", .dest = &config.sram_base, .required = true},
-        {.key = "sram_size", .dest = &config.sram_size, .required = true},
-        {.key = "ccm_sram_base", .dest = &config.ccm_sram_base, .required = true},
-        {.key = "ccm_sram_size", .dest = &config.ccm_sram_size, .required = true},
+        {.key = "flash_base", .dest = &config.flash_base, .required = true}, {.key = "flash_size", .dest = &config.flash_size, .required = true},
+        {.key = "sram_base", .dest = &config.sram_base, .required = true}, {.key = "sram_size", .dest = &config.sram_size, .required = true},
+        {.key = "ccm_sram_base", .dest = &config.ccm_sram_base, .required = true}, {.key = "ccm_sram_size", .dest = &config.ccm_sram_size, .required = true},
     });
     if (!fields) return fields.error();
     return config;
@@ -670,8 +658,7 @@ Result<std::vector<SpiConfig>> parseSpi(const JsonValue& value, const std::files
     if (!fields) return fields.error();
  if (const JsonValue* run = find(object, "run")) {
         auto run_fields = parseObjectFields(*run, source, "key 'run'", std::nullopt, {"default_duration_ms", "max_instructions"}, {
-            {.key = "default_duration_ms", .dest = &config.run.default_duration_ms},
-            {.key = "max_instructions", .dest = &config.run.max_instructions},
+            {.key = "default_duration_ms", .dest = &config.run.default_duration_ms}, {.key = "max_instructions", .dest = &config.run.max_instructions},
         });
         if (!run_fields) return run_fields.error();
     }
@@ -703,8 +690,7 @@ Result<std::vector<SpiConfig>> parseSpi(const JsonValue& value, const std::files
         CanBusConfig bus_config;
         bus_config.name = bus_name;
         std::string type, timing;
-        auto fields = parseObjectFields(*definition, source, "CAN bus '" + bus_name + "'", bus_name,
-                                        {"type", "bitrate", "timing", "queue_capacity"}, {
+        auto fields = parseObjectFields(*definition, source, "CAN bus '" + bus_name + "'", bus_name, {"type", "bitrate", "timing", "queue_capacity"}, {
             {.key = "type", .dest = &type, .required = true, .check = [&](const std::string& value) -> Result<void> {
                 return value == "can" ? Result<void>{} : configError(source, "only CAN network buses are supported");
             }}, {.key = "bitrate", .dest = &bus_config.bitrate, .qualified = true,
@@ -720,8 +706,7 @@ Result<std::vector<SpiConfig>> parseSpi(const JsonValue& value, const std::files
         config.buses.push_back(std::move(bus_config));
     }
     if (boards.value()->empty()) return configError(source, "network must contain at least one board");
-    const auto parsePaths = [&](const JsonValue::Array& entries, const std::string_view key,
-                                std::vector<std::filesystem::path>& destination) -> Result<void> {
+    const auto parsePaths = [&](const JsonValue::Array& entries, const std::string_view key, std::vector<std::filesystem::path>& destination) -> Result<void> {
         for (const auto& entry : entries) {
             auto entry_path = stringValue(entry, source, key);
             if (!entry_path) return entry_path.error();
@@ -762,8 +747,7 @@ Result<std::vector<SpiConfig>> parseSpi(const JsonValue& value, const std::files
  std::string normalize(const NetworkConfig& config) {
     std::ostringstream output;
     output << "schema_version: " << config.schema_version << '\n' << "type: network\n"
-           << "name: " << config.name << '\n' << "source: " << config.source_path.string() << '\n'
-           << "buses: " << config.buses.size() << '\n';
+           << "name: " << config.name << '\n' << "source: " << config.source_path.string() << '\n' << "buses: " << config.buses.size() << '\n';
     for (const CanBusConfig& bus : config.buses) {
         output << "bus: " << bus.name << " bitrate=" << bus.bitrate << " timing=" << (bus.timed_delivery ? "timed" : "immediate")
                << " queue_capacity=" << bus.queue_capacity << '\n';

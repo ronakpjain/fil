@@ -20,8 +20,7 @@ bool validRange(const std::uint32_t base, const std::uint32_t size) noexcept {
 Error mapError(std::string message) { return Error{ErrorCategory::invalid_argument, std::move(message), std::nullopt}; }
 
 BusFault makeFault(
-    const BusFaultReason reason, const std::uint32_t address, const AccessSize size,
-    const AccessContext& context, std::string region, std::string message ) {
+    const BusFaultReason reason, const std::uint32_t address, const AccessSize size, const AccessContext& context, std::string region, std::string message ) {
     return BusFault{reason, address, size, context, std::move(region), std::move(message)};
 }
 } // namespace
@@ -210,8 +209,7 @@ AccessCost MemoryBus::accessCost(
     return cost;
 }
 
-MemoryBus::DataTimingScope::DataTimingScope(MemoryBus& bus) noexcept
-    : bus_(bus), previous_(std::exchange(bus_.cpu_data_cycles_, &cycles_)) {}
+MemoryBus::DataTimingScope::DataTimingScope(MemoryBus& bus) noexcept : bus_(bus), previous_(std::exchange(bus_.cpu_data_cycles_, &cycles_)) {}
 
 MemoryBus::DataTimingScope::~DataTimingScope() { bus_.cpu_data_cycles_ = previous_; }
 
@@ -228,8 +226,7 @@ bool MemoryBus::interceptsFlashStore(const Region& region, const AccessContext& 
 }
 
 void MemoryBus::recordBackedWatchWrite(
-    const Region& region, const std::uint32_t address, const std::uint32_t width,
-    const std::uint64_t value, const AccessContext& context ) noexcept {
+    const Region& region, const std::uint32_t address, const std::uint32_t width, const std::uint64_t value, const AccessContext& context ) noexcept {
     const std::size_t offset = address - region.info.base;
     const auto old_value = detail::decodeLittleEndianBytes(region.bytes.data() + offset, width);
     const std::uint64_t mask = width >= 8U ? ~std::uint64_t{0} : (std::uint64_t{1} << (width * 8U)) - 1U;
@@ -296,8 +293,7 @@ MemoryResult<std::uint64_t> MemoryBus::read(
 }
 
 MemoryResult<std::uint64_t> MemoryBus::write(
-    const std::uint32_t address, const AccessSize size, const std::uint64_t value,
-    const AccessContext& context, const std::uint32_t alias_depth ) {
+    const std::uint32_t address, const AccessSize size, const std::uint64_t value, const AccessContext& context, const std::uint32_t alias_depth ) {
     const std::uint32_t width = byteCount(size);
     if (!validRange(address, width)) {
         return makeFault(BusFaultReason::address_overflow, address, size, context, {},

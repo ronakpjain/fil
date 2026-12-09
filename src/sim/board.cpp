@@ -437,12 +437,10 @@ BoardRunResult Board::run(const BoardRunOptions& options) {
     const auto limit_time = deadline == 0U ? std::nullopt : std::optional<SimTimeNs>{deadline};
 
     auto* const watchpoint_controller = options.watchpoint_controller;
-    const bool watch_accesses_enabled = !options.watchpoints.empty()
-        || (watchpoint_controller != nullptr && !watchpoint_controller->empty());
+    const bool watch_accesses_enabled = !options.watchpoints.empty() || (watchpoint_controller != nullptr && !watchpoint_controller->empty());
     AccessWatchGuard access_watch(memory_, watch_accesses_enabled);
     const bool native_eligible = options.enable_jit && cpu::NativeJit::hostSupported()
-        && !options.trace_instructions && !options.detect_spin && !options.stop_address && options.breakpoints.empty()
-        && !watch_accesses_enabled;
+        && !options.trace_instructions && !options.detect_spin && !options.stop_address && options.breakpoints.empty() && !watch_accesses_enabled;
 
     while (aggregate.instructions < options.max_instructions) {
         if (watchpoint_controller != nullptr && watchpoint_controller->stopped()) {
@@ -479,8 +477,7 @@ BoardRunResult Board::run(const BoardRunOptions& options) {
         // earliest event, SysTick, or deadline boundary, then falls through for 1 exact step.
         if (native_eligible) {
             auto horizon = limit_time;
-            const auto next_event = owner_slice_active_ ? event_loop_->nextScheduledTime(event_loop_->activeOwner())
-                : event_loop_->nextScheduledTime();
+            const auto next_event = owner_slice_active_ ? event_loop_->nextScheduledTime(event_loop_->activeOwner()) : event_loop_->nextScheduledTime();
             if (next_event && (!horizon || *next_event < *horizon)) horizon = next_event;
             const auto native = runNativeSpan(
                 options.max_instructions - aggregate.instructions, event_loop_->now(), horizon);

@@ -130,8 +130,7 @@ Dbc Dbc::load(const std::filesystem::path& path) {
                 }
                 current->signals.push_back({
                     match[1].str(), signalBits(start_bit, bit_count, match[5] == "1", current->length),
-                    signed_value, real(match[7].str()), real(match[8].str()), unquote(match[9].str()),
-                    multiplex == "M", multiplex.starts_with('m')
+                    signed_value, real(match[7].str()), real(match[8].str()), unquote(match[9].str()), multiplex == "M", multiplex.starts_with('m')
                         ? std::optional{integer<std::uint64_t>(multiplex.substr(1))} : std::nullopt, {}
                 });
             } else {
@@ -210,8 +209,7 @@ Dbc Dbc::load(const std::filesystem::path& path) {
     const auto* message = findMessage(id, extended, payload_size);
     return message != nullptr ? std::string_view(message->name) : std::string_view{};
 }
- std::optional<double> Dbc::physicalValue(
-    std::uint32_t id, bool extended, std::span<const std::uint8_t> bytes, std::string_view signal_name) const {
+ std::optional<double> Dbc::physicalValue( std::uint32_t id, bool extended, std::span<const std::uint8_t> bytes, std::string_view signal_name) const {
     const auto* message = findMessage(id, extended, bytes.size());
     if (message == nullptr) return std::nullopt;
     const auto signal = std::ranges::find(message->signals, signal_name, &Signal::name);

@@ -98,8 +98,7 @@ using BusDecoders = std::map<std::string, devices::Dbc, std::less<>>;
 
 void printLiveTraceRecord(std::ostream& out, const sim::TraceRecord& record,
                           const BusDecoders& decoders) {
-    out << '[' << std::fixed << std::setprecision(3) << static_cast<double>(record.time_ns) / 1'000'000.0
-        << " ms] " << record.source << ' ' << record.type;
+    out << '[' << std::fixed << std::setprecision(3) << static_cast<double>(record.time_ns) / 1'000'000.0 << " ms] " << record.source << ' ' << record.type;
     for (const auto& [key, value] : record.fields) { out << ' ' << key << '=' << value; }
     if (!decoders.empty() && (record.type == "can_tx" || record.type == "can_rx")) {
         const auto bus = std::ranges::find(record.fields, "bus", &sim::TraceField::first);
@@ -292,10 +291,8 @@ void printLiveTraceRecord(std::ostream& out, const sim::TraceRecord& record,
         }
     }
     const auto cross_board_window_ns = run_options.cross_board_window_ns;
-    const bool window_controls = binary_protocol && !wall_pacing
-        && cross_board_window_ns != 0U && !run_options.trace_instructions && !run_options.detect_spin
-        && run_options.max_instructions_per_board >= 50'000'000U
-        && (slice_ns % cross_board_window_ns == 0U || cross_board_window_ns % slice_ns == 0U);
+    const bool window_controls = binary_protocol && !wall_pacing && cross_board_window_ns != 0U && !run_options.trace_instructions && !run_options.detect_spin
+        && run_options.max_instructions_per_board >= 50'000'000U && (slice_ns % cross_board_window_ns == 0U || cross_board_window_ns % slice_ns == 0U);
     bool window_controls_ok = true;
     auto next_control_at = started_at + slice_ns;
     const auto pollWindowControls = [&](const sim::SimTimeNs now) {

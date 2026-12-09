@@ -75,12 +75,7 @@ void scheduleGated(
     sim::ScheduledEvent& ev, const sim::SimTimeNs at_ns, const sim::SimTimeNs now, const bool clock_enabled, sim::EventLoop* const loop,
     sim::SimTimeNs& deadline, sim::SimTimeNs& remaining, bool& paused, Fn&& fn ) {
     deadline = at_ns;
-    if (!clock_enabled || loop == nullptr) {
-        remaining = at_ns > now ? at_ns - now : 0U;
-        paused = true;
-        ev.cancel();
-        return;
-    }
+    if (!clock_enabled || loop == nullptr) { remaining = at_ns > now ? at_ns - now : 0U; paused = true; ev.cancel(); return; }
     static_cast<void>(ev.scheduleAt(at_ns, [&ev, cb = std::forward<Fn>(fn)]() mutable {
         ev.retireInvocation();
         cb();
@@ -177,8 +172,7 @@ void UsartPeripheral::setRxLine(const bool high, sim::SimTimeNs time_ns) {
     rx_line_high_ = high;
     if (time_ns < currentTime()) time_ns = currentTime();
     if (!previous && high) return;
-    if (previous && !high && !rx_line_active_ && clock_enabled_
-        && baudTimingEnabled() && (registerValue(cr1) & re) != 0U && eventLoop() != nullptr) {
+    if (previous && !high && !rx_line_active_ && clock_enabled_ && baudTimingEnabled() && (registerValue(cr1) & re) != 0U && eventLoop() != nullptr) {
         rx_line_active_ = true;
         rx_line_start_ns_ = time_ns;
         rx_line_sample_ = rx_line_data_ = 0U;
@@ -261,8 +255,7 @@ std::uint32_t UsartPeripheral::loadRegister(
 }
 
 void UsartPeripheral::storeRegister(
-    const std::uint32_t word_offset, const std::uint32_t previous,
-    const std::uint32_t value, const std::uint32_t, const mem::AccessContext& ) {
+    const std::uint32_t word_offset, const std::uint32_t previous, const std::uint32_t value, const std::uint32_t, const mem::AccessContext& ) {
     const auto flush_tx = [this]() {
         tx_queue_.clear();
         cancelTimedTx();
@@ -548,12 +541,7 @@ void UsartPeripheral::completeTimedTx(const sim::SimTimeNs now) {
 
 void UsartPeripheral::startNextTimedTx(const sim::SimTimeNs now) {
     if (tx_shift_active_) return;
-    if (!clock_enabled_) {
-        updateStatus();
-        signalInterruptIfEnabled();
-        signalDmaRequests();
-        return;
-    }
+    if (!clock_enabled_) { updateStatus(); signalInterruptIfEnabled(); signalDmaRequests(); return; }
     if (break_pending_) { break_pending_ = false; beginTimedBreak(now); return; }
     if (!canTransmit() || tx_queue_.empty()) {
         if (tx_queue_.empty()) {

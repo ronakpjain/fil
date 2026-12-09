@@ -119,8 +119,7 @@ TEST_F(CpuStepTest, ExecutesTbbAndTbhWithArchitecturalPcAndPreservesFlags) {
         ASSERT_EQ(result.reason, fil::cpu::StopReason::step_complete);
         EXPECT_EQ(cpu.state().r[15], flash_base + 10U) << "table branch target is PC+4 plus twice the loaded entry";
         EXPECT_EQ(cpu.state().xpsr
-            & (fil::cpu::xpsr_n | fil::cpu::xpsr_z | fil::cpu::xpsr_c | fil::cpu::xpsr_v),
-            preserved_flags) << "TBB/TBH preserve APSR flags";
+            & (fil::cpu::xpsr_n | fil::cpu::xpsr_z | fil::cpu::xpsr_c | fil::cpu::xpsr_v), preserved_flags) << "TBB/TBH preserve APSR flags";
         EXPECT_EQ(result.cycles, 4U) << "taken table branch includes the branch refill";
     }
 }
@@ -251,13 +250,11 @@ TEST_F(CpuStepTest, InvalidatesDecodedInstructionsAfterExecutableWrites) {
     EXPECT_TRUE(bus.loadBytes(ram_base, first_code).hasValue()) << "loads first self-modifying instruction";
     fil::cpu::CortexM4 cpu(bus);
     prepare(cpu, ram_base);
-    EXPECT_TRUE(cpu.step().reason == fil::cpu::StopReason::step_complete && cpu.state().r[0] == 1U)
-        << "executes and caches instruction from RAM";
+    EXPECT_TRUE(cpu.step().reason == fil::cpu::StopReason::step_complete && cpu.state().r[0] == 1U) << "executes and caches instruction from RAM";
 
     EXPECT_TRUE(bus.write16(ram_base, 0x2002U).hasValue()) << "rewrites cached executable instruction";
     cpu.state().r[15] = ram_base;
-    EXPECT_TRUE(cpu.step().reason == fil::cpu::StopReason::step_complete && cpu.state().r[0] == 2U)
-        << "executable write invalidates decoded instruction cache";
+    EXPECT_TRUE(cpu.step().reason == fil::cpu::StopReason::step_complete && cpu.state().r[0] == 2U) << "executable write invalidates decoded instruction cache";
 }
 
 // MODEL CONTRACT (spec-undefined): shared-MMIO trapping and exact pre-
@@ -278,8 +275,7 @@ TEST_F(CpuStepTest, YieldsAndRestartsBeforeSharedMmio) {
     bus.setSharedMmioTrapping(false);
     const auto committed = cpu.stepFast();
     EXPECT_TRUE(committed.reason == fil::cpu::StopReason::step_complete &&
-                cpu.state().r[15] == flash_base + 2U && device.writes == 1U)
-        << "coordinator can restart and commit the trapped instruction once";
+                cpu.state().r[15] == flash_base + 2U && device.writes == 1U) << "coordinator can restart and commit the trapped instruction once";
 }
 
 // Spec: DDI0403 A7.7.193 UDF is permanently undefined and raises
@@ -296,8 +292,7 @@ TEST_F(CpuStepTest, ReportsDecoderAndFetchFailuresWithoutLosingPc) {
         EXPECT_TRUE(result.reason == fil::cpu::StopReason::undefined_instruction) << "reserved encoding stops as undefined";
         EXPECT_TRUE(cpu.state().r[15] == flash_base) << "undefined instruction leaves PC at faulting address";
         EXPECT_TRUE(result.diagnostic.raw == 0xde00U &&
-                    result.diagnostic.message.find("pc=0x08000000") != std::string::npos)
-            << "undefined diagnostic includes raw encoding and PC";
+                    result.diagnostic.message.find("pc=0x08000000") != std::string::npos) << "undefined diagnostic includes raw encoding and PC";
     }
     {
         fil::mem::MemoryBus bus;
@@ -307,8 +302,7 @@ TEST_F(CpuStepTest, ReportsDecoderAndFetchFailuresWithoutLosingPc) {
         const auto result = cpu.step();
         EXPECT_TRUE(result.reason == fil::cpu::StopReason::bus_fault) << "execute-protected fetch returns bus fault";
         EXPECT_TRUE(result.diagnostic.bus_fault && result.diagnostic.bus_fault->context.type ==
-                                                       fil::mem::AccessType::instruction_fetch)
-            << "fetch fault retains execute access metadata";
+                                                       fil::mem::AccessType::instruction_fetch) << "fetch fault retains execute access metadata";
         EXPECT_TRUE(
             result.diagnostic.bus_fault && result.diagnostic.bus_fault->context.pc == ram_base) << "fetch fault retains originating PC";
     }
@@ -322,8 +316,7 @@ TEST_F(CpuStepTest, ReportsDecoderAndFetchFailuresWithoutLosingPc) {
         const auto result = cpu.step();
         EXPECT_TRUE(result.reason == fil::cpu::StopReason::bus_fault) << "missing second halfword returns fetch fault";
         EXPECT_TRUE(
-            result.diagnostic.bus_fault && result.diagnostic.bus_fault->address == flash_base + 2U)
-            << "second-halfword fault reports its precise address";
+            result.diagnostic.bus_fault && result.diagnostic.bus_fault->address == flash_base + 2U) << "second-halfword fault reports its precise address";
         EXPECT_TRUE(cpu.state().r[15] == flash_base) << "partial wide fetch leaves PC unchanged";
     }
 }
@@ -375,14 +368,11 @@ TEST_F(CpuStepTest, MarksCallsAndReturnsAsLoopProofBarriers) {
     const auto body = cpu.stepFast();
     const auto return_step = cpu.stepFast();
     EXPECT_TRUE(
-        call.reason == fil::cpu::StopReason::step_complete && call.suppress_loop_observation)
-        << "suppresses loop observation after a direct call";
+        call.reason == fil::cpu::StopReason::step_complete && call.suppress_loop_observation) << "suppresses loop observation after a direct call";
     EXPECT_TRUE(
-        body.reason == fil::cpu::StopReason::step_complete && !body.suppress_loop_observation)
-        << "keeps ordinary instructions eligible for loop observation";
+        body.reason == fil::cpu::StopReason::step_complete && !body.suppress_loop_observation) << "keeps ordinary instructions eligible for loop observation";
     EXPECT_TRUE(return_step.reason == fil::cpu::StopReason::step_complete &&
-                return_step.suppress_loop_observation && cpu.state().r[15] == flash_base + 4U)
-        << "suppresses loop observation after a standard return";
+                return_step.suppress_loop_observation && cpu.state().r[15] == flash_base + 4U) << "suppresses loop observation after a standard return";
 }
 
 // Spec: DDI0403 A7.7.159/161/162/164 (STRB/LDRB/STRH/LDRH) and A7.7.100
@@ -424,8 +414,7 @@ TEST_F(CpuStepTest, BoundedRunAndDataFaultsAreStructured) {
         prepare(cpu);
         const auto result = cpu.run(2);
         EXPECT_TRUE(
-            result.reason == fil::cpu::StopReason::instruction_budget && result.instructions == 2U)
-            << "bounded run stops exactly at instruction budget";
+            result.reason == fil::cpu::StopReason::instruction_budget && result.instructions == 2U) << "bounded run stops exactly at instruction budget";
         EXPECT_TRUE(cpu.state().r[15] == flash_base + 4U) << "budget stop preserves next PC";
     }
     {
@@ -438,11 +427,9 @@ TEST_F(CpuStepTest, BoundedRunAndDataFaultsAreStructured) {
         const auto result = cpu.step();
         EXPECT_TRUE(result.reason == fil::cpu::StopReason::bus_fault) << "data permission failure stops CPU";
         EXPECT_TRUE(result.diagnostic.bus_fault &&
-                    result.diagnostic.bus_fault->context.type == fil::mem::AccessType::data_write)
-            << "data fault retains write access type";
+                    result.diagnostic.bus_fault->context.type == fil::mem::AccessType::data_write) << "data fault retains write access type";
         EXPECT_TRUE(
-            result.diagnostic.bus_fault && result.diagnostic.bus_fault->context.pc == flash_base)
-            << "data fault retains precise instruction PC";
+            result.diagnostic.bus_fault && result.diagnostic.bus_fault->context.pc == flash_base) << "data fault retains precise instruction PC";
     }
     {
         fil::mem::MemoryBus bus;
@@ -513,8 +500,7 @@ TEST_F(CpuStepTest, ExecutesRealWideAluMultiplyAndBitfieldEncodings) {
     cpu.state().r[5] = 8U;
     EXPECT_TRUE(cpu.step().reason == fil::cpu::StopReason::step_complete) << "executes CMP.W shifted register";
     EXPECT_TRUE(
-        (cpu.state().xpsr & fil::cpu::xpsr_c) != 0U && (cpu.state().xpsr & fil::cpu::xpsr_z) == 0U)
-        << "CMP.W uses shifted operand and updates flags";
+        (cpu.state().xpsr & fil::cpu::xpsr_c) != 0U && (cpu.state().xpsr & fil::cpu::xpsr_z) == 0U) << "CMP.W uses shifted operand and updates flags";
 
     cpu.state().r[3] = 0x40U;
     EXPECT_TRUE(cpu.step().reason == fil::cpu::StopReason::step_complete) << "executes MOV.W shifted register";
@@ -660,15 +646,13 @@ TEST_F(CpuStepTest, ExecutesSystemInstructionsAndRaisesConsumableMarkers) {
     cpu.state().r[14] = 0xfffffffdU;
     const std::uint32_t pc_after_bx = cpu.state().r[15] + 2U;
     EXPECT_TRUE(cpu.step().reason == fil::cpu::StopReason::step_complete) << "executes BX EXC_RETURN";
-    EXPECT_TRUE(cpu.state().pending_exc_return && *cpu.state().pending_exc_return == 0xfffffffdU)
-        << "BX exposes consumable EXC_RETURN marker";
+    EXPECT_TRUE(cpu.state().pending_exc_return && *cpu.state().pending_exc_return == 0xfffffffdU) << "BX exposes consumable EXC_RETURN marker";
     EXPECT_TRUE(cpu.state().r[15] == pc_after_bx) << "BX EXC_RETURN never fetches from 0xfffffffX";
 
     cpu.state().pending_exc_return.reset();
     EXPECT_TRUE(bus.write32(cpu.state().activeSp(), 0xfffffff9U).hasValue()) << "seeds POP EXC_RETURN";
     EXPECT_TRUE(cpu.step().reason == fil::cpu::StopReason::step_complete) << "executes POP EXC_RETURN";
-    EXPECT_TRUE(cpu.state().pending_exc_return && *cpu.state().pending_exc_return == 0xfffffff9U)
-        << "POP exposes consumable EXC_RETURN marker";
+    EXPECT_TRUE(cpu.state().pending_exc_return && *cpu.state().pending_exc_return == 0xfffffff9U) << "POP exposes consumable EXC_RETURN marker";
 }
 
 // Spec: DDI0403 B1.5.8: loading PC with 0xFFFFFFF1/F9/FD triggers an
@@ -912,8 +896,7 @@ TEST_F(CpuStepTest, HandlerFpTouchMaterializesLazyFrame) {
     const auto stacked_s15 = bus.read32(ram_base + 0xbcU, {fil::mem::AccessType::data_read, 0U});
     const auto stacked_fpscr = bus.read32(ram_base + 0xc0U, {fil::mem::AccessType::data_read, 0U});
     EXPECT_TRUE(stacked_s0 && stacked_s0.value() == std::bit_cast<std::uint32_t>(1.5F)) << "first FP touch pushes S0 to the reserved area";
-    EXPECT_TRUE(stacked_s15 && stacked_s15.value() == std::bit_cast<std::uint32_t>(-2.25F))
-        << "first FP touch pushes S15 to the reserved area";
+    EXPECT_TRUE(stacked_s15 && stacked_s15.value() == std::bit_cast<std::uint32_t>(-2.25F)) << "first FP touch pushes S15 to the reserved area";
     EXPECT_TRUE(stacked_fpscr && stacked_fpscr.value() == 0x01000000U) << "first FP touch pushes FPSCR to the reserved area";
     EXPECT_TRUE(!cpu.state().fp_lazy_active) << "first FP touch clears the pending lazy reservation";
 }
@@ -1678,8 +1661,7 @@ TEST_F(CpuStepTest, ExecutesVfnmaHalfConversionsAndVmovPairs) {
     cpu.state().s[0] = 0.0F;
     cpu.state().s[1] = 2.5F;
     ASSERT_EQ(step_at(20U), fil::cpu::StopReason::step_complete);
-    EXPECT_EQ(std::bit_cast<std::uint32_t>(cpu.state().s[0]), 0x41000000U)
-        << "VCVTT.F16.F32 writes the top half and preserves the bottom half";
+    EXPECT_EQ(std::bit_cast<std::uint32_t>(cpu.state().s[0]), 0x41000000U) << "VCVTT.F16.F32 writes the top half and preserves the bottom half";
 
     cpu.state().r[0] = 0x11223344U;
     cpu.state().r[1] = 0x55667788U;
@@ -1802,8 +1784,7 @@ TEST_F(CpuStepTest, EnforcesCpacrAndModelsFpscrFlagsRoundingAndNan) {
     cpu.state().r[15] = flash_base + 14U;
     cpu.state().instruction_address = flash_base + 14U;
     const auto fault = cpu.step();
-    EXPECT_EQ(fault.reason, fil::cpu::StopReason::step_complete)
-        << "with an SCB attached, UNDEFINSTR is converted to an architectural exception";
+    EXPECT_EQ(fault.reason, fil::cpu::StopReason::step_complete) << "with an SCB attached, UNDEFINSTR is converted to an architectural exception";
     ASSERT_TRUE(cpu.state().pending_exception.has_value());
     EXPECT_EQ(*cpu.state().pending_exception, 6U) << "enabled UsageFault handles undefined instructions";
     EXPECT_TRUE((system.cfsr() & fil::cortexm::SystemControl::cfsr_undefinstr) != 0U) << "UNDEFINSTR is recorded in CFSR";

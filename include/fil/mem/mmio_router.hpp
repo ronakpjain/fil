@@ -33,8 +33,7 @@ class MmioRouter final : public MmioDevice {
 public:
     /** @brief Creates a router for an absolute target window. */
     explicit MmioRouter(
-        std::uint32_t absolute_base, std::uint32_t window_size, std::string name, bool lenient = true,
-        std::uint64_t unknown_read_value = 0 );
+        std::uint32_t absolute_base, std::uint32_t window_size, std::string name, bool lenient = true, std::uint64_t unknown_read_value = 0 );
 
     /** @brief Adds a caller-owned child device at a byte offset in the window. */
     [[nodiscard]] Result<void> map(
