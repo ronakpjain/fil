@@ -174,18 +174,14 @@ public:
     /** @brief Sets FPCAR to the S0 slot of a reserved lazy frame. */
     void setFpcar(const std::uint32_t address) noexcept { fpcar_ = address & ~7U; }
     /** @brief Sets FPCCR.THREAD (read-only status bit). */
-    void setFpccrThread(const bool handler) noexcept {
-        fpccr_ = handler ? (fpccr_ | fpccr_thread) : (fpccr_ & ~fpccr_thread);
-    }
+    void setFpccrThread(const bool handler) noexcept { fpccr_ = handler ? (fpccr_ | fpccr_thread) : (fpccr_ & ~fpccr_thread); }
 
     /**
      * @brief Directly loads FPCCR (simulation control for tests/setup).
      * Firmware uses the MMIO write path; this bypass exists because the
      * register block's word accessors stay private to the memory bus.
      */
-    void setFpccr(const std::uint32_t value) noexcept {
-        fpccr_ = (value & fpccr_writable_mask) | (fpccr_ & (fpccr_lspact | fpccr_thread));
-    }
+    void setFpccr(const std::uint32_t value) noexcept { fpccr_ = (value & fpccr_writable_mask) | (fpccr_ & (fpccr_lspact | fpccr_thread)); }
 
     /// FPCCR bit positions (automatic and lazy FP state preservation).
     static constexpr std::uint32_t fpccr_lspact = 1U << 0U;

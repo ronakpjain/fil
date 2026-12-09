@@ -75,9 +75,7 @@ public:
     std::uint64_t number(std::size_t size) {
         const auto bytes = take(size);
         std::uint64_t value = 0U;
-        for (std::size_t index = 0U; index < size; ++index) {
-            value |= static_cast<std::uint64_t>(bytes[index]) << (index * 8U);
-        }
+        for (std::size_t index = 0U; index < size; ++index) { value |= static_cast<std::uint64_t>(bytes[index]) << (index * 8U); }
         return value;
     }
 
@@ -109,10 +107,7 @@ private:
 };
 
 void appendNumber(std::vector<std::uint8_t>& payload, std::uint32_t value, std::size_t size) {
-    for (std::size_t index = 0; index < size; ++index) {
-        payload.push_back(static_cast<std::uint8_t>(value & 0xffU));
-        value >>= 8U;
-    }
+    for (std::size_t index = 0; index < size; ++index) { payload.push_back(static_cast<std::uint8_t>(value & 0xffU)); value >>= 8U; }
 }
 
 void appendText(std::vector<std::uint8_t>& payload, const std::string& value) {
@@ -239,14 +234,8 @@ void editText(TextFocus& focus, std::string& value, std::size_t limit, bool digi
             return digits_only ? character >= '0' && character <= '9' : character >= 32 && character != 127;
         });
     };
-    if (keyPressed(KEY_BACKSPACE)) {
-        if (focus.anchor == focus.caret) focus.anchor = glyphBoundary(value, focus.caret, -1);
-        replace({});
-    }
-    if (keyPressed(KEY_DELETE)) {
-        if (focus.anchor == focus.caret) focus.anchor = glyphBoundary(value, focus.caret, 1);
-        replace({});
-    }
+    if (keyPressed(KEY_BACKSPACE)) { if (focus.anchor == focus.caret) focus.anchor = glyphBoundary(value, focus.caret, -1); replace({}); }
+    if (keyPressed(KEY_DELETE)) { if (focus.anchor == focus.caret) focus.anchor = glyphBoundary(value, focus.caret, 1); replace({}); }
 
     const bool shortcut = IsKeyDown(KEY_LEFT_CONTROL) || IsKeyDown(KEY_RIGHT_CONTROL)
         || IsKeyDown(KEY_LEFT_SUPER) || IsKeyDown(KEY_RIGHT_SUPER);
@@ -259,9 +248,7 @@ void editText(TextFocus& focus, std::string& value, std::size_t limit, bool digi
             if (cut) replace({});
         }
         if (IsKeyPressed(KEY_V)) {
-            if (const char* clipboard = GetClipboardText(); clipboard != nullptr && accepts(clipboard)) {
-                replace(clipboard);
-            }
+            if (const char* clipboard = GetClipboardText(); clipboard != nullptr && accepts(clipboard)) { replace(clipboard); }
         }
     }
     for (int character = GetCharPressed(); character > 0; character = GetCharPressed()) {
@@ -372,9 +359,7 @@ void drawPlot(int left, int top, int width, int height, std::span<const fil::gui
     }
 
     const auto mouse = GetMousePosition();
-    if (!cursor && CheckCollisionPointRec(mouse, bounds)) {
-        cursor = std::clamp((mouse.x - bounds.x) / bounds.width, 0.0F, 1.0F);
-    }
+    if (!cursor && CheckCollisionPointRec(mouse, bounds)) { cursor = std::clamp((mouse.x - bounds.x) / bounds.width, 0.0F, 1.0F); }
     const auto span = static_cast<std::uint64_t>(seconds) * 1'000'000'000U;
     const float cursor_x = bounds.x + bounds.width * cursor.value_or(1.0F);
     std::optional<Vector2> previous;
@@ -452,16 +437,8 @@ public:
         try {
             pollGpio();
             const bool connected = connection_.update([this](const Frame& frame) { receive(frame); });
-            if (!connected && !closed_) {
-                closed_ = true;
-                status_ = "Connection closed before END";
-                failed_ = true;
-            }
-        } catch (const std::exception& error) {
-            closed_ = true;
-            status_ = error.what();
-            failed_ = true;
-        }
+            if (!connected && !closed_) { closed_ = true; status_ = "Connection closed before END"; failed_ = true; }
+        } catch (const std::exception& error) { closed_ = true; status_ = error.what(); failed_ = true; }
         if (closed_) connection_.close();
     }
 
@@ -478,9 +455,7 @@ public:
         const int state_x = width - 164 - textWidth(state, 13, true);
         DrawCircle(state_x - 10, 23, 3, state_color);
         text(state, state_x, 16, 13, state_color, true);
-        if (button(width - 126, 9, 108, "  Stop", active(), red, ButtonStyle::quiet)) {
-            stopping_ = request(MessageKind::stop, "Stop");
-        }
+        if (button(width - 126, 9, 108, "  Stop", active(), red, ButtonStyle::quiet)) { stopping_ = request(MessageKind::stop, "Stop"); }
         panel(8, 48, rail_width, height - 88);
         panel(trace_left, 48, width - trace_left - 8, height - 88);
         text("  I/O CONTROLS", 18, 59, 13, muted, true);
@@ -544,11 +519,7 @@ private:
             failed_ = false;
             outstanding_.emplace(id, std::move(label));
             return true;
-        } catch (const std::exception& error) {
-            status_ = error.what();
-            failed_ = true;
-            return false;
-        }
+        } catch (const std::exception& error) { status_ = error.what(); failed_ = true; return false; }
     }
 
     void receive(const Frame& frame) {
@@ -567,9 +538,7 @@ private:
             break;
         }
         case MessageKind::targets:
-            if (describe_id_ == 0U || frame.request_id != describe_id_) {
-                throw std::runtime_error("Unexpected TARGETS");
-            }
+            if (describe_id_ == 0U || frame.request_id != describe_id_) { throw std::runtime_error("Unexpected TARGETS"); }
             boards_ = payload.names();
             buses_ = payload.names();
             outstanding_.erase(describe_id_);
@@ -584,11 +553,7 @@ private:
             const auto when = payload.number(8);
             latest_time_ns_ = std::max(latest_time_ns_, when);
             const auto message = payload.text();
-            if (frame.request_id == gpio_request_ && gpio_request_ != 0U) {
-                gpio_request_ = 0U;
-                gpio_unavailable_ = true;
-                break;
-            }
+            if (frame.request_id == gpio_request_ && gpio_request_ != 0U) { gpio_request_ = 0U; gpio_unavailable_ = true; break; }
             const auto request = outstanding_.find(frame.request_id);
             if (request == outstanding_.end()) throw std::runtime_error("Unexpected REPLY");
             failed_ = result != 0U;
@@ -600,9 +565,7 @@ private:
             break;
         }
         case MessageKind::gpio_state:
-            if (gpio_request_ == 0U || frame.request_id != gpio_request_) {
-                throw std::runtime_error("Unexpected GPIO_STATE");
-            }
+            if (gpio_request_ == 0U || frame.request_id != gpio_request_) { throw std::runtime_error("Unexpected GPIO_STATE"); }
             latest_time_ns_ = std::max(latest_time_ns_, payload.number(8));
             gpio_snapshot_ = GpioSnapshot{
                 gpio_target_, static_cast<std::uint32_t>(payload.number(4)),
@@ -640,10 +603,7 @@ private:
                 if (event.type == "adc_sample" && !adc_chosen_ && !boards_.empty()
                     && event.source == boards_[board_] + "." + adcName() && event.annotation) {
                     const auto channel = fil::config::parseUnsigned((*event.annotation)[2]);
-                    if (channel && channel.value() < 20U) {
-                        channel_ = static_cast<std::size_t>(channel.value());
-                        adc_chosen_ = true;
-                    }
+                    if (channel && channel.value() < 20U) { channel_ = static_cast<std::size_t>(channel.value()); adc_chosen_ = true; }
                 }
             }
             if (events_.size() == 512U) events_.pop_front();
@@ -724,9 +684,7 @@ private:
                 + " = " + std::to_string(value), std::move(payload));
         }
 
-        if (have_board) {
-            drawAnnotation(x, 321, TextField::adc_label, adc_label_, boards_[board_] + "." + adc, channel_);
-        }
+        if (have_board) { drawAnnotation(x, 321, TextField::adc_label, adc_label_, boards_[board_] + "." + adc, channel_); }
 
         DrawRectangle(x, 365, width, 1, surface);
         text("GPIO DRIVE", x, 377, 13, teal, true);
@@ -747,9 +705,7 @@ private:
                 + " " + actions[action], std::move(payload));
             next_gpio_poll_ = 0.0;
         }
-        if (have_board) {
-            drawAnnotation(x, 472, TextField::gpio_label, gpio_label_, boards_[board_] + "." + port, pin_);
-        }
+        if (have_board) { drawAnnotation(x, 472, TextField::gpio_label, gpio_label_, boards_[board_] + "." + port, pin_); }
     }
 
     void drawAnnotation(int x, int y, TextField field, LabelEditor& editor, const std::string& source,
@@ -899,11 +855,7 @@ private:
         if (buses_.empty()) { text("No CAN buses in this session", x, 193, 14, muted); return; }
         choices(x, 194, 200, buses_[bus_], bus_, buses_.size());
         const auto& bus = buses_[bus_];
-        if (dbc_bus_ != bus_) {
-            dbc_bus_ = bus_;
-            dbc_path_ = decoders_.path(bus).string();
-            input_focus_ = {};
-        }
+        if (dbc_bus_ != bus_) { dbc_bus_ = bus_; dbc_path_ = decoders_.path(bus).string(); input_focus_ = {}; }
         text("DBC file", x, 245, 13, muted);
         textEntry(x, 266, width - 97, TextField::dbc_path, input_focus_, dbc_path_, 4096U, "Path to a .dbc file");
         if ((button(x + width - 89, 266, 89, "Load", !dbc_path_.empty(), peach)
@@ -959,20 +911,14 @@ private:
             }
             const bool move_up = button(x + width - 93, y + 6, 37, "↑", index > 0U);
             const bool move_down = button(x + width - 48, y + 6, 37, "↓", index + 1U < layout_.order.size());
-            if (move_up || move_down) {
-                std::swap(entry, layout_.order[move_up ? index - 1U : index + 1U]);
-                saveLayout();
-                break;
-            }
+            if (move_up || move_down) { std::swap(entry, layout_.order[move_up ? index - 1U : index + 1U]); saveLayout(); break; }
         }
     }
 
     void drawMonitor(int x, int width, int height) {
         std::array<PaneKind, 3> visible{};
         int count = 0;
-        for (const auto& pane : layout_.order) {
-            if (pane.visible) visible[static_cast<std::size_t>(count++)] = pane.kind;
-        }
+        for (const auto& pane : layout_.order) { if (pane.visible) visible[static_cast<std::size_t>(count++)] = pane.kind; }
         if (count == 0) {
             text("No panes shown", x + 14, 174, 18, foreground, true);
             text("Open Layout to show GPIO, ADC, or CAN.", x + 14, 207, 14, muted);
@@ -1027,11 +973,7 @@ private:
             const int tile_y = y + 43 + (static_cast<int>(pin) / columns) * (tile_height + 4);
             const auto bounds = rect(tile_x, tile_y, tile_width, tile_height);
             const bool hover = CheckCollisionPointRec(GetMousePosition(), bounds);
-            if (hover && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
-                pin_ = pin;
-                can_tab_ = false;
-                input_focus_ = {};
-            }
+            if (hover && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) { pin_ = pin; can_tab_ = false; input_focus_ = {}; }
             const Color fill = hover ? hover_surface : high ? Fade(teal, 0.20F) : crust;
             DrawRectangleRec(bounds, fill);
             DrawRectangleLinesEx(bounds, 1.0F, pin_ == pin ? peach : surface);
@@ -1081,9 +1023,7 @@ private:
         const int bottom = y + height - 29;
         std::vector<fil::gui::PlotPoint> points;
         points.reserve(samples.size());
-        for (const auto& sample : samples) {
-            points.push_back({sample.time_ns, static_cast<double>(sample.value), 0U});
-        }
+        for (const auto& sample : samples) { points.push_back({sample.time_ns, static_cast<double>(sample.value), 0U}); }
         const auto end = samples.empty() ? latest_time_ns_ : samples.back().time_ns;
         drawPlot(left, top, right - left, bottom - top, points, {0.0, 4095.0}, end, 3, lavender, "count");
     }
@@ -1182,11 +1122,7 @@ private:
     std::vector<const fil::gui::CanTraffic*> drawCanLogToolbar(
         const std::string& bus, const fil::devices::Dbc* decoder,
         const std::deque<fil::gui::CanTraffic>& live, int x, int y, int width, Rectangle table, int visible_rows) {
-        if (can_log_bus_ != bus) {
-            can_log_bus_ = bus;
-            held_can_log_.reset();
-            can_scroll_ = 0.0F;
-        }
+        if (can_log_bus_ != bus) { can_log_bus_ = bus; held_can_log_.reset(); can_scroll_ = 0.0F; }
         constexpr std::array names{"All", "TX", "RX"};
         for (std::size_t index = 0; index < names.size(); ++index) {
             const auto direction = static_cast<fil::gui::CanDirection>(index);
@@ -1276,11 +1212,7 @@ private:
             workspace_ = Workspace::signals;
             return;
         }
-        if (signal_plots_.size() == 4U) {
-            status_ = "Remove a plot in Signals before pinning another";
-            failed_ = true;
-            return;
-        }
+        if (signal_plots_.size() == 4U) { status_ = "Remove a plot in Signals before pinning another"; failed_ = true; return; }
         auto& plot = signal_plots_.emplace_back(
             fil::gui::CanSignalPlot{std::move(key), message.name, signal.unit, {}});
         for (const auto& previous : history_.can(frame.bus)) plot.observe(previous, *database);
@@ -1383,9 +1315,7 @@ private:
         const auto count = static_cast<int>(std::ranges::count_if(
             events_, [this](const Event& event) { return matchesFilter(event); }));
         const auto mouse = GetMousePosition();
-        if (CheckCollisionPointRec(mouse, rect(x, first_y, right - x, details_y - first_y))) {
-            scroll_ += GetMouseWheelMove() * 2.0F;
-        }
+        if (CheckCollisionPointRec(mouse, rect(x, first_y, right - x, details_y - first_y))) { scroll_ += GetMouseWheelMove() * 2.0F; }
         scroll_ = std::clamp(scroll_, 0.0F, static_cast<float>(std::max(0, count - rows)));
         const int scroll_rows = static_cast<int>(scroll_);
         int position = std::min(count, rows + scroll_rows);
@@ -1445,9 +1375,7 @@ private:
         return event.type.starts_with(prefixes[filter_]);
     }
 
-    std::string eventLabel(const Event& event) const {
-        return event.annotation ? annotations_.get(*event.annotation) : "";
-    }
+    std::string eventLabel(const Event& event) const { return event.annotation ? annotations_.get(*event.annotation) : ""; }
 
     Connection& connection_;
     fil::gui::CanDecoderPaths default_decoders_;
@@ -1538,10 +1466,7 @@ int main(int argc, char** argv) {
         } else { endpoint.push_back(argv[index]); }
     }
     const auto port = fil::config::parseUnsigned(endpoint.size() == 2U ? endpoint[1] : "5555");
-    if (!port || port.value() == 0U || port.value() > 65535U) {
-        std::cerr << "fil-gui: PORT must be in [1, 65535]\n";
-        return 2;
-    }
+    if (!port || port.value() == 0U || port.value() > 65535U) { std::cerr << "fil-gui: PORT must be in [1, 65535]\n"; return 2; }
     try {
         const auto service = std::to_string(port.value());
         Connection connection(endpoint.empty() ? "127.0.0.1" : endpoint[0], service.c_str());

@@ -102,10 +102,7 @@ void FlashPeripheral::setPageEraseCallback(PageEraseCallback cb) { page_erase_ca
 void FlashPeripheral::setOptionReloadCallback(OptionReloadCallback cb) { option_reload_callback_ = std::move(cb); }
 void FlashPeripheral::setProgramCallback(ProgramCallback cb) { program_callback_ = std::move(cb); }
 
-void FlashPeripheral::clearProgramStage() noexcept {
-    program_stage_ = ProgramStage::idle;
-    staged_program_address_ = staged_low_word_ = 0U;
-}
+void FlashPeripheral::clearProgramStage() noexcept { program_stage_ = ProgramStage::idle; staged_program_address_ = staged_low_word_ = 0U; }
 
 void FlashPeripheral::rejectProgram(
     const std::uint32_t error_bit, const char* const reason, const std::uint32_t address ) {
@@ -167,9 +164,7 @@ void FlashPeripheral::programData(
     }
     if (size == mem::AccessSize::doubleword) {
         if ((address & 7U) != 0U) return rejectProgram(pgaerr, "misaligned_doubleword", address);
-        if (program_stage_ != ProgramStage::idle) {
-            return rejectProgram(pgserr, "doubleword_after_low_word", address);
-        }
+        if (program_stage_ != ProgramStage::idle) { return rejectProgram(pgserr, "doubleword_after_low_word", address); }
         return beginProgram(address, value);
     }
     rejectProgram(sizerr, "unsupported_size", address);
@@ -178,9 +173,7 @@ void FlashPeripheral::programData(
 bool FlashPeripheral::busy() const noexcept { return (registerValue(sr) & busy_bit) != 0U; }
 bool FlashPeripheral::eccCorrectionFlag() const noexcept { return (registerValue(eccr) & eccc) != 0U; }
 bool FlashPeripheral::eccDoubleErrorFlag() const noexcept { return (registerValue(eccr) & eccd) != 0U; }
-std::uint32_t FlashPeripheral::eccErrorAddress() const noexcept {
-    return flash_base_ + (registerValue(eccr) & address_ecc);
-}
+std::uint32_t FlashPeripheral::eccErrorAddress() const noexcept { return flash_base_ + (registerValue(eccr) & address_ecc); }
 
 void FlashPeripheral::injectEccError(const std::uint32_t address, const bool double_error) {
     std::uint32_t next = registerValue(eccr) & ~(eccc | eccd | address_ecc);
@@ -222,15 +215,11 @@ void FlashPeripheral::storeRegister(
         break;
     }
     case keyr:
-        if (advanceKeySequence(key_sequence_, value, flash_key1, flash_key2)) {
-            setRegister(cr, registerValue(cr) & ~lock);
-        }
+        if (advanceKeySequence(key_sequence_, value, flash_key1, flash_key2)) { setRegister(cr, registerValue(cr) & ~lock); }
         setRegister(keyr, 0U);
         break;
     case optkeyr:
-        if (advanceKeySequence(option_key_sequence_, value, opt_key1, opt_key2)) {
-            setRegister(cr, registerValue(cr) & ~option_lock);
-        }
+        if (advanceKeySequence(option_key_sequence_, value, opt_key1, opt_key2)) { setRegister(cr, registerValue(cr) & ~option_lock); }
         setRegister(optkeyr, 0U);
         break;
     case sr:

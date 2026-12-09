@@ -27,9 +27,7 @@ TEST(InlineBufferTest, AppendOnlyListsKeepInlineStorageAndGrowWithoutLosingFixup
         list.push_back({i * 7U, i * 11U});
         EXPECT_EQ(list.size(), i + 1U);
         EXPECT_EQ(list.data() == inline_data, i < 4U);
-        for (std::uint32_t j = 0U; j <= i; ++j) {
-            EXPECT_EQ(list[j].position, j * 7U); EXPECT_EQ(list[j].label, j * 11U);
-        }
+        for (std::uint32_t j = 0U; j <= i; ++j) { EXPECT_EQ(list[j].position, j * 7U); EXPECT_EQ(list[j].label, j * 11U); }
     }
     const auto& view = list;
     std::uint32_t i = 0U;

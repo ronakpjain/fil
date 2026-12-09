@@ -63,9 +63,7 @@ void PaneLayout::save() const {
     if (directory.empty()) throw std::runtime_error("Set HOME or XDG_CONFIG_HOME to save the layout");
     replacePreferenceFile(directory / "panes", [&](std::ostream& output) {
         output << "v1 " << stacked << '\n';
-        for (const auto& pane : order) {
-            output << pane_names[static_cast<std::size_t>(pane.kind)] << ' ' << pane.visible << '\n';
-        }
+        for (const auto& pane : order) { output << pane_names[static_cast<std::size_t>(pane.kind)] << ' ' << pane.visible << '\n'; }
     });
 }
 

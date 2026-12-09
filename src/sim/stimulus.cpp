@@ -46,11 +46,7 @@ const std::string* findField(const TraceRecord& record, const std::string_view n
     return nullptr;
 }
 
-std::string hexId(const std::uint32_t id) {
-    std::ostringstream out;
-    out << "0x" << std::hex << id;
-    return out.str();
-}
+std::string hexId(const std::uint32_t id) { std::ostringstream out; out << "0x" << std::hex << id; return out.str(); }
 
 // Results are parsed eagerly by callers; select the first failure in the
 // order they are listed here so diagnostic precedence is unchanged.
@@ -94,9 +90,7 @@ Result<std::vector<std::uint8_t>> parseBytes(
     const JsonValue& value, const std::filesystem::path& path, const std::string_view key, const std::size_t max_len) {
     auto arr = requireArray(value, path, "key '" + std::string(key) + "'");
     if (!arr) return arr.error();
-    if (arr.value()->size() > max_len) {
-        return configError(path, "key '" + std::string(key) + "' contains too many bytes");
-    }
+    if (arr.value()->size() > max_len) { return configError(path, "key '" + std::string(key) + "' contains too many bytes"); }
     std::vector<std::uint8_t> out;
     out.reserve(arr.value()->size());
     for (const JsonValue& el : *arr.value()) {
@@ -174,9 +168,7 @@ Result<StimulusEvent> parseEvent(const JsonValue& value, const std::filesystem::
         auto ch = requireUnsigned(o, path, "channel");
         auto val = requireUnsigned(o, path, "value");
         if (auto err = firstError(board, inst, ch, val); err) return *err;
-        if (ch.value() > 19U || val.value() > 4095U) {
-            return configError(path, "ADC stimulus requires channel 0..19 and value 0..4095");
-        }
+        if (ch.value() > 19U || val.value() > 4095U) { return configError(path, "ADC stimulus requires channel 0..19 and value 0..4095"); }
         ev.input = AdcStimulus{std::move(board).value(), std::move(inst).value(),
                                static_cast<std::uint8_t>(ch.value()), static_cast<std::uint16_t>(val.value())};
     } else if (type.value() == "usart_rx" || type.value() == "usart") {
@@ -386,12 +378,8 @@ bool matchesExpectation(const Expectation& ex, const TraceRecord& rec) {
     }, ex);
 }
 
-std::uint64_t expectationStartMs(const Expectation& ex) noexcept {
-    return std::visit([](const auto& s) { return s.at_ms; }, ex);
-}
-std::uint64_t expectationWindowMs(const Expectation& ex) noexcept {
-    return std::visit([](const auto& s) { return s.window_ms; }, ex);
-}
+std::uint64_t expectationStartMs(const Expectation& ex) noexcept { return std::visit([](const auto& s) { return s.at_ms; }, ex); }
+std::uint64_t expectationWindowMs(const Expectation& ex) noexcept { return std::visit([](const auto& s) { return s.window_ms; }, ex); }
 
 ExpectationEvaluator::ExpectationEvaluator(TraceRecorder& trace, std::vector<ExpectationCheck> checks) : trace_(&trace) {
     checks_.reserve(checks.size());
@@ -417,9 +405,7 @@ void ExpectationEvaluator::begin(const std::uint64_t now_ns, EventLoop& loop) {
         emit(st, CheckStatus::pending, loop.now());
         const auto deadline = (expectationStartMs(st.check.expectation)
             + expectationWindowMs(st.check.expectation)) * ns_per_ms + 1U;
-        if (deadline > loop.now()) {
-            deadline_events_.push_back(loop.scheduleAt(deadline, [this, deadline] { advance(deadline); }));
-        }
+        if (deadline > loop.now()) { deadline_events_.push_back(loop.scheduleAt(deadline, [this, deadline] { advance(deadline); })); }
     }
     advance(loop.now());
 }
@@ -442,9 +428,7 @@ bool ExpectationEvaluator::transition(CheckState& st, const CheckStatus next) no
 
 void ExpectationEvaluator::advance(const std::uint64_t now_ns) {
     if (lifecycle_ != Lifecycle::running) return;
-    if (loop_ && now_ns != loop_->now()) {
-        throw std::invalid_argument("expectation advance time must equal the event-loop time");
-    }
+    if (loop_ && now_ns != loop_->now()) { throw std::invalid_argument("expectation advance time must equal the event-loop time"); }
     for (auto& st : checks_) {
         if (st.status != CheckStatus::pending) continue;
         const auto end_ns = (expectationStartMs(st.check.expectation)
@@ -455,9 +439,7 @@ void ExpectationEvaluator::advance(const std::uint64_t now_ns) {
 
 void ExpectationEvaluator::finish(const std::uint64_t now_ns) {
     if (lifecycle_ != Lifecycle::running) return;
-    if (loop_ && now_ns != loop_->now()) {
-        throw std::invalid_argument("expectation finish time must equal the event-loop time");
-    }
+    if (loop_ && now_ns != loop_->now()) { throw std::invalid_argument("expectation finish time must equal the event-loop time"); }
     const auto at = loop_ ? loop_->now() : now_ns;
     advance(at);
     for (auto& st : checks_) {
@@ -514,9 +496,7 @@ void ExpectationEvaluator::emit(
         auto f = [&](const std::string_view k) { const auto* p = findField(*matched, k); return p ? *p : std::string{}; };
         fields.emplace_back("matched_type", matched->type);
         fields.emplace_back("matched_source", matched->source);
-        for (const char* k : {"bus", "id", "data", "origin", "pin", "value"}) {
-            fields.emplace_back(std::string("matched_") + k, f(k));
-        }
+        for (const char* k : {"bus", "id", "data", "origin", "pin", "value"}) { fields.emplace_back(std::string("matched_") + k, f(k)); }
         fields.emplace_back("matched_time_ns", std::to_string(matched->time_ns));
     }
     static_cast<void>(trace_->record(time_ns, "expectation/" + st.check.script,

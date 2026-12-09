@@ -56,9 +56,7 @@ void writeRegister(fil::stm32g4::FdcanPeripheral& controller, const std::uint32_
 
 bool hasTraceField(
     const fil::sim::TraceRecord& record, const std::string_view key, const std::string_view value ) {
-    for (const auto& [field_key, field_value] : record.fields) {
-        if (field_key == key && field_value == value) return true;
-    }
+    for (const auto& [field_key, field_value] : record.fields) { if (field_key == key && field_value == value) return true; }
     return false;
 }
 

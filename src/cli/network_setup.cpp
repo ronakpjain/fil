@@ -59,11 +59,7 @@ NetworkSessionLoad loadNetworkSession(
 
     std::vector<sim::ExpectationCheck> expectations;
     auto scheduled = scheduleConfiguredStimuli(network, *world.value(), expectations);
-    if (!scheduled) {
-        err << "fil: " << formatError(scheduled.error()) << '\n';
-        load.exit_code = ExitCode::config_error;
-        return load;
-    }
+    if (!scheduled) { err << "fil: " << formatError(scheduled.error()) << '\n'; load.exit_code = ExitCode::config_error; return load; }
 
     load.session.emplace(NetworkSession{
         std::move(world).value(), std::move(expectations)

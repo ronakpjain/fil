@@ -24,9 +24,7 @@ constexpr auto word = AccessSize::word;
 
 class RccClockTest : public ::testing::Test {
 protected:
-    void write(const std::uint32_t offset, const std::uint32_t value) {
-        ASSERT_TRUE(rcc.write(offset, word, value, {}));
-    }
+    void write(const std::uint32_t offset, const std::uint32_t value) { ASSERT_TRUE(rcc.write(offset, word, value, {})); }
     [[nodiscard]] std::uint32_t read(const std::uint32_t offset) {
         const auto result = rcc.read(offset, word, {});
         EXPECT_TRUE(result);

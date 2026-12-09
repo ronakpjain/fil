@@ -9,9 +9,7 @@
 namespace fil::mem {
 namespace {
 
-Error routeError(std::string message) {
-    return Error{ErrorCategory::invalid_argument, std::move(message), std::nullopt};
-}
+Error routeError(std::string message) { return Error{ErrorCategory::invalid_argument, std::move(message), std::nullopt}; }
 
 } // namespace
 
@@ -89,9 +87,7 @@ BusFault MmioRouter::fault(
 MemoryResult<std::uint64_t> MmioRouter::read(
     const std::uint32_t offset, const AccessSize size, const AccessContext& context ) {
     const std::uint32_t width = byteCount(size);
-    if (!rangeFits(offset, width, window_size_)) {
-        return fault(offset, size, context, "MMIO read is outside the router window");
-    }
+    if (!rangeFits(offset, width, window_size_)) { return fault(offset, size, context, "MMIO read is outside the router window"); }
     if (const Route* route = find(offset, width)) {
         auto result = route->device->read(offset - route->offset, size, context);
         if (!result && result.fault().region.empty()) { result.fault().region = route->name; }
@@ -105,9 +101,7 @@ MemoryResult<std::uint64_t> MmioRouter::read(
 MemoryResult<std::uint64_t> MmioRouter::write(
     const std::uint32_t offset, const AccessSize size, const std::uint64_t value, const AccessContext& context ) {
     const std::uint32_t width = byteCount(size);
-    if (!rangeFits(offset, width, window_size_)) {
-        return fault(offset, size, context, "MMIO write is outside the router window");
-    }
+    if (!rangeFits(offset, width, window_size_)) { return fault(offset, size, context, "MMIO write is outside the router window"); }
     if (const Route* route = find(offset, width)) {
         auto result = route->device->write(offset - route->offset, size, value, context);
         if (!result && result.fault().region.empty()) { result.fault().region = route->name; }

@@ -942,9 +942,7 @@ TEST(NativeJitUnifiedTest, NonSramStackAccessFallsBackWithExactPrefix) {
     }
 
     Machine flash_native(pop_code), flash_ref(pop_code);
-    for (Machine* machine : {&flash_native, &flash_ref}) {
-        machine->cpu->state().msp = machine->cpu->state().r[13] = kFlashSp;
-    }
+    for (Machine* machine : {&flash_native, &flash_ref}) { machine->cpu->state().msp = machine->cpu->state().r[13] = kFlashSp; }
     NativeJit flash_jit;
     const auto frt = runInterpreter(flash_ref, 100U, 10000U, 0U, 1U);
     const auto fgt = runWithJit(flash_native, flash_jit, 100U, 10000U, 0U, 1U);

@@ -111,10 +111,7 @@ Result<std::uint64_t> parseDurationNs(
     } else if (text.size() >= 1U && text.ends_with('s')) {
         number = text.substr(0U, text.size() - 1U);
         multiplier = 1'000'000'000ULL;
-    } else if (text.size() >= 1U && text.ends_with('m')) {
-        number = text.substr(0U, text.size() - 1U);
-        multiplier = 60'000'000'000ULL;
-    }
+    } else if (text.size() >= 1U && text.ends_with('m')) { number = text.substr(0U, text.size() - 1U); multiplier = 60'000'000'000ULL; }
     const auto parsed = config::parseUnsigned(number);
     if (!parsed) {
         return Error{ErrorCategory::invalid_argument,
@@ -170,9 +167,7 @@ Result<PendingCanInjection> parseCanInjection(const std::string_view text) {
     for (std::size_t index = 0; index < byte_count; ++index) {
         const auto high = hexNibble(payload[index * 2U]);
         const auto low = hexNibble(payload[index * 2U + 1U]);
-        if (!high || !low) {
-            return Error{ErrorCategory::invalid_argument, "CAN injection payload is not hexadecimal", std::nullopt};
-        }
+        if (!high || !low) { return Error{ErrorCategory::invalid_argument, "CAN injection payload is not hexadecimal", std::nullopt}; }
         injection.frame.data[index] = static_cast<std::uint8_t>((*high << 4U) | *low);
     }
     injection.frame.dlc = *dlc;

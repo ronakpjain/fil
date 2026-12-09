@@ -35,9 +35,7 @@ Annotations::Labels Annotations::read() const {
         AnnotationKey key;
         std::string label;
         for (auto& part : key) input >> std::quoted(part);
-        if (!(input >> std::quoted(label)) || label.size() > 120U) {
-            throw std::runtime_error("Invalid annotation in " + path_.string());
-        }
+        if (!(input >> std::quoted(label)) || label.size() > 120U) { throw std::runtime_error("Invalid annotation in " + path_.string()); }
         result.insert_or_assign(std::move(key), std::move(label));
     }
     if (!input.eof()) throw std::runtime_error("Cannot read " + path_.string());
@@ -54,9 +52,7 @@ void Annotations::set(const AnnotationKey& key, const std::string& label) {
     std::filesystem::create_directories(path_.parent_path());
     const auto lock_path = path_.string() + ".lock";
     const FileDescriptor lock{::open(lock_path.c_str(), O_CREAT | O_RDWR, 0600)};
-    if (lock.value < 0 || ::flock(lock.value, LOCK_EX) != 0) {
-        throw std::runtime_error("Cannot lock " + path_.string());
-    }
+    if (lock.value < 0 || ::flock(lock.value, LOCK_EX) != 0) { throw std::runtime_error("Cannot lock " + path_.string()); }
 
     auto updated = read();
     if (label.empty()) updated.erase(key);

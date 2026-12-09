@@ -31,11 +31,7 @@ void replacePreferenceFile(const std::filesystem::path& path,
         output.close();
         if (!output) throw std::runtime_error("Cannot write " + path.string());
         std::filesystem::rename(temporary, path);
-    } catch (...) {
-        std::error_code ignored;
-        std::filesystem::remove(temporary, ignored);
-        throw;
-    }
+    } catch (...) { std::error_code ignored; std::filesystem::remove(temporary, ignored); throw; }
 }
 
 } // namespace fil::gui

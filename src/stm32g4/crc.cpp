@@ -14,9 +14,7 @@ void updateCrc(std::uint32_t& crc, const std::uint32_t polynomial,
     // RM0440 §16.3.3: DR subword accesses are right-aligned; feed supplied bytes MSB first.
     for (std::uint32_t i = 0U; i < byte_count; ++i) {
         crc ^= ((data_word >> ((byte_count - 1U - i) * 8U)) & 0xffU) << 24U;
-        for (std::uint32_t bit = 0U; bit < 8U; ++bit) {
-            crc = (crc & 0x80000000U) != 0U ? (crc << 1U) ^ polynomial : (crc << 1U);
-        }
+        for (std::uint32_t bit = 0U; bit < 8U; ++bit) { crc = (crc & 0x80000000U) != 0U ? (crc << 1U) ^ polynomial : (crc << 1U); }
     }
 }
 
@@ -48,11 +46,7 @@ void CrcPeripheral::storeRegister(const std::uint32_t word_offset, std::uint32_t
     }
 }
 
-void CrcPeripheral::onReset() {
-    init_ = registerValue(init_register);
-    poly_ = registerValue(pol_register);
-    crc_ = init_;
-}
+void CrcPeripheral::onReset() { init_ = registerValue(init_register); poly_ = registerValue(pol_register); crc_ = init_; }
 
 void CrcPeripheral::update(const std::uint32_t data_word) { updateCrc(crc_, poly_, data_word, 4U); }
 

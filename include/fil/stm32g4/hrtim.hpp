@@ -117,9 +117,7 @@ public:
         std::uint32_t adc, sim::SimTimeNs time_ns )>;
 
     /** @brief Returns the register offset of timing unit @p unit (0=A .. 5=F). */
-    [[nodiscard]] static constexpr std::uint32_t unitBase(const std::uint32_t unit) noexcept {
-        return firstUnitBase + unit * unitStride;
-    }
+    [[nodiscard]] static constexpr std::uint32_t unitBase(const std::uint32_t unit) noexcept { return firstUnitBase + unit * unitStride; }
 
     explicit HrtimPeripheral(
         std::string name = "HRTIM1", std::uint64_t input_clock_hz = 144'000'000U,

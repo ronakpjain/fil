@@ -29,9 +29,7 @@ struct DecodePattern32 {
 };
 
 /** @brief Tests whether a first halfword introduces a 32-bit Thumb instruction. */
-[[nodiscard]] constexpr bool is32BitThumbPrefix(const std::uint16_t halfword) noexcept {
-    return (halfword & 0xf800U) >= 0xe800U;
-}
+[[nodiscard]] constexpr bool is32BitThumbPrefix(const std::uint16_t halfword) noexcept { return (halfword & 0xf800U) >= 0xe800U; }
 
 /** @brief Decodes one 16-bit Thumb encoding, rejecting reserved forms. */
 [[nodiscard]] std::optional<DecodedInstruction> decode16(std::uint16_t halfword) noexcept;

@@ -155,14 +155,8 @@ void CortexM4::raiseUsageFault(const std::uint32_t cfsr, const std::uint32_t sta
 bool CortexM4::escalateStopReason(
     const StopReason reason, const std::uint32_t pc, const std::uint32_t /*size*/, const DiagnosticSnapshot& diag) noexcept {
     if (!system_) return false;
-    if (reason == StopReason::undefined_instruction) {
-        raiseUsageFault(cortexm::SystemControl::cfsr_undefinstr, pc);
-        return true;
-    }
-    if (reason == StopReason::invalid_state) {
-        raiseUsageFault(cortexm::SystemControl::cfsr_invstate, pc);
-        return true;
-    }
+    if (reason == StopReason::undefined_instruction) { raiseUsageFault(cortexm::SystemControl::cfsr_undefinstr, pc); return true; }
+    if (reason == StopReason::invalid_state) { raiseUsageFault(cortexm::SystemControl::cfsr_invstate, pc); return true; }
     if (reason == StopReason::bus_fault) {
         const bool fetch = diag.bus_fault && diag.bus_fault->context.type == mem::AccessType::instruction_fetch;
         if (fetch) system_->setCfsrBits(cortexm::SystemControl::cfsr_ibuserr);
@@ -263,11 +257,7 @@ FastStepResult CortexM4::stepFast() {
     if (was_in_it && dec->set_flags && suppressImplicitFlagsInIt(dec->kind)) dec->set_flags = false;
 
     StopReason stop = StopReason::step_complete;
-    if (passed) {
-        if (isStoreKind(dec->kind)) state_.exclusive_valid = false;
-        stop = execute(*dec, last_diagnostic_);
-        ++single_generic_;
-    }
+    if (passed) { if (isStoreKind(dec->kind)) state_.exclusive_valid = false; stop = execute(*dec, last_diagnostic_); ++single_generic_; }
 
     const bool precise_fault = !had_exc && state_.pending_exception && *state_.pending_exception >= 3U && *state_.pending_exception <= 6U;
     res.reason = stop;
@@ -317,11 +307,7 @@ RunResult CortexM4::run(const std::uint64_t budget) {
         one = stepFast();
         agg.instructions += one.instructions;
         agg.cycles += one.cycles;
-        if (one.reason != StopReason::step_complete) {
-            agg.reason = one.reason;
-            agg.diagnostic = last_diagnostic_;
-            return agg;
-        }
+        if (one.reason != StopReason::step_complete) { agg.reason = one.reason; agg.diagnostic = last_diagnostic_; return agg; }
     }
     if (budget != 0U) {
         agg.diagnostic.instruction_address = one.instruction_address;

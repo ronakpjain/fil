@@ -99,9 +99,7 @@ constexpr std::array<std::uint32_t, 6> reset_registers{
     ahb1rstr, ahb2rstr, ahb3rstr, apb1rstr1, apb1rstr2, apb2rstr,
 };
 
-bool contains(const auto& regs, const std::uint32_t offset) noexcept {
-    return std::find(regs.begin(), regs.end(), offset) != regs.end();
-}
+bool contains(const auto& regs, const std::uint32_t offset) noexcept { return std::find(regs.begin(), regs.end(), offset) != regs.end(); }
 
 constexpr std::uint32_t setBitIf(
     const std::uint32_t value, const std::uint32_t mask, const bool cond ) noexcept {
@@ -196,9 +194,7 @@ ClockDomain RccPeripheral::clockDomain(const std::string_view name) const {
     const auto it = std::find_if(clock_domains_.begin(), clock_domains_.end(),
         [&normalized](const ClockDomain& d) { return d.name == normalized; });
     if (it != clock_domains_.end()) return *it;
-    if (const ClockNode* node = clockNode(normalized); node != nullptr) {
-        return ClockDomain{normalized, node->hz, node->enabled};
-    }
+    if (const ClockNode* node = clockNode(normalized); node != nullptr) { return ClockDomain{normalized, node->hz, node->enabled}; }
     return ClockDomain{normalized, 0U, false};
 }
 
@@ -234,9 +230,7 @@ bool RccPeripheral::resetAsserted(
     return bit < 32U && ((registerValue(reg) >> bit) & 1U) != 0U;
 }
 
-void RccPeripheral::setWatchdogResetCause(const bool window) {
-    setResetCause(window ? ResetCause::window_watchdog : ResetCause::watchdog);
-}
+void RccPeripheral::setWatchdogResetCause(const bool window) { setResetCause(window ? ResetCause::window_watchdog : ResetCause::watchdog); }
 
 void RccPeripheral::setResetCause(const ResetCause cause) {
     static constexpr std::array<std::uint32_t, 7> bits{
@@ -257,9 +251,7 @@ void RccPeripheral::setHsePresent(const bool present) {
     else if ((registerValue(cr) & hseon) != 0U) setOscillatorEnabled(Oscillator::hse, true);
 }
 
-void RccPeripheral::setClockDiagnosticCallback(ClockDiagnosticCallback cb) {
-    clock_diagnostic_callback_ = std::move(cb);
-}
+void RccPeripheral::setClockDiagnosticCallback(ClockDiagnosticCallback cb) { clock_diagnostic_callback_ = std::move(cb); }
 
 void RccPeripheral::storeRegister(
     const std::uint32_t word_offset, const std::uint32_t previous,
@@ -380,11 +372,7 @@ void RccPeripheral::updateOscillatorTransitions(
 }
 
 void RccPeripheral::setOscillatorEnabled(const Oscillator osc, const bool enabled) {
-    if (!enabled) {
-        oscillatorEvent(osc).cancel();
-        setOscillatorReady(osc, false);
-        return;
-    }
+    if (!enabled) { oscillatorEvent(osc).cancel(); setOscillatorReady(osc, false); return; }
     static constexpr std::array<bool RccPeripheral::*, 6> ready_fields{
         &RccPeripheral::hsi_ready_, &RccPeripheral::hse_ready_, &RccPeripheral::pll_ready_,
         &RccPeripheral::lsi_ready_, &RccPeripheral::lse_ready_, &RccPeripheral::hsi48_ready_,
@@ -440,9 +428,7 @@ bool RccPeripheral::pllConfigurationValid(std::string& reason) const {
 
     const std::uint64_t src_hz = src == 2U ? hsi_hz : hse_hz_;
     const std::uint64_t div_m = ((cfg >> 4U) & 0x0fU) + 1U;
-    if (src_hz < 2'660'000U * div_m || src_hz > 16'000'000U * div_m) {
-        return fail("PLL input is outside the 2.66-16 MHz range");
-    }
+    if (src_hz < 2'660'000U * div_m || src_hz > 16'000'000U * div_m) { return fail("PLL input is outside the 2.66-16 MHz range"); }
     const std::uint64_t mul_n = (cfg >> 8U) & 0x7fU;
     if (mul_n < 8U) return fail("PLLN is outside the supported range");
 
@@ -604,10 +590,7 @@ void RccPeripheral::updateSystemClock() {
     }
 
     setRegister(cfgr, (registerValue(cfgr) & ~0x0cU) | (actual_source << 2U));
-    if (next_clock == 0U || next_clock == system_clock_hz_) {
-        detail::setOperatingSystemClock(system_clock_hz_);
-        return;
-    }
+    if (next_clock == 0U || next_clock == system_clock_hz_) { detail::setOperatingSystemClock(system_clock_hz_); return; }
     system_clock_hz_ = next_clock;
     detail::setOperatingSystemClock(system_clock_hz_);
     traceEvent("clock_change", {{"frequency_hz", std::to_string(system_clock_hz_)}});
@@ -640,9 +623,7 @@ void RccPeripheral::recomputeClockGraph() {
         case 1U: {
             const std::uint32_t cfg = registerValue(pllcfgr);
             const std::uint32_t src = cfg & 0x3U;
-            if (!pll_ready_ || (src != 2U && src != 3U) || (src == 3U && !hse_present_) || ((cfg >> 8U) & 0x7fU) < 8U) {
-                return 0U;
-            }
+            if (!pll_ready_ || (src != 2U && src != 3U) || (src == 3U && !hse_present_) || ((cfg >> 8U) & 0x7fU) < 8U) { return 0U; }
             return pllQClockHz();
         }
         case 2U: return apb1_hz;

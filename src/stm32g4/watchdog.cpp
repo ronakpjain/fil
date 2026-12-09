@@ -156,9 +156,7 @@ std::uint32_t WwdgPeripheral::counterValue() const noexcept {
 std::uint32_t WwdgPeripheral::loadRegister(const std::uint32_t word_offset, const mem::AccessContext&) {
     if (word_offset == 0x00U) return (counterValue() & 0x7fU) | (state_ == State::running ? 0x80U : 0U);
     if (word_offset == 0x08U) {
-        if ((registerValue(0x04) & (1U << 9U)) == 0U && (counterValue() & 0x7fU) <= 0x40U) {
-            setRegister(0x08, registerValue(0x08) | 1U);
-        }
+        if ((registerValue(0x04) & (1U << 9U)) == 0U && (counterValue() & 0x7fU) <= 0x40U) { setRegister(0x08, registerValue(0x08) | 1U); }
         return registerValue(0x08) & 1U;
     }
     return registerValue(word_offset);

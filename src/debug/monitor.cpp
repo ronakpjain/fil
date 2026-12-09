@@ -80,9 +80,7 @@ std::string registerCell(const std::string_view name, const std::uint32_t value)
 }
 
 /** @brief Renders an unknown-register diagnostic. */
-std::string unknownRegister(const std::string_view name) {
-    return "error: unknown register '" + std::string(name) + "'\n";
-}
+std::string unknownRegister(const std::string_view name) { return "error: unknown register '" + std::string(name) + "'\n"; }
 
 std::string infoText(sim::Board& board, const bool running) {
     std::string text;
@@ -176,27 +174,18 @@ bool readItem(
     const mem::AccessContext context{mem::AccessType::debug, 0U};
     if (width == 4U) {
         const auto result = board.memory().read32(address, context);
-        if (!result) {
-            error = "error: read failed at " + hex32(address) + ": " + result.fault().message + "\n";
-            return false;
-        }
+        if (!result) { error = "error: read failed at " + hex32(address) + ": " + result.fault().message + "\n"; return false; }
         value = result.value();
         return true;
     }
     if (width == 2U) {
         const auto result = board.memory().read16(address, context);
-        if (!result) {
-            error = "error: read failed at " + hex32(address) + ": " + result.fault().message + "\n";
-            return false;
-        }
+        if (!result) { error = "error: read failed at " + hex32(address) + ": " + result.fault().message + "\n"; return false; }
         value = result.value();
         return true;
     }
     const auto result = board.memory().read8(address, context);
-    if (!result) {
-        error = "error: read failed at " + hex32(address) + ": " + result.fault().message + "\n";
-        return false;
-    }
+    if (!result) { error = "error: read failed at " + hex32(address) + ": " + result.fault().message + "\n"; return false; }
     value = result.value();
     return true;
 }
@@ -245,9 +234,7 @@ std::string memoryText(
                 ascii.push_back(character >= 0x20U && character < 0x7fU ? static_cast<char>(character) : '.');
             }
         }
-        for (std::uint32_t item = items; item < items_per_row; ++item) {
-            hex_part += std::string(width * 2U + 1U, ' ');
-        }
+        for (std::uint32_t item = items; item < items_per_row; ++item) { hex_part += std::string(width * 2U + 1U, ' '); }
         while (ascii.size() < bytes_per_row) ascii.push_back(' ');
         text += hex32(row_address) + ":" + hex_part + "  " + ascii + "\n";
         index += items;
@@ -258,10 +245,7 @@ std::string memoryText(
 std::string toCrlf(const std::string_view text) {
     std::string converted;
     converted.reserve(text.size() + text.size() / 16U + 2U);
-    for (const char character : text) {
-        if (character == '\n') converted += "\r\n";
-        else converted.push_back(character);
-    }
+    for (const char character : text) { if (character == '\n') converted += "\r\n"; else converted.push_back(character); }
     return converted;
 }
 
@@ -366,11 +350,7 @@ private:
     }
 
     void handleDataByte(Client& client, const std::uint8_t byte, const bool running) {
-        if (byte == static_cast<std::uint8_t>('\r')) {
-            executeLine(client, running);
-            client.skip_line_feed = true;
-            return;
-        }
+        if (byte == static_cast<std::uint8_t>('\r')) { executeLine(client, running); client.skip_line_feed = true; return; }
         if (byte == static_cast<std::uint8_t>('\n')) {
             if (client.skip_line_feed) { client.skip_line_feed = false; return; }
             executeLine(client, running);
@@ -381,18 +361,11 @@ private:
             if (!client.line.empty()) { client.line.pop_back(); if (client.echo) queueText(client, "\b \b"); }
             return;
         }
-        if (byte == 0x03U) {
-            client.line.clear();
-            if (client.echo) queueText(client, "^C\r\n");
-            return;
-        }
+        if (byte == 0x03U) { client.line.clear(); if (client.echo) queueText(client, "^C\r\n"); return; }
         if (byte >= 0x20U && byte < 0x7fU) {
             if (client.line.size() >= 512U) client.line.clear();
             client.line.push_back(static_cast<char>(byte));
-            if (client.echo) {
-                const char character = static_cast<char>(byte);
-                queueText(client, std::string_view(&character, 1U));
-            }
+            if (client.echo) { const char character = static_cast<char>(byte); queueText(client, std::string_view(&character, 1U)); }
         }
     }
 
@@ -463,9 +436,7 @@ MonitorReply executeMonitorCommand(
         }
         return {text + "\n"};
     }
-    if (command == "mdw" || command == "mdh" || command == "mdb") {
-        return {memoryText(board, command, tokens, running)};
-    }
+    if (command == "mdw" || command == "mdh" || command == "mdb") { return {memoryText(board, command, tokens, running)}; }
     if (command == "mww" || command == "mwh" || command == "mwb") {
         if (running) return {"error: target is running; writes require a stopped target\n"};
         if (tokens.size() < 3U) { return {"error: " + std::string(command) + " requires an address and a value\n"}; }
@@ -495,9 +466,7 @@ MonitorReply executeMonitorCommand(
         return {"target halted\n"};
     }
     if (command == "reset") {
-        if (tokens.size() >= 2U && tokens[1] != "halt" && tokens[1] != "init") {
-            return {"error: reset accepts 'halt' or 'init'\n"};
-        }
+        if (tokens.size() >= 2U && tokens[1] != "halt" && tokens[1] != "init") { return {"error: reset accepts 'halt' or 'init'\n"}; }
         if (running) return {"error: target is running; reset requires a stopped target\n"};
         const auto result = board.reset();
         if (!result) { return {"error: reset failed: " + formatError(result.error()) + "\n"}; }

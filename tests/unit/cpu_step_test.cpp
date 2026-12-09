@@ -74,9 +74,7 @@ protected:
         prepare(cpu);
     }
 
-    void load(const std::initializer_list<std::uint16_t> code) {
-        ASSERT_TRUE(bus.loadBytes(flash_base, halfwords(code)).hasValue());
-    }
+    void load(const std::initializer_list<std::uint16_t> code) { ASSERT_TRUE(bus.loadBytes(flash_base, halfwords(code)).hasValue()); }
 
     fil::mem::MemoryBus bus;
     fil::cpu::CortexM4 cpu{bus};

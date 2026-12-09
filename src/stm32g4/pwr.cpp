@@ -153,10 +153,7 @@ std::uint32_t PwrPeripheral::wakeupFlags() const noexcept { return registerValue
 
 bool PwrPeripheral::enterLowPower() {
     if (low_power_) return false;
-    if ((registerValue(cr1) & lpms_mask) == 2U) {
-        traceEvent("power_mode_rejected", {{"mode", "reserved_lpms_010"}});
-        return false;
-    }
+    if ((registerValue(cr1) & lpms_mask) == 2U) { traceEvent("power_mode_rejected", {{"mode", "reserved_lpms_010"}}); return false; }
     low_power_mode_ = configuredLowPowerMode();
     low_power_ = true;
     if (low_power_mode_ == LowPowerMode::standby) {

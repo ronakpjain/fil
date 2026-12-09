@@ -25,9 +25,7 @@ Error configError(std::string message, const std::filesystem::path& source = {})
     return Error{ErrorCategory::config, std::move(message), std::move(context)};
 }
 
-Error argumentError(std::string message) {
-    return Error{ErrorCategory::invalid_argument, std::move(message), std::nullopt};
-}
+Error argumentError(std::string message) { return Error{ErrorCategory::invalid_argument, std::move(message), std::nullopt}; }
 
 void initializeSnapshot(
     WorldBoardRunResult& output, Board& board, const SimTimeNs now, const std::uint32_t adc_decimation ) {
@@ -127,16 +125,12 @@ Result<void> World::initialize(const bool strict_mmio) {
         return configError("unsupported network schema version", config_.source_path);
     }
     if (config_.name.empty()) { return configError("network name is empty", config_.source_path); }
-    if (config_.board_paths.empty()) {
-        return configError("network must contain at least one board", config_.source_path);
-    }
+    if (config_.board_paths.empty()) { return configError("network must contain at least one board", config_.source_path); }
 
     buses_.reserve(config_.buses.size());
     for (const config::CanBusConfig& bus_config : config_.buses) {
         if (bus_config.name.empty()) { return configError("CAN bus name is empty", config_.source_path); }
-        if (bus_config.bitrate == 0U) {
-            return configError("CAN bus '" + bus_config.name + "' has a zero bitrate", config_.source_path);
-        }
+        if (bus_config.bitrate == 0U) { return configError("CAN bus '" + bus_config.name + "' has a zero bitrate", config_.source_path); }
         if (canBus(bus_config.name) != nullptr) {
             return configError("duplicate CAN bus name '" + bus_config.name + "'", config_.source_path);
         }
@@ -373,9 +367,7 @@ Result<WorldRunResult> World::runIndependent(const WorldRunOptions& options) {
         }
 
         for (std::size_t i = 0U; i < boards_.size(); ++i) {
-            if (lane_dispatches[i] != 0U && output.boards[i].result.reason != BoardStopReason::time_budget) {
-                runnable.set(i, false);
-            }
+            if (lane_dispatches[i] != 0U && output.boards[i].result.reason != BoardStopReason::time_budget) { runnable.set(i, false); }
         }
         failed = std::any_of(output.boards.begin(), output.boards.end(),
             [](const auto& b) { return !b.result.succeeded(); });
@@ -449,12 +441,8 @@ Result<WorldRunResult> World::run(const WorldRunOptions& options) {
     if (options.detect_spin && options.spin_threshold == 0U) {
         return argumentError("world spin threshold must be nonzero when spin detection is enabled");
     }
-    if (options.cross_board_window_ns != 0U && !options.trace_instructions && !options.detect_spin) {
-        return runIndependent(options);
-    }
-    if (options.window_control) {
-        return argumentError("window controls require independent scheduling without diagnostics");
-    }
+    if (options.cross_board_window_ns != 0U && !options.trace_instructions && !options.detect_spin) { return runIndependent(options); }
+    if (options.window_control) { return argumentError("window controls require independent scheduling without diagnostics"); }
 
     auto event_loop_exclusive = event_loop_.useExclusiveExecution();
     WorldRunResult output;
@@ -539,10 +527,7 @@ Result<WorldRunResult> World::run(const WorldRunOptions& options) {
             if (const auto loop = board.observeLoopBoundary(res, out.result.instructions, out.result.cycles)) {
                 if (state.spin_pc && *state.spin_pc == loop->boundary_pc) {
                     state.spin_instructions += loop->instructions_per_iteration;
-                } else {
-                    state.spin_pc = loop->boundary_pc;
-                    state.spin_instructions = loop->instructions_per_iteration;
-                }
+                } else { state.spin_pc = loop->boundary_pc; state.spin_instructions = loop->instructions_per_iteration; }
                 if (state.spin_instructions >= options.spin_threshold) {
                     stopBoard(out, board, BoardStopReason::spin_detected,
                         "exact-state loop at " + hex32(loop->boundary_pc), at);
@@ -647,9 +632,7 @@ Result<WorldRunResult> World::run(const WorldRunOptions& options) {
                     if (advanced_any) {
                         ++output.rounds;
                         if (earliest_after == std::numeric_limits<SimTimeNs>::max()) {
-                            for (const auto& st : states) {
-                                latest_stopped = std::max(latest_stopped, st.ready_time_ns);
-                            }
+                            for (const auto& st : states) { latest_stopped = std::max(latest_stopped, st.ready_time_ns); }
                         }
                         const SimTimeNs advance_to = earliest_after != std::numeric_limits<SimTimeNs>::max()
                             ? earliest_after : latest_stopped;
@@ -736,10 +719,7 @@ Result<WorldRunResult> World::run(const WorldRunOptions& options) {
             next_time = *next_ev;
             have_next = true;
         }
-        if (!still_in_flight && deadline != 0U && (!have_next || deadline < next_time)) {
-            next_time = deadline;
-            have_next = true;
-        }
+        if (!still_in_flight && deadline != 0U && (!have_next || deadline < next_time)) { next_time = deadline; have_next = true; }
         if (!have_next) break;
 
         if (next_time > now) {
@@ -795,10 +775,7 @@ Result<WorldRunResult> World::run(const WorldRunOptions& options) {
     } else if (any_budget) {
         output.reason = WorldStopReason::instruction_budget;
         output.message = "board instruction budget exhausted";
-    } else {
-        output.reason = WorldStopReason::all_boards_stopped;
-        output.message = "all boards reached terminal execution boundaries";
-    }
+    } else { output.reason = WorldStopReason::all_boards_stopped; output.message = "all boards reached terminal execution boundaries"; }
 
     static_cast<void>(trace_.record(output.end_time_ns, config_.name, "world_stop",
         {{"reason", std::string(worldStopReasonName(output.reason))},

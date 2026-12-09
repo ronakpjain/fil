@@ -35,9 +35,7 @@ void writeWord(fil::mem::MmioDevice& device, const std::uint32_t offset,
     EXPECT_TRUE(device.write(offset, fil::mem::AccessSize::word, value, {}).hasValue()) << "writes FDCAN word";
 }
 
-void startController(fil::stm32g4::FdcanPeripheral& controller) {
-    writeWord(controller, fil::stm32g4::FdcanPeripheral::cccrOffset, 0U);
-}
+void startController(fil::stm32g4::FdcanPeripheral& controller) { writeWord(controller, fil::stm32g4::FdcanPeripheral::cccrOffset, 0U); }
 
 void startControllerWithFd(fil::stm32g4::FdcanPeripheral& controller,
                            const std::uint32_t extra = 0U) {
@@ -71,9 +69,7 @@ void storeTxElement(fil::stm32g4::FdcanMessageRam& ram, const std::uint32_t slic
     }
 }
 
-void runFor(fil::sim::EventLoop& loop, const fil::sim::SimTimeNs duration) {
-    static_cast<void>(loop.runDueEvents(loop.now() + duration));
-}
+void runFor(fil::sim::EventLoop& loop, const fil::sim::SimTimeNs duration) { static_cast<void>(loop.runDueEvents(loop.now() + duration)); }
 
 void expectRxFifoFill(fil::stm32g4::FdcanPeripheral& controller, const std::uint32_t offset,
                       const std::uint32_t fill) {
@@ -864,9 +860,7 @@ TEST(FdcanTest, ClassicAndFdPayloadsRoundTripThroughMessageRam) {
               0x04030201U);
 
     std::vector<std::uint8_t> fd_data(64U);
-    for (std::uint32_t index = 0; index < fd_data.size(); ++index) {
-        fd_data[index] = static_cast<std::uint8_t>(0x80U + index);
-    }
+    for (std::uint32_t index = 0; index < fd_data.size(); ++index) { fd_data[index] = static_cast<std::uint8_t>(0x80U + index); }
     storeTxElement(ram, 0U, 1U, 0x222U, 15U, fd_data, false, false, true, true);
     writeWord(sender, fil::stm32g4::FdcanPeripheral::txbarOffset, 1U << 1U);
     runFor(loop, 2'000'000U);
@@ -1319,9 +1313,7 @@ TEST(FdcanTest, FdoeAndBrseGateTransmittedFrameFormat) {
             if (record.direction == fil::devices::CanTraceRecord::Direction::transmit) transmitted = record.frame;
         });
         std::vector<std::uint8_t> payload(64U);
-        for (std::uint32_t index = 0; index < payload.size(); ++index) {
-            payload[index] = static_cast<std::uint8_t>(index);
-        }
+        for (std::uint32_t index = 0; index < payload.size(); ++index) { payload[index] = static_cast<std::uint8_t>(index); }
         storeTxElement(ram, 0U, 0U, 0x123U, 15U, payload, false, false, true, true);
         writeWord(sender, fil::stm32g4::FdcanPeripheral::txbarOffset, 1U);
         runFor(loop, 2'000'000U);

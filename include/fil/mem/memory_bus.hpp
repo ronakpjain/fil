@@ -29,9 +29,7 @@ namespace detail {
 [[nodiscard]] constexpr std::uint64_t decodeLittleEndianBytes(
     const std::uint8_t* bytes, const std::size_t width ) noexcept {
     std::uint64_t value = 0U;
-    for (std::size_t index = 0U; index < width; ++index) {
-        value |= static_cast<std::uint64_t>(bytes[index]) << (index * 8U);
-    }
+    for (std::size_t index = 0U; index < width; ++index) { value |= static_cast<std::uint64_t>(bytes[index]) << (index * 8U); }
     return value;
 }
 } // namespace detail

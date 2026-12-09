@@ -43,9 +43,7 @@ constexpr std::array<std::string_view, 23> register_names{
     "xpsr", "msp", "psp", "primask", "basepri", "faultmask", "control",
 };
 
-Error error(const ErrorCategory category, std::string message) {
-    return Error{category, std::move(message), std::nullopt};
-}
+Error error(const ErrorCategory category, std::string message) { return Error{category, std::move(message), std::nullopt}; }
 
 std::string hex32(const std::uint32_t value) { return fil::hexValue(value, 8U); }
 
@@ -252,9 +250,7 @@ std::string openOcdRegisterName(const std::string_view canonical) {
 Result<std::uint32_t> parseMarker(
     const std::string_view output, const std::string_view marker ) {
     const std::size_t marker_at = output.find(marker);
-    if (marker_at == std::string_view::npos) {
-        return error(ErrorCategory::parse, "OpenOCD output omitted marker " + std::string(marker));
-    }
+    if (marker_at == std::string_view::npos) { return error(ErrorCategory::parse, "OpenOCD output omitted marker " + std::string(marker)); }
     const std::size_t line_end = output.find('\n', marker_at);
     const std::string_view line = output.substr(marker_at, line_end - marker_at);
     const std::size_t value_at = line.rfind("0x");
@@ -265,9 +261,7 @@ Result<std::uint32_t> parseMarker(
     const std::string_view digits = line.substr(value_at + 2U);
     std::uint32_t value = 0U;
     const auto parsed = std::from_chars(digits.data(), digits.data() + digits.size(), value, 16);
-    if (parsed.ec != std::errc{}) {
-        return error(ErrorCategory::parse, "invalid OpenOCD marker value: " + std::string(line));
-    }
+    if (parsed.ec != std::errc{}) { return error(ErrorCategory::parse, "invalid OpenOCD marker value: " + std::string(line)); }
     return value;
 }
 
@@ -328,9 +322,7 @@ Result<Snapshot> captureEmulator(
         std::uint32_t value = state.r[index];
         // OpenOCD reports PC at the BKPT instruction, while normal execution
         // state already points past it. Preserve the common halted-boundary view.
-        if (index == 15U && result.reason == sim::BoardStopReason::breakpoint) {
-            value = result.diagnostic.instruction_address;
-        }
+        if (index == 15U && result.reason == sim::BoardStopReason::breakpoint) { value = result.diagnostic.instruction_address; }
         snapshot.registers.push_back({"r" + std::to_string(index), value});
     }
     snapshot.registers.push_back({"xpsr", state.xpsr});
@@ -389,9 +381,7 @@ Result<Snapshot> captureStlink(
     if (options.serial) script << "adapter serial " << *options.serial << "\n";
     script << "adapter speed 1800\n" << "init\n" << "reset halt\n" << "set fil_chip_id [mrw 0xe0042000]\n"
            << "echo FIL_CHIP_ID=$fil_chip_id\n" << "if {[expr {$fil_chip_id & 0x0fff}] != 0x0469} { error \"unexpected target chip\" }\n";
-    if (options.flash) {
-        script << "flash write_image erase " << elf_word.value() << "\n" << "verify_image " << elf_word.value() << "\n";
-    }
+    if (options.flash) { script << "flash write_image erase " << elf_word.value() << "\n" << "verify_image " << elf_word.value() << "\n"; }
     script << "reset halt\n";
     if (options.stop_address) { script << "bp " << hex32(*options.stop_address) << " 2 hw\n"; }
     script << "resume\n" << "wait_halt " << options.timeout.count() << "\n";
@@ -410,9 +400,7 @@ Result<Snapshot> captureStlink(
     const auto process = runProcess(
         {options.openocd.string(), "-f", script_path.string()}, options.timeout + std::chrono::seconds(5) );
     if (!process) return process.error();
-    if (process.value().timed_out) {
-        return error(ErrorCategory::runtime, "OpenOCD timed out while waiting for the target");
-    }
+    if (process.value().timed_out) { return error(ErrorCategory::runtime, "OpenOCD timed out while waiting for the target"); }
     if (process.value().exit_code != 0) {
         return error(ErrorCategory::runtime, "OpenOCD capture failed (exit "
             + std::to_string(process.value().exit_code) + "):\n" + process.value().text);
@@ -466,9 +454,7 @@ Comparison compare(
         }
     }
     for (const MemoryValue& right : hardware.memory) {
-        if (findMemory(emulator, right.range) == nullptr) {
-            result.memory_differences.push_back({right.range, {}, right.bytes});
-        }
+        if (findMemory(emulator, right.range) == nullptr) { result.memory_differences.push_back({right.range, {}, right.bytes}); }
     }
     return result;
 }

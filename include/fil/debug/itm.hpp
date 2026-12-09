@@ -97,11 +97,7 @@ public:
     }
 
     /** @brief Returns and clears every coalesced run collected so far. */
-    [[nodiscard]] std::vector<ItmRun> takeItm() {
-        std::vector<ItmRun> taken;
-        taken.swap(runs_);
-        return taken;
-    }
+    [[nodiscard]] std::vector<ItmRun> takeItm() { std::vector<ItmRun> taken; taken.swap(runs_); return taken; }
 
     /** @brief Gets immutable coalesced runs without clearing them. */
     [[nodiscard]] const std::vector<ItmRun>& runs() const noexcept { return runs_; }
@@ -223,9 +219,7 @@ public:
         const auto port = static_cast<std::uint8_t>(offset / 4U);
         std::array<std::uint8_t, 4> bytes{};
         const auto width = static_cast<std::size_t>(size);
-        for (std::size_t index = 0U; index < width; ++index) {
-            bytes[index] = static_cast<std::uint8_t>(value >> (index * 8U));
-        }
+        for (std::size_t index = 0U; index < width; ++index) { bytes[index] = static_cast<std::uint8_t>(value >> (index * 8U)); }
         const sim::SimTimeNs now = clock_ == nullptr ? 0U : clock_->now();
         auto emitted = stimulus_.write(port, std::span<const std::uint8_t>(bytes.data(), width), now);
         if (!emitted) {

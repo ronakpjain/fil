@@ -68,9 +68,7 @@ private:
         JsonValue::Object object;
         if (consume('}')) { return JsonValue{std::move(object)}; }
  while (true) {
-            if (position_ == input_.size() || input_[position_] != '"') {
-                return makeError("expected a quoted object key");
-            }
+            if (position_ == input_.size() || input_[position_] != '"') { return makeError("expected a quoted object key"); }
             auto key = parseString();
             if (!key) { return key.error(); }
             for (const auto& [existing, value] : object) {
@@ -114,9 +112,7 @@ private:
         while (position_ < input_.size()) {
             const char character = input_[position_++];
             if (character == '"') { return result; }
-            if (static_cast<std::uint8_t>(character) < 0x20U) {
-                return makeError("unescaped control character in string");
-            }
+            if (static_cast<std::uint8_t>(character) < 0x20U) { return makeError("unescaped control character in string"); }
             if (character != '\\') { result.push_back(character); continue; }
             if (position_ == input_.size()) { return makeError("unterminated string escape"); }
             const char escaped = input_[position_++];
@@ -160,9 +156,7 @@ private:
                 value |= static_cast<std::uint32_t>(digit - 'A' + 10);
             } else { return makeError("invalid Unicode escape"); }
         }
-        if (value >= 0xd800U && value <= 0xdfffU) {
-            return makeError("Unicode surrogate pairs are not supported in config files");
-        }
+        if (value >= 0xd800U && value <= 0xdfffU) { return makeError("Unicode surrogate pairs are not supported in config files"); }
         return value;
     }
 
@@ -183,9 +177,7 @@ private:
     /// @brief Parses a config-supported unsigned JSON integer.
     Result<JsonValue> parseNumber() {
         const std::size_t begin = position_;
-        while (position_ < input_.size() && std::isdigit(static_cast<std::uint8_t>(input_[position_])) != 0) {
-            ++position_;
-        }
+        while (position_ < input_.size() && std::isdigit(static_cast<std::uint8_t>(input_[position_])) != 0) { ++position_; }
         if (position_ < input_.size() && (input_[position_] == '.' || input_[position_] == 'e' || input_[position_] == 'E')) {
             return makeError("configuration numbers must be unsigned integers");
         }
@@ -359,9 +351,7 @@ static Result<void> validateSchema(const JsonValue::Object& object, const std::f
 static Result<std::filesystem::path> absoluteNormalized(const std::filesystem::path& path) {
     std::error_code error;
     auto absolute = std::filesystem::absolute(path, error);
-    if (error) {
-        return Error{ErrorCategory::io, "unable to resolve absolute path: " + error.message(), SourceContext{path, 0, 0}};
-    }
+    if (error) { return Error{ErrorCategory::io, "unable to resolve absolute path: " + error.message(), SourceContext{path, 0, 0}}; }
     return absolute.lexically_normal();
 }
 
@@ -428,9 +418,7 @@ Result<void> parseFields(const JsonValue::Object& object, const std::filesystem:
         if (raw == nullptr) continue;
         std::string qualified;
         std::string_view label = spec.key;
-        if (spec.qualified && owner) {
-            qualified = std::string(*owner) + "." + std::string(spec.key); label = qualified;
-        }
+        if (spec.qualified && owner) { qualified = std::string(*owner) + "." + std::string(spec.key); label = qualified; }
         auto parsed = std::visit([&](auto* dest) -> Result<void> {
             using Dest = std::remove_pointer_t<decltype(dest)>;
             if constexpr (std::is_same_v<Dest, std::uint32_t> || std::is_same_v<Dest, std::optional<std::uint32_t>>) {
@@ -595,9 +583,7 @@ Result<std::vector<AdcConfig>> parseAdc(const JsonValue& value, const std::files
         config.instance = instance;
         for (const auto& [channel_name, source] : *channels.value()) {
             auto channel = parseUnsigned(channel_name);
-            if (!channel || channel.value() > 31U) {
-                return configError(path, "ADC channel name must be an integer from 0 through 31");
-            }
+            if (!channel || channel.value() > 31U) { return configError(path, "ADC channel name must be an integer from 0 through 31"); }
             auto parsed = parseAdcChannel(*source, path, instance + ".channels." + channel_name);
             if (!parsed) return parsed.error();
             config.channels.emplace(static_cast<std::uint8_t>(channel.value()), std::move(parsed).value());
@@ -641,10 +627,7 @@ Result<std::vector<SpiConfig>> parseSpi(const JsonValue& value, const std::files
     } else if (suffix == 'M' || suffix == 'm') { multiplier = 1024 * 1024; digits.remove_suffix(1); }
     if (digits.empty()) { return Error{ErrorCategory::invalid_argument, "numeric value has no digits", std::nullopt}; }
  std::int32_t base = 10;
-    if (digits.size() >= 2 && digits[0] == '0' && (digits[1] == 'x' || digits[1] == 'X')) {
-        base = 16;
-        digits.remove_prefix(2);
-    }
+    if (digits.size() >= 2 && digits[0] == '0' && (digits[1] == 'x' || digits[1] == 'X')) { base = 16; digits.remove_prefix(2); }
     if (digits.empty()) { return Error{ErrorCategory::invalid_argument, "numeric value has no digits", std::nullopt}; }
  std::uint64_t value = 0;
     const auto conversion = std::from_chars(digits.data(), digits.data() + digits.size(), value, base);

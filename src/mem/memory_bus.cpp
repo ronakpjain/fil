@@ -59,10 +59,7 @@ MemoryBus::~MemoryBus() = default;
 MemoryBus::MemoryBus(MemoryBus&&) noexcept = default;
 MemoryBus& MemoryBus::operator=(MemoryBus&&) noexcept = default;
 
-void MemoryBus::setAccessWatchLog(const bool enabled) noexcept {
-    access_watch_log_enabled_ = enabled;
-    access_watch_log_.clear();
-}
+void MemoryBus::setAccessWatchLog(const bool enabled) noexcept { access_watch_log_enabled_ = enabled; access_watch_log_.clear(); }
 
 void MemoryBus::storeBackedBytes(
     Region& region, const std::uint32_t address, const std::uint32_t width, const std::uint64_t value ) noexcept {
@@ -122,9 +119,7 @@ Result<void> MemoryBus::mapFlash(
 
 Result<void> MemoryBus::mapAlias(
     const std::uint32_t alias_base, const std::uint32_t target_base, const std::uint32_t size, std::string name ) {
-    if (!validRange(target_base, size)) {
-        return mapError("alias '" + name + "' has an empty or wrapping target range");
-    }
+    if (!validRange(target_base, size)) { return mapError("alias '" + name + "' has an empty or wrapping target range"); }
     const Region* target = find(target_base);
     if (target == nullptr || !target->containsRange(target_base, size)) {
         return mapError("alias '" + name + "' target range is not contained in one mapped region");
@@ -154,9 +149,7 @@ const MemoryBus::Region* MemoryBus::find(const std::uint32_t address) const {
     return region->contains(address) ? region : nullptr;
 }
 
-MemoryBus::Region* MemoryBus::find(const std::uint32_t address) {
-    return const_cast<Region*>(std::as_const(*this).find(address));
-}
+MemoryBus::Region* MemoryBus::find(const std::uint32_t address) { return const_cast<Region*>(std::as_const(*this).find(address)); }
 
 Result<void> MemoryBus::loadBytes(
     const std::uint32_t address, const std::span<const std::uint8_t> bytes ) {
@@ -254,9 +247,7 @@ MemoryResult<std::uint64_t> MemoryBus::read(
             "memory read wraps target address space");
     }
     const Region* region = find(address);
-    if (region == nullptr) {
-        return makeFault(BusFaultReason::unmapped, address, size, context, {}, "read from unmapped memory");
-    }
+    if (region == nullptr) { return makeFault(BusFaultReason::unmapped, address, size, context, {}, "read from unmapped memory"); }
     if (!region->containsRange(address, width)) {
         return makeFault(BusFaultReason::cross_region, address, size, context, region->info.name,
             "memory read crosses a region boundary");
@@ -315,9 +306,7 @@ MemoryResult<std::uint64_t> MemoryBus::write(
             "memory write wraps target address space");
     }
     Region* region = find(address);
-    if (region == nullptr) {
-        return makeFault(BusFaultReason::unmapped, address, size, context, {}, "write to unmapped memory");
-    }
+    if (region == nullptr) { return makeFault(BusFaultReason::unmapped, address, size, context, {}, "write to unmapped memory"); }
     if (!region->containsRange(address, width)) {
         return makeFault(BusFaultReason::cross_region, address, size, context, region->info.name,
             "memory write crosses a region boundary");
@@ -398,9 +387,7 @@ bool MemoryBus::tryFastRead(
     const std::uint32_t width = byteCount(size);
     if (!validRange(address, width)) return false;
     const Region* region = find(address);
-    if (region == nullptr || !region->canReadBacked(address, width, context.type == AccessType::instruction_fetch)) {
-        return false;
-    }
+    if (region == nullptr || !region->canReadBacked(address, width, context.type == AccessType::instruction_fetch)) { return false; }
     chargeCpuData(address, size, context);
     const std::size_t offset = address - region->info.base;
     value_out = detail::decodeLittleEndianBytes(region->bytes.data() + offset, width);
@@ -423,9 +410,7 @@ bool MemoryBus::tryFastWrite(
     const std::uint32_t width = byteCount(size);
     if (!validRange(address, width)) return false;
     Region* region = find(address);
-    if (region == nullptr || !region->canWriteBacked(address, width) || interceptsFlashStore(*region, context)) {
-        return false;
-    }
+    if (region == nullptr || !region->canWriteBacked(address, width) || interceptsFlashStore(*region, context)) { return false; }
     chargeCpuData(address, size, context);
     if (watchingGuest(context)) recordBackedWatchWrite(*region, address, width, value, context);
     storeBackedBytes(*region, address, width, value);

@@ -29,9 +29,7 @@ void writeWord(
         offset, fil::mem::AccessSize::word, value, write_context ).hasValue()) << "writes HRTIM word 0x" << std::hex << offset;
 }
 
-std::uint32_t unitOffset(const std::uint32_t unit, const std::uint32_t relative) {
-    return HrtimPeripheral::unitBase(unit) + relative;
-}
+std::uint32_t unitOffset(const std::uint32_t unit, const std::uint32_t relative) { return HrtimPeripheral::unitBase(unit) + relative; }
 
 constexpr std::uint32_t mcr = HrtimPeripheral::masterBase + 0x000U;
 constexpr std::uint32_t misr = HrtimPeripheral::masterBase + 0x004U;

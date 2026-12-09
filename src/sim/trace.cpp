@@ -141,10 +141,6 @@ void TraceRecorder::writeJsonLines(std::ostream& out) const {
     }
 }
 
-std::string TraceRecorder::jsonLines() const {
-    std::ostringstream out;
-    writeJsonLines(out);
-    return out.str();
-}
+std::string TraceRecorder::jsonLines() const { std::ostringstream out; writeJsonLines(out); return out.str(); }
 
 } // namespace fil::sim

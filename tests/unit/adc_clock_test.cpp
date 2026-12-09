@@ -137,11 +137,7 @@ TEST_F(AdcClockTest, MissingAndReservedAsyncSourcesProduceNoConversions) {
         expectNoConversion(adc);
     }
     writeRcc(0x88U, 2U << 28U);
-    for (std::uint32_t presc = 12U; presc < 16U; ++presc) {
-        writeCommon(presc << 18U);
-        start(adc);
-        expectNoConversion(adc);
-    }
+    for (std::uint32_t presc = 12U; presc < 16U; ++presc) { writeCommon(presc << 18U); start(adc); expectNoConversion(adc); }
 }
 
 TEST_F(AdcClockTest, DisabledPllpOutputAndMissingPllSourceDoNotFallBack) {
@@ -868,9 +864,7 @@ TEST(AdcWatchdogTest, AwdfiltRequiresConsecutiveViolations) {
     for (std::uint32_t sample = 1U; sample <= 4U; ++sample) {
         ASSERT_TRUE(rig.adc.write(0x08U, adc_word, 1U | (1U << 2U), {}));
         ASSERT_TRUE(rig.loop.runDueEvents(sample * 10U).events_executed == 1U);
-        if (sample < 4U) {
-            EXPECT_EQ(adcRead(rig.adc, 0x00U) & (1U << 7U), 0U) << "sample " << sample << " alone does not raise AWD1";
-        }
+        if (sample < 4U) { EXPECT_EQ(adcRead(rig.adc, 0x00U) & (1U << 7U), 0U) << "sample " << sample << " alone does not raise AWD1"; }
     }
     EXPECT_NE(adcRead(rig.adc, 0x00U) & (1U << 7U), 0U) << "four consecutive violations raise AWD1";
 

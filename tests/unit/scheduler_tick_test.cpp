@@ -76,9 +76,7 @@ TEST(SchedulerTickTest, StartsPspTaskAndDeliversSysTick) {
     for (const auto& record : board.trace().records()) {
         if (record.type != "exception_enter" && record.type != "exception_return") continue;
         const std::string_view wanted = record.type == "exception_enter" ? "exception" : "exc_return";
-        for (const auto& [key, value] : record.fields) {
-            if (key == wanted) exception_trace.emplace_back(record.type, value);
-        }
+        for (const auto& [key, value] : record.fields) { if (key == wanted) exception_trace.emplace_back(record.type, value); }
     }
     const std::array<std::pair<std::string_view, std::string_view>, 6> expected_trace{{
         {"exception_enter", "11"},

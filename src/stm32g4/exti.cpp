@@ -139,10 +139,7 @@ void ExtiPeripheral::storeRegister(const std::uint32_t word_offset, const std::u
     updateInterruptLevels();
 }
 
-void ExtiPeripheral::onReset() {
-    event_latch_ = 0U;
-    for (std::uint32_t line = 0U; line < 8U; ++line) setInterruptLevel(line, false);
-}
+void ExtiPeripheral::onReset() { event_latch_ = 0U; for (std::uint32_t line = 0U; line < 8U; ++line) setInterruptLevel(line, false); }
 
 void ExtiPeripheral::clearEventLatch(const std::uint64_t mask) noexcept { event_latch_ &= ~mask; }
 bool ExtiPeripheral::linePending(const std::uint32_t line) const noexcept { return linePendingEnabled(line); }

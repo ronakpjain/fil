@@ -102,10 +102,7 @@ private:
 class ScopedStdinPipe {
 public:
     ~ScopedStdinPipe() {
-        if (original_ >= 0) {
-            static_cast<void>(::dup2(original_, STDIN_FILENO));
-            static_cast<void>(::close(original_));
-        }
+        if (original_ >= 0) { static_cast<void>(::dup2(original_, STDIN_FILENO)); static_cast<void>(::close(original_)); }
     }
 
     [[nodiscard]] bool redirect(const std::vector<std::uint8_t>& input) {
@@ -177,9 +174,7 @@ void appendProtocolString(std::vector<std::uint8_t>& payload, const std::string_
 }
 
 void appendProtocolU32(std::vector<std::uint8_t>& payload, const std::uint32_t value) {
-    for (std::uint32_t index = 0U; index < 4U; ++index) {
-        payload.push_back(static_cast<std::uint8_t>((value >> (index * 8U)) & 0xffU));
-    }
+    for (std::uint32_t index = 0U; index < 4U; ++index) { payload.push_back(static_cast<std::uint8_t>((value >> (index * 8U)) & 0xffU)); }
 }
 
 void appendProtocolFrame(std::vector<std::uint8_t>& bytes,
@@ -255,9 +250,7 @@ TEST(WorldTest, DebugHoldDoesNotStopPeersOrSharedEvents) {
         EXPECT_EQ(result.value().boards[0].result.instructions, 0U);
         if (hold_case.windowed) {
             EXPECT_EQ(result.value().boards[0].result.reason, fil::sim::BoardStopReason::halted);
-            if (std::thread::hardware_concurrency() > 1U) {
-                EXPECT_GT(result.value().parallel_lanes, 0U) << "peers use parallel lanes";
-            }
+            if (std::thread::hardware_concurrency() > 1U) { EXPECT_GT(result.value().parallel_lanes, 0U) << "peers use parallel lanes"; }
         }
         EXPECT_GE(world.value()->eventLoop().now(), 1'000'000U);
         EXPECT_EQ(received, 1U);

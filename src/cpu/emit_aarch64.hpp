@@ -229,18 +229,9 @@ public:
         fixups.push_back({words.size(), label, 1U});
         emit(0x54000000U | (cond & 0xFU));
     }
-    void cbzW(const std::uint32_t rt, const std::size_t label) {
-        fixups.push_back({words.size(), label, 2U});
-        emit(0x34000000U | rt);
-    }
-    void cbnzW(const std::uint32_t rt, const std::size_t label) {
-        fixups.push_back({words.size(), label, 2U});
-        emit(0x35000000U | rt);
-    }
-    void cbzX(const std::uint32_t rt, const std::size_t label) {
-        fixups.push_back({words.size(), label, 2U});
-        emit(0xB4000000U | rt);
-    }
+    void cbzW(const std::uint32_t rt, const std::size_t label) { fixups.push_back({words.size(), label, 2U}); emit(0x34000000U | rt); }
+    void cbnzW(const std::uint32_t rt, const std::size_t label) { fixups.push_back({words.size(), label, 2U}); emit(0x35000000U | rt); }
+    void cbzX(const std::uint32_t rt, const std::size_t label) { fixups.push_back({words.size(), label, 2U}); emit(0xB4000000U | rt); }
     void br(const std::uint32_t rn) { emit(0xD61F0000U | (rn << 5U)); }
     void ret() { emit(0xD65F03C0U); }
 };
@@ -318,11 +309,7 @@ inline void emitMarkSpDirty(Assembler& a, const std::uint8_t reg) {
 inline void emitAluOp(Assembler& a, const JitBlockOp& op, bool& host_flags_live) {
     const auto& d = op.decoded;
     host_flags_live = false;
-    if (op.is_literal_load) {
-        a.movImm32(guestReg(d.rd), op.literal_value);
-        emitMarkSpDirty(a, d.rd);
-        return;
-    }
+    if (op.is_literal_load) { a.movImm32(guestReg(d.rd), op.literal_value); emitMarkSpDirty(a, d.rd); return; }
 
     const auto rd = guestReg(d.rd);
     const auto rn = guestReg(d.rn);
@@ -927,10 +914,7 @@ inline bool emitRegion(
                 a.cbzW(guestReg(term.rn), L_taken);
             } else if (term.kind == InstrKind::cbnz) {
                 a.cbnzW(guestReg(term.rn), L_taken);
-            } else {
-                if (!host_flags_live) a.msrNzcv(kNzcv);
-                a.bCond(static_cast<std::uint32_t>(term.condition), L_taken);
-            }
+            } else { if (!host_flags_live) a.msrNzcv(kNzcv); a.bCond(static_cast<std::uint32_t>(term.condition), L_taken); }
             // Not-taken path
             retire(blk.seq_cycles);
             emitDirectJump(blk.fall_block, blk.end_pc, true);
@@ -1027,10 +1011,7 @@ inline bool emitRegion(
     // --- Cold fallback stubs ---
     for (const auto& f : fallback_stubs) {
         a.bind(f.label);
-        if (f.prefix_count != 0U) {
-            emitSubBudget(f.prefix_count, f.prefix_cycles, true);
-            a.movImm32(kLastFetch, f.last_packed);
-        }
+        if (f.prefix_count != 0U) { emitSubBudget(f.prefix_count, f.prefix_cycles, true); a.movImm32(kLastFetch, f.last_packed); }
         publish(f.exit_pc, NativeExitReason::fallback);
     }
 

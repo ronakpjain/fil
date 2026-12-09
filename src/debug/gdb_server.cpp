@@ -723,15 +723,10 @@ Result<GdbSessionEnd> serveGdb(
                     *options.world, board, nullptr, options.cross_board_window_ns );
                 if (!advanced) return advanced.error();
             }
-            if (!waitForConnection(listener.value().descriptor(), monitor != nullptr, options.world != nullptr)) {
-                continue;
-            }
+            if (!waitForConnection(listener.value().descriptor(), monitor != nullptr, options.world != nullptr)) { continue; }
             client = ::accept(listener.value().descriptor(), nullptr, nullptr);
             if (client >= 0) break;
-            if (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK || errno == ECONNABORTED) {
-                client = -1;
-                continue;
-            }
+            if (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK || errno == ECONNABORTED) { client = -1; continue; }
             return Error{
                 ErrorCategory::io,
                 "GDB connection accept failed: " + std::string(std::strerror(errno)),

@@ -17,9 +17,7 @@ enum : std::uint32_t {
 
 constexpr std::uint32_t chBase(const std::uint32_t idx) noexcept { return first_channel + idx * channel_stride; }
 constexpr std::uint32_t transferWidth(const std::uint32_t sel) noexcept { return sel <= 2U ? (1U << sel) : 4U; }
-constexpr std::uint64_t ceilDiv(const std::uint64_t a, const std::uint64_t b) noexcept {
-    return a / b + (a % b != 0U ? 1U : 0U);
-}
+constexpr std::uint64_t ceilDiv(const std::uint64_t a, const std::uint64_t b) noexcept { return a / b + (a % b != 0U ? 1U : 0U); }
 constexpr std::uint32_t clampU32(const std::uint64_t v) noexcept {
     return static_cast<std::uint32_t>(std::min<std::uint64_t>(v, std::numeric_limits<std::uint32_t>::max()));
 }
@@ -378,15 +376,9 @@ DmamuxPeripheral::DmamuxPeripheral(std::string name, const std::uint32_t channel
 std::uint8_t DmamuxPeripheral::requestForChannel(const std::uint32_t ch) const noexcept {
     return ch < channel_count_ ? static_cast<std::uint8_t>(registerValue(ch * 4U) & 0x7fU) : 0U;
 }
-void DmamuxPeripheral::acknowledgeRequest(const std::uint32_t ch) noexcept {
-    if (ch < channel_count_) request_pending_[ch] = false;
-}
-bool DmamuxPeripheral::requestPending(const std::uint32_t ch) const noexcept {
-    return ch < channel_count_ && request_pending_[ch];
-}
-bool DmamuxPeripheral::overrun(const std::uint32_t ch) const noexcept {
-    return ch < channel_count_ && (overrun_flags_ & (1U << ch)) != 0U;
-}
+void DmamuxPeripheral::acknowledgeRequest(const std::uint32_t ch) noexcept { if (ch < channel_count_) request_pending_[ch] = false; }
+bool DmamuxPeripheral::requestPending(const std::uint32_t ch) const noexcept { return ch < channel_count_ && request_pending_[ch]; }
+bool DmamuxPeripheral::overrun(const std::uint32_t ch) const noexcept { return ch < channel_count_ && (overrun_flags_ & (1U << ch)) != 0U; }
 
 bool DmamuxPeripheral::signalRequest(const std::uint32_t ch) {
     if (ch >= channel_count_) return false;
@@ -412,9 +404,7 @@ void DmamuxPeripheral::storeRegister(const std::uint32_t word_offset, const std:
         overrun_flags_ &= ~value;
         setRegister(0x80U, overrun_flags_);
         setRegister(0x84U, 0U);
-        if (value != 0U && tracePasses("dmamux_overrun_clear")) {
-            traceEvent("dmamux_overrun_clear", {{"value", std::to_string(value)}});
-        }
+        if (value != 0U && tracePasses("dmamux_overrun_clear")) { traceEvent("dmamux_overrun_clear", {{"value", std::to_string(value)}}); }
     }
 }
 

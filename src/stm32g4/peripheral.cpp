@@ -58,18 +58,14 @@ RegisterPeripheral::RegisterPeripheral(std::string name, const std::uint32_t reg
 
 RegisterPeripheral::~RegisterPeripheral() = default;
 
-void RegisterPeripheral::setTraceSourcePrefix(const std::string_view prefix) {
-    trace_source_ = qualifiedTraceSource(prefix, name_);
-}
+void RegisterPeripheral::setTraceSourcePrefix(const std::string_view prefix) { trace_source_ = qualifiedTraceSource(prefix, name_); }
 
 void RegisterPeripheral::setInterruptLevelCallback(InterruptLevelCallback callback) {
     interrupt_level_callback_device_local_ = false;
     interrupt_level_callback_ = std::move(callback);
     ++interrupt_level_callback_generation_;
     if (!interrupt_level_callback_) return;
-    for (std::uint32_t line = 0U; line < interrupt_levels_.size(); ++line) {
-        interrupt_level_callback_(line, interrupt_levels_[line]);
-    }
+    for (std::uint32_t line = 0U; line < interrupt_levels_.size(); ++line) { interrupt_level_callback_(line, interrupt_levels_[line]); }
 }
 
 void RegisterPeripheral::setDeviceLocalInterruptLevelCallback(InterruptLevelCallback callback) {
@@ -112,9 +108,7 @@ mem::MemoryResult<std::uint64_t> RegisterPeripheral::write(const std::uint32_t o
         const std::uint32_t previous = registers_[index];
         const RegisterAccess access = register_access_[index];
         const std::uint32_t written = bits & mask;
-        if ((written & access.reserved) != 0U) {
-            diagnoseReservedWrite(word_off, previous, written, mask, access.reserved, context);
-        }
+        if ((written & access.reserved) != 0U) { diagnoseReservedWrite(word_off, previous, written, mask, access.reserved, context); }
         // Read-as-zero and read-only bits block writes and win over W1C/W1S.
         const std::uint32_t blocked = access.read_only | access.read_as_zero;
         const std::uint32_t w1c = access.write_one_to_clear & ~blocked;
@@ -133,10 +127,7 @@ mem::MemoryResult<std::uint64_t> RegisterPeripheral::write(const std::uint32_t o
         }
     };
 
-    if (width == 4U && (offset & 3U) == 0U) {
-        store(offset, static_cast<std::uint32_t>(value), UINT32_MAX);
-        return std::uint64_t{0U};
-    }
+    if (width == 4U && (offset & 3U) == 0U) { store(offset, static_cast<std::uint32_t>(value), UINT32_MAX); return std::uint64_t{0U}; }
     forEachWordSlice(offset, width, [&](const std::uint32_t word_off, const std::uint32_t shift,
                                         const std::uint32_t consumed, const std::uint64_t mask) {
         store(word_off, static_cast<std::uint32_t>((value >> (consumed * 8U)) & mask) << shift, static_cast<std::uint32_t>(mask) << shift);
@@ -208,9 +199,7 @@ void RegisterPeripheral::setInterruptLevel(const std::uint32_t line, const bool 
 }
 
 void RegisterPeripheral::traceEvent(std::string type, std::vector<sim::TraceField> fields) {
-    if (trace_ != nullptr) {
-        static_cast<void>(trace_->record(currentTime(), trace_source_, std::move(type), std::move(fields)));
-    }
+    if (trace_ != nullptr) { static_cast<void>(trace_->record(currentTime(), trace_source_, std::move(type), std::move(fields))); }
 }
 
 UnknownMmioDevice::UnknownMmioDevice(std::string name, const std::uint32_t absolute_base, const bool strict,

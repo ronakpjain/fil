@@ -22,10 +22,7 @@ namespace fil::cli::detail {
 
 ExitCode debugBoardCommand(
     const std::span<const std::string_view> args, std::ostream& out, std::ostream& err ) {
-    if (args.size() < 2U) {
-        err << "fil: debug requires a board config or network config path\n";
-        return ExitCode::usage_error;
-    }
+    if (args.size() < 2U) { err << "fil: debug requires a board config or network config path\n"; return ExitCode::usage_error; }
     debug::GdbServerOptions options;
     std::optional<std::string> debug_board_name;
     bool strict_mmio = false;
@@ -35,26 +32,17 @@ ExitCode debugBoardCommand(
             const auto value = nextOptionValue(args, index);
             if (!value) { err << "fil: --cross-board-window-ns requires a value\n"; return ExitCode::usage_error; }
             const auto parsed = config::parseUnsigned(*value);
-            if (!parsed) {
-                err << "fil: --cross-board-window-ns requires a non-negative nanosecond value\n";
-                return ExitCode::usage_error;
-            }
+            if (!parsed) { err << "fil: --cross-board-window-ns requires a non-negative nanosecond value\n"; return ExitCode::usage_error; }
             options.cross_board_window_ns = parsed.value();
         } else if (option == "--board") {
             const auto value = nextOptionValue(args, index);
-            if (!value || value->empty()) {
-                err << "fil: --board requires a board name\n";
-                return ExitCode::usage_error;
-            }
+            if (!value || value->empty()) { err << "fil: --board requires a board name\n"; return ExitCode::usage_error; }
             debug_board_name = std::string(*value);
         } else if (option == "--gdb-port" || option == "--gdb-address" || option == "--telnet-port") {
             const auto value = nextOptionValue(args, index);
             if (!value) { err << "fil: " << option << " requires a value\n"; return ExitCode::usage_error; }
             if (option == "--gdb-address") {
-                if (value->empty()) {
-                    err << "fil: --gdb-address requires a non-empty address\n";
-                    return ExitCode::usage_error;
-                }
+                if (value->empty()) { err << "fil: --gdb-address requires a non-empty address\n"; return ExitCode::usage_error; }
                 options.bind_address = std::string(*value);
                 continue;
             }
@@ -75,17 +63,11 @@ ExitCode debugBoardCommand(
     auto board_config = config::loadBoardConfig(args[1]);
     if (!board_config) {
         if (auto network_config = config::loadNetworkConfig(args[1]); network_config) {
-            if (!debug_board_name) {
-                err << "fil: network debug requires --board NAME\n";
-                return ExitCode::usage_error;
-            }
+            if (!debug_board_name) { err << "fil: network debug requires --board NAME\n"; return ExitCode::usage_error; }
             auto world = sim::World::load(network_config.value(), strict_mmio);
             if (!world) { err << "fil: " << formatError(world.error()) << '\n'; return ExitCode::runtime_error; }
             auto* selected = world.value()->board(*debug_board_name);
-            if (!selected) {
-                err << "fil: unknown debug board: " << *debug_board_name << '\n';
-                return ExitCode::usage_error;
-            }
+            if (!selected) { err << "fil: unknown debug board: " << *debug_board_name << '\n'; return ExitCode::usage_error; }
             world.value()->setDiagnosticsEnabled(false);
             std::vector<sim::ExpectationCheck> expectations;
             auto scheduled = scheduleConfiguredStimuli(network_config.value(), *world.value(), expectations);

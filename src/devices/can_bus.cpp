@@ -117,11 +117,7 @@ Result<std::uint32_t> classicCanStuffedFrameBits(const CanFrame& frame) {
         if (bits[index] == previous) {
             ++run;
         } else { previous = bits[index]; run = 1U; }
-        if (run == 5U) {
-            ++stuffed;
-            previous = !previous;
-            run = 1U;
-        }
+        if (run == 5U) { ++stuffed; previous = !previous; run = 1U; }
     }
     // CRC delimiter, ACK slot, ACK delimiter and EOF are not bit-stuffed.
     return stuffed + 10U;
@@ -151,11 +147,7 @@ std::uint32_t stuffedSize(const std::vector<bool>& bits) {
         if (bits[index] == previous) {
             ++run;
         } else { previous = bits[index]; run = 1U; }
-        if (run == 5U) {
-            ++stuffed;
-            previous = !previous;
-            run = 1U;
-        }
+        if (run == 5U) { ++stuffed; previous = !previous; run = 1U; }
     }
     return stuffed;
 }
@@ -288,9 +280,7 @@ Result<VirtualCanBus::NodeId> VirtualCanBus::attach(
         return Error{ErrorCategory::runtime, "CAN attachment mutation is unsupported during deferred staging", std::nullopt};
     }
     if (node.empty()) { return Error{ErrorCategory::invalid_argument, "CAN node name is empty", std::nullopt}; }
-    if (!callback) {
-        return Error{ErrorCategory::invalid_argument, "CAN node receive callback is empty", std::nullopt};
-    }
+    if (!callback) { return Error{ErrorCategory::invalid_argument, "CAN node receive callback is empty", std::nullopt}; }
     const auto duplicate = std::find_if(nodes_.begin(), nodes_.end(), [&](const Node& existing) {
         return existing.name == node;
     });
@@ -344,9 +334,7 @@ bool VirtualCanBus::acknowledged(const Transmission& transmission) const {
         // ISO 11898-1 error management: an error-passive node still
         // acknowledges correctly received frames. Only a bus-off node has
         // removed itself from bus activity.
-        if (!node.state || node.state() == NodeState::active || node.state() == NodeState::error_passive) {
-            return true;
-        }
+        if (!node.state || node.state() == NodeState::active || node.state() == NodeState::error_passive) { return true; }
     }
     // An isolated controller has no peer to acknowledge it; retain the legacy
     // optimistic result instead of forcing every single-node bus into bus-off.
@@ -590,17 +578,13 @@ void VirtualCanBus::completeInFlight() {
             failSender(*completed.sender, at);
         }
         // DAR (one-shot) drops only this request; later buffers stay queued.
-        if (completed.completion && (!completed.sender || find(*completed.sender) != nullptr)) {
-            completed.completion(at, false);
-        }
+        if (completed.completion && (!completed.sender || find(*completed.sender) != nullptr)) { completed.completion(at, false); }
         scheduleArbitration();
         return;
     }
     if (delivery_barrier_) delivery_barrier_(at);
     deliver(completed.frame, at, completed.sender);
-    if (completed.completion && (!completed.sender || find(*completed.sender) != nullptr)) {
-        completed.completion(at, true);
-    }
+    if (completed.completion && (!completed.sender || find(*completed.sender) != nullptr)) { completed.completion(at, true); }
     scheduleArbitration();
 }
 

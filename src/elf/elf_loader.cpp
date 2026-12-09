@@ -100,9 +100,7 @@ Result<std::vector<std::uint8_t>> readFile(const std::filesystem::path& path) {
     }
     input.seekg(0, std::ios::beg);
     std::vector<std::uint8_t> bytes(static_cast<std::size_t>(end));
-    if (!bytes.empty()) {
-        input.read(reinterpret_cast<char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
-    }
+    if (!bytes.empty()) { input.read(reinterpret_cast<char*>(bytes.data()), static_cast<std::streamsize>(bytes.size())); }
     if (!input) { return Error{ErrorCategory::io, "failed while reading ELF file", SourceContext{path, 0, 0}}; }
     return bytes;
 }
@@ -111,9 +109,7 @@ Result<std::vector<std::uint8_t>> readFile(const std::filesystem::path& path) {
 Result<std::string> stringAt(
     const std::span<const std::uint8_t> table, const std::uint32_t offset,
     const std::filesystem::path& path, const std::string_view description ) {
-    if (offset >= table.size()) {
-        return elfError(path, std::string(description) + " string offset is outside its string table");
-    }
+    if (offset >= table.size()) { return elfError(path, std::string(description) + " string offset is outside its string table"); }
     std::size_t end = offset;
     while (end < table.size() && table[end] != 0) { ++end; }
     if (end == table.size()) { return elfError(path, std::string(description) + " string is not null terminated"); }
@@ -312,9 +308,7 @@ void parseArmAttributes(
             std::uint32_t subsection_tag = 0;
             if (!readUleb(bytes, cursor, vendor_end, subsection_tag) || !rangeFits(cursor, 4, vendor_end)) { return; }
             const std::uint32_t subsection_size = rawU32(bytes, cursor);
-            if (subsection_size < cursor + 4 - subsection_start || !rangeFits(subsection_start, subsection_size, vendor_end)) {
-                return;
-            }
+            if (subsection_size < cursor + 4 - subsection_start || !rangeFits(subsection_start, subsection_size, vendor_end)) { return; }
             const std::size_t subsection_end = subsection_start + subsection_size;
             cursor += 4;
             if (subsection_tag != 1) { cursor = subsection_end; continue; }
@@ -331,9 +325,7 @@ void parseArmAttributes(
                     }
                 } else if (tag == 32) {
                     std::uint32_t compatibility = 0;
-                    if (!readUleb(bytes, cursor, subsection_end, compatibility) || !skipCString(bytes, cursor, subsection_end)) {
-                        return;
-                    }
+                    if (!readUleb(bytes, cursor, subsection_end, compatibility) || !skipCString(bytes, cursor, subsection_end)) { return; }
                 } else {
                     std::uint32_t value = 0;
                     if (!readUleb(bytes, cursor, subsection_end, value)) { return; }
@@ -397,9 +389,7 @@ Result<ElfImage> load(
 
     Reader reader(bytes.value(), path);
     const auto& file = bytes.value();
-    if (file[0] != 0x7fU || file[1] != 'E' || file[2] != 'L' || file[3] != 'F') {
-        return elfError(path, "invalid ELF magic");
-    }
+    if (file[0] != 0x7fU || file[1] != 'E' || file[2] != 'L' || file[3] != 'F') { return elfError(path, "invalid ELF magic"); }
     if (file[4] != 1) return elfError(path, "only ELF32 files are supported");
     if (file[5] != 1) return elfError(path, "only little-endian ELF files are supported");
     if (file[6] != 1) return elfError(path, "unsupported ELF identification version");
@@ -508,9 +498,7 @@ Result<ElfImage> load(
         return image.segments_.front().physical_address;
     }());
     auto vectors = image.readLoadImage(image.vector_base_, 8);
-    if (!vectors) {
-        return elfError(path, "vector table is not contained in a file-backed PT_LOAD segment: " + vectors.error().message);
-    }
+    if (!vectors) { return elfError(path, "vector table is not contained in a file-backed PT_LOAD segment: " + vectors.error().message); }
     const auto vector_bytes = std::span<const std::uint8_t>(vectors.value());
     image.initial_msp_ = rawU32(vector_bytes, 0);
     image.reset_handler_ = rawU32(vector_bytes, 4);

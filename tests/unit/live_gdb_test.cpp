@@ -30,9 +30,7 @@ public:
         frame.append(payload);
         frame.push_back('#');
         std::uint8_t checksum = 0U;
-        for (const char character : payload) {
-            checksum = static_cast<std::uint8_t>(checksum + static_cast<std::uint8_t>(character));
-        }
+        for (const char character : payload) { checksum = static_cast<std::uint8_t>(checksum + static_cast<std::uint8_t>(character)); }
         constexpr char digits[] = "0123456789abcdef";
         frame.push_back(digits[checksum >> 4U]);
         frame.push_back(digits[checksum & 0x0fU]);
@@ -53,15 +51,9 @@ public:
 
     bool inputPending() override { return report_eof_pending_ || !input_.empty(); }
 
-    TransportWait waitForInput(std::chrono::milliseconds) override {
-        return input_.empty() ? TransportWait::closed : TransportWait::ready;
-    }
+    TransportWait waitForInput(std::chrono::milliseconds) override { return input_.empty() ? TransportWait::closed : TransportWait::ready; }
 
-    bool write(const std::string_view bytes) override {
-        output_.append(bytes);
-        ++pending_acks_;
-        return true;
-    }
+    bool write(const std::string_view bytes) override { output_.append(bytes); ++pending_acks_; return true; }
 
 private:
     std::deque<std::uint8_t> input_;

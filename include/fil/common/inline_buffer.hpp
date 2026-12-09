@@ -99,17 +99,13 @@ public:
             if (size % 64U != 0U) words_[words_.size() - 1U] &= (std::uint64_t{1U} << (size % 64U)) - 1U;
         }
     }
-    [[nodiscard]] bool operator[](std::size_t bit) const noexcept {
-        return (words_[bit / 64U] & (std::uint64_t{1U} << (bit % 64U))) != 0U;
-    }
+    [[nodiscard]] bool operator[](std::size_t bit) const noexcept { return (words_[bit / 64U] & (std::uint64_t{1U} << (bit % 64U))) != 0U; }
     void set(std::size_t bit, bool value = true) noexcept {
         const auto mask = std::uint64_t{1U} << (bit % 64U);
         if (value) words_[bit / 64U] |= mask;
         else words_[bit / 64U] &= ~mask;
     }
-    [[nodiscard]] bool any() const noexcept {
-        return std::any_of(words_.begin(), words_.end(), [](auto word) { return word != 0U; });
-    }
+    [[nodiscard]] bool any() const noexcept { return std::any_of(words_.begin(), words_.end(), [](auto word) { return word != 0U; }); }
 private:
     InlineBuffer<std::uint64_t, (Capacity + 63U) / 64U> words_;
 };

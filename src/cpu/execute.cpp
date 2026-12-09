@@ -100,11 +100,7 @@ std::uint32_t floatToIntBits(
     if (sgn && v <= -2147483904.0F) { flags |= fpscr::ioc; return lo_sat; }
     const double rounded = convertTowardInt(static_cast<double>(v), f, use_rmode);
     if (rounded >= hi_lim) { flags |= fpscr::ioc; return hi_sat; }
-    if (rounded < lo_lim) {
-        flags |= fpscr::ioc;
-        if (!sgn && rounded != static_cast<double>(v)) flags |= fpscr::ixc;
-        return lo_sat;
-    }
+    if (rounded < lo_lim) { flags |= fpscr::ioc; if (!sgn && rounded != static_cast<double>(v)) flags |= fpscr::ixc; return lo_sat; }
     if (rounded != static_cast<double>(v)) flags |= fpscr::ixc;
     return sgn ? std::bit_cast<std::uint32_t>(static_cast<std::int32_t>(rounded)) : static_cast<std::uint32_t>(rounded);
 }
@@ -206,9 +202,7 @@ std::uint16_t divideCycles(const std::uint32_t d) noexcept {
     return d == 0U ? 2U : static_cast<std::uint16_t>(12U - (static_cast<std::uint32_t>(std::countl_zero(d)) * 10U) / 32U);
 }
 
-std::uint16_t takenBranchPenalty(const InstrKind k) noexcept {
-    return (k == InstrKind::cbz || k == InstrKind::cbnz) ? 1U : 2U;
-}
+std::uint16_t takenBranchPenalty(const InstrKind k) noexcept { return (k == InstrKind::cbz || k == InstrKind::cbnz) ? 1U : 2U; }
 
 std::uint16_t basePipelineCycles(const DecodedInstruction& d) noexcept {
     const auto c = detail::instructionInfo(d.kind).cycles;

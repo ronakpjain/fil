@@ -39,9 +39,7 @@ constexpr bool triggeredRegularOversampling(const std::uint32_t cfgr2_val) noexc
 constexpr bool edgeMatches(const std::uint32_t polarity, const bool level) noexcept {
     return (level && (polarity & 1U) != 0U) || (!level && (polarity & 2U) != 0U);
 }
-constexpr bool isJdrOffset(const std::uint32_t off) noexcept {
-    return off >= jdr1 && off < jdr1 + 16U && ((off - jdr1) % 4U) == 0U;
-}
+constexpr bool isJdrOffset(const std::uint32_t off) noexcept { return off >= jdr1 && off < jdr1 + 16U && ((off - jdr1) % 4U) == 0U; }
 
 sim::SimTimeNs checkedAddTime(const sim::SimTimeNs base, const sim::SimTimeNs delta, const char* msg) {
     if (delta > std::numeric_limits<sim::SimTimeNs>::max() - base) throw std::overflow_error(msg);
@@ -68,15 +66,10 @@ sim::SimTimeNs rescaleDeadline(const sim::SimTimeNs deadline, const sim::SimTime
                                const std::uint64_t prev_hz, const std::uint64_t next_hz,
                                const char* mul_msg, const char* round_msg, const char* add_msg) {
     const sim::SimTimeNs rem = deadline > now ? deadline - now : 0U;
-    if (prev_hz != 0U && rem > std::numeric_limits<sim::SimTimeNs>::max() / prev_hz) {
-        throw std::overflow_error(mul_msg);
-    }
+    if (prev_hz != 0U && rem > std::numeric_limits<sim::SimTimeNs>::max() / prev_hz) { throw std::overflow_error(mul_msg); }
     const std::uint64_t prod = rem * prev_hz;
     sim::SimTimeNs delay = prod / next_hz;
-    if (prod % next_hz != 0U) {
-        if (delay == std::numeric_limits<sim::SimTimeNs>::max()) throw std::overflow_error(round_msg);
-        ++delay;
-    }
+    if (prod % next_hz != 0U) { if (delay == std::numeric_limits<sim::SimTimeNs>::max()) throw std::overflow_error(round_msg); ++delay; }
     return checkedAddTime(now, std::max<sim::SimTimeNs>(delay, 1U), add_msg);
 }
 
@@ -357,9 +350,7 @@ void AdcPeripheral::setInputClockHz(const std::uint64_t next_hz) {
         }
     }
     if (injected_resume_time) scheduleInjectedEvent();
-    if (event_pending || rescheduled_time || next_conversion_ns_ || injected_resume_time) {
-        refreshConversionScheduling();
-    }
+    if (event_pending || rescheduled_time || next_conversion_ns_ || injected_resume_time) { refreshConversionScheduling(); }
 }
 
 void AdcPeripheral::setSampleHistoryEnabled(const bool enabled) {
@@ -451,11 +442,7 @@ void AdcPeripheral::storeRegister(const std::uint32_t word_offset, const std::ui
         calibrating_ = ready_pending_ = false;
         pending_regular_trigger_ = pending_regular_start_ = pending_injected_start_ = false;
     }
-    if ((control & adstp) != 0U) {
-        control &= ~(adstp | adstart);
-        cancelConversion();
-        pending_regular_start_ = false;
-    }
+    if ((control & adstp) != 0U) { control &= ~(adstp | adstart); cancelConversion(); pending_regular_start_ = false; }
     if ((control & jadstp) != 0U) {
         control &= ~(jadstp | jadstart);
         cancelInjected();
@@ -512,14 +499,8 @@ void AdcPeripheral::completeEnable() {
     setRegister(isr, registerValue(isr) | adrdy);
     updateInterruptLevel();
     const std::uint32_t control = registerValue(cr);
-    if (pending_regular_start_ && (control & adstart) != 0U) {
-        pending_regular_start_ = false;
-        beginRegularSequence(currentTime());
-    }
-    if (pending_injected_start_ && (control & jadstart) != 0U) {
-        pending_injected_start_ = false;
-        startInjectedSequence(currentTime());
-    }
+    if (pending_regular_start_ && (control & adstart) != 0U) { pending_regular_start_ = false; beginRegularSequence(currentTime()); }
+    if (pending_injected_start_ && (control & jadstart) != 0U) { pending_injected_start_ = false; startInjectedSequence(currentTime()); }
 }
 
 void AdcPeripheral::readyEventThunk(void* const context) {
@@ -556,9 +537,7 @@ void AdcPeripheral::onReset() {
     adc_model_states.erase(this);
 }
 
-std::uint32_t AdcPeripheral::sequenceLength() const noexcept {
-    return std::min<std::uint32_t>((registerValue(sqr1) & 0x0fU) + 1U, 16U);
-}
+std::uint32_t AdcPeripheral::sequenceLength() const noexcept { return std::min<std::uint32_t>((registerValue(sqr1) & 0x0fU) + 1U, 16U); }
 
 std::uint32_t AdcPeripheral::channelForRank(const std::uint32_t rank) const noexcept {
     const std::uint32_t slot = std::min(rank, 15U) + 1U;
@@ -608,9 +587,7 @@ sim::SimTimeNs AdcPeripheral::injectedDelayForRank(const std::uint32_t rank) con
 }
 
 bool AdcPeripheral::continuousMode() const noexcept { return (registerValue(cfgr) & continuous) != 0U; }
-bool AdcPeripheral::regularBusy() const noexcept {
-    return regular_preempted_ || conversion_state_ != ConversionState::idle;
-}
+bool AdcPeripheral::regularBusy() const noexcept { return regular_preempted_ || conversion_state_ != ConversionState::idle; }
 bool AdcPeripheral::oversamplingEnabled(const bool injected) const noexcept {
     return (registerValue(cfgr2) & (injected ? jovse : rovse)) != 0U;
 }
@@ -643,11 +620,7 @@ void AdcPeripheral::beginRegularSequence(const sim::SimTimeNs start_time) {
             st.triggered_oversample_sequence = true;
             st.triggered_oversample_sum = st.triggered_oversample_count = 0U;
         }
-    } else {
-        sequence_rank_ = 0U;
-        scan_index_ = 0U;
-        skip_scan_ = false;
-    }
+    } else { sequence_rank_ = 0U; scan_index_ = 0U; skip_scan_ = false; }
     if (input_clock_hz_ == 0U) {
         if (conversion_delay_override_ns_ != 0U) suspended_override_ns_ = conversion_delay_override_ns_;
         else suspended_conversion_cycles_ = conversionCycleBudgetForChannel(channelForRank(0U)) * oversamplingRatio(false);
@@ -680,14 +653,8 @@ void AdcPeripheral::resumeRegular(const sim::SimTimeNs now) {
     const sim::SimTimeNs remaining = std::exchange(regular_preempt_remaining_ns_, 0U);
     const std::uint32_t skipped = std::exchange(regular_preempt_skipped_scans_, 0U);
 
-    if ((registerValue(cr) & (adstart | aden)) != (adstart | aden)) {
-        conversion_state_ = ConversionState::idle;
-        return;
-    }
-    if (input_clock_hz_ == 0U) {
-        conversion_state_ = gap ? ConversionState::suspended_gap : ConversionState::suspended;
-        return;
-    }
+    if ((registerValue(cr) & (adstart | aden)) != (adstart | aden)) { conversion_state_ = ConversionState::idle; return; }
+    if (input_clock_hz_ == 0U) { conversion_state_ = gap ? ConversionState::suspended_gap : ConversionState::suspended; return; }
     if (gap) {
         next_conversion_ns_ = now + std::max<sim::SimTimeNs>(remaining, 1U);
         skipped_scan_count_ = skipped;
@@ -868,9 +835,7 @@ void AdcPeripheral::setStatusFlag(const std::uint32_t bit) {
     if (tracePasses("adc_watchdog")) traceEvent("adc_watchdog", {{"flag", std::to_string(bit)}});
 }
 
-void AdcPeripheral::updateInterruptLevel() {
-    setInterruptLevel(0U, (registerValue(ier) & registerValue(isr) & interrupt_mask) != 0U);
-}
+void AdcPeripheral::updateInterruptLevel() { setInterruptLevel(0U, (registerValue(ier) & registerValue(isr) & interrupt_mask) != 0U); }
 
 void AdcPeripheral::completeConversion() {
     auto& st = modelState(this);
@@ -921,11 +886,7 @@ void AdcPeripheral::beginNextScan() {
     if (input_clock_hz_ == 0U) { conversion_state_ = ConversionState::idle; return; }
     if (decimation_ > 1U) {
         const auto upcoming = static_cast<std::uint32_t>(scan_index_ % decimation_);
-        if (upcoming != 0U) {
-            skip_scan_ = true;
-            armSkippedScans(decimation_ - upcoming);
-            return;
-        }
+        if (upcoming != 0U) { skip_scan_ = true; armSkippedScans(decimation_ - upcoming); return; }
     }
     skip_scan_ = false;
     armNextConversion(checkedAddTime(currentTime(), conversionDelayForRank(0U), "ADC conversion time overflow"));
@@ -980,9 +941,7 @@ void AdcPeripheral::materializeConversion(const sim::SimTimeNs completion_time, 
     updateInterruptLevel();
     if (!observable) return;
     if (sample_history_enabled_) samples_.push_back(sample);
-    if (tracePasses("adc_sample")) {
-        traceEvent("adc_sample", {{"channel", std::to_string(ch)}, {"value", std::to_string(value)}});
-    }
+    if (tracePasses("adc_sample")) { traceEvent("adc_sample", {{"channel", std::to_string(ch)}, {"value", std::to_string(value)}}); }
     if (sample_callback_ && (!certified_sample_callback_ || (cfg & dmaen) != 0U)) sample_callback_(sample);
     if (interrupt_callback_ && (registerValue(ier) & (eoc | eos)) != 0U) interrupt_callback_();
 }

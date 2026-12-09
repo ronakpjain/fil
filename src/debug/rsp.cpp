@@ -70,10 +70,7 @@ std::string hexValue(const std::uint64_t value, const std::size_t bytes) {
 std::string hexNumber(const std::uint64_t value, const std::size_t minimum_digits) {
     std::string digits(16U, '0');
     std::uint64_t remaining = value;
-    for (std::size_t index = 0U; index < 16U; ++index) {
-        digits[15U - index] = hex_digits[remaining & 0xfU];
-        remaining >>= 4U;
-    }
+    for (std::size_t index = 0U; index < 16U; ++index) { digits[15U - index] = hex_digits[remaining & 0xfU]; remaining >>= 4U; }
     const std::size_t leading_zero_digits =
         static_cast<std::size_t>(std::countl_zero(value)) / 4U;
     const std::size_t significant = std::max<std::size_t>(1U, 16U - leading_zero_digits);

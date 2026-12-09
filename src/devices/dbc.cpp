@@ -21,9 +21,7 @@ template <typename T>
 T integer(std::string_view text) {
     T value{};
     const auto parsed = std::from_chars(text.data(), text.data() + text.size(), value);
-    if (parsed.ec != std::errc{} || parsed.ptr != text.data() + text.size()) {
-        throw std::runtime_error("Invalid integer");
-    }
+    if (parsed.ec != std::errc{} || parsed.ptr != text.data() + text.size()) { throw std::runtime_error("Invalid integer"); }
     return value;
 }
 
@@ -31,9 +29,7 @@ double real(const std::string& text) {
     std::istringstream input(text);
     input.imbue(std::locale::classic());
     double value = 0;
-    if (!(input >> value) || !std::isfinite(value) || !(input >> std::ws).eof()) {
-        throw std::runtime_error("Invalid scale or offset");
-    }
+    if (!(input >> value) || !std::isfinite(value) || !(input >> std::ws).eof()) { throw std::runtime_error("Invalid scale or offset"); }
     return value;
 }
 
@@ -109,9 +105,7 @@ Dbc Dbc::load(const std::filesystem::path& path) {
             if (line.size() > 8192U) throw std::runtime_error("Definition line exceeds 8192 bytes");
  std::smatch match;
             if (word == "BO_") {
-                if (!std::regex_match(line, match, message_pattern)) {
-                    throw std::runtime_error("Malformed message definition");
-                }
+                if (!std::regex_match(line, match, message_pattern)) { throw std::runtime_error("Malformed message definition"); }
                 const auto id = integer<std::uint32_t>(match[1].str());
                 if (match[2] == "VECTOR__INDEPENDENT_SIG_MSG") { current = nullptr; continue; }
                 const auto limit = (id & extended_flag) != 0U ? 0x1fffffffU : 0x7ffU;
@@ -195,10 +189,7 @@ Dbc Dbc::load(const std::filesystem::path& path) {
 }
  DecodedSignal Dbc::Signal::decode(std::uint64_t raw) const {
     DecodedSignal result{name, signed_value ? std::to_string(signedRaw(raw)) : std::to_string(raw), physical(raw), unit};
-    if (const auto choice = choices.find(result.value); choice != choices.end()) {
-        result.value = choice->second;
-        return result;
-    }
+    if (const auto choice = choices.find(result.value); choice != choices.end()) { result.value = choice->second; return result; }
     if (factor != 1.0 || offset != 0.0) {
         std::ostringstream formatted;
         formatted.imbue(std::locale::classic());

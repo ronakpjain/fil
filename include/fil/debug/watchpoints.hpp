@@ -29,9 +29,7 @@ struct WatchpointValuePredicate {
     std::uint64_t mask{std::numeric_limits<std::uint64_t>::max()}; ///< Bits compared.
 
     /** @brief Tests one access value against this predicate. */
-    [[nodiscard]] bool matches(const std::uint64_t candidate) const noexcept {
-        return (candidate & mask) == (value & mask);
-    }
+    [[nodiscard]] bool matches(const std::uint64_t candidate) const noexcept { return (candidate & mask) == (value & mask); }
 };
 
 /** @brief One rich watchpoint specification. */
@@ -74,10 +72,7 @@ namespace detail {
     static constexpr char hexadecimal[] = "0123456789abcdef";
     std::string text(digits, '0');
     std::uint64_t remaining = value;
-    for (unsigned index = 0U; index < digits; ++index) {
-        text[digits - index - 1U] = hexadecimal[remaining & 0x0fU];
-        remaining >>= 4U;
-    }
+    for (unsigned index = 0U; index < digits; ++index) { text[digits - index - 1U] = hexadecimal[remaining & 0x0fU]; remaining >>= 4U; }
     return text;
 }
 
@@ -115,10 +110,7 @@ inline void recordWatchpoint(
 class WatchpointController {
 public:
     /** @brief Adds a specification and returns its stable index. */
-    std::size_t add(WatchpointSpec spec) {
-        specs_.push_back(SpecState{std::move(spec), 0U});
-        return specs_.size() - 1U;
-    }
+    std::size_t add(WatchpointSpec spec) { specs_.push_back(SpecState{std::move(spec), 0U}); return specs_.size() - 1U; }
 
     /** @brief Removes every specification and clears the stopped state. */
     void clear() noexcept { specs_.clear(); stopped_ = false; }

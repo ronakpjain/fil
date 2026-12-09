@@ -65,10 +65,7 @@ ExitCode compareStlinkCommand(
                     return ExitCode::usage_error;
                 }
                 stop_address = static_cast<std::uint32_t>(parsed.value());
-                if ((*stop_address & 1U) != 0U) {
-                    err << "fil: --stop-address must be halfword aligned\n";
-                    return ExitCode::usage_error;
-                }
+                if ((*stop_address & 1U) != 0U) { err << "fil: --stop-address must be halfword aligned\n"; return ExitCode::usage_error; }
             } else {
                 if (parsed.value() == 0U || parsed.value() > static_cast<std::uint64_t>(
                         std::numeric_limits<std::chrono::milliseconds::rep>::max() )) {
@@ -82,10 +79,7 @@ ExitCode compareStlinkCommand(
             const auto value = nextOptionValue(args, index);
             if (!value) { err << "fil: --memory requires ADDRESS:LENGTH\n"; return ExitCode::usage_error; }
             auto parsed = hardware::parseMemoryRange(*value);
-            if (!parsed) {
-                err << "fil: invalid --memory value: " << parsed.error().message << '\n';
-                return ExitCode::usage_error;
-            }
+            if (!parsed) { err << "fil: invalid --memory value: " << parsed.error().message << '\n'; return ExitCode::usage_error; }
             memory_ranges.push_back(parsed.value());
         } else if (option == "--stop-at-symbol" || option == "--serial" || option == "--openocd" || option == "--artifacts"
                    || option == "--register" || option == "--ignore-register") {
@@ -126,25 +120,17 @@ ExitCode compareStlinkCommand(
 
     std::vector<std::string> selected_registers;
     if (explicit_registers.empty()) {
-        for (const std::string_view name : hardware::comparableRegisterNames()) {
-            selected_registers.emplace_back(name);
-        }
+        for (const std::string_view name : hardware::comparableRegisterNames()) { selected_registers.emplace_back(name); }
     } else { selected_registers = explicit_registers; }
     const auto knownRegister = [](const std::string_view name) {
         const auto names = hardware::comparableRegisterNames();
         return std::find(names.begin(), names.end(), name) != names.end();
     };
     for (const std::string& name : selected_registers) {
-        if (!knownRegister(name)) {
-            err << "fil: unknown comparison register: " << name << '\n';
-            return ExitCode::usage_error;
-        }
+        if (!knownRegister(name)) { err << "fil: unknown comparison register: " << name << '\n'; return ExitCode::usage_error; }
     }
     for (const std::string& name : ignored_registers) {
-        if (!knownRegister(name)) {
-            err << "fil: unknown ignored register: " << name << '\n';
-            return ExitCode::usage_error;
-        }
+        if (!knownRegister(name)) { err << "fil: unknown ignored register: " << name << '\n'; return ExitCode::usage_error; }
         std::erase(selected_registers, name);
     }
     std::vector<std::string> unique_registers;
@@ -160,9 +146,7 @@ ExitCode compareStlinkCommand(
     sim::BoardRunOptions run_options;
     run_options.max_instructions = max_instructions.value_or(
         board_config.value().run.max_instructions );
-    if (run_options.max_instructions == 0U) {
-        run_options.max_instructions = std::numeric_limits<std::uint64_t>::max();
-    }
+    if (run_options.max_instructions == 0U) { run_options.max_instructions = std::numeric_limits<std::uint64_t>::max(); }
     run_options.duration_ns = 0U;
     run_options.stop_address = stop_address;
     run_options.detect_spin = false;
@@ -210,10 +194,7 @@ ExitCode compareStlinkCommand(
         }
     }
 
-    if (!comparison.matches()) {
-        err << "fil: hardware state differs from emulator state\n";
-        return ExitCode::runtime_error;
-    }
+    if (!comparison.matches()) { err << "fil: hardware state differs from emulator state\n"; return ExitCode::runtime_error; }
     return ExitCode::success;
 }
 

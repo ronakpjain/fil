@@ -43,15 +43,9 @@ constexpr std::array<std::int8_t, 16> encoder_delta{
     0, -1, 1, 0, 1, 0, 0, -1, -1, 0, 0, 1, 0, 1, -1, 0,
 };
 
-constexpr std::uint32_t mergeBits(std::uint32_t v, std::uint32_t prev, std::uint32_t mask) noexcept {
-    return (v & ~mask) | (prev & mask);
-}
-constexpr std::uint32_t ccrOffset(std::uint32_t ch) noexcept {
-    return ch < 4U ? (ccr1 + ch * 4U) : (ch == 4U ? ccr5 : ccr6);
-}
-constexpr std::uint32_t compareFlagBit(std::uint32_t ch) noexcept {
-    return ch < 4U ? (1U << (ch + 1U)) : (1U << (ch + 12U));
-}
+constexpr std::uint32_t mergeBits(std::uint32_t v, std::uint32_t prev, std::uint32_t mask) noexcept { return (v & ~mask) | (prev & mask); }
+constexpr std::uint32_t ccrOffset(std::uint32_t ch) noexcept { return ch < 4U ? (ccr1 + ch * 4U) : (ch == 4U ? ccr5 : ccr6); }
+constexpr std::uint32_t compareFlagBit(std::uint32_t ch) noexcept { return ch < 4U ? (1U << (ch + 1U)) : (1U << (ch + 12U)); }
 constexpr TimerDmaRequest compareDmaRequest(std::uint32_t ch) noexcept {
     return static_cast<TimerDmaRequest>(static_cast<std::uint8_t>(TimerDmaRequest::Compare1) + ch);
 }
@@ -213,20 +207,14 @@ void TimerPeripheral::setIrqLayout(const TimerIrqLayout layout) { irq_layout_ = 
 TimerChannelState TimerPeripheral::channelState(const std::uint32_t ch) const noexcept {
     return ch < channel_count ? channels_[ch] : TimerChannelState{};
 }
-bool TimerPeripheral::channelOutput(const std::uint32_t ch) const noexcept {
-    return ch < channel_count && channels_[ch].output_level;
-}
+bool TimerPeripheral::channelOutput(const std::uint32_t ch) const noexcept { return ch < channel_count && channels_[ch].output_level; }
 bool TimerPeripheral::complementaryOutput(const std::uint32_t ch) const noexcept {
     return ch < channel_count && channels_[ch].complementary_level;
 }
 
 std::uint32_t TimerPeripheral::loadRegister(const std::uint32_t word_offset,
                                             const mem::AccessContext& context) {
-    if (word_offset == cnt) {
-        const std::uint32_t value = liveCounter();
-        setRegister(cnt, value);
-        return value;
-    }
+    if (word_offset == cnt) { const std::uint32_t value = liveCounter(); setRegister(cnt, value); return value; }
     if (word_offset == dmar) {
         const std::uint32_t target = nextDmarTarget(registerValue(dcr), extrasFor(this).dm_index);
         return (target != dmar && target < 0x80U) ? loadRegister(target, context) : 0U;
@@ -382,9 +370,7 @@ void TimerPeripheral::storeRegister(const std::uint32_t word_offset, const std::
     case dcr: case dmar:
         if (word_offset == dmar) {
             const std::uint32_t target = nextDmarTarget(registerValue(dcr), extra.dm_index);
-            if (target != dmar && target < 0x80U) {
-                storeRegister(target, registerValue(target), value, write_mask, context);
-            }
+            if (target != dmar && target < 0x80U) { storeRegister(target, registerValue(target), value, write_mask, context); }
         }
         setRegister(word_offset, value);
         return;
@@ -494,11 +480,7 @@ void TimerPeripheral::refreshChannelConfig() {
                 st.pending_edge = false;
                 st.filter_samples = st.prescaler_phase = 0U;
             }
-        } else {
-            st.fast_enable = (cfg & (1U << 2U)) != 0U;
-            st.preload = (cfg & (1U << 3U)) != 0U;
-            st.mode = modeFromCode(cfg >> 4U);
-        }
+        } else { st.fast_enable = (cfg & (1U << 2U)) != 0U; st.preload = (cfg & (1U << 3U)) != 0U; st.mode = modeFromCode(cfg >> 4U); }
         const std::uint32_t s = ch * 4U;
         st.enabled = (ccer_val & (1U << s)) != 0U;
         st.polarity = pol(s + 1U);
@@ -556,10 +538,7 @@ void TimerPeripheral::captureCounter() { const auto now = currentTime(); rephase
 
 void TimerPeripheral::cancelTimerEvents() noexcept {
     timer_event_.cancel();
-    for (std::uint32_t ch = 0U; ch < channel_count; ++ch) {
-        dead_time_events_[ch]->cancel();
-        ++channels_[ch].dead_time_generation;
-    }
+    for (std::uint32_t ch = 0U; ch < channel_count; ++ch) { dead_time_events_[ch]->cancel(); ++channels_[ch].dead_time_generation; }
 }
 
 void TimerPeripheral::scheduleNextEvent() {
@@ -576,9 +555,7 @@ void TimerPeripheral::scheduleNextEvent() {
     std::uint64_t update_delta = centered ? std::max<std::uint64_t>(counting_up_ ? (arr_ - position) : position, 1U)
         : (direction_up_ ? (period - pos) : (pos + 1U));
     if (!centered && update_delta == 0U) update_delta = period;
-    if (restart_pending_ && !centered && direction_up_ && pos > 0U && pos < arr_ && update_delta > 1U) {
-        --update_delta;
-    }
+    if (restart_pending_ && !centered && direction_up_ && pos > 0U && pos < arr_ && update_delta > 1U) { --update_delta; }
 
     std::uint64_t best = update_delta;
     std::uint32_t compare_mask = 0U;
@@ -622,9 +599,7 @@ void TimerPeripheral::handleTimerEvent() {
     const bool update = pending_update_;
     pending_compare_mask_ = 0U;
     pending_update_ = false;
-    for (std::uint32_t ch = 0U; ch < channel_count; ++ch) {
-        if ((compare_mask & (1U << ch)) != 0U) processCompare(ch, now);
-    }
+    for (std::uint32_t ch = 0U; ch < channel_count; ++ch) { if ((compare_mask & (1U << ch)) != 0U) processCompare(ch, now); }
     if (update) processUpdate(false, now);
     else scheduleNextEvent();
 }
@@ -717,11 +692,7 @@ void TimerPeripheral::processUpdate(const bool forced, const sim::SimTimeNs now,
     if (update_event && (registerValue(dier) & dier_uie) != 0U && interrupt_callback_) interrupt_callback_();
     if (update_callback_) update_callback_(now);
     if (update_transfer && (mms_ == 2U || (mms_ == 0U && forced))) emitTrigger(mms_, now);
-    if (one_pulse_) {
-        enabled_ = false;
-        setRegister(cr1, registerValue(cr1) & ~cr1_cen);
-        restart_pending_ = true;
-    }
+    if (one_pulse_) { enabled_ = false; setRegister(cr1, registerValue(cr1) & ~cr1_cen); restart_pending_ = true; }
     scheduleNextEvent();
 }
 
@@ -775,10 +746,7 @@ void TimerPeripheral::applyDeadTime(const std::uint32_t ch, const bool desired_m
     extra.channels[ch].idle_uses_off_state = extra.channels[ch].break_dead_time_active = false;
     const bool want_main = st.enabled && desired_main_active;
     const bool want_comp = st.complementary && (st.enabled ? !desired_main_active : desired_main_active);
-    if (!(advanced_timer_ && st.enabled && st.complementary) || dead_time_ticks_ == 0U) {
-        settle(want_main, want_comp);
-        return;
-    }
+    if (!(advanced_timer_ && st.enabled && st.complementary) || dead_time_ticks_ == 0U) { settle(want_main, want_comp); return; }
     if (want_main == st.output_active && want_comp == st.complementary_active) { publishOutput(ch, now); return; }
 
     ++st.dead_time_generation;
@@ -967,11 +935,7 @@ void TimerPeripheral::setBreakInput(const bool high) {
     const std::uint32_t code = (bdtr_val >> bdtr_bkf_shift) & bdtr_bkf_mask;
     const bool desired = break_enabled_ && breakArmed(bdtr_val, bdtr_bkbid, bdtr_bkdsrm) && (high == break_polarity_);
     if (extra.break1_event) extra.break1_event->cancel();
-    if (code == 0U || !break_enabled_ || eventLoop() == nullptr) {
-        extra.break1_filtered = desired;
-        updateBreakState(now);
-        return;
-    }
+    if (code == 0U || !break_enabled_ || eventLoop() == nullptr) { extra.break1_filtered = desired; updateBreakState(now); return; }
     const std::uint64_t seq = ++extra.break1_sequence;
     if (desired == extra.break1_filtered) { updateBreakState(now); return; }
     const sim::SimTimeNs delay = durationForTicks(
@@ -984,9 +948,7 @@ void TimerPeripheral::setBreakInput(const bool high) {
     }));
 }
 
-void TimerPeripheral::setExternalTriggerInput(const bool high) {
-    setInternalTriggerInput(7U, high != ((smcr_ & (1U << 15U)) != 0U));
-}
+void TimerPeripheral::setExternalTriggerInput(const bool high) { setInternalTriggerInput(7U, high != ((smcr_ & (1U << 15U)) != 0U)); }
 void TimerPeripheral::setInternalTriggerInput(const std::uint32_t source, const bool high) {
     setTriggerInputLevel(source, high, currentTime());
 }
@@ -999,10 +961,7 @@ void TimerPeripheral::applyExternalClockEdge(const sim::SimTimeNs now) {
     else scheduleNextEvent();
 }
 
-bool TimerPeripheral::encoderMode() const noexcept {
-    const std::uint32_t sms = slaveMode(smcr_);
-    return sms >= 1U && sms <= 3U;
-}
+bool TimerPeripheral::encoderMode() const noexcept { const std::uint32_t sms = slaveMode(smcr_); return sms >= 1U && sms <= 3U; }
 
 void TimerPeripheral::resetEncoderState() noexcept {
     encoder_ti1_level_ = channels_[0].input_level != (channels_[0].polarity == TimerPolarity::ActiveLow);

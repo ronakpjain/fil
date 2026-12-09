@@ -63,10 +63,7 @@ void writeJsonEscaped(std::ostream& output, const std::string_view text) {
 std::string bytesToHex(const std::span<const std::uint8_t> bytes) {
     std::string result;
     result.reserve(bytes.size() * 2U);
-    for (const std::uint8_t byte : bytes) {
-        result.push_back(kHexDigits[byte >> 4U]);
-        result.push_back(kHexDigits[byte & 0x0fU]);
-    }
+    for (const std::uint8_t byte : bytes) { result.push_back(kHexDigits[byte >> 4U]); result.push_back(kHexDigits[byte & 0x0fU]); }
     return result;
 }
 

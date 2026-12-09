@@ -75,11 +75,7 @@ public:
             modrm(1U, reg, base);
             if ((base & 7U) == 4U) b(0x24U);
             b(static_cast<std::uint8_t>(disp));
-        } else {
-            modrm(2U, reg, base);
-            if ((base & 7U) == 4U) b(0x24U);
-            i32(disp);
-        }
+        } else { modrm(2U, reg, base); if ((base & 7U) == 4U) b(0x24U); i32(disp); }
     }
 
     std::size_t makeLabel() { labels.push_back(static_cast<std::size_t>(-1)); return labels.size() - 1U; }
@@ -103,9 +99,7 @@ public:
     void pop(const std::uint8_t r) { if (r >= 8U) b(0x41U); b(static_cast<std::uint8_t>(0x58U | (r & 7U))); }
     void ret() { b(0xC3U); }
 
-    void movRR(const bool w, const std::uint8_t dst, const std::uint8_t src) {
-        rex(w, src, 0U, dst); b(0x89U); modrm(3U, src, dst);
-    }
+    void movRR(const bool w, const std::uint8_t dst, const std::uint8_t src) { rex(w, src, 0U, dst); b(0x89U); modrm(3U, src, dst); }
     void movImm32(const std::uint8_t dst, const std::uint32_t imm) {
         if (imm == 0U) { rex(false, dst, 0U, dst); b(0x31U); modrm(3U, dst, dst); return; }
         if (dst >= 8U) b(0x41U);
@@ -152,15 +146,11 @@ public:
         // ext: 4=SHL, 5=SHR, 7=SAR, 1=ROR. x86 masks CL to five bits.
         rex(false, 0U, 0U, dst); b(0xD3U); modrm(3U, ext, dst);
     }
-    void imul32(const std::uint8_t dst, const std::uint8_t src) {
-        rex(false, dst, 0U, src); b(0x0FU); b(0xAFU); modrm(3U, dst, src);
-    }
+    void imul32(const std::uint8_t dst, const std::uint8_t src) { rex(false, dst, 0U, src); b(0x0FU); b(0xAFU); modrm(3U, dst, src); }
     void div64(const std::uint8_t divisor) { // rdx:rax / divisor -> rax
         rex(true, 0U, 0U, divisor); b(0xF7U); modrm(3U, 6U, divisor);
     }
-    void imul64(const std::uint8_t dst, const std::uint8_t src) {
-        rex(true, dst, 0U, src); b(0x0FU); b(0xAFU); modrm(3U, dst, src);
-    }
+    void imul64(const std::uint8_t dst, const std::uint8_t src) { rex(true, dst, 0U, src); b(0x0FU); b(0xAFU); modrm(3U, dst, src); }
     void jmp(const std::size_t label) {
         b(0xE9U);
         const auto pos = bytes.size();
@@ -180,9 +170,7 @@ public:
         if (dst >= 4U) b(static_cast<std::uint8_t>(0x40U | (dst >> 3U)));
         b(0x0FU); b(cc); modrm(3U, 0U, dst);
     }
-    void testRR(const std::uint8_t a, const std::uint8_t reg_b) {
-        rex(false, reg_b, 0U, a); b(0x85U); modrm(3U, reg_b, a);
-    }
+    void testRR(const std::uint8_t a, const std::uint8_t reg_b) { rex(false, reg_b, 0U, a); b(0x85U); modrm(3U, reg_b, a); }
     void loadIndexed(const std::uint8_t dst, const std::uint8_t base, const std::uint8_t idx,
                      const std::uint32_t width, const bool sign) {
         if (width == 1U) {
@@ -723,11 +711,7 @@ inline bool emitRegion(
                 if (d.writeback) storeGuest(d.rn, adjusted);
                 continue;
             }
-            if (op.is_literal_load) {
-                a.movImm32(kRax, op.literal_value);
-                storeGuest(d.rd, kRax);
-                continue;
-            }
+            if (op.is_literal_load) { a.movImm32(kRax, op.literal_value); storeGuest(d.rd, kRax); continue; }
 
             // PUSH/POP and LDM/STM share one SRAM fast path.  Word alignment
             // and the full [start, start + bytes) span are verified before any
@@ -777,10 +761,7 @@ inline bool emitRegion(
                     if (is_push) {
                         loadGuest(kRax, r);
                         a.store32(kRdx, static_cast<std::int32_t>(slot * 4U), kRax);
-                    } else if (r != 15U) {
-                        a.load32(kRax, kRdx, static_cast<std::int32_t>(slot * 4U));
-                        storeGuest(r, kRax);
-                    }
+                    } else if (r != 15U) { a.load32(kRax, kRdx, static_cast<std::int32_t>(slot * 4U)); storeGuest(r, kRax); }
                     ++slot;
                 }
                 if (is_push) {
@@ -838,10 +819,7 @@ inline bool emitRegion(
                     }
                     ++slot;
                 }
-                if (d.writeback) {
-                    if (d.add) a.aluRI(false, 0U, kRsi, static_cast<std::int32_t>(bytes));
-                    storeGuest(d.rn, kRsi);
-                }
+                if (d.writeback) { if (d.add) a.aluRI(false, 0U, kRsi, static_cast<std::int32_t>(bytes)); storeGuest(d.rn, kRsi); }
                 continue;
             }
 

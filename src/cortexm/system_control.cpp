@@ -22,9 +22,7 @@ template <std::size_t N>
 void writePriorityWord(std::array<std::uint8_t, N>& arr, const std::size_t off,
                        const std::uint32_t value, const std::uint32_t lane_mask) noexcept {
     for (std::size_t i = 0U; i < 4U; ++i) {
-        if ((lane_mask & (0xffU << (i * 8U))) != 0U) {
-            arr[off + i] = static_cast<std::uint8_t>(value >> (i * 8U)) & 0xf0U;
-        }
+        if ((lane_mask & (0xffU << (i * 8U))) != 0U) { arr[off + i] = static_cast<std::uint8_t>(value >> (i * 8U)) & 0xf0U; }
     }
 }
 } // namespace
@@ -206,11 +204,7 @@ std::optional<std::uint16_t> SystemControl::nextPending(
     return best;
 }
 
-bool SystemControl::consumeResetRequest() noexcept {
-    const bool r = reset_requested_;
-    reset_requested_ = false;
-    return r;
-}
+bool SystemControl::consumeResetRequest() noexcept { const bool r = reset_requested_; reset_requested_ = false; return r; }
 
 bool SystemControl::fpuEnabled() const noexcept { return (cpacr_ & 0x00f00000U) == 0x00f00000U; }
 bool SystemControl::fpuAccessAllowed() const noexcept { return !cpacr_configured_ || fpuEnabled(); }
@@ -253,10 +247,7 @@ std::uint32_t SystemControl::readWord(const std::uint32_t off) {
         for (std::size_t i = 0U; i < nvic_pending_.size(); ++i) {
             if ((nvic_pending_[i] & nvic_enable_[i]) != 0U) { v |= 1U << 22U; break; }
         }
-        if (const auto p = nextPending(0, 0, 0)) {
-            v |= static_cast<std::uint32_t>(*p) << 12U;
-            if (*p >= 16U) v |= 1U << 23U;
-        }
+        if (const auto p = nextPending(0, 0, 0)) { v |= static_cast<std::uint32_t>(*p) << 12U; if (*p >= 16U) v |= 1U << 23U; }
         if (active_exception_ != 0U) {
             std::uint32_t cnt = 0U;
             for (const auto w : nvic_active_) cnt += static_cast<std::uint32_t>(std::popcount(w));

@@ -114,10 +114,7 @@ Result<void> Board::resetCore(const bool use_live_vectors) {
         const mem::AccessContext debug_read{mem::AccessType::debug};
         const auto sp = memory_.read32(image_.vectorBase(), debug_read);
         const auto pc = memory_.read32(image_.vectorBase() + 4U, debug_read);
-        if (!sp || !pc || (pc.value() & 1U) == 0U) {
-            cpu_->state().halted = true;
-            return runtimeError("CPU rejected live reset vectors");
-        }
+        if (!sp || !pc || (pc.value() & 1U) == 0U) { cpu_->state().halted = true; return runtimeError("CPU rejected live reset vectors"); }
         auto& state = cpu_->state();
         state.msp = state.r[13] = sp.value();
         state.instruction_address = state.r[15] = pc.value() & ~std::uint32_t{1};
@@ -145,9 +142,7 @@ SimTimeNs Board::accountCycles(const std::uint64_t cycles) {
     const std::uint64_t rem_sum = q.rem + time_fraction_;
     const std::uint64_t carry = rem_sum / frequency;
     time_fraction_ = rem_sum - carry * frequency;
-    if (q.high != 0U || carry > std::numeric_limits<SimTimeNs>::max() - q.low) {
-        return std::numeric_limits<SimTimeNs>::max();
-    }
+    if (q.high != 0U || carry > std::numeric_limits<SimTimeNs>::max() - q.low) { return std::numeric_limits<SimTimeNs>::max(); }
     return q.low + carry;
 }
 
@@ -169,9 +164,7 @@ SimTimeNs Board::elapsedForCycles(const std::uint64_t cycles) const noexcept {
     }
     const auto q = wideMulDiv(cycles, nanoseconds_per_second, frequency);
     const std::uint64_t carry = (q.rem + time_fraction_) / frequency;
-    if (q.high != 0U || carry > std::numeric_limits<SimTimeNs>::max() - q.low) {
-        return std::numeric_limits<SimTimeNs>::max();
-    }
+    if (q.high != 0U || carry > std::numeric_limits<SimTimeNs>::max() - q.low) { return std::numeric_limits<SimTimeNs>::max(); }
     return q.low + carry;
 }
 
@@ -266,9 +259,7 @@ Board::ConcurrentStepResult Board::beginConcurrentStep(const bool trace_instruct
 
 bool Board::boundaryWorkPending() const noexcept {
     const auto& state = cpu_->state();
-    if (state.pending_exc_return || state.pending_exception || system_->resetRequested() || peripherals_->resetRequested()) {
-        return true;
-    }
+    if (state.pending_exc_return || state.pending_exception || system_->resetRequested() || peripherals_->resetRequested()) { return true; }
     return system_->hasTakablePending(state.primask, state.basepri, state.faultmask);
 }
 
@@ -342,9 +333,7 @@ std::optional<Board::BoundaryStop> Board::settleInstructionBoundarySlow() {
         }
     }
 
-    if (system_->consumeResetRequest()) {
-        return BoundaryStop{BoardStopReason::reset_requested, "firmware requested reset"};
-    }
+    if (system_->consumeResetRequest()) { return BoundaryStop{BoardStopReason::reset_requested, "firmware requested reset"}; }
     return std::nullopt;
 }
 

@@ -74,11 +74,7 @@ Result<TcpListener> openTcpListener(
             descriptor, SOL_SOCKET, SO_REUSEADDR, &enabled, sizeof(enabled) ));
         setNoSigPipe(descriptor);
         if (::bind(descriptor, candidate->ai_addr, candidate->ai_addrlen) == 0 && ::listen(descriptor, 4) == 0) {
-            if (!setNonBlocking(descriptor)) {
-                last_error = std::strerror(errno);
-                static_cast<void>(::close(descriptor));
-                continue;
-            }
+            if (!setNonBlocking(descriptor)) { last_error = std::strerror(errno); static_cast<void>(::close(descriptor)); continue; }
             bound_port = port;
             if (port == 0U) {
                 sockaddr_storage local{};
@@ -87,9 +83,7 @@ Result<TcpListener> openTcpListener(
                         descriptor, reinterpret_cast<sockaddr*>(&local), &length) == 0) {
                     if (local.ss_family == AF_INET) {
                         bound_port = ntohs(reinterpret_cast<sockaddr_in*>(&local)->sin_port);
-                    } else if (local.ss_family == AF_INET6) {
-                        bound_port = ntohs(reinterpret_cast<sockaddr_in6*>(&local)->sin6_port);
-                    }
+                    } else if (local.ss_family == AF_INET6) { bound_port = ntohs(reinterpret_cast<sockaddr_in6*>(&local)->sin6_port); }
                 }
             }
             return TcpListener(descriptor);

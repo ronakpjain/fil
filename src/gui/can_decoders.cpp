@@ -68,9 +68,7 @@ void CanDecoders::configure(const std::string& bus, const std::filesystem::path&
             int fd;
             ~Lock() { if (fd >= 0) static_cast<void>(::close(fd)); }
         } lock{::open((directory / "can-decoders.lock").c_str(), O_CREAT | O_RDWR, 0600)};
-        if (lock.fd < 0 || ::flock(lock.fd, LOCK_EX) != 0) {
-            throw std::runtime_error("Cannot lock CAN decoder preferences");
-        }
+        if (lock.fd < 0 || ::flock(lock.fd, LOCK_EX) != 0) { throw std::runtime_error("Cannot lock CAN decoder preferences"); }
         const auto filename = directory / "can-decoders";
         auto paths = readPaths(filename);
         paths.insert_or_assign({network_, bus}, updated.path);

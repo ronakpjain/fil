@@ -93,9 +93,7 @@ bool Connection::update(const std::function<void(const cli::network_protocol::Fr
     if (!pending_.empty()) {
         const auto sent = ::send(descriptor_, pending_.data(), pending_.size(), net::socketSendFlags());
         if (sent > 0) pending_.erase(0, static_cast<std::size_t>(sent));
-        else if (sent < 0 && errno != EINTR && errno != EAGAIN && errno != EWOULDBLOCK) {
-            throw std::runtime_error(std::strerror(errno));
-        }
+        else if (sent < 0 && errno != EINTR && errno != EAGAIN && errno != EWOULDBLOCK) { throw std::runtime_error(std::strerror(errno)); }
     }
 
     std::array<std::uint8_t, 4096> bytes{};

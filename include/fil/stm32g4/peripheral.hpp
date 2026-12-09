@@ -146,9 +146,7 @@ public:
     /** @brief Number of writes that touched reserved bits since the last reset of diagnostics. */
     [[nodiscard]] std::uint64_t reservedWriteCount() const noexcept { return reserved_write_count_; }
     /** @brief Most recent reserved-bit write diagnostic, when one has occurred. */
-    [[nodiscard]] const std::optional<ReservedRegisterWrite>& lastReservedWrite() const noexcept {
-        return last_reserved_write_;
-    }
+    [[nodiscard]] const std::optional<ReservedRegisterWrite>& lastReservedWrite() const noexcept { return last_reserved_write_; }
     void clearReservedWriteDiagnostics() noexcept { reserved_write_count_ = 0U; last_reserved_write_.reset(); }
 
     /** @brief Replaces the recorder used by future side-effect traces. */
@@ -156,17 +154,13 @@ public:
 
     /** @brief Observes level-sensitive interrupt requests, one callback per changed line. */
     void setInterruptLevelCallback(InterruptLevelCallback callback);
-    [[nodiscard]] bool irqLevel(std::uint32_t line) const noexcept {
-        return line < interrupt_levels_.size() && interrupt_levels_[line];
-    }
+    [[nodiscard]] bool irqLevel(std::uint32_t line) const noexcept { return line < interrupt_levels_.size() && interrupt_levels_[line]; }
     /** Install internal IRQ wiring that only updates interrupt-controller state.
      * It must not throw, schedule events, access CPU state or invoke observers.
      * Installing an ordinary callback revokes this permission.
      */
     void setDeviceLocalInterruptLevelCallback(InterruptLevelCallback callback);
-    [[nodiscard]] std::uint64_t interruptLevelCallbackGeneration() const noexcept {
-        return interrupt_level_callback_generation_;
-    }
+    [[nodiscard]] std::uint64_t interruptLevelCallbackGeneration() const noexcept { return interrupt_level_callback_generation_; }
 
     /** @brief Qualifies future trace sources as `prefix.device`; empty restores the device name. */
     void setTraceSourcePrefix(std::string_view prefix);
@@ -175,9 +169,7 @@ public:
     [[nodiscard]] std::string_view traceSource() const noexcept { return trace_source_; }
 
 protected:
-    [[nodiscard]] std::uint32_t interruptLevelMask() const noexcept {
-        return static_cast<std::uint32_t>(interrupt_levels_.to_ulong());
-    }
+    [[nodiscard]] std::uint32_t interruptLevelMask() const noexcept { return static_cast<std::uint32_t>(interrupt_levels_.to_ulong()); }
     [[nodiscard]] bool deviceLocalInterruptRouting() const noexcept {
         return !interrupt_level_callback_ || interrupt_level_callback_device_local_;
     }
@@ -202,9 +194,7 @@ protected:
 
     /// Reports whether a trace type would be recorded (enabled and allowlisted).
     /// Producers of hot event types must check this before building fields.
-    [[nodiscard]] bool tracePasses(std::string_view type) const noexcept {
-        return traceEnabled() && trace_->passesFilter(type);
-    }
+    [[nodiscard]] bool tracePasses(std::string_view type) const noexcept { return traceEnabled() && trace_->passesFilter(type); }
 
     void traceEvent(std::string type, std::vector<sim::TraceField> fields = {});
     void setInterruptLevel(std::uint32_t line, bool asserted);
@@ -394,9 +384,7 @@ public:
     /** @brief Simulates HSE loss for CSS tests and board-level fault injection. */
     void setHsePresent(bool present);
 
-    [[nodiscard]] const std::optional<ClockDiagnostic>& lastClockDiagnostic() const noexcept {
-        return last_clock_diagnostic_;
-    }
+    [[nodiscard]] const std::optional<ClockDiagnostic>& lastClockDiagnostic() const noexcept { return last_clock_diagnostic_; }
     void setClockDiagnosticCallback(ClockDiagnosticCallback callback);
 
 protected:
@@ -1650,9 +1638,7 @@ public:
     /** @brief Drives the external NSS input; true is deasserted (high). */
     void setNss(bool high);
     [[nodiscard]] bool nssAsserted() const noexcept;
-    [[nodiscard]] bool clockLevel() const noexcept {
-        return shift_active_ ? sck_level_ : (registerValue(0x00U) & (1U << 1U)) != 0U;
-    }
+    [[nodiscard]] bool clockLevel() const noexcept { return shift_active_ ? sck_level_ : (registerValue(0x00U) & (1U << 1U)) != 0U; }
     [[nodiscard]] bool busy() const noexcept { return shift_active_; }
 
 protected:
@@ -1910,14 +1896,8 @@ public:
     void setClockHz(std::uint64_t hclk_hz, std::uint64_t pclk_hz);
     /** @brief Pauses or resumes pending requests without changing channel registers. */
     void setClockGateEnabled(bool enabled);
-    void setFlashHoldCycles(std::uint32_t cycles) noexcept {
-        timing_.flash_hold_cycles = cycles;
-        reschedulePendingBeats();
-    }
-    void setContentionCycles(std::uint32_t cycles) noexcept {
-        timing_.contention_cycles = cycles;
-        reschedulePendingBeats();
-    }
+    void setFlashHoldCycles(std::uint32_t cycles) noexcept { timing_.flash_hold_cycles = cycles; reschedulePendingBeats(); }
+    void setContentionCycles(std::uint32_t cycles) noexcept { timing_.contention_cycles = cycles; reschedulePendingBeats(); }
     [[nodiscard]] DmaTiming timing() const noexcept { return timing_; }
     [[nodiscard]] bool timingEnabled() const noexcept { return timing_.hclk_hz != 0U; }
     /** @brief Earliest pending beat timestamp, if timed mode has queued work. */

@@ -109,18 +109,9 @@ mem::MemoryResult<std::uint64_t> SpiPeripheral::read(
 }
 
 void SpiPeripheral::setTransferCallback(TransferCallback cb) { transfer_callback_ = std::move(cb); }
-void SpiPeripheral::setInterruptCallback(InterruptCallback cb) {
-    interrupt_callback_ = std::move(cb);
-    signalRequests();
-}
-void SpiPeripheral::setDmaRequestCallback(DmaRequestCallback cb) {
-    dma_request_callback_ = std::move(cb);
-    signalRequests();
-}
-void SpiPeripheral::setNssCallback(NssCallback cb) {
-    nss_callback_ = std::move(cb);
-    if (nss_callback_) nss_callback_(nssAsserted());
-}
+void SpiPeripheral::setInterruptCallback(InterruptCallback cb) { interrupt_callback_ = std::move(cb); signalRequests(); }
+void SpiPeripheral::setDmaRequestCallback(DmaRequestCallback cb) { dma_request_callback_ = std::move(cb); signalRequests(); }
+void SpiPeripheral::setNssCallback(NssCallback cb) { nss_callback_ = std::move(cb); if (nss_callback_) nss_callback_(nssAsserted()); }
 
 void SpiPeripheral::setInputClockHz(const std::uint64_t frequency_hz) noexcept {
     if (frequency_hz == 0U) { setClockEnabled(false); return; }
@@ -135,11 +126,7 @@ void SpiPeripheral::setClockEnabled(const bool enabled) {
     clock_enabled_ = enabled;
     const sim::SimTimeNs now = currentTime();
     if (enabled) {
-        if (edge_paused_) {
-            frame_start_ns_ += now - pause_start_ns_;
-            edge_paused_ = false;
-            scheduleEdge(now + edge_remaining_ns_);
-        }
+        if (edge_paused_) { frame_start_ns_ += now - pause_start_ns_; edge_paused_ = false; scheduleEdge(now + edge_remaining_ns_); }
         if (!shift_active_ && !tx_frames_.empty()) startNextFrame(now);
     } else if (transfer_event_.pending()) {
         edge_remaining_ns_ = edge_deadline_ns_ > now ? edge_deadline_ns_ - now : 0U;
@@ -167,9 +154,7 @@ void SpiPeripheral::setNss(const bool high) {
     external_nss_high_ = high;
     const std::uint32_t c1 = registerValue(cr1);
     if (!high && (c1 & mstr) == 0U) startNextFrame(currentTime());
-    if (!high && (c1 & mstr) != 0U && (c1 & ssm) == 0U && (registerValue(cr2) & ssoe) == 0U) {
-        setRegister(sr, registerValue(sr) | modf);
-    }
+    if (!high && (c1 & mstr) != 0U && (c1 & ssm) == 0U && (registerValue(cr2) & ssoe) == 0U) { setRegister(sr, registerValue(sr) | modf); }
     updateNss(nssAsserted());
     signalRequests();
 }
@@ -197,11 +182,7 @@ void SpiPeripheral::storeRegister(
     switch (word_offset) {
     case dr:
         if (timingEnabled() && eventLoop() != nullptr) {
-            if (tx_frames_.size() >= fifo_depth_) {
-                setRegister(sr, registerValue(sr) | udr);
-                signalRequests();
-                return;
-            }
+            if (tx_frames_.size() >= fifo_depth_) { setRegister(sr, registerValue(sr) | udr); signalRequests(); return; }
             tx_frames_.push_back(QueuedFrame{encodeFrameBytes(registerValue(cr2), value, write_mask)});
             signalRequests();
             if (!shift_active_) startNextFrame(currentTime());

@@ -161,24 +161,15 @@ std::string summarizeExpectationRows(const std::vector<ExpectationRow>& rows) {
         const auto consumed = run.consume(args, index, RunMode::network);
         if (!consumed) { err << "fil: " << consumed.error().message << '\n'; return ExitCode::usage_error; }
         if (consumed.value()) continue;
-        if (option != "--inject-can") {
-            err << "fil: unknown run option: " << option << '\n';
-            return ExitCode::usage_error;
-        }
+        if (option != "--inject-can") { err << "fil: unknown run option: " << option << '\n'; return ExitCode::usage_error; }
         const auto value = requireOptionValue(args, index);
         if (!value) { err << "fil: " << value.error().message << '\n'; return ExitCode::usage_error; }
         auto injection = parseCanInjection(value.value());
-        if (!injection) {
-            err << "fil: invalid --inject-can value: " << injection.error().message << '\n';
-            return ExitCode::usage_error;
-        }
+        if (!injection) { err << "fil: invalid --inject-can value: " << injection.error().message << '\n'; return ExitCode::usage_error; }
         injections.push_back(std::move(injection).value());
     }
  auto network_config = loadNetworkView(args[1]);
-    if (!network_config) {
-        err << "fil: " << formatError(network_config.error()) << '\n';
-        return ExitCode::config_error;
-    }
+    if (!network_config) { err << "fil: " << formatError(network_config.error()) << '\n'; return ExitCode::config_error; }
     auto loaded = loadNetworkSession(network_config.value(), run.strict_mmio, err);
     if (!loaded.session) return loaded.exit_code;
     auto& world = loaded.session->world;
@@ -204,10 +195,7 @@ std::string summarizeExpectationRows(const std::vector<ExpectationRow>& rows) {
     }
  for (const PendingCanInjection& injection : injections) {
         devices::VirtualCanBus* bus = world->canBus(injection.bus);
-        if (bus == nullptr) {
-            err << "fil: CAN injection names undeclared bus: " << injection.bus << '\n';
-            return ExitCode::usage_error;
-        }
+        if (bus == nullptr) { err << "fil: CAN injection names undeclared bus: " << injection.bus << '\n'; return ExitCode::usage_error; }
         if (injection.at_ms > std::numeric_limits<std::uint64_t>::max() / 1'000'000ULL) {
             err << "fil: CAN injection time is too large\n";
             return ExitCode::usage_error;
@@ -260,9 +248,7 @@ std::string summarizeExpectationRows(const std::vector<ExpectationRow>& rows) {
     printReportLines(out, 2U, summary, style);
     if (!expectation_rows.empty()) { out << '\n'; printExpectationRows(out, expectation_rows, style); }
     std::size_t board_name_width = 0U;
-    for (const auto& board : result.value().boards) {
-        board_name_width = std::max(board_name_width, board.name.size());
-    }
+    for (const auto& board : result.value().boards) { board_name_width = std::max(board_name_width, board.name.size()); }
     if (!result.value().boards.empty()) out << '\n';
     for (const auto& board : result.value().boards) {
         const bool board_breakpoint = board.result.reason == sim::BoardStopReason::breakpoint && !run.allow_breakpoint;
@@ -291,10 +277,7 @@ std::string summarizeExpectationRows(const std::vector<ExpectationRow>& rows) {
             const std::vector<ReportLine> jit_groups = jitReportLines(instance->cpu(), style);
             if (jit_groups.empty()) {
                 out << "    " << style.dim() << "jit: no recorded counters" << style.reset() << '\n';
-            } else {
-                out << "    " << style.dim() << "jit:" << style.reset() << '\n';
-                printReportLines(out, 6U, jit_groups, style);
-            }
+            } else { out << "    " << style.dim() << "jit:" << style.reset() << '\n'; printReportLines(out, 6U, jit_groups, style); }
         }
     }
  if (run.trace_path && !writeRunTrace(*run.trace_path, world->trace(), err)) {

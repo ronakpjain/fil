@@ -83,11 +83,7 @@ void GpioPeripheral::detachAlternateFunction(const std::uint32_t pin, const std:
 }
 
 std::uint32_t GpioPeripheral::loadRegister(const std::uint32_t word_offset, const mem::AccessContext&) {
-    if (word_offset == idr) {
-        const std::uint32_t value = inputValue();
-        setRegister(idr, value);
-        return value;
-    }
+    if (word_offset == idr) { const std::uint32_t value = inputValue(); setRegister(idr, value); return value; }
     return (word_offset == bsrr || word_offset == brr) ? 0U : registerValue(word_offset);
 }
 
@@ -149,16 +145,11 @@ GpioPeripheral::PinResolution GpioPeripheral::resolvePin(const std::uint32_t pin
             driven = sig->output(currentTime());
         }
     }
-    if (driven && ((registerValue(otyper) & mask) == 0U || !*driven)) {
-        res.internal_drive = true;
-        res.internal_level = *driven;
-    }
+    if (driven && ((registerValue(otyper) & mask) == 0U || !*driven)) { res.internal_drive = true; res.internal_level = *driven; }
     if (res.external_drive) {
         res.level = res.external_level;
         res.contention = res.internal_drive && res.internal_level != res.external_level;
-    } else {
-        res.level = res.internal_drive ? res.internal_level : (((registerValue(pupdr) >> (pin * 2U)) & 0x3U) == pull_up);
-    }
+    } else { res.level = res.internal_drive ? res.internal_level : (((registerValue(pupdr) >> (pin * 2U)) & 0x3U) == pull_up); }
     return res;
 }
 

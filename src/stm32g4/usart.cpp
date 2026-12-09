@@ -102,10 +102,7 @@ UsartPeripheral::~UsartPeripheral() = default;
 
 void UsartPeripheral::injectRx(const std::span<const std::uint8_t> bytes) {
     next_rx_error_ = UsartRxError::none;
-    if (baudTimingEnabled() && eventLoop() != nullptr) {
-        for (const std::uint8_t b : bytes) enqueueTimedRx(b, 0U, false);
-        return;
-    }
+    if (baudTimingEnabled() && eventLoop() != nullptr) { for (const std::uint8_t b : bytes) enqueueTimedRx(b, 0U, false); return; }
     for (const std::uint8_t b : bytes) { rx_queue_.push_back(b); traceEvent("uart_rx", {{"byte", std::to_string(b)}}); }
     updateStatus();
     scheduleIdle();
@@ -140,18 +137,9 @@ void UsartPeripheral::injectBreak() {
 
 void UsartPeripheral::setTxCallback(TxCallback cb) { tx_callback_ = std::move(cb); }
 void UsartPeripheral::setRxProvider(RxProvider p) { rx_provider_ = std::move(p); }
-void UsartPeripheral::setInterruptCallback(InterruptCallback cb) {
-    interrupt_callback_ = std::move(cb);
-    signalInterruptIfEnabled();
-}
-void UsartPeripheral::setDmaRequestCallback(DmaRequestCallback cb) {
-    dma_request_callback_ = std::move(cb);
-    signalDmaRequests();
-}
-void UsartPeripheral::setRtsCallback(RtsCallback cb) {
-    rts_callback_ = std::move(cb);
-    if (rts_callback_) rts_callback_(rts_asserted_);
-}
+void UsartPeripheral::setInterruptCallback(InterruptCallback cb) { interrupt_callback_ = std::move(cb); signalInterruptIfEnabled(); }
+void UsartPeripheral::setDmaRequestCallback(DmaRequestCallback cb) { dma_request_callback_ = std::move(cb); signalDmaRequests(); }
+void UsartPeripheral::setRtsCallback(RtsCallback cb) { rts_callback_ = std::move(cb); if (rts_callback_) rts_callback_(rts_asserted_); }
 
 void UsartPeripheral::setInputClockHz(const std::uint64_t frequency_hz) noexcept {
     if (frequency_hz == 0U) { setClockEnabled(false); return; }
@@ -258,11 +246,7 @@ std::uint32_t UsartPeripheral::loadRegister(
             if (const auto byte = rx_provider_(currentTime()); byte.has_value()) {
                 if (baudTimingEnabled() && eventLoop() != nullptr) {
                     enqueueTimedRx(*byte, 0U, false);
-                } else {
-                    rx_queue_.push_back(*byte);
-                    traceEvent("uart_rx", {{"byte", std::to_string(*byte)}});
-                    scheduleIdle();
-                }
+                } else { rx_queue_.push_back(*byte); traceEvent("uart_rx", {{"byte", std::to_string(*byte)}}); scheduleIdle(); }
             }
         }
         std::uint32_t value = 0U;
@@ -345,9 +329,7 @@ void UsartPeripheral::storeRegister(
         const bool fifo_before = (previous & fifoen) != 0U;
         const bool fifo_now = (value & fifoen) != 0U;
         if (fifo_now && !fifo_before) setRegister(isr, registerValue(isr) | txfe_flag);
-        else if (!fifo_now && fifo_before) {
-            setRegister(isr, registerValue(isr) & ~(txfe_flag | rxff_flag | rxft_flag | txft_flag));
-        }
+        else if (!fifo_now && fifo_before) { setRegister(isr, registerValue(isr) & ~(txfe_flag | rxff_flag | rxft_flag | txft_flag)); }
         if ((value & ue) == 0U || (value & te) == 0U) flush_tx();
         updateStatus();
         scheduleIdle();
@@ -562,11 +544,7 @@ void UsartPeripheral::completeTimedTx(const sim::SimTimeNs now) {
     tx_line_event_.cancel();
     tx_line_level_ = true;
     if (tx_line_callback_) tx_line_callback_(true, now);
-    if (break_pending_) {
-        break_pending_ = false;
-        beginTimedBreak(now);
-        return;
-    }
+    if (break_pending_) { break_pending_ = false; beginTimedBreak(now); return; }
     startNextTimedTx(now);
 }
 
@@ -578,11 +556,7 @@ void UsartPeripheral::startNextTimedTx(const sim::SimTimeNs now) {
         signalDmaRequests();
         return;
     }
-    if (break_pending_) {
-        break_pending_ = false;
-        beginTimedBreak(now);
-        return;
-    }
+    if (break_pending_) { break_pending_ = false; beginTimedBreak(now); return; }
     if (!canTransmit() || tx_queue_.empty()) {
         if (tx_queue_.empty()) {
             const bool fifo = (registerValue(cr1) & fifoen) != 0U;

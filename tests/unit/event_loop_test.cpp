@@ -267,11 +267,7 @@ struct BuiltinProbe {
     std::vector<int>* order{nullptr};
 };
 
-void builtinProbe(void* context) {
-    auto* probe = static_cast<BuiltinProbe*>(context);
-    ++probe->calls;
-    probe->order->push_back(probe->tag);
-}
+void builtinProbe(void* context) { auto* probe = static_cast<BuiltinProbe*>(context); ++probe->calls; probe->order->push_back(probe->tag); }
 
 TEST(EventLoopTest, BuiltinCallbacksDispatchDirectlyAndKeepReferenceOrder) {
     fil::sim::EventLoop loop;
@@ -453,11 +449,7 @@ TEST(EventLoopTest, OwnedInvocationObservesTimestampAndOwnerBeforeCallback) {
 TEST(EventLoopTest, ObservationHorizonsIncludeOwnerAndGlobalEventsAndPruneCancellation) {
     fil::sim::EventLoop loop;
     fil::sim::EventId canceled = 0U;
-    {
-        auto scope = loop.useOwner(2U);
-        canceled = loop.scheduleAt(1U, [] {});
-        static_cast<void>(loop.scheduleAt(8U, [] {}));
-    }
+    { auto scope = loop.useOwner(2U); canceled = loop.scheduleAt(1U, [] {}); static_cast<void>(loop.scheduleAt(8U, [] {})); }
     EXPECT_TRUE(loop.cancel(canceled));
     EXPECT_EQ(loop.nextObservationTime(2U), 8U);
     EXPECT_EQ(loop.nextObservationTime(3U), 8U);
@@ -636,14 +628,8 @@ TEST(EventLoopTest, LaneDomainsRunConcurrentlyPreserveHandlesAndReturnToExactMod
     fil::sim::ScheduledEvent canceled_handle(&loop);
     fil::sim::ScheduledEvent builtin_handle(&loop);
     BuiltinProbe builtin{0, 2, &second_order};
-    {
-        auto owner = loop.useOwner(0U);
-        static_cast<void>(canceled_handle.scheduleAt(14U, [&] { first_order.push_back(99); }));
-    }
-    {
-        auto owner = loop.useOwner(1U);
-        static_cast<void>(builtin_handle.scheduleBuiltinAt(18U, {&builtinProbe, &builtin}));
-    }
+    { auto owner = loop.useOwner(0U); static_cast<void>(canceled_handle.scheduleAt(14U, [&] { first_order.push_back(99); })); }
+    { auto owner = loop.useOwner(1U); static_cast<void>(builtin_handle.scheduleBuiltinAt(18U, {&builtinProbe, &builtin})); }
     const auto migrated_id = canceled_handle.id();
 
     {
@@ -660,10 +646,7 @@ TEST(EventLoopTest, LaneDomainsRunConcurrentlyPreserveHandlesAndReturnToExactMod
             EXPECT_THROW(static_cast<void>(loop.now(1U)), std::logic_error);
             canceled_handle.cancel();
             EXPECT_EQ(canceled_handle.id(), 0U);
-            {
-                auto owner = loop.useOwner(0U);
-                static_cast<void>(loop.scheduleAt(12U, [&] { first_order.push_back(1); }));
-            }
+            { auto owner = loop.useOwner(0U); static_cast<void>(loop.scheduleAt(12U, [&] { first_order.push_back(1); })); }
             EXPECT_EQ(loop.runOwnedEvents(0U, 12U).events_executed, 1U);
             EXPECT_EQ(loop.now(0U), 12U);
         });

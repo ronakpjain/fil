@@ -68,11 +68,7 @@ public:
     }
 
     /** @brief Returns and clears every byte queued toward the device. */
-    [[nodiscard]] std::vector<std::uint8_t> takeReceive() {
-        std::vector<std::uint8_t> taken;
-        taken.swap(receive_);
-        return taken;
-    }
+    [[nodiscard]] std::vector<std::uint8_t> takeReceive() { std::vector<std::uint8_t> taken; taken.swap(receive_); return taken; }
 
     /** @brief Installs an exact device-output request and its response script. */
     [[nodiscard]] Result<void> addResponse(

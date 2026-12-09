@@ -507,10 +507,7 @@ bool Stm32G4::serviceDmaRequestOnce(const std::uint8_t request) {
         auto& ctrl = mux < 8U ? dma1_ : dma2_;
         const std::uint32_t ch = (mux % 8U) + 1U;
         const bool timed = ctrl.timingEnabled();
-        if (timed && (ctrl.pendingRequests() & (1U << (ch - 1U))) != 0U) {
-            static_cast<void>(dmamux_.signalRequest(mux));
-            continue;
-        }
+        if (timed && (ctrl.pendingRequests() & (1U << (ch - 1U))) != 0U) { static_cast<void>(dmamux_.signalRequest(mux)); continue; }
         if (timed) dmamux_.acknowledgeRequest(mux);
         const bool ok = ctrl.request(ch);
         if (ok && timed) static_cast<void>(dmamux_.signalRequest(mux));
@@ -668,9 +665,7 @@ void Stm32G4::setTraceSourcePrefix(const std::string_view prefix) {
 }
 
 void Stm32G4::clearInterruptLines() {
-    for (std::uint16_t irq = 0U; irq < irq_sources_.size(); ++irq) {
-        if (irq_sources_[irq] != 0U) system_.setInterruptLine(irq, false);
-    }
+    for (std::uint16_t irq = 0U; irq < irq_sources_.size(); ++irq) { if (irq_sources_[irq] != 0U) system_.setInterruptLine(irq, false); }
     irq_sources_.fill(0U);
 }
 

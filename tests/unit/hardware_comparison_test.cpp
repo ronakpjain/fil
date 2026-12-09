@@ -84,9 +84,7 @@ TEST(HardwareComparisonTest, ProbeFixtureInitializesTheCompleteComparisonState) 
     const fil::hardware::MemoryRange range{0x20000000U, 16U};
     const auto snapshot = fil::hardware::captureEmulator(*board.value(), result, {&range, 1U});
     ASSERT_TRUE(snapshot.hasValue());
-    for (std::uint32_t index = 0U; index <= 12U; ++index) {
-        EXPECT_EQ(snapshot.value().registers[index].value, 0x10U + index);
-    }
+    for (std::uint32_t index = 0U; index <= 12U; ++index) { EXPECT_EQ(snapshot.value().registers[index].value, 0x10U + index); }
     EXPECT_EQ(snapshot.value().registers[13].value, 0x20001000U);
     EXPECT_EQ(snapshot.value().registers[14].value, 0x1eU);
     EXPECT_EQ(snapshot.value().registers[15].value, 0x08000044U);

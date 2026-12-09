@@ -42,9 +42,7 @@ Error parseError(std::string message) { return Error{ErrorCategory::parse, std::
 } // namespace
 
 Result<void> FrameDecoder::append(const std::span<const std::uint8_t> bytes) {
-    if (bytes.size() > maximum_buffered_size - bytes_.size()) {
-        return parseError("stdio protocol input buffer exceeds its limit");
-    }
+    if (bytes.size() > maximum_buffered_size - bytes_.size()) { return parseError("stdio protocol input buffer exceeds its limit"); }
     bytes_.insert(bytes_.end(), bytes.begin(), bytes.end());
     return {};
 }
@@ -62,9 +60,7 @@ Result<std::optional<Frame>> FrameDecoder::next() {
         if (readU16(view, 6U) != 0U) { return parseError("stdio protocol flags must be zero in version 1"); }
 
         payload_size_ = readU32(view, 8U);
-        if (payload_size_ > maximum_payload_size) {
-            return parseError("stdio protocol payload exceeds the 64 KiB limit");
-        }
+        if (payload_size_ > maximum_payload_size) { return parseError("stdio protocol payload exceeds the 64 KiB limit"); }
         phase_ = Phase::payload;
         [[fallthrough]];
     }

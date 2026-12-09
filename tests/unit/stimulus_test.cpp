@@ -197,9 +197,7 @@ TEST_P(StimulusGpioMatchTest, GpioExpectationMatchesFirmwareOutputRecord) {
     auto record = output;
     match_case.mutate(record);
     EXPECT_EQ(fil::sim::matchesGpioExpectation(expectation, record), match_case.expected_match);
-    if (match_case.expected_match) {
-        EXPECT_TRUE(fil::sim::matchesExpectation(fil::sim::Expectation{expectation}, record));
-    }
+    if (match_case.expected_match) { EXPECT_TRUE(fil::sim::matchesExpectation(fil::sim::Expectation{expectation}, record)); }
 }
 
 INSTANTIATE_TEST_SUITE_P(StimulusTest, StimulusGpioMatchTest,

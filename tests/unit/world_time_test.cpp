@@ -656,10 +656,7 @@ TEST(WorldTimeTest, JitPreservesSmallBudgetsEventsAndSysTick) {
             if (tick) {
                 ASSERT_TRUE(configureSysTickIdleLoop(*exact.value(), name, 6U));
                 ASSERT_TRUE(configureSysTickIdleLoop(*jit.value(), name, 6U));
-            } else {
-                ASSERT_TRUE(installIdleLoop(*exact.value(), name, 6U));
-                ASSERT_TRUE(installIdleLoop(*jit.value(), name, 6U));
-            }
+            } else { ASSERT_TRUE(installIdleLoop(*exact.value(), name, 6U)); ASSERT_TRUE(installIdleLoop(*jit.value(), name, 6U)); }
         }
         const auto schedule = [](fil::sim::World& world) {
             static_cast<void>(world.eventLoop().scheduleAt(100U, [&world] {
@@ -1274,13 +1271,9 @@ TEST(WorldTimeTest, IndependentWindowsPreserveLocalInterruptsAndInstructionBudge
         // must have retired it on both boards; a time-budget stop must not have
         // exceeded it anywhere.
         if (actual.value().reason == fil::sim::WorldStopReason::instruction_budget) {
-            for (const auto& board : actual.value().boards) {
-                EXPECT_EQ(board.result.instructions, options.max_instructions_per_board);
-            }
+            for (const auto& board : actual.value().boards) { EXPECT_EQ(board.result.instructions, options.max_instructions_per_board); }
         }
-        for (const auto name : {"alpha", "beta"}) {
-            EXPECT_GT(independent.value()->board(name)->cpu().state().r[6], 0U);
-        }
+        for (const auto name : {"alpha", "beta"}) { EXPECT_GT(independent.value()->board(name)->cpu().state().r[6], 0U); }
     }
 }
 

@@ -74,9 +74,7 @@ struct BusFault {
  * @param size Access width.
  * @return Width in bytes.
  */
-[[nodiscard]] constexpr std::uint32_t byteCount(const AccessSize size) noexcept {
-    return static_cast<std::uint32_t>(size);
-}
+[[nodiscard]] constexpr std::uint32_t byteCount(const AccessSize size) noexcept { return static_cast<std::uint32_t>(size); }
 
 /** @brief Tests whether a value names a supported indivisible access width. */
 [[nodiscard]] constexpr bool validAccessSize(const AccessSize size) noexcept {

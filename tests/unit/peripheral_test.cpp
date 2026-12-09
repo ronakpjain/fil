@@ -733,23 +733,11 @@ TEST(PeripheralTest, RccReadyFlagsMirrorEnableAndHonorAbsentHse) {
 TEST(PeripheralTest, RccLowSpeedAndRecoveryOscillatorsMirrorOnAndHardwareReady) {
     fil::stm32g4::RccPeripheral rcc;
     constexpr std::array<std::uint32_t, 3> registers{0x90U, 0x94U, 0x98U};
-    for (const std::uint32_t offset : registers) {
-        SCOPED_TRACE(offset);
-        ASSERT_TRUE(rcc.write(offset, word, 1U, write_context));
-    }
-    for (const std::uint32_t offset : registers) {
-        SCOPED_TRACE(offset);
-        EXPECT_EQ(rcc.read(offset, word, read_context).value() & 3U, 3U);
-    }
+    for (const std::uint32_t offset : registers) { SCOPED_TRACE(offset); ASSERT_TRUE(rcc.write(offset, word, 1U, write_context)); }
+    for (const std::uint32_t offset : registers) { SCOPED_TRACE(offset); EXPECT_EQ(rcc.read(offset, word, read_context).value() & 3U, 3U); }
     // Writing RDY alone cannot keep it high when its matching ON control is zero.
-    for (const std::uint32_t offset : registers) {
-        SCOPED_TRACE(offset);
-        ASSERT_TRUE(rcc.write(offset, word, 2U, write_context));
-    }
-    for (const std::uint32_t offset : registers) {
-        SCOPED_TRACE(offset);
-        EXPECT_EQ(rcc.read(offset, word, read_context).value() & 3U, 0U);
-    }
+    for (const std::uint32_t offset : registers) { SCOPED_TRACE(offset); ASSERT_TRUE(rcc.write(offset, word, 2U, write_context)); }
+    for (const std::uint32_t offset : registers) { SCOPED_TRACE(offset); EXPECT_EQ(rcc.read(offset, word, read_context).value() & 3U, 0U); }
     ASSERT_TRUE(rcc.write(0x90, word, 1U, write_context));
     EXPECT_EQ(rcc.read(0x90, word, read_context).value() & 3U, 3U);
 }
@@ -1177,9 +1165,7 @@ TEST(PeripheralTest, UsartInterruptEnablesIndependentlyAssertAndDeassert) {
             ASSERT_EQ(loop.runDueEvents(10U).events_executed, 1U);
         } else if (flag == (1U << 5U)) {
             uart.injectRx(0x11U);
-        } else if (flag == (1U << 6U)) {
-            ASSERT_TRUE(uart.write(0x28U, fil::mem::AccessSize::byte, 0x55U, write_context));
-        }
+        } else if (flag == (1U << 6U)) { ASSERT_TRUE(uart.write(0x28U, fil::mem::AccessSize::byte, 0x55U, write_context)); }
         ASSERT_EQ(levels, (std::vector<bool>{true})) << "CR1 enable " << enable << " asserts only its pending source";
         ASSERT_TRUE(uart.write(0U, fil::mem::AccessSize::word, 1U, write_context)); // disable only interrupt gate; status remains
         EXPECT_EQ(levels, (std::vector<bool>{true, false}));
@@ -2514,9 +2500,7 @@ TEST(PeripheralTest, WwdgTraceOrdersReloadEarlyWakeupAndReset) {
     EXPECT_EQ(types[0], "watchdog_reload");
     EXPECT_EQ(types[1], "watchdog_early_wakeup");
     EXPECT_EQ(types[2], "watchdog_timeout");
-    for (std::size_t index = 1U; index < sequences.size(); ++index) {
-        EXPECT_LT(sequences[index - 1U], sequences[index]);
-    }
+    for (std::size_t index = 1U; index < sequences.size(); ++index) { EXPECT_LT(sequences[index - 1U], sequences[index]); }
 }
 
 } // namespace

@@ -148,9 +148,7 @@ std::vector<JitBasicBlock> buildBlocks(
     std::sort(sorted_leaders.begin(), sorted_leaders.end());
     std::unordered_map<std::uint32_t, std::int32_t> pc_to_block;
     pc_to_block.reserve(sorted_leaders.size());
-    for (std::size_t i = 0U; i < sorted_leaders.size(); ++i) {
-        pc_to_block[sorted_leaders[i]] = static_cast<std::int32_t>(i);
-    }
+    for (std::size_t i = 0U; i < sorted_leaders.size(); ++i) { pc_to_block[sorted_leaders[i]] = static_cast<std::int32_t>(i); }
 
     std::vector<JitBasicBlock> blocks(sorted_leaders.size());
     for (std::size_t i = 0U; i < sorted_leaders.size(); ++i) {
@@ -203,9 +201,7 @@ std::vector<JitBasicBlock> buildBlocks(
 
         // Link internal edges.
         if (blk.end == JitBlockEnd::jump || blk.end == JitBlockEnd::call || blk.end == JitBlockEnd::conditional) {
-            if (const auto it = pc_to_block.find(blk.target_pc); it != pc_to_block.end()) {
-                blk.target_block = it->second;
-            }
+            if (const auto it = pc_to_block.find(blk.target_pc); it != pc_to_block.end()) { blk.target_block = it->second; }
         }
         if (blk.end == JitBlockEnd::fallthrough || blk.end == JitBlockEnd::conditional) {
             if (const auto it = pc_to_block.find(blk.end_pc); it != pc_to_block.end()) { blk.fall_block = it->second; }
@@ -341,9 +337,7 @@ struct NativeJit::Impl {
         installed = installCode(words.data(), words.size() * sizeof(std::uint32_t));
         if (installed == nullptr) return false;
         block_byte_offsets.resize(word_offsets.size());
-        for (std::size_t i = 0U; i < word_offsets.size(); ++i) {
-            block_byte_offsets[i] = word_offsets[i] * sizeof(std::uint32_t);
-        }
+        for (std::size_t i = 0U; i < word_offsets.size(); ++i) { block_byte_offsets[i] = word_offsets[i] * sizeof(std::uint32_t); }
         stats.bytes_emitted += words.size() * sizeof(std::uint32_t);
 #elif defined(FIL_NATIVE_JIT_X86_64)
         std::vector<std::uint8_t> code_bytes;
@@ -501,9 +495,7 @@ bool NativeJit::supportsInstruction(const DecodedInstruction& d) noexcept {
         if (d.set_flags || d.fp_double || d.rd >= 15U) return false;
         if (!d.index && !d.writeback) return false;
         if (d.writeback && d.rd == d.rn) return false;
-        if (d.rn == 15U) {
-            return d.kind == InstrKind::ldr && d.form == OperandForm::literal && d.index && !d.writeback;
-        }
+        if (d.rn == 15U) { return d.kind == InstrKind::ldr && d.form == OperandForm::literal && d.index && !d.writeback; }
         if (d.rn > 15U) return false;
         if (d.form == OperandForm::immediate) return true;
         return d.form == OperandForm::register_value && d.rm < 15U && d.rm != 13U && d.shift_type == ShiftType::lsl && d.shift_amount <= 3U;

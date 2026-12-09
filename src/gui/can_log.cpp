@@ -22,9 +22,7 @@ std::optional<std::uint32_t> hexId(std::string_view text) {
     if (text.empty()) return std::nullopt;
     std::uint32_t id = 0;
     const auto result = std::from_chars(text.data(), text.data() + text.size(), id, 16);
-    if (result.ec != std::errc{} || result.ptr != text.data() + text.size() || id > 0x1fffffffU) {
-        return std::nullopt;
-    }
+    if (result.ec != std::errc{} || result.ptr != text.data() + text.size() || id > 0x1fffffffU) { return std::nullopt; }
     return id;
 }
 
@@ -73,10 +71,7 @@ void appendCsvField(std::string& output, std::string_view field) {
             frame->payload ? (frame->payload->extended ? "true" : "false") : "", frame->fd ? "true" : "false", frame->data,
             decoded ? std::string_view(decoded->name) : std::string_view{}, signals
         };
-        for (std::size_t index = 0; index < fields.size(); ++index) {
-            if (index != 0U) csv += ',';
-            appendCsvField(csv, fields[index]);
-        }
+        for (std::size_t index = 0; index < fields.size(); ++index) { if (index != 0U) csv += ','; appendCsvField(csv, fields[index]); }
         csv += "\r\n";
     }
     return csv;

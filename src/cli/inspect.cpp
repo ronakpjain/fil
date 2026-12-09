@@ -17,10 +17,7 @@ namespace fil::cli::detail {
 
 ExitCode inspectElfCommand(
     const std::span<const std::string_view> args, std::ostream& out, std::ostream& err ) {
-    if (args.size() != 2) {
-        err << "fil: inspect-elf requires exactly one firmware path\n";
-        return ExitCode::usage_error;
-    }
+    if (args.size() != 2) { err << "fil: inspect-elf requires exactly one firmware path\n"; return ExitCode::usage_error; }
     auto image = elf::load(args[1]);
     if (!image) { err << "fil: " << formatError(image.error()) << '\n'; return ExitCode::runtime_error; }
     out << elf::inspect(image.value(), args[1]);
@@ -29,10 +26,7 @@ ExitCode inspectElfCommand(
 
 ExitCode inspectConfigCommand(
     const std::span<const std::string_view> args, std::ostream& out, std::ostream& err ) {
-    if (args.size() != 2) {
-        err << "fil: inspect-config requires exactly one config path\n";
-        return ExitCode::usage_error;
-    }
+    if (args.size() != 2) { err << "fil: inspect-config requires exactly one config path\n"; return ExitCode::usage_error; }
 
     auto board = config::loadBoardConfig(args[1]);
     if (board) { out << config::normalize(board.value()); return ExitCode::success; }
@@ -65,10 +59,7 @@ ExitCode disassembleWindowCommand(
         }
         if (++index >= args.size()) { err << "fil: " << option << " requires a value\n"; return ExitCode::usage_error; }
         auto parsed = config::parseUnsigned(args[index]);
-        if (!parsed) {
-            err << "fil: invalid value for " << option << ": " << parsed.error().message << '\n';
-            return ExitCode::usage_error;
-        }
+        if (!parsed) { err << "fil: invalid value for " << option << ": " << parsed.error().message << '\n'; return ExitCode::usage_error; }
         if (option == "--addr") {
             if (parsed.value() > std::numeric_limits<std::uint32_t>::max()) {
                 err << "fil: disassembly address exceeds target address space\n";
@@ -83,10 +74,7 @@ ExitCode disassembleWindowCommand(
     if ((pc & 1U) != 0U) { err << "fil: disassembly address must be halfword aligned\n"; return ExitCode::usage_error; }
     for (std::uint64_t index = 0U; index < count; ++index) {
         auto first_bytes = image.value().readLoadImage(pc, 2U);
-        if (!first_bytes) {
-            err << "fil: " << formatError(first_bytes.error()) << '\n';
-            return ExitCode::runtime_error;
-        }
+        if (!first_bytes) { err << "fil: " << formatError(first_bytes.error()) << '\n'; return ExitCode::runtime_error; }
         const std::uint16_t first = static_cast<std::uint16_t>(first_bytes.value()[0])
             | static_cast<std::uint16_t>(static_cast<std::uint16_t>(first_bytes.value()[1]) << 8U);
         const bool wide = cpu::is32BitThumbPrefix(first);
@@ -97,10 +85,7 @@ ExitCode disassembleWindowCommand(
                 return ExitCode::runtime_error;
             }
             auto second_bytes = image.value().readLoadImage(pc + 2U, 2U);
-            if (!second_bytes) {
-                err << "fil: " << formatError(second_bytes.error()) << '\n';
-                return ExitCode::runtime_error;
-            }
+            if (!second_bytes) { err << "fil: " << formatError(second_bytes.error()) << '\n'; return ExitCode::runtime_error; }
             second = static_cast<std::uint16_t>(second_bytes.value()[0])
                 | static_cast<std::uint16_t>(static_cast<std::uint16_t>(second_bytes.value()[1]) << 8U);
         }

@@ -81,10 +81,7 @@ ExitCode runBoardCommand(
         const auto match = std::find_if(
             symbols.begin(), symbols.end(), [&](const elf::ElfSymbol& symbol) { return symbol.name == *stop_symbol; }
         );
-        if (match == symbols.end()) {
-            err << "fil: symbol not found: " << *stop_symbol << '\n';
-            return ExitCode::usage_error;
-        }
+        if (match == symbols.end()) { err << "fil: symbol not found: " << *stop_symbol << '\n'; return ExitCode::usage_error; }
         options.stop_address = match->address;
     }
 
@@ -123,9 +120,7 @@ ExitCode runBoardCommand(
         out << "    " << style.red() << formatHexWord(access.address)
             << "  reads=" << access.reads << " writes=" << access.writes << style.reset() << '\n';
     }
-    if (run.trace_path && !writeRunTrace(*run.trace_path, board.value()->trace(), err)) {
-        return ExitCode::runtime_error;
-    }
+    if (run.trace_path && !writeRunTrace(*run.trace_path, board.value()->trace(), err)) { return ExitCode::runtime_error; }
     if (!result.succeeded() || unexpected_breakpoint) {
         err << "fil: run stopped with " << sim::boardStopReasonName(result.reason) << '\n';
         return ExitCode::runtime_error;

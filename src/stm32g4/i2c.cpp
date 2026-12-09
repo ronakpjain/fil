@@ -44,10 +44,7 @@ void flushWriteBuffer(
 
 I2cPeripheral::I2cPeripheral(
     std::string name, sim::EventLoop* const event_loop, sim::TraceRecorder* const trace
-) : RegisterPeripheral(std::move(name), 0x2c, event_loop, trace), event_(event_loop) {
-    setResetValue(isr, txe);
-    reset();
-}
+) : RegisterPeripheral(std::move(name), 0x2c, event_loop, trace), event_(event_loop) { setResetValue(isr, txe); reset(); }
 
 I2cPeripheral::~I2cPeripheral() = default;
 
@@ -80,19 +77,11 @@ void I2cPeripheral::setTargetAddress(const std::uint16_t address, const bool ten
     target_ten_bit_ = ten_bit;
 }
 
-void I2cPeripheral::setTargetReadData(const std::span<const std::uint8_t> data) {
-    target_read_data_.assign(data.begin(), data.end());
-}
+void I2cPeripheral::setTargetReadData(const std::span<const std::uint8_t> data) { target_read_data_.assign(data.begin(), data.end()); }
 
-void I2cPeripheral::setInterruptCallback(InterruptCallback cb) {
-    interrupt_callback_ = std::move(cb);
-    signalInterrupts();
-}
+void I2cPeripheral::setInterruptCallback(InterruptCallback cb) { interrupt_callback_ = std::move(cb); signalInterrupts(); }
 
-void I2cPeripheral::setDmaRequestCallback(DmaRequestCallback cb) {
-    dma_request_callback_ = std::move(cb);
-    signalDmaRequests();
-}
+void I2cPeripheral::setDmaRequestCallback(DmaRequestCallback cb) { dma_request_callback_ = std::move(cb); signalDmaRequests(); }
 
 bool I2cPeripheral::busy() const noexcept { return state_ != State::idle || (registerValue(isr) & busy_flag) != 0U; }
 
@@ -118,20 +107,13 @@ std::uint32_t I2cPeripheral::loadRegister(
     if (word_offset == rxdr) {
         const std::uint32_t value = registerValue(rxdr);
         setRegister(isr, registerValue(isr) & ~rxne);
-        if (state_ == State::read_wait) {
-            state_ = State::read_phase;
-            scheduleEvent(currentTime() + phaseDurationNs());
-        }
+        if (state_ == State::read_wait) { state_ = State::read_phase; scheduleEvent(currentTime() + phaseDurationNs()); }
         updateStatus();
         signalInterrupts();
         signalDmaRequests();
         return value;
     }
-    if (word_offset == isr) {
-        updateStatus();
-        signalInterrupts();
-        signalDmaRequests();
-    }
+    if (word_offset == isr) { updateStatus(); signalInterrupts(); signalDmaRequests(); }
     return registerValue(word_offset);
 }
 
@@ -301,9 +283,7 @@ void I2cPeripheral::processDeadline(const sim::SimTimeNs now) {
                 stretch_remaining_ns_ += resp.stretch_ns;
                 pending_read_.assign(resp.data.begin(), resp.data.end());
             }
-            if (ack && pending_read_.empty()) {
-                pending_read_.assign(target_read_data_.begin(), target_read_data_.end());
-            }
+            if (ack && pending_read_.empty()) { pending_read_.assign(target_read_data_.begin(), target_read_data_.end()); }
         }
         if (!ack) { nack_and_stop(); return; }
         traceEvent("i2c_address", {

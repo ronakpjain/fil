@@ -70,15 +70,11 @@ public:
     }
 
     void u32(const std::uint32_t value) {
-        for (std::uint32_t index = 0U; index < 4U; ++index) {
-            u8(static_cast<std::uint8_t>((value >> (index * 8U)) & 0xffU));
-        }
+        for (std::uint32_t index = 0U; index < 4U; ++index) { u8(static_cast<std::uint8_t>((value >> (index * 8U)) & 0xffU)); }
     }
 
     void u64(const std::uint64_t value) {
-        for (std::uint32_t index = 0U; index < 8U; ++index) {
-            u8(static_cast<std::uint8_t>((value >> (index * 8U)) & 0xffU));
-        }
+        for (std::uint32_t index = 0U; index < 8U; ++index) { u8(static_cast<std::uint8_t>((value >> (index * 8U)) & 0xffU)); }
     }
 
     void string(const std::string_view value) {
@@ -89,9 +85,7 @@ public:
 
     void raw(const std::span<const std::uint8_t> value) { bytes_.insert(bytes_.end(), value.begin(), value.end()); }
 
-    [[nodiscard]] bool valid() const noexcept {
-        return valid_ && bytes_.size() <= network_protocol::maximum_payload_size;
-    }
+    [[nodiscard]] bool valid() const noexcept { return valid_ && bytes_.size() <= network_protocol::maximum_payload_size; }
 
     [[nodiscard]] std::vector<std::uint8_t> take() && { return std::move(bytes_); }
 
@@ -104,11 +98,7 @@ class BinaryPayloadReader {
 public:
     explicit BinaryPayloadReader(const std::span<const std::uint8_t> bytes) : bytes_(bytes) {}
 
-    bool u8(std::uint8_t& value) {
-        if (remaining() < 1U) return false;
-        value = bytes_[position_++];
-        return true;
-    }
+    bool u8(std::uint8_t& value) { if (remaining() < 1U) return false; value = bytes_[position_++]; return true; }
 
     bool u16(std::uint16_t& value) {
         std::uint8_t low = 0U;
@@ -122,18 +112,14 @@ public:
     bool u32(std::uint32_t& value) {
         if (remaining() < 4U) return false;
         value = 0U;
-        for (std::uint32_t index = 0U; index < 4U; ++index) {
-            value |= static_cast<std::uint32_t>(bytes_[position_++]) << (index * 8U);
-        }
+        for (std::uint32_t index = 0U; index < 4U; ++index) { value |= static_cast<std::uint32_t>(bytes_[position_++]) << (index * 8U); }
         return true;
     }
 
     bool u64(std::uint64_t& value) {
         if (remaining() < 8U) return false;
         value = 0U;
-        for (std::uint32_t index = 0U; index < 8U; ++index) {
-            value |= static_cast<std::uint64_t>(bytes_[position_++]) << (index * 8U);
-        }
+        for (std::uint32_t index = 0U; index < 8U; ++index) { value |= static_cast<std::uint64_t>(bytes_[position_++]) << (index * 8U); }
         return true;
     }
 
@@ -360,9 +346,7 @@ ProtocolRequestOutcome handleProtocolRequest(
         }
     } else { status = ProtocolReplyStatus::unsupported_message; message = "unsupported client message kind"; }
 
-    if (status != ProtocolReplyStatus::ok) {
-        err << "fil: serve request " << request.request_id << ": " << message << '\n';
-    }
+    if (status != ProtocolReplyStatus::ok) { err << "fil: serve request " << request.request_id << ": " << message << '\n'; }
     if (trace_output_failed || !writeProtocolReply(
             out, request.request_id, status, world.eventLoop().now(), message)) {
         return ProtocolRequestOutcome::output_failed;

@@ -37,9 +37,7 @@ public:
         frame.append(payload);
         frame.push_back('#');
         std::uint8_t checksum = 0U;
-        for (const char character : payload) {
-            checksum = static_cast<std::uint8_t>(checksum + static_cast<std::uint8_t>(character));
-        }
+        for (const char character : payload) { checksum = static_cast<std::uint8_t>(checksum + static_cast<std::uint8_t>(character)); }
         constexpr char digits[] = "0123456789abcdef";
         frame.push_back(digits[checksum >> 4U]);
         frame.push_back(digits[checksum & 0x0fU]);
@@ -47,9 +45,7 @@ public:
     }
 
     /** @brief Queues raw bytes, such as a corrupt frame or an interrupt. */
-    void sendRaw(const std::string_view bytes) {
-        for (const char byte : bytes) input_.push_back(static_cast<std::uint8_t>(byte));
-    }
+    void sendRaw(const std::string_view bytes) { for (const char byte : bytes) input_.push_back(static_cast<std::uint8_t>(byte)); }
 
     /** @brief Reports a pending interrupt once the predicate turns true. */
     void stopWhen(std::function<bool()> predicate) { pending_predicate_ = std::move(predicate); }
@@ -74,11 +70,7 @@ public:
         return fil::debug::TransportWait::closed;
     }
 
-    bool write(const std::string_view bytes) override {
-        output_.append(bytes);
-        ++pending_acks_;
-        return true;
-    }
+    bool write(const std::string_view bytes) override { output_.append(bytes); ++pending_acks_; return true; }
 
 private:
     std::deque<std::uint8_t> input_;

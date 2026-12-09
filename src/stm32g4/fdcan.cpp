@@ -48,9 +48,7 @@ constexpr std::array<std::uint32_t, 7> interrupt_groups{
 };
 
 std::uint32_t checkedControllerIndex(const std::uint32_t n) {
-    if (n == 0U || n > FdcanMessageRam::controllerCount) {
-        throw std::invalid_argument("FDCAN instance number must be in the range 1..3");
-    }
+    if (n == 0U || n > FdcanMessageRam::controllerCount) { throw std::invalid_argument("FDCAN instance number must be in the range 1..3"); }
     return n - 1U;
 }
 
@@ -82,9 +80,7 @@ void storePayload(FdcanMessageRam& ram, const std::uint32_t inst,
     const std::uint32_t len = devices::payloadLength(f);
     for (std::uint32_t pos = 0U; pos < len; pos += 4U) {
         std::uint32_t word = 0U;
-        for (std::uint32_t b = 0U; b < 4U && pos + b < len; ++b) {
-            word |= static_cast<std::uint32_t>(f.data[pos + b]) << (b * 8U);
-        }
+        for (std::uint32_t b = 0U; b < 4U && pos + b < len; ++b) { word |= static_cast<std::uint32_t>(f.data[pos + b]) << (b * 8U); }
         ram.storeWord(inst, offset + pos, word);
     }
 }
@@ -276,9 +272,7 @@ std::uint64_t FdcanPeripheral::nominalBitTimeNs() const noexcept {
 std::optional<sim::SimTimeNs> FdcanPeripheral::busOffRecoveryDeadline() const noexcept {
     return recovery_event_ == 0U ? std::nullopt : recovery_deadline_;
 }
-void FdcanPeripheral::addTransmitError(const std::uint32_t n) {
-    tec_ = std::min<std::uint32_t>(tec_ + n, bus_off_threshold);
-}
+void FdcanPeripheral::addTransmitError(const std::uint32_t n) { tec_ = std::min<std::uint32_t>(tec_ + n, bus_off_threshold); }
 void FdcanPeripheral::addReceiveError(const std::uint32_t n) {
     if (n == 0U) { if (rec_ > 0U) --rec_; } else rec_ = std::min<std::uint32_t>(rec_ + n, bus_off_threshold);
 }
@@ -304,9 +298,7 @@ void FdcanPeripheral::applyControllerControl(const std::uint32_t previous, const
 
 FdcanPeripheral::FilterDecision FdcanPeripheral::filter(const devices::CanFrame& frame) const noexcept {
     const std::uint32_t gfc = registerValue(rxgfc);
-    if (frame.remote && (gfc & (frame.extended ? 1U : 2U)) != 0U) {
-        return {false, false, false, 0x7fU, RxDestination::reject, false};
-    }
+    if (frame.remote && (gfc & (frame.extended ? 1U : 2U)) != 0U) { return {false, false, false, 0x7fU, RxDestination::reject, false}; }
     const auto decisionFor = [](const std::uint32_t act, const std::uint8_t idx) -> FilterDecision {
         const auto dst = (act == 2U || act == 6U) ? RxDestination::fifo1
                        : (act == 1U || act == 5U) ? RxDestination::fifo0 : RxDestination::reject;
@@ -341,9 +333,7 @@ FdcanPeripheral::FilterDecision FdcanPeripheral::filter(const devices::CanFrame&
         if (act == 0U || act == 7U) continue;
         const std::uint32_t type = w1 >> 30U;
         const std::uint32_t fid = type == 3U ? frame.id : (frame.id & mask);
-        if (filterMatches(type, fid, w0 & 0x1fffffffU, w1 & 0x1fffffffU, true)) {
-            return decisionFor(act, static_cast<std::uint8_t>(i));
-        }
+        if (filterMatches(type, fid, w0 & 0x1fffffffU, w1 & 0x1fffffffU, true)) { return decisionFor(act, static_cast<std::uint8_t>(i)); }
     }
     return nonmatchFor((gfc >> 2U) & 0x3U);
 }
@@ -379,9 +369,7 @@ bool FdcanPeripheral::receiveInto(RxFifoState& fifo, const std::uint32_t element
     }
     if (overwritten) {
         fifo.lost = true;
-        if (tracePasses("can_rx_drop")) {
-            traceEvent("can_rx_drop", {{"id", std::to_string(frame.id)}, {"reason", "fifo_overwrite"}});
-        }
+        if (tracePasses("can_rx_drop")) { traceEvent("can_rx_drop", {{"id", std::to_string(frame.id)}, {"reason", "fifo_overwrite"}}); }
     }
     return true;
 }
@@ -406,10 +394,7 @@ bool FdcanPeripheral::receiveFrame(const devices::CanFrame& frame, const std::ui
 
     const FilterDecision dec = filter(frame);
     if (!dec.accepted) {
-        if (dec.priority_only) {
-            hpms_ = encodeHpms(0U, 0U, dec.index, frame.extended);
-            setInterruptFlags(interruptHighPriority);
-        }
+        if (dec.priority_only) { hpms_ = encodeHpms(0U, 0U, dec.index, frame.extended); setInterruptFlags(interruptHighPriority); }
         return false;
     }
 
@@ -421,9 +406,7 @@ bool FdcanPeripheral::receiveFrame(const devices::CanFrame& frame, const std::ui
     updateRxFifoStatus(fifo, f1 ? rxf1s : rxf0s);
     if (!stored) {
         setInterruptFlags((interruptRxFifo0Full | interruptRxFifo0Lost) << shift);
-        if (tracePasses("can_rx_drop")) {
-            traceEvent("can_rx_drop", {{"id", std::to_string(frame.id)}, {"reason", "fifo_full"}});
-        }
+        if (tracePasses("can_rx_drop")) { traceEvent("can_rx_drop", {{"id", std::to_string(frame.id)}, {"reason", "fifo_full"}}); }
         return false;
     }
 
@@ -840,9 +823,7 @@ void FdcanPeripheral::onReset() {
     tx_start_time_.fill(0U);
     interrupt_line_asserted_.reset();
     setRegister(cccr, cccrInit);
-    for (const std::uint32_t reg : {ir, rxf0a, rxf1a, txbrp, txbar, txbto, txbcr, txbcf, txbcie, txefa, hpms}) {
-        setRegister(reg, 0U);
-    }
+    for (const std::uint32_t reg : {ir, rxf0a, rxf1a, txbrp, txbar, txbto, txbcr, txbcf, txbcie, txefa, hpms}) { setRegister(reg, 0U); }
     updateRxFifoStatus(rx_fifo0_, rxf0s);
     updateRxFifoStatus(rx_fifo1_, rxf1s);
     updateTxFifoStatus();
