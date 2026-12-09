@@ -11,12 +11,10 @@
 
 namespace fil::gui {
 namespace {
-
 struct FileDescriptor {
     int value;
     ~FileDescriptor() { if (value >= 0) static_cast<void>(::close(value)); }
 };
-
 } // namespace
 
 Annotations::Annotations() {
@@ -66,5 +64,4 @@ void Annotations::set(const AnnotationKey& key, const std::string& label) {
     });
     labels_ = std::move(updated);
 }
-
 } // namespace fil::gui

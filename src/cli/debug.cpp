@@ -19,7 +19,6 @@
 #include <vector>
 
 namespace fil::cli::detail {
-
 ExitCode debugBoardCommand(
     const std::span<const std::string_view> args, std::ostream& out, std::ostream& err ) {
     if (args.size() < 2U) { err << "fil: debug requires a board config or network config path\n"; return ExitCode::usage_error; }
@@ -95,5 +94,4 @@ ExitCode debugBoardCommand(
     if (!served) { err << "fil: " << formatError(served.error()) << '\n'; return ExitCode::runtime_error; }
     return ExitCode::success;
 }
-
 } // namespace fil::cli::detail

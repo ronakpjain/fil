@@ -30,9 +30,7 @@
 #include <vector>
 
 namespace fil::cli::detail {
-
 namespace {
-
 /** @brief One-line human-readable name for an expectation check's target. */
 std::string describeExpectation(const sim::Expectation& expectation) {
     return std::visit([](const auto& specific) -> std::string {
@@ -150,7 +148,6 @@ std::string summarizeExpectationRows(const std::vector<ExpectationRow>& rows) {
             << padded(row.description, description_width) << "  " << row.window << '\n';
     }
 }
-
 } // namespace
  ExitCode runNetworkCommand( const std::span<const std::string_view> args, std::ostream& out, std::ostream& err ) {
     if (args.size() < 2) { err << "fil: run requires a config path\n"; return ExitCode::usage_error; }
@@ -290,5 +287,4 @@ std::string summarizeExpectationRows(const std::vector<ExpectationRow>& rows) {
     }
     return ExitCode::success;
 }
-
 } // namespace fil::cli::detail

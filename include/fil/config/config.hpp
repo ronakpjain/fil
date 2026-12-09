@@ -15,7 +15,6 @@
 #include <vector>
 
 namespace fil::config {
-
 /** @brief Schema version accepted by the current configuration loaders. */
 inline constexpr std::uint32_t current_schema_version = 1;
 
@@ -164,5 +163,4 @@ struct NetworkConfig {
 
 /** @brief Produces stable human-readable output for a network configuration. */
 [[nodiscard]] std::string normalize(const NetworkConfig& config);
-
 } // namespace fil::config

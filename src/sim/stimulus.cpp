@@ -25,7 +25,6 @@
 
 namespace fil::sim {
 namespace {
-
 using namespace config::detail;
 
 constexpr std::uint64_t ns_per_ms = 1'000'000U;
@@ -277,7 +276,6 @@ Result<std::function<void()>> bindInput(const StimulusScript& script, const Stim
         }
     }, input);
 }
-
 } // namespace
 
 Result<StimulusScript> loadStimulusScript(const std::filesystem::path& path) {
@@ -514,5 +512,4 @@ std::string normalizeStimulusScript(const StimulusScript& script) {
     }
     return out.str();
 }
-
 } // namespace fil::sim

@@ -7,7 +7,6 @@
 
 namespace fil::stm32g4 {
 namespace {
-
 constexpr std::uint32_t regMcr = 0x000U;
 constexpr std::uint32_t regMisr = 0x004U;
 constexpr std::uint32_t regMicr = 0x008U;
@@ -217,7 +216,6 @@ void considerEarlier(
     value = 0U;
     return true;
 }
-
 } // namespace
 
 HrtimPeripheral::HrtimPeripheral(
@@ -1860,5 +1858,4 @@ HrtimState HrtimPeripheral::state() const {
     snapshot.burst_mode = burst_active_;
     return snapshot;
 }
-
 } // namespace fil::stm32g4

@@ -6,7 +6,6 @@
 #include <string>
 
 namespace fil::gui {
-
 // Network name, qualified peripheral source, pin/channel.
 using AnnotationKey = std::array<std::string, 3>;
 
@@ -23,5 +22,4 @@ private:
     std::filesystem::path path_;
     Labels labels_;
 };
-
 } // namespace fil::gui

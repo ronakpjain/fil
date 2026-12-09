@@ -14,7 +14,6 @@
 
 namespace fil::devices {
 namespace {
-
 constexpr std::uint32_t extended_flag = 1U << 31U;
 
 template <typename T>
@@ -60,7 +59,6 @@ std::string choiceKey(const std::string& text) {
     if (text.starts_with('-')) return std::to_string(integer<std::int64_t>(text));
     return std::to_string(integer<std::uint64_t>(text));
 }
-
 } // namespace
 
 Dbc Dbc::load(const std::filesystem::path& path) {
@@ -232,5 +230,4 @@ Dbc Dbc::load(const std::filesystem::path& path) {
     }
     return decoded;
 }
-
 } // namespace fil::devices

@@ -24,7 +24,6 @@ class ElfImage;
 }
 
 namespace fil::mem {
-
 namespace detail {
 [[nodiscard]] constexpr std::uint64_t decodeLittleEndianBytes(
     const std::uint8_t* bytes, const std::size_t width ) noexcept {
@@ -237,5 +236,4 @@ private:
     std::uint32_t* cpu_data_cycles_{nullptr};
     bool trap_shared_mmio_{false};
 };
-
 } // namespace fil::mem

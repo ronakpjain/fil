@@ -12,7 +12,6 @@
 // Conflicts are recorded in CONFLICTS.md.
 
 namespace {
-
 // RM0440 section 14.2 specifies the STM32G4 read-only calibration literal.
 // Spec: RM0440 §14.2: SysTick calibration value is 0x3E8 (1 ms reference).
 // DUI0553B SysTick CALIB is read-only; writes are ignored.
@@ -410,5 +409,4 @@ TEST(CortexMTest, SysTickClockSourceZeroCountsHclkDividedByEight) {
     system.advanceCycles(2U);
     EXPECT_TRUE(system.nextPending(0U, 0U, 0U).has_value());
 }
-
 } // namespace

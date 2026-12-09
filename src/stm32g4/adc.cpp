@@ -10,7 +10,6 @@
 
 namespace fil::stm32g4 {
 namespace {
-
 enum : std::uint32_t {
     isr = 0x00U, ier = 0x04U, cr = 0x08U, cfgr = 0x0cU, cfgr2 = 0x10U,
     smpr1 = 0x14U, smpr2 = 0x18U, tr1 = 0x20U, tr2 = 0x24U, tr3 = 0x28U,
@@ -87,7 +86,6 @@ struct AdcModelState {
 
 std::unordered_map<const AdcPeripheral*, AdcModelState> adc_model_states;
 AdcModelState& modelState(const AdcPeripheral* const adc) { return adc_model_states[adc]; }
-
 } // namespace
 
 AdcPeripheral::AdcPeripheral(std::string name, sim::EventLoop* const event_loop, sim::TraceRecorder* const trace)
@@ -1023,5 +1021,4 @@ void AdcPeripheral::cancelConversion() noexcept {
     regular_preempt_skipped_scans_ = 0U;
     conversion_state_ = ConversionState::idle;
 }
-
 } // namespace fil::stm32g4

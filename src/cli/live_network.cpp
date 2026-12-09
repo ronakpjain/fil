@@ -42,9 +42,7 @@
 #include <unistd.h>
 
 namespace fil::cli::detail {
-
 namespace {
-
 struct ServeEndpoint {
     std::string address{"127.0.0.1"};
     std::uint16_t port{5555U};
@@ -456,7 +454,6 @@ public: ScopedSigpipeIgnore() : previous_(std::signal(SIGPIPE, SIG_IGN)) {}
  private: using SignalHandler = void (*)(std::int32_t);
     SignalHandler previous_{SIG_ERR};
 };
-
 } // namespace
  ExitCode watchNetworkCommand( const std::span<const std::string_view> args, std::ostream& out, std::ostream& err ) {
     return networkMonitorCommand(args, out, err, false);
@@ -510,5 +507,4 @@ public: ScopedSigpipeIgnore() : previous_(std::signal(SIGPIPE, SIG_IGN)) {}
  ScopedSigpipeIgnore ignore_sigpipe;
     return networkMonitorCommand(monitor_args, out, err, true, use_tcp ? &endpoint : nullptr);
 }
-
 } // namespace fil::cli::detail

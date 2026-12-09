@@ -10,7 +10,6 @@
 #include <vector>
 
 namespace fil::devices {
-
 struct DecodedSignal {
     std::string name;
     std::string value;
@@ -67,5 +66,4 @@ private:
         std::uint32_t id, bool extended, std::size_t payload_size) const;
     std::map<std::uint32_t, Message> messages_;
 };
-
 } // namespace fil::devices

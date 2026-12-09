@@ -14,7 +14,6 @@
 // Conflicts are recorded in CONFLICTS.md.
 
 namespace {
-
 constexpr auto byte = fil::mem::AccessSize::byte;
 constexpr auto word = fil::mem::AccessSize::word;
 constexpr fil::mem::AccessContext read_context{fil::mem::AccessType::data_read, 0};
@@ -287,5 +286,4 @@ TEST(SpiTimingTest, DmaRequestsFollowFifoThresholds) {
     EXPECT_NE(std::find(requests.begin() + static_cast<std::ptrdiff_t>(before_frame),
                         requests.end(), false), requests.end()) << "completed RX data requests receive DMA";
 }
-
 } // namespace

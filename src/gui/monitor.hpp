@@ -13,7 +13,6 @@
 #include <vector>
 
 namespace fil::gui {
-
 enum class PaneKind { gpio, adc, can };
 
 struct Pane {
@@ -62,5 +61,4 @@ private:
     std::map<std::pair<std::string, std::size_t>, std::deque<AdcPoint>> adc_;
     std::map<std::string, std::deque<CanTraffic>> can_;
 };
-
 } // namespace fil::gui

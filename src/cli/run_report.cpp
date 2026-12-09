@@ -16,15 +16,12 @@
 #include <unistd.h>
 
 namespace fil::cli::detail {
-
 namespace {
-
 /** @brief One named internal JIT counter, reported only when nonzero. */
 struct JitCounter {
     std::string_view name;
     std::uint64_t value;
 };
-
 } // namespace
 
 ReportStyle detectReportStyle(std::ostream& out) {
@@ -106,5 +103,4 @@ std::vector<ReportLine> jitReportLines(const cpu::CortexM4& cpu, const ReportSty
     }
     return groups;
 }
-
 } // namespace fil::cli::detail

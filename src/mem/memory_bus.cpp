@@ -11,7 +11,6 @@
 
 namespace fil::mem {
 namespace {
-
 constexpr std::uint32_t maximum_alias_depth = 8U;
 
 bool validRange(const std::uint32_t base, const std::uint32_t size) noexcept {
@@ -25,7 +24,6 @@ BusFault makeFault(
     const AccessContext& context, std::string region, std::string message ) {
     return BusFault{reason, address, size, context, std::move(region), std::move(message)};
 }
-
 } // namespace
 
 struct MemoryBus::Region {
@@ -497,5 +495,4 @@ bool MemoryBus::isMmioDeviceRange(
     return region != nullptr && region->info.kind == RegionKind::mmio && region->device == &device && region->containsRange(address, size)
         && address - region->info.base == expected_offset;
 }
-
 } // namespace fil::mem

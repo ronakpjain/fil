@@ -6,7 +6,6 @@
 
 namespace fil::mem {
 namespace {
-
 Error configFailure(std::string message) { return Error{ErrorCategory::config, std::move(message), std::nullopt}; }
 
 bool isWritableStackAddress(const MemoryBus& memory, const std::uint32_t address) {
@@ -27,7 +26,6 @@ bool isExecutableAddress(const MemoryBus& memory, const std::uint32_t address) {
     }
     return false;
 }
-
 } // namespace
 
 Result<void> validateResetVectors(const elf::ElfImage& image, const MemoryBus& memory) {
@@ -69,5 +67,4 @@ Result<MemoryBus> buildMcuMemoryMap(
     if (!vectors) return vectors.error();
     return memory;
 }
-
 } // namespace fil::mem

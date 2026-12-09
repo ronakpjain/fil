@@ -9,7 +9,6 @@
 #include <cmath>
 
 namespace fil::gui {
-
 void SignalHistory::add(PlotPoint point) {
     constexpr std::uint64_t bucket_ns = 20'000'000U;
     if (!std::isfinite(point.value)) return;
@@ -51,5 +50,4 @@ void CanSignalPlot::observe(const CanTraffic& frame, const devices::Dbc& databas
     const auto physical = database.physicalValue(key.id, key.extended, frame.payload->data, key.signal);
     if (physical) history.add({frame.time_ns, *physical, frame.sequence});
 }
-
 } // namespace fil::gui

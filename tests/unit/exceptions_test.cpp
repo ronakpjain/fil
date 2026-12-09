@@ -11,7 +11,6 @@
 #include <span>
 
 namespace {
-
 bool setupExceptionTest(
     fil::mem::MemoryBus& memory, fil::cpu::CpuState& state, const std::uint32_t vector_address, const std::span<const std::uint8_t> handlers
 ) {
@@ -297,5 +296,4 @@ TEST(ExceptionTest, ReservedExceptionReturnSetsInvpc) {
     EXPECT_TRUE((system.cfsr() & fil::cortexm::SystemControl::cfsr_invpc) != 0U) << "CFSR.INVPC records the reserved EXC_RETURN";
     EXPECT_EQ(exceptions.activeStack().size(), 1U) << "the faulting return does not pop the active exception";
 }
-
 } // namespace

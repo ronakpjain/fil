@@ -5,7 +5,6 @@
 #include <string_view>
 
 namespace fil::stm32g4::detail {
-
 struct AdcTriggerRoute {
     std::string_view source;
     unsigned signal;
@@ -32,5 +31,4 @@ constexpr auto adc_trigger_routes = std::to_array<AdcTriggerRoute>({
     {"HRTIM1", 8, {26, 26, 24, 24}}, {"HRTIM1", 9, {27, 27, 25, 25}}, {"HRTIM1", 10, {28, 28, 26, 26}}, {"EXTI", 2, {-1, 5, -1, -1}},
     {"EXTI", 3, {-1, -1, -1, 13}}, {"EXTI", 11, {6, -1, -1, -1}}, {"EXTI", 15, {-1, -1, 6, -1}},
 });
-
 } // namespace fil::stm32g4::detail

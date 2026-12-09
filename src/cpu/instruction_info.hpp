@@ -7,7 +7,6 @@
 #include <string_view>
 
 namespace fil::cpu::detail {
-
 enum class InstructionRole : std::uint8_t {
     unsupported, integer, pc_destination, transfer, load_list,
     branch, system, fp_register, fp_status,
@@ -126,5 +125,4 @@ inline constexpr auto instruction_info = [] {
     const auto index = static_cast<std::size_t>(kind);
     return index < instruction_specs.size() ? instruction_specs[index].mnemonic : "unknown";
 }
-
 } // namespace fil::cpu::detail

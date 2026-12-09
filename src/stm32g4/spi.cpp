@@ -9,7 +9,6 @@
 
 namespace fil::stm32g4 {
 namespace {
-
 enum Reg : std::uint32_t {
     cr1 = 0x00U, cr2 = 0x04U, sr = 0x08U, dr = 0x0cU,
     crcpr = 0x10U, rxcrcr = 0x14U, txcrcr = 0x18U,
@@ -81,7 +80,6 @@ std::uint8_t accumulateCrc(
     }
     return crc;
 }
-
 } // namespace
 
 SpiPeripheral::SpiPeripheral(
@@ -373,5 +371,4 @@ void SpiPeripheral::updateNss(const bool asserted) {
     if (nss_callback_) nss_callback_(asserted);
     traceEvent(asserted ? "spi_nss_assert" : "spi_nss_release");
 }
-
 } // namespace fil::stm32g4

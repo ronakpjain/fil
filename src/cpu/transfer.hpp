@@ -3,7 +3,6 @@
 #include "integer_ops.hpp"
 
 namespace fil::cpu::detail {
-
 struct ScalarTransfer {
     std::uint8_t width{0U};
     bool load{true};
@@ -54,5 +53,4 @@ struct TransferAddress {
     if (!op.add && op.index) return {base - bytes, base - bytes};
     return {base, base + bytes};
 }
-
 } // namespace fil::cpu::detail

@@ -10,7 +10,6 @@
 #include <string>
 
 namespace fil {
-
 /** @brief Broad failure category used for programmatic error handling. */
 enum class ErrorCategory {
     invalid_argument, ///< A caller supplied an invalid value.
@@ -42,5 +41,4 @@ struct Error {
  * @return Human-readable single-line diagnostic.
  */
 [[nodiscard]] std::string formatError(const Error& error);
-
 } // namespace fil

@@ -11,7 +11,6 @@
 #include <limits>
 
 namespace fil::debug::detail {
-
 SocketTransport::SocketTransport(const int descriptor) : descriptor_(descriptor) { net::setNoSigPipe(descriptor); }
 
 SocketTransport::~SocketTransport() { if (descriptor_ >= 0) static_cast<void>(::close(descriptor_)); }
@@ -201,5 +200,4 @@ bool RspConnection::sendConsole(const std::string_view text) {
     for (const char character : text) { payload += hexValue(static_cast<std::uint8_t>(character), 1U); }
     return sendPacket(payload);
 }
-
 } // namespace fil::debug::detail

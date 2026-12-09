@@ -5,7 +5,6 @@
 #include <cstdint>
 
 namespace {
-
 constexpr fil::mem::AccessContext read_context{fil::mem::AccessType::data_read, 0};
 constexpr fil::mem::AccessContext write_context{fil::mem::AccessType::data_write, 0};
 constexpr auto word = fil::mem::AccessSize::word;
@@ -89,5 +88,4 @@ TEST(SyscfgFeaturesTest, Config1ResetAndWritableFields) {
     syscfg.reset();
     EXPECT_EQ(syscfg.read(0x04U, word, read_context).value(), 0x7c000000U);
 }
-
 } // namespace

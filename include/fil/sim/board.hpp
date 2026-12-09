@@ -34,7 +34,6 @@ class Stm32G4;
 }
 
 namespace fil::sim {
-
 class World;
 
 /** @brief One host-side data watchpoint checked after each guest instruction. */
@@ -222,5 +221,4 @@ private:
 
 /** @brief Stable lowercase stop-reason name for CLI/trace output. */
 [[nodiscard]] std::string_view boardStopReasonName(BoardStopReason reason) noexcept;
-
 } // namespace fil::sim

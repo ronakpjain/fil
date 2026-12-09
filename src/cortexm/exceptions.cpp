@@ -13,7 +13,6 @@
 
 namespace fil::cortexm {
 namespace {
-
 constexpr std::uint32_t kBasicFrameSize = 32U;
 constexpr std::uint32_t kFpFrameSize = 72U;
 constexpr std::uint32_t kFpS0Offset = 32U;
@@ -42,7 +41,6 @@ void requestFault(cpu::CpuState& s, SystemControl& sys, const ExceptionNumber ex
     if (canTake(s, sys, hf)) { sys.setHfsrBits(SystemControl::hfsr_forced); s.pending_exception = hf; return; }
     enterLockup(s);
 }
-
 } // namespace
 
 ExceptionController::ExceptionController(mem::MemoryBus& memory, SystemControl& system) noexcept : memory_(memory), system_(system) {}
@@ -180,5 +178,4 @@ Result<void> ExceptionController::exceptionReturn(cpu::CpuState& state, const st
     if (!active_stack_.empty()) system_.resume(active_stack_.back());
     return {};
 }
-
 } // namespace fil::cortexm

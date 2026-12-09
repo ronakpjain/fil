@@ -14,7 +14,6 @@
 #include <vector>
 
 namespace fil::mem {
-
 /** @brief Aggregate information for an address handled by the lenient fallback. */
 struct UnknownMmioAccess {
     std::uint32_t address{0}; ///< Absolute target address.
@@ -86,5 +85,4 @@ private:
     // An index survives vector relocation; successful map/sort invalidates it.
     std::vector<UnknownMmioAccess> unknown_;
 };
-
 } // namespace fil::mem

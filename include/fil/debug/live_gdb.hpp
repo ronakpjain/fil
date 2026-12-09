@@ -14,7 +14,6 @@ class Board;
 }
 
 namespace fil::debug {
-
 class RspTransport;
 
 /**
@@ -60,5 +59,4 @@ private:
  */
 [[nodiscard]] std::unique_ptr<DebugEndpoint> createLiveGdbServer(
     sim::Board& board, int listener_descriptor );
-
 } // namespace fil::debug

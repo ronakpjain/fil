@@ -17,7 +17,6 @@
 #include <vector>
 
 namespace fil::sim {
-
 /** @brief One key/value pair attached to a trace record. */
 using TraceField = std::pair<std::string, std::string>;
 
@@ -159,5 +158,4 @@ private:
     std::vector<std::string> allowlist_;
     Observer observer_;
 };
-
 } // namespace fil::sim

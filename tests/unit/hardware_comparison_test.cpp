@@ -14,7 +14,6 @@
 #include <vector>
 
 namespace {
-
 std::filesystem::path writeFakeOpenOcd(
     const fil::test::TemporaryDirectory& directory, const std::uint32_t r0 = 0x20000000U ) {
     std::ostringstream script;
@@ -159,5 +158,4 @@ TEST(HardwareComparisonTest, RunsHermeticCliComparison) {
     EXPECT_EQ(status, fil::cli::ExitCode::success) << errors.str();
     EXPECT_NE(output.str().find("\"match\": true"), std::string::npos);
 }
-
 } // namespace

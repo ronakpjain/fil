@@ -10,7 +10,6 @@
 #include <string_view>
 
 namespace fil::mem {
-
 /** @brief Purpose of a target memory access. */
 enum class AccessType {
     instruction_fetch, ///< CPU instruction fetch requiring execute permission.
@@ -108,5 +107,4 @@ struct BusFault {
  * @return Human-readable single-line description.
  */
 [[nodiscard]] std::string formatBusFault(const BusFault& fault);
-
 } // namespace fil::mem

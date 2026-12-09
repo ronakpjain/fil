@@ -7,9 +7,7 @@
 #include <vector>
 
 namespace fil::cli::detail {
-
 namespace {
-
 std::optional<std::uint8_t> hexNibble(const char value) noexcept {
     if (value >= '0' && value <= '9') return static_cast<std::uint8_t>(value - '0');
     if (value >= 'a' && value <= 'f') return static_cast<std::uint8_t>(value - 'a' + 10);
@@ -24,7 +22,6 @@ std::vector<std::string> splitTokens(const std::string_view text) {
     while (stream >> token) tokens.push_back(token);
     return tokens;
 }
-
 } // namespace
 
 std::optional<std::string_view> nextOptionValue(
@@ -226,5 +223,4 @@ Result<PendingGpioInjection> parseGpioInjection(const std::string_view text) {
     injection.pin = static_cast<std::uint8_t>(pin.value());
     return injection;
 }
-
 } // namespace fil::cli::detail

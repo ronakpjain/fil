@@ -27,7 +27,6 @@
 #include <vector>
 
 namespace {
-
 class TempWorldConfigs {
 public:
     [[nodiscard]] std::filesystem::path writeBoard(
@@ -1011,5 +1010,4 @@ TEST(WorldTest, ExecutesRunNetworkCli) {
     EXPECT_TRUE(trace_text.find("\"source\":\"vehicle/external\",\"type\":\"can_tx\"") <
                 trace_text.find("\"type\":\"instr\"")) << "time-zero CAN injection is delivered before the first CPU instruction";
 }
-
 } // namespace

@@ -10,7 +10,6 @@
 #include "fil/mem/memory_bus.hpp"
 
 namespace fil::mem {
-
 /** @brief Caller-owned MMIO windows installed into a standard STM32 map. */
 struct McuMmioWindows {
     MmioDevice& peripherals;   ///< STM32 peripheral aperture at `0x40000000`.
@@ -31,5 +30,4 @@ struct McuMmioWindows {
 /** @brief Validates reset vectors against an already constructed address map. */
 [[nodiscard]] Result<void> validateResetVectors(
     const elf::ElfImage& image, const MemoryBus& memory );
-
 } // namespace fil::mem

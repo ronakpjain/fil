@@ -16,7 +16,6 @@
 #include <vector>
 
 namespace fil::sim {
-
 struct EventLoop::Impl {
     enum class SlotState : std::uint8_t { free, queued };
 
@@ -884,5 +883,4 @@ EventId ScheduledEvent::scheduleOwnerLocalBuiltinAt(
 }
 
 void ScheduledEvent::cancel() noexcept { if (id_ != 0U && loop_ != nullptr) static_cast<void>(loop_->cancel(id_)); id_ = 0U; }
-
 } // namespace fil::sim

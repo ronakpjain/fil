@@ -156,5 +156,4 @@ private:
 
 /** @brief Stable lowercase stop-reason name for CLI and trace output. */
 [[nodiscard]] std::string_view worldStopReasonName(WorldStopReason reason) noexcept;
-
 } // namespace fil::sim

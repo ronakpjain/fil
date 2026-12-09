@@ -17,7 +17,6 @@ class Board;
 }
 
 namespace fil::debug {
-
 /** @brief Reply text and connection effect of one monitor command. */
 struct MonitorReply {
     std::string output; ///< LF-terminated response text; may be empty.
@@ -57,5 +56,4 @@ class MonitorEndpoint : public DebugEndpoint {};
  */
 [[nodiscard]] Result<std::unique_ptr<MonitorEndpoint>> createTcpMonitorEndpoint(
     sim::Board& board, const std::string& bind_address, std::uint16_t port, std::uint16_t& bound_port );
-
 } // namespace fil::debug

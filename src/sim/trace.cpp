@@ -12,9 +12,7 @@
 
 namespace fil::sim {
 namespace {
-
 thread_local std::size_t g_current_lane = TraceRecorder::coordinator_lane;
-
 } // namespace
 
 std::optional<CanTraceFrame> parseCanTraceFrame(const std::span<const TraceField> fields) {
@@ -142,5 +140,4 @@ void TraceRecorder::writeJsonLines(std::ostream& out) const {
 }
 
 std::string TraceRecorder::jsonLines() const { std::ostringstream out; writeJsonLines(out); return out.str(); }
-
 } // namespace fil::sim

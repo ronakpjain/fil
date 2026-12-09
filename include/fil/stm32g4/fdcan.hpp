@@ -17,7 +17,6 @@
 #include <string_view>
 
 namespace fil::stm32g4 {
-
 class FdcanPeripheral;
 
 /**
@@ -375,5 +374,4 @@ private:
 
 using FdcanController = FdcanPeripheral;
 using FdcanMessageRamDevice = FdcanMessageRam;
-
 } // namespace fil::stm32g4

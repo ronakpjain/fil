@@ -15,7 +15,6 @@
 #include <vector>
 
 namespace fil::cli::detail {
-
 class ScopedTraceObserverReset {
 public:
     explicit ScopedTraceObserverReset(sim::TraceRecorder& trace) : trace_(&trace) {}
@@ -82,5 +81,4 @@ NetworkSessionLoad loadNetworkSession(
  * @return Loaded network configuration, or a source-aware error.
  */
 Result<config::NetworkConfig> loadNetworkView(const std::filesystem::path& path);
-
 } // namespace fil::cli::detail

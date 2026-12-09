@@ -6,7 +6,6 @@
 #include <unistd.h>
 
 namespace fil::gui {
-
 std::filesystem::path preferenceDirectory() {
     if (const char* config = std::getenv("XDG_CONFIG_HOME");
         config != nullptr && std::filesystem::path(config).is_absolute()) {
@@ -33,5 +32,4 @@ void replacePreferenceFile(const std::filesystem::path& path,
         std::filesystem::rename(temporary, path);
     } catch (...) { std::error_code ignored; std::filesystem::remove(temporary, ignored); throw; }
 }
-
 } // namespace fil::gui

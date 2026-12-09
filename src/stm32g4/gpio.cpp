@@ -8,7 +8,6 @@
 
 namespace fil::stm32g4 {
 namespace {
-
 constexpr std::uint32_t moder = 0x00U, otyper = 0x04U, ospeedr = 0x08U, pupdr = 0x0cU;
 constexpr std::uint32_t idr = 0x10U, odr = 0x14U, bsrr = 0x18U, afrl = 0x20U, afrh = 0x24U, brr = 0x28U;
 constexpr std::uint8_t mode_input = 0U, mode_output = 1U, mode_alternate = 2U, mode_analog = 3U, pull_up = 1U;
@@ -18,7 +17,6 @@ void setBit(std::uint16_t& field, const std::uint32_t pin, const bool high) noex
     const auto mask = static_cast<std::uint16_t>(1U << pin);
     field = high ? static_cast<std::uint16_t>(field | mask) : static_cast<std::uint16_t>(field & ~mask);
 }
-
 } // namespace
 
 GpioPeripheral::GpioPeripheral(std::string name, sim::EventLoop* const event_loop,
@@ -239,5 +237,4 @@ void GpioPeripheral::recomputePins(const bool emit_events) {
     last_inputs_ = new_inputs & 0xffffU;
     recomputing_ = false;
 }
-
 } // namespace fil::stm32g4

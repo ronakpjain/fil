@@ -8,7 +8,6 @@
 #include <string>
 
 namespace fil::mem {
-
 /** @brief Backing behavior assigned to an address range. */
 enum class RegionKind {
     ram,   ///< Mutable zero-initialized byte storage.
@@ -28,5 +27,4 @@ struct MemoryRegionInfo {
     bool writable{false};        ///< Data writes are permitted.
     bool executable{false};      ///< Instruction fetches are permitted.
 };
-
 } // namespace fil::mem

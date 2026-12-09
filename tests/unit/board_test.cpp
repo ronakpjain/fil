@@ -12,7 +12,6 @@
 #include <vector>
 
 namespace {
-
 fil::config::BoardConfig fixtureBoard() { return fil::test::fixtureBoardConfig(); }
 
 TEST(BoardTest, RunsBoardToBreakpoint) {
@@ -385,5 +384,4 @@ TEST(BoardTest, ProducesByteIdenticalTraceForRepeatedRuns) {
                 first_result.instructions == second_result.instructions) << "repeated fixture runs reach the same boundary";
     EXPECT_TRUE(first_trace.str() == second_trace.str()) << "repeated fixture runs produce byte-identical normalized traces";
 }
-
 } // namespace

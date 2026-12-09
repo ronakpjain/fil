@@ -8,7 +8,6 @@
 #include <vector>
 
 namespace {
-
 constexpr fil::mem::AccessContext read_context{fil::mem::AccessType::data_read, 0};
 constexpr fil::mem::AccessContext write_context{fil::mem::AccessType::data_write, 0};
 constexpr auto word = fil::mem::AccessSize::word;
@@ -199,5 +198,4 @@ TEST(GpioElectricalTest, AnalogModeIgnoresExternalDigitalDrive) {
     EXPECT_EQ(inputLevels(gpio) & (1U << 1U), 0U) << "IDR reads zero in analog mode even with an external drive";
     EXPECT_EQ(gpio.contentionCount(1U), 0U);
 }
-
 } // namespace

@@ -7,7 +7,6 @@
 
 namespace fil::stm32g4 {
 namespace {
-
 enum : std::uint32_t {
     dma_isr = 0x00U, dma_ifcr = 0x04U, first_channel = 0x08U, channel_stride = 0x14U,
     ch_en = 1U << 0U, ch_tcie = 1U << 1U, ch_htie = 1U << 2U, ch_teie = 1U << 3U,
@@ -45,7 +44,6 @@ mem::BusFault missingMemoryFault(const std::string_view dev, const std::uint32_t
     return {mem::BusFaultReason::device_error, addr, mem::AccessSize::byte,
             {type, 0}, std::string{dev}, "DMA has no attached memory bus"};
 }
-
 } // namespace
 
 DmaPeripheral::DmaPeripheral(std::string name, const std::uint32_t channel_count, mem::MemoryBus* const memory,
@@ -409,5 +407,4 @@ void DmamuxPeripheral::storeRegister(const std::uint32_t word_offset, const std:
 }
 
 void DmamuxPeripheral::onReset() { overrun_flags_ = 0U; request_pending_.fill(false); setRegister(0x80U, 0U); }
-
 } // namespace fil::stm32g4

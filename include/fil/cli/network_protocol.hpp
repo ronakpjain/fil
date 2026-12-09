@@ -14,7 +14,6 @@
 #include <vector>
 
 namespace fil::cli::network_protocol {
-
 inline constexpr std::size_t header_size = 16U;
 inline constexpr std::uint32_t maximum_payload_size = 64U * 1024U;
 inline constexpr std::size_t maximum_buffered_size =
@@ -69,5 +68,4 @@ private:
 
 /** @brief Writes one complete frame using protocol_version and flushes the stream. */
 [[nodiscard]] Result<void> writeFrame(std::ostream& output, const Frame& frame);
-
 } // namespace fil::cli::network_protocol

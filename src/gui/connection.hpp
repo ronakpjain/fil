@@ -6,7 +6,6 @@
 #include <string>
 
 namespace fil::gui {
-
 class Connection {
 public:
     Connection(const char* host, const char* port);
@@ -25,5 +24,4 @@ private:
     cli::network_protocol::FrameDecoder decoder_;
     std::string pending_;
 };
-
 } // namespace fil::gui

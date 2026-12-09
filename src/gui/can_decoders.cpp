@@ -13,7 +13,6 @@
 
 namespace fil::gui {
 namespace {
-
 using Paths = std::map<std::pair<std::string, std::string>, std::filesystem::path>;
 
 Paths readPaths(const std::filesystem::path& path) {
@@ -31,7 +30,6 @@ Paths readPaths(const std::filesystem::path& path) {
     if (input.bad()) throw std::runtime_error("Cannot read " + path.string());
     return paths;
 }
-
 } // namespace
 
 void CanDecoders::restore(const std::string& network, CanDecoderPaths defaults) {
@@ -100,5 +98,4 @@ std::optional<devices::DecodedCanMessage> CanDecoders::decode(
     if (decoder == nullptr || !frame.payload) return std::nullopt;
     return decoder->decode(frame.payload->id, frame.payload->extended, frame.payload->data);
 }
-
 } // namespace fil::gui

@@ -6,7 +6,6 @@
 
 namespace fil::stm32g4 {
 namespace {
-
 constexpr std::uint32_t memrmp = 0x00U, cfgr1 = 0x04U, exticr1 = 0x08U, exticr4 = 0x14U;
 constexpr std::uint32_t scsr = 0x18U, cfgr2 = 0x1cU, swpr = 0x20U, skr = 0x24U, reserved_swpr2 = 0x28U;
 
@@ -27,7 +26,6 @@ bool configurableLine(const std::uint32_t line) noexcept {
 
 // SKR two-write unlock stage per instance (0 locked, 1 after 0xCA, 2 unlocked).
 std::unordered_map<const SyscfgPeripheral*, std::uint32_t> syscfg_key_stages;
-
 } // namespace
 
 SyscfgPeripheral::SyscfgPeripheral(std::string name, sim::EventLoop* const event_loop,
@@ -190,5 +188,4 @@ void ExtiPeripheral::updateInterruptLevels() {
                              registerValue(bank2_base + imr_off) & bank2_configurable_mask;
     setInterruptLevel(7U, b2 != 0U);
 }
-
 } // namespace fil::stm32g4

@@ -5,7 +5,6 @@
 
 namespace fil::stm32g4 {
 namespace {
-
 enum Reg : std::uint32_t {
     cr1 = 0x00U, cr2 = 0x04U, timingr = 0x10U,
     isr = 0x18U, icr = 0x1cU, rxdr = 0x24U, txdr = 0x28U,
@@ -39,7 +38,6 @@ void flushWriteBuffer(
     if (retain) log.push_back(I2cTransaction{now, address, false, buf});
     buf.clear();
 }
-
 } // namespace
 
 I2cPeripheral::I2cPeripheral(
@@ -402,5 +400,4 @@ void I2cPeripheral::signalDmaRequests() {
     if ((control & tx_dma) != 0U && (status & txis) != 0U) dma_request_callback_(true);
     if ((control & rx_dma) != 0U && (status & rxne) != 0U) dma_request_callback_(false);
 }
-
 } // namespace fil::stm32g4

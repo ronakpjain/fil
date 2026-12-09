@@ -16,7 +16,6 @@
 // Conflicts are recorded in CONFLICTS.md.
 
 namespace {
-
 using namespace fil::cpu;
 using enum InstrKind;
 
@@ -276,5 +275,4 @@ TEST(DecoderTest, RejectsPrefixesAndReservedEncodings) {
         0xeef10a20U, // Unsupported general VMRS register selector.
     });
 }
-
 } // namespace

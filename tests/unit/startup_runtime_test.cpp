@@ -8,7 +8,6 @@
 #include <string_view>
 
 namespace {
-
 std::optional<std::uint32_t> symbolAddress(
     const fil::elf::ElfImage& image, const std::string_view name ) {
     for (const auto& symbol : image.symbols()) { if (symbol.name == name) return symbol.address; }
@@ -59,5 +58,4 @@ TEST(StartupRuntimeTest, CopiesDataZerosBssAndCallsMain) {
     const auto final_sentinel = board.value()->memory().read32(*sentinel);
     EXPECT_TRUE(final_sentinel && final_sentinel.value() == 0xfeedbeefU) << "main writes the expected startup sentinel";
 }
-
 } // namespace

@@ -13,7 +13,6 @@
 
 namespace fil::cpu {
 namespace {
-
 constexpr std::uint32_t kFlashBase = 0x08000000U;
 constexpr std::uint32_t kFlashSize = 0x4000U;
 constexpr std::uint32_t kSramBase = 0x20000000U;
@@ -990,6 +989,5 @@ TEST(NativeJitUnifiedTest, PopPcSequentialTargetAvoidsTakenPenalty) {
     EXPECT_EQ(native.cpu->state().msp, ref.cpu->state().msp);
     EXPECT_EQ(native.cpu->state().psp, ref.cpu->state().psp);
 }
-
 } // namespace
 } // namespace fil::cpu

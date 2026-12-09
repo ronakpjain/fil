@@ -6,7 +6,6 @@
 #include <utility>
 
 namespace fil::stm32g4 {
-
 namespace detail {
 // Defined in rcc.cpp; the public header carries no PWR/RCC cross-reference.
 void setOperatingVoltage(bool range2, bool range1_normal) noexcept;
@@ -15,7 +14,6 @@ std::uint64_t operatingLimitHz() noexcept;
 } // namespace detail
 
 namespace {
-
 constexpr std::uint32_t cr1 = 0x00U, cr2 = 0x04U, cr3 = 0x08U, cr4 = 0x0cU;
 constexpr std::uint32_t sr1 = 0x10U, sr2 = 0x14U, scr = 0x18U, cr5 = 0x80U;
 constexpr std::uint32_t lpms_mask = 0x7U, vos_mask = 3U << 9U, vos_range1 = 1U << 9U, vos_range2 = 2U << 9U;
@@ -49,7 +47,6 @@ void scheduleOrImmediate(sim::EventLoop* const loop, sim::ScheduledEvent& event,
     if (loop == nullptr || delay_ns == 0U) action();
     else static_cast<void>(event.scheduleAfter(delay_ns, std::forward<Fn>(action)));
 }
-
 } // namespace
 
 PwrPeripheral::PwrPeripheral(sim::EventLoop* const event_loop, sim::TraceRecorder* const trace)
@@ -212,5 +209,4 @@ void PwrPeripheral::onReset() {
     detail::setOperatingVoltage(false, (registerValue(cr5) & r1mode) != 0U);
     setRegulatorState(RegulatorState::ready);
 }
-
 } // namespace fil::stm32g4

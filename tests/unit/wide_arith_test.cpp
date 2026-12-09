@@ -6,7 +6,6 @@
 #include <cstdint>
 
 namespace {
-
 // (a, b, divisor, expected quot_high, expected quot_low, expected rem).
 // Expected values generated from Python integers (exact big-int reference).
 struct MulDivVector {
@@ -113,5 +112,4 @@ TEST(WideArithTest, ConstexprPathsMatchRuntime) {
     static_assert(fil::sim::wideDivide({0U, 100U}, 7U).high == 0U);
     EXPECT_TRUE(true);
 }
-
 } // namespace

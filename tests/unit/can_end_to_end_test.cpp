@@ -12,7 +12,6 @@
 #include <string_view>
 
 namespace {
-
 class TempCanWorldConfig {
 public:
     TempCanWorldConfig() {
@@ -152,5 +151,4 @@ TEST(CanEndToEndTest, ScheduledExternalFrameReachesMessageRamAndNvic) {
         << "CAN-FD bus and controller traces use encoded DLC, decoded length, and qualified "
            "sources";
 }
-
 } // namespace

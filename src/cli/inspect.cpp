@@ -14,7 +14,6 @@
 #include <ostream>
 
 namespace fil::cli::detail {
-
 ExitCode inspectElfCommand(
     const std::span<const std::string_view> args, std::ostream& out, std::ostream& err ) {
     if (args.size() != 2) { err << "fil: inspect-elf requires exactly one firmware path\n"; return ExitCode::usage_error; }
@@ -104,5 +103,4 @@ ExitCode disassembleWindowCommand(
     }
     return ExitCode::success;
 }
-
 } // namespace fil::cli::detail

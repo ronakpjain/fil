@@ -9,7 +9,6 @@
 #include <utility>
 
 namespace fil::stm32g4 {
-
 namespace detail {
 bool operatingRange2() noexcept;
 bool operatingRange1Normal() noexcept;
@@ -17,7 +16,6 @@ std::uint64_t operatingHclkHz() noexcept;
 } // namespace detail
 
 namespace {
-
 enum Reg : std::uint32_t {
     acr = 0x00U, keyr = 0x08U, optkeyr = 0x0cU,
     sr = 0x10U, cr = 0x14U, eccr = 0x18U, optr = 0x20U,
@@ -85,7 +83,6 @@ const char* eraseSequenceError(const std::uint32_t next, const bool dual_bank) n
     if (!dual_bank && (next & bker) != 0U) return "single_bank_bker";
     return nullptr;
 }
-
 } // namespace
 
 FlashPeripheral::FlashPeripheral(sim::EventLoop* const event_loop, sim::TraceRecorder* const trace)
@@ -391,5 +388,4 @@ void FlashPeripheral::onReset() {
     option_reload_count_ = 0U;
     updateInterruptLevel();
 }
-
 } // namespace fil::stm32g4

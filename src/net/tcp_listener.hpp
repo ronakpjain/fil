@@ -11,7 +11,6 @@
 #include <sys/socket.h>
 
 namespace fil::net {
-
 /** @brief Movable owner of one non-blocking listening TCP socket. */
 class TcpListener {
 public:
@@ -64,5 +63,4 @@ void setNoSigPipe(int descriptor) noexcept;
 
 /** @brief Writes all bytes to a blocking TCP socket, retrying interrupted sends. */
 [[nodiscard]] bool writeSocket(int descriptor, std::string_view bytes);
-
 } // namespace fil::net

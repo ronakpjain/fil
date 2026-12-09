@@ -18,7 +18,6 @@ class MemoryBus;
 }
 
 namespace fil::cortexm {
-
 class SystemControl;
 
 /** @brief Coordinates architectural exception frames with SCB/NVIC state. */
@@ -43,5 +42,4 @@ private:
     SystemControl& system_;
     std::vector<std::uint16_t> active_stack_;
 };
-
 } // namespace fil::cortexm

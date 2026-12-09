@@ -11,7 +11,6 @@
 
 namespace fil::cli::network_protocol {
 namespace {
-
 constexpr std::array<std::uint8_t, 4U> magic{'F', 'I', 'L', 'N'};
 
 std::uint16_t readU16(const std::span<const std::uint8_t> bytes, const std::size_t offset) {
@@ -38,7 +37,6 @@ void writeU32(std::span<std::uint8_t> bytes, const std::size_t offset, const std
 }
 
 Error parseError(std::string message) { return Error{ErrorCategory::parse, std::move(message), std::nullopt}; }
-
 } // namespace
 
 Result<void> FrameDecoder::append(const std::span<const std::uint8_t> bytes) {
@@ -117,5 +115,4 @@ Result<void> writeFrame(std::ostream& output, const Frame& frame) {
     if (!output) { return Error{ErrorCategory::io, "failed to write stdio protocol frame", std::nullopt}; }
     return {};
 }
-
 } // namespace fil::cli::network_protocol

@@ -17,7 +17,6 @@ class TraceRecorder;
 }
 
 namespace fil::cli::detail {
-
 /** @brief Optional ANSI styling for the interactive run report. */
 class ReportStyle {
 public:
@@ -83,5 +82,4 @@ std::string formatHexWord(std::uint32_t value);
  *         are omitted so short runs report almost nothing.
  */
 std::vector<ReportLine> jitReportLines(const cpu::CortexM4& cpu, const ReportStyle& style);
-
 } // namespace fil::cli::detail

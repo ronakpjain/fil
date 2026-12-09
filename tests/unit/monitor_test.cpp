@@ -12,7 +12,6 @@
 #include <utility>
 
 namespace {
-
 std::unique_ptr<fil::sim::Board> loadFixture() {
     auto board = fil::sim::Board::load(fil::test::fixtureBoardConfig());
     if (!board) return nullptr;
@@ -23,7 +22,6 @@ fil::debug::MonitorReply run(
     fil::sim::Board& board, const std::string_view command, const bool running = false ) {
     return fil::debug::executeMonitorCommand(board, command, running);
 }
-
 } // namespace
 
 TEST(MonitorTest, ReadsMemoryAtEveryWidth) {

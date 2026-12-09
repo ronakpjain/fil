@@ -10,7 +10,6 @@
 #include <string_view>
 
 namespace fil::cli {
-
 /** @brief Stable process status codes returned by fil commands. */
 enum class ExitCode : std::int32_t {
     success = 0,        ///< Command completed successfully.
@@ -35,5 +34,4 @@ enum class ExitCode : std::int32_t {
  * @param out Destination stream.
  */
 void printHelp(std::ostream& out);
-
 } // namespace fil::cli

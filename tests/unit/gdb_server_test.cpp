@@ -22,7 +22,6 @@
 #include <vector>
 
 namespace {
-
 using fil::debug::GdbServerOptions;
 using fil::debug::GdbSession;
 using fil::debug::GdbSessionEnd;
@@ -192,7 +191,6 @@ public:
 
     int running_services{0};
 };
-
 } // namespace
 
 TEST(GdbServerTest, ServesIdentificationQueries) {

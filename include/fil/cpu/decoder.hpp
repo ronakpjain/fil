@@ -10,7 +10,6 @@
 #include <optional>
 
 namespace fil::cpu {
-
 using DecodeFn16 = std::optional<DecodedInstruction> (*)(std::uint16_t);
 using DecodeFn32 = std::optional<DecodedInstruction> (*)(std::uint16_t, std::uint16_t);
 
@@ -40,5 +39,4 @@ struct DecodePattern32 {
 
 /** @brief Proves that no two rows in either decoder table can match one encoding. */
 [[nodiscard]] bool decoderTablesHaveNoOverlaps() noexcept;
-
 } // namespace fil::cpu

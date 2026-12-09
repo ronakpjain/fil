@@ -8,7 +8,6 @@
 namespace fil::devices { class Dbc; }
 
 namespace fil::gui {
-
 struct CanTraffic;
 
 struct PlotPoint {
@@ -55,5 +54,4 @@ struct CanSignalPlot {
 
     void observe(const CanTraffic& frame, const devices::Dbc& database);
 };
-
 } // namespace fil::gui

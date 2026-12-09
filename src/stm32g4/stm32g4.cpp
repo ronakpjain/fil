@@ -19,7 +19,6 @@
 
 namespace fil::stm32g4 {
 namespace {
-
 constexpr std::uint32_t peripheral_base = 0x40000000U, gpio_base = 0x48000000U, gpio_port_count = 7U;
 constexpr std::uint32_t adc_data_offset = 0x40U;
 constexpr std::uint32_t apb1_enr1 = 0x58U, apb1_enr2 = 0x5cU, apb2_enr = 0x60U;
@@ -90,7 +89,6 @@ T* named(std::vector<std::unique_ptr<T>>& devices, const std::string_view name) 
 }
 template <typename Fn, typename... Vecs>
 void forEachDevice(Fn&& fn, Vecs&... vecs) { (([&](auto& v) { for (auto& d : v) fn(*d); }(vecs)), ...); }
-
 } // namespace
 
 Stm32G4::Stm32G4(sim::EventLoop& event_loop, sim::TraceRecorder& trace, cortexm::SystemControl& system,
@@ -687,5 +685,4 @@ void Stm32G4::reset() {
 void Stm32G4::setWatchdogResetEnabled(const bool enabled) { iwdg_.setResetEnabled(enabled); wwdg_.setResetEnabled(enabled); }
 bool Stm32G4::consumeResetRequest() noexcept { return takeWatchdogResetRequest().has_value(); }
 std::optional<WatchdogReset> Stm32G4::takeWatchdogResetRequest() noexcept { return std::exchange(watchdog_reset_, std::nullopt); }
-
 } // namespace fil::stm32g4

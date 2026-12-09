@@ -11,7 +11,6 @@
 
 namespace fil::gui {
 namespace {
-
 constexpr std::string_view pane_names[]{"gpio", "adc", "can"};
 
 std::optional<unsigned> number(std::string_view text) {
@@ -34,7 +33,6 @@ std::string hexData(std::string_view data) {
     }
     return formatted;
 }
-
 } // namespace
 
 PaneLayout PaneLayout::load() {
@@ -115,5 +113,4 @@ const std::deque<CanTraffic>& MonitorHistory::can(const std::string& bus) const 
     const auto found = can_.find(bus);
     return found == can_.end() ? empty : found->second;
 }
-
 } // namespace fil::gui

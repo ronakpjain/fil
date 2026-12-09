@@ -20,7 +20,6 @@
 
 namespace fil::cpu {
 namespace {
-
 #if (defined(__aarch64__) || defined(_M_ARM64)) && (defined(__unix__) || defined(__APPLE__))
 #define FIL_NATIVE_JIT_AARCH64 1
 #elif (defined(__x86_64__) || defined(_M_X64)) && (defined(__unix__) || defined(__APPLE__))
@@ -218,7 +217,6 @@ std::vector<JitBasicBlock> buildBlocks(
     }
     return blocks;
 }
-
 } // namespace
 
 struct NativeJit::Impl {
@@ -622,5 +620,4 @@ NativeRunResult NativeJit::execute(
     result.retired_any = ctx.retired_instructions > 0U;
     return result;
 }
-
 } // namespace fil::cpu

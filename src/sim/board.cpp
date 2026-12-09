@@ -17,7 +17,6 @@
 
 namespace fil::sim {
 namespace {
-
 constexpr std::uint64_t nanoseconds_per_second = 1'000'000'000ULL;
 
 SimTimeNs cycleTimeQuotient(const std::uint64_t numerator, const std::uint64_t frequency) noexcept {
@@ -40,7 +39,6 @@ struct AccessWatchGuard {
 };
 
 Error runtimeError(std::string message) { return Error{ErrorCategory::runtime, std::move(message), std::nullopt}; }
-
 } // namespace
 
 bool BoardRunResult::succeeded() const noexcept {
@@ -597,5 +595,4 @@ std::string_view boardStopReasonName(const BoardStopReason reason) noexcept {
     }
     return "unknown";
 }
-
 } // namespace fil::sim

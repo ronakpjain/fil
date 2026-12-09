@@ -27,7 +27,6 @@ class MemoryBus;
 }
 
 namespace fil::stm32g4 {
-
 enum class WatchdogReset { independent, window };
 class HrtimPeripheral;
 
@@ -160,5 +159,4 @@ private:
     bool mapped_{false};
     std::optional<WatchdogReset> watchdog_reset_;
 };
-
 } // namespace fil::stm32g4

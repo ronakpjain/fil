@@ -13,7 +13,6 @@
 #include <string_view>
 
 namespace fil::cli::detail {
-
 std::optional<std::string_view> nextOptionValue(
     const std::span<const std::string_view> args, std::size_t& index );
 
@@ -73,5 +72,4 @@ struct PendingGpioInjection {
 Result<PendingCanInjection> parseCanInjection(std::string_view text);
 Result<PendingAdcInjection> parseAdcInjection(std::string_view text);
 Result<PendingGpioInjection> parseGpioInjection(std::string_view text);
-
 } // namespace fil::cli::detail

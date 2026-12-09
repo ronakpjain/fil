@@ -8,7 +8,6 @@
 #include <string_view>
 
 namespace fil::gui {
-
 struct CanTraffic;
 
 using CanDecoderPaths = std::map<std::string, std::filesystem::path>;
@@ -31,5 +30,4 @@ private:
     std::string network_;
     std::map<std::string, Entry> entries_;
 };
-
 } // namespace fil::gui

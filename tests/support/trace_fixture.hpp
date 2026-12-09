@@ -9,7 +9,6 @@
 #include <string_view>
 
 namespace fil::test {
-
 inline void expectTraceFixture(const sim::TraceRecorder& trace, std::string_view fixture) {
     std::ifstream expected(FIL_SOURCE_DIR "/tests/fixtures/trace/" + std::string(fixture));
     ASSERT_TRUE(expected.is_open()) << "could not open trace fixture " << fixture;
@@ -23,5 +22,4 @@ inline void expectTraceFixture(const sim::TraceRecorder& trace, std::string_view
     ASSERT_FALSE(expected.bad()) << "could not read trace fixture " << fixture;
     EXPECT_FALSE(std::getline(actual, actual_line)) << fixture << ": extra event: " << actual_line;
 }
-
 } // namespace fil::test

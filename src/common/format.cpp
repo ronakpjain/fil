@@ -9,10 +9,8 @@
 
 namespace fil {
 namespace {
-
 /// Lowercase hexadecimal digits shared by the byte and escape formatters.
 constexpr char kHexDigits[] = "0123456789abcdef";
-
 } // namespace
 
 std::string hexValue(
@@ -66,5 +64,4 @@ std::string bytesToHex(const std::span<const std::uint8_t> bytes) {
     for (const std::uint8_t byte : bytes) { result.push_back(kHexDigits[byte >> 4U]); result.push_back(kHexDigits[byte & 0x0fU]); }
     return result;
 }
-
 } // namespace fil

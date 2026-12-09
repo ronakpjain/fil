@@ -22,7 +22,6 @@
 // Conflicts are recorded in CONFLICTS.md.
 
 namespace {
-
 constexpr std::uint32_t flash_base = 0x08000000U;
 constexpr std::uint32_t ram_base = 0x20000000U;
 
@@ -564,7 +563,6 @@ TEST_F(CpuStepTest, ExecutesRealWideAluMultiplyAndBitfieldEncodings) {
     cpu.state().r[2] = 0x1000U;
     EXPECT_TRUE(cpu.step().reason == fil::cpu::StopReason::step_complete) << "executes ADDW plain immediate";
     EXPECT_TRUE(cpu.state().r[2] == 0x1c0cU) << "ADDW reconstructs all twelve immediate bits";
-
 }
 
 // Spec: DDI0403 A7.7.167/168 UXTB/SXTB/UXTH; A7.7.166 STRD pre-indexed
@@ -1811,5 +1809,4 @@ TEST_F(CpuStepTest, EnforcesCpacrAndModelsFpscrFlagsRoundingAndNan) {
     EXPECT_TRUE((system.cfsr() & fil::cortexm::SystemControl::cfsr_undefinstr) != 0U) << "UNDEFINSTR is recorded in CFSR";
     EXPECT_EQ(cpu.state().r[15], flash_base + 14U) << "the stacked PC is the faulting instruction";
 }
-
 } // namespace

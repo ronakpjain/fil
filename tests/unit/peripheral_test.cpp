@@ -14,7 +14,6 @@
 #include <vector>
 
 namespace {
-
 constexpr fil::mem::AccessContext read_context{fil::mem::AccessType::data_read, 0};
 constexpr fil::mem::AccessContext write_context{fil::mem::AccessType::data_write, 0};
 constexpr auto word = fil::mem::AccessSize::word;
@@ -1140,7 +1139,6 @@ TEST(PeripheralTest, UsartAcknowledgementsIdleRefillAndInterruptGates) {
     auto received = uart.read(0x24, fil::mem::AccessSize::byte, read_context);
     ASSERT_TRUE(received);
     EXPECT_EQ(received.value(), 0x5aU);
-
 }
 
 TEST(PeripheralTest, UsartInterruptEnablesIndependentlyAssertAndDeassert) {
@@ -2502,7 +2500,6 @@ TEST(PeripheralTest, WwdgTraceOrdersReloadEarlyWakeupAndReset) {
     EXPECT_EQ(types[2], "watchdog_timeout");
     for (std::size_t index = 1U; index < sequences.size(); ++index) { EXPECT_LT(sequences[index - 1U], sequences[index]); }
 }
-
 } // namespace
 
 /** @brief Runs STM32G4 peripheral foundation unit tests. */

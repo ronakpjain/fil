@@ -20,7 +20,6 @@
 #include <vector>
 
 namespace {
-
 class TempWorldTimeConfigs {
 public:
     [[nodiscard]] std::filesystem::path writeBoard(
@@ -1367,5 +1366,4 @@ TEST(WorldTimeTest, IndependentWindowsDeliverSharedEffectsAtNextRendezvous) {
     EXPECT_EQ(zero.value().reason, fil::sim::WorldStopReason::instruction_budget);
     EXPECT_TRUE(fil::cpu::bitwiseEqual(before, world.value()->board("alpha")->cpu().state()));
 }
-
 } // namespace

@@ -8,7 +8,6 @@
 #include <limits>
 
 namespace {
-
 using fil::gui::CanSignalPlot;
 using fil::gui::SignalHistory;
 
@@ -64,5 +63,4 @@ TEST(SignalPlotTest, UsesTheSelectedBusSourceDirectionAndDecodedValue) {
     ASSERT_NE(plot.history.latest(), nullptr);
     EXPECT_EQ(plot.history.latest()->value, 3000);
 }
-
 } // namespace

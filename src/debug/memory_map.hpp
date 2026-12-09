@@ -13,12 +13,10 @@ class Board;
 }
 
 namespace fil::debug::detail {
-
 /**
  * @brief Answers one `qXfer:memory-map:read` packet.
  * @return Nothing when the packet is not a memory-map request.
  */
 [[nodiscard]] std::optional<std::string> readMemoryMapPacket(
     const sim::Board& board, std::string_view packet);
-
 } // namespace fil::debug::detail

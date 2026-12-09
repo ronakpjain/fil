@@ -20,7 +20,6 @@
 
 namespace fil::config {
 namespace detail {
-
 class JsonParser {
 public:
     /// @brief Creates a parser over one config file's text.
@@ -374,7 +373,6 @@ std::filesystem::path resolveRelative( const std::filesystem::path& config_path,
     if (!schema) return schema.error();
     return ConfigDocument{std::move(source).value(), std::get<JsonValue::Object>(std::move(json).value().storage)};
 }
-
 } // namespace detail
  namespace {
 using namespace detail;
@@ -613,7 +611,6 @@ Result<std::vector<SpiConfig>> parseSpi(const JsonValue& value, const std::files
     }
     return {};
 }
-
 } // namespace
  using namespace detail;
  Result<std::uint64_t> parseUnsigned(const std::string_view text) {
@@ -777,6 +774,5 @@ Result<std::vector<SpiConfig>> parseSpi(const JsonValue& value, const std::files
     for (const auto& stimulus : config.stimulus_paths) { output << "stimulus: " << stimulus.string() << '\n'; }
     return output.str();
 }
-
 
 } // namespace fil::config

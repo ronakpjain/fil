@@ -26,7 +26,6 @@
 #include <vector>
 
 namespace fil::debug {
-
 /** @brief One coalesced ITM stimulus run on a single port. */
 struct ItmRun {
     sim::SimTimeNs time_ns{0};          ///< First write timestamp.
@@ -295,5 +294,4 @@ private:
     ItmStimulus* sink_;
     std::vector<std::uint8_t> pending_;
 };
-
 } // namespace fil::debug

@@ -18,7 +18,6 @@
 
 namespace fil::sim {
 namespace {
-
 Error configError(std::string message, const std::filesystem::path& source = {}) {
     std::optional<SourceContext> context;
     if (!source.empty()) context = SourceContext{source, 0, 0};
@@ -94,7 +93,6 @@ void accumulate(WorldBoardRunResult& aggregate, const BoardRunResult& slice) {
     aggregate.result.message = slice.message;
     aggregate.result.watchpoint = slice.watchpoint;
 }
-
 } // namespace
 
 struct World::BusEntry {
@@ -830,5 +828,4 @@ std::string_view worldStopReasonName(const WorldStopReason reason) noexcept {
     }
     return "unknown";
 }
-
 } // namespace fil::sim

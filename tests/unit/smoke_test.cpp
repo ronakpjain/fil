@@ -11,7 +11,6 @@
 #include <vector>
 
 namespace {
-
 /// @brief Verifies help output and status.
 TEST(SmokeTest, HelpIsSuccessful) {
     std::ostringstream out;
@@ -201,5 +200,4 @@ TEST(SmokeTest, HonorsRunStopControls) {
         fil::cli::run(missing_symbol_args, missing_out, missing_err), fil::cli::ExitCode::usage_error );
     EXPECT_NE(missing_err.str().find("symbol not found: NoSuchSymbol"), std::string::npos);
 }
-
 } // namespace

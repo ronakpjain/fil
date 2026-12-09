@@ -36,7 +36,6 @@ extern char** environ;
 
 namespace fil::hardware {
 namespace {
-
 constexpr std::array<std::string_view, 23> register_names{
     "r0", "r1", "r2", "r3", "r4", "r5", "r6", "r7",
     "r8", "r9", "r10", "r11", "r12", "r13", "r14", "r15",
@@ -283,7 +282,6 @@ Result<std::vector<std::uint8_t>> readBinaryFile(
     }
     return bytes;
 }
-
 } // namespace
 
 std::span<const std::string_view> comparableRegisterNames() noexcept { return register_names; }
@@ -532,5 +530,4 @@ void writeJson(const Comparison& comparison, std::ostream& output) {
     if (comparison.memory_differences.empty()) output << "]\n}\n";
     else output << "\n  ]\n}\n";
 }
-
 } // namespace fil::hardware

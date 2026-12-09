@@ -27,9 +27,7 @@
 #include <vector>
 
 namespace fil::devices {
-
 namespace detail {
-
 [[nodiscard]] inline bool byteRangesEqual(
     const std::span<const std::uint8_t> left, const std::span<const std::uint8_t> right ) noexcept {
     return left.size() == right.size() && std::equal(left.begin(), left.end(), right.begin());
@@ -46,7 +44,6 @@ namespace detail {
     const std::span<const std::uint8_t> bytes ) {
     return {bytes.begin(), bytes.end()};
 }
-
 } // namespace detail
 
 /** @brief Deterministic UART peer with queued input and delayed responses. */
@@ -454,5 +451,4 @@ private:
     std::vector<CanFrame> queued_;
     std::vector<Response> responses_;
 };
-
 } // namespace fil::devices

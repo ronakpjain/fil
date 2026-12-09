@@ -9,7 +9,6 @@
 #include <vector>
 
 namespace {
-
 constexpr fil::mem::AccessContext read_context{fil::mem::AccessType::data_read, 0};
 constexpr fil::mem::AccessContext write_context{fil::mem::AccessType::data_write, 0};
 
@@ -166,5 +165,4 @@ TEST(CrcPeripheralTest, SubwordInputsInitReloadAndIdrSemantics) {
     EXPECT_EQ(byte_input.read(4, word, read_context).value(), 1U);
     EXPECT_EQ(byte_input.read(crc_dr, word, read_context).value(), 0x12345678U);
 }
-
 } // namespace

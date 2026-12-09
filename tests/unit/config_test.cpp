@@ -12,7 +12,6 @@
 #include <utility>
 
 namespace {
-
 class TempConfigs {
 public:
     [[nodiscard]] std::filesystem::path write(
@@ -204,7 +203,6 @@ TEST(ConfigTest, RejectsMalformedConfigCorpusVariants) {
         EXPECT_FALSE(config.hasValue()) << "malformed config corpus case was accepted: " << name;
     }
 }
-
 } // namespace
 
 /// @brief Runs all configuration and common-utility unit tests.

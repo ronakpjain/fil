@@ -11,7 +11,6 @@
 #include <variant>
 
 namespace fil {
-
 /**
  * @brief Holds either a successful value or a structured Error.
  * @tparam T Successful value type.
@@ -77,5 +76,4 @@ public:
 private:
     std::optional<Error> error_;
 };
-
 } // namespace fil

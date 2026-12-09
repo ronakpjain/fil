@@ -9,7 +9,6 @@
 
 namespace fil::debug::detail {
 namespace {
-
 constexpr std::string_view target_description = R"XML(<?xml version="1.0"?>
 <!DOCTYPE target SYSTEM "gdb-target.dtd">
 <target>
@@ -66,7 +65,6 @@ bool wideRegisterIndex(const std::uint32_t index) noexcept {
 }
 
 void refreshActiveSpMirror(cpu::CpuState& state) noexcept { state.r[sp_register_index] = state.activeSp(); }
-
 } // namespace
 
 std::string_view targetDescription() noexcept { return target_description; }
@@ -208,5 +206,4 @@ bool writeAllRegisters(sim::Board& board, const std::string_view text) {
     }
     return position == text.size();
 }
-
 } // namespace fil::debug::detail

@@ -8,7 +8,6 @@
 
 namespace fil::cpu {
 namespace {
-
 template <std::uint32_t Bits>
 constexpr std::int32_t signExtend(const std::uint32_t v) noexcept {
     constexpr std::uint32_t sign = 1U << (Bits - 1U), mask = (1U << Bits) - 1U;
@@ -750,7 +749,6 @@ bool tableHasNoOverlaps(const std::span<const Pattern> table) noexcept {
     }
     return true;
 }
-
 } // namespace
 
 std::optional<DecodedInstruction> decode16(const std::uint16_t hw) noexcept {
@@ -769,5 +767,4 @@ std::optional<DecodedInstruction> decode32(const std::uint16_t f, const std::uin
 bool decoderTablesHaveNoOverlaps() noexcept {
     return tableHasNoOverlaps<DecodePattern16>(kPatterns16) && tableHasNoOverlaps<DecodePattern32>(kAllPatterns32);
 }
-
 } // namespace fil::cpu

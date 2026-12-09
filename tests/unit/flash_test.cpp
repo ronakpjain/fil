@@ -18,7 +18,6 @@
 // Conflicts are recorded in CONFLICTS.md.
 
 namespace {
-
 constexpr fil::mem::AccessContext read_context{fil::mem::AccessType::data_read, 0};
 constexpr fil::mem::AccessContext write_context{fil::mem::AccessType::data_write, 0};
 constexpr auto word = fil::mem::AccessSize::word;
@@ -725,5 +724,4 @@ TEST(FlashPeripheralTest, LatencyBelowClockRequirementIsDiagnosed) {
     }
     EXPECT_TRUE(diagnosed) << "0 wait states at 170 MHz is illegal";
 }
-
 } // namespace

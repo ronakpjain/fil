@@ -7,7 +7,6 @@
 #include <utility>
 
 namespace fil::stm32g4 {
-
 /** @brief Register peripheral with one replaceable simulated-time deadline. */
 class ScheduledPeripheral : public RegisterPeripheral {
 public:
@@ -65,5 +64,4 @@ private:
     std::optional<Clock> deadline_;
     std::function<void(Clock)> callback_;
 };
-
 } // namespace fil::stm32g4

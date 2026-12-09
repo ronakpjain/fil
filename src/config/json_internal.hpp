@@ -13,7 +13,6 @@
 #include <vector>
 
 namespace fil::config::detail {
-
 /** @brief Small JSON value tree shared by the versioned input loaders.
  *
  * The recursive member of an object is held by `std::unique_ptr` on purpose.
@@ -64,5 +63,4 @@ struct ConfigDocument {
     const JsonValue::Object& object, const std::filesystem::path& path, std::string_view key );
 [[nodiscard]] std::filesystem::path resolveRelative(
     const std::filesystem::path& config_path, const std::filesystem::path& referenced_path );
-
 } // namespace fil::config::detail

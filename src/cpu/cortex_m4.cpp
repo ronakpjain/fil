@@ -12,7 +12,6 @@
 
 namespace fil::cpu {
 namespace {
-
 bool isStoreKind(const InstrKind k) noexcept {
     switch (k) {
     case InstrKind::str: case InstrKind::strb: case InstrKind::strh: case InstrKind::strd:
@@ -40,7 +39,6 @@ std::string undefinedMessage(const std::uint32_t pc, const std::uint32_t raw, co
         << " raw" << std::dec << static_cast<std::uint32_t>(size * 8U) << "=0x" << std::hex << std::setw(size == 2U ? 4 : 8) << raw;
     return out.str();
 }
-
 } // namespace
 
 bool CpuState::reset(const elf::ElfImage& image) noexcept {
@@ -317,5 +315,4 @@ RunResult CortexM4::run(const std::uint64_t budget) {
     capture(agg.diagnostic);
     return agg;
 }
-
 } // namespace fil::cpu

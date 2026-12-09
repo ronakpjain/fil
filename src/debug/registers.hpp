@@ -15,7 +15,6 @@ class Board;
 }
 
 namespace fil::debug::detail {
-
 // Register order shared by target.xml, `g`, `p`, `P`, and the live sessions.
 inline constexpr std::size_t sp_register_index = 13U;
 inline constexpr std::size_t lr_register_index = 14U;
@@ -56,5 +55,4 @@ inline constexpr std::size_t single_register_nibbles = 8U;
 /** @brief Applies one `P`-packet register value. */
 [[nodiscard]] bool writeSingleRegister(
     sim::Board& board, std::uint32_t index, std::uint64_t value);
-
 } // namespace fil::debug::detail

@@ -13,8 +13,6 @@
 #include <algorithm>
 
 namespace {
-
-
 fil::devices::CanFrame makeFrame(const std::uint32_t id, const std::uint8_t dlc = 0U) {
     fil::devices::CanFrame frame;
     frame.id = id;
@@ -603,5 +601,4 @@ TEST(CanBusTest, ValidatesFramesAndAttachments) {
   EXPECT_TRUE(fil::devices::dlcToLength(15) == 64) << "maps CAN-FD DLC 15 to 64 bytes";
   EXPECT_TRUE(fil::devices::lengthToDlc(13) == 10) << "rounds payload length up to representable DLC";
 }
-
 } // namespace

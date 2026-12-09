@@ -26,7 +26,6 @@
 
 namespace fil::debug {
 namespace {
-
 constexpr std::uint8_t telnet_iac = 255U;
 constexpr std::uint8_t telnet_dont = 254U;
 constexpr std::uint8_t telnet_do = 253U;
@@ -407,7 +406,6 @@ private:
     net::TcpListener listener_;
     std::vector<Client> clients_;
 };
-
 } // namespace
 
 MonitorReply executeMonitorCommand(
@@ -482,5 +480,4 @@ Result<std::unique_ptr<MonitorEndpoint>> createTcpMonitorEndpoint(
     return std::unique_ptr<MonitorEndpoint>(
         std::make_unique<TcpMonitorEndpoint>(board, std::move(listener.value())) );
 }
-
 } // namespace fil::debug

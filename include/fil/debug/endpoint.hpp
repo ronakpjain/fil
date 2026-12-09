@@ -5,7 +5,6 @@
  */
 
 namespace fil::debug {
-
 /**
  * @brief Secondary request endpoint driven by the primary debug session.
  *
@@ -23,5 +22,4 @@ public:
      */
     virtual void service(bool running) = 0;
 };
-
 } // namespace fil::debug

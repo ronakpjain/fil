@@ -4,7 +4,6 @@
 #include <sstream>
 
 namespace fil::mem {
-
 std::string_view accessTypeName(const AccessType type) noexcept {
     switch (type) {
     case AccessType::instruction_fetch:
@@ -29,5 +28,4 @@ std::string formatBusFault(const BusFault& fault) {
     output << ')';
     return output.str();
 }
-
 } // namespace fil::mem

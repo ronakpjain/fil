@@ -14,7 +14,6 @@
 namespace fil::debug { class ItmStimulusPorts; }
 
 namespace fil::cortexm {
-
 /** @brief Architecturally visible exception numbers used by Cortex-M firmware. */
 enum class ExceptionNumber : std::uint16_t {
     reset = 1,
@@ -271,7 +270,5 @@ private:
     bool systick_pending_{false};
     bool external_pending_enabled_{false};
     bool reset_requested_{false};
-
 };
-
 } // namespace fil::cortexm

@@ -19,7 +19,6 @@
 #include <vector>
 
 namespace fil::cli::detail {
-
 ExitCode runBoardCommand(
     const std::span<const std::string_view> args, std::ostream& out, std::ostream& err ) {
     if (args.size() < 2) { err << "fil: run requires a config path\n"; return ExitCode::usage_error; }
@@ -127,5 +126,4 @@ ExitCode runBoardCommand(
     }
     return ExitCode::success;
 }
-
 } // namespace fil::cli::detail

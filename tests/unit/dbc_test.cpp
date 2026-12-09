@@ -7,7 +7,6 @@
 #include <array>
 
 namespace {
-
 using fil::devices::Dbc;
 
 TEST(DbcTest, DecodesSensorTelemetryAndValueLabels) {
@@ -76,5 +75,4 @@ TEST(DbcTest, ValidatesBusTracePayloadsBeforeDecoding) {
     invalid[3].second = "b80g";
     EXPECT_FALSE(fil::sim::parseCanTraceFrame(invalid));
 }
-
 } // namespace

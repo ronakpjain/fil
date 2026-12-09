@@ -15,7 +15,6 @@
 #include <vector>
 
 namespace {
-
 const std::filesystem::path fixture_path =
     std::filesystem::path(FIL_SOURCE_DIR) / "tests/fixtures/elf/split_image.elf";
 
@@ -157,7 +156,6 @@ TEST(ElfLoaderTest, RejectsMalformedCorpusVariants) {
         writeU32(bytes, program_headers + 20U, 0xffffffffU);
     });
 }
-
 } // namespace
 
 /// @brief Runs all ELF loader unit-test cases.

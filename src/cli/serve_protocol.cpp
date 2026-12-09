@@ -17,9 +17,7 @@
 #include <vector>
 
 namespace fil::cli::detail {
-
 namespace {
-
 bool validUtf8(const std::string_view text) noexcept {
     std::size_t index = 0U;
     while (index < text.size()) {
@@ -173,7 +171,6 @@ bool writeProtocolReply(
     return writeProtocolFrame(out, network_protocol::MessageKind::reply, request_id,
                               std::move(payload));
 }
-
 } // namespace
 
 bool writeProtocolHello(
@@ -353,5 +350,4 @@ ProtocolRequestOutcome handleProtocolRequest(
     }
     return stop_after_reply ? ProtocolRequestOutcome::stop_session : ProtocolRequestOutcome::continue_session;
 }
-
 } // namespace fil::cli::detail

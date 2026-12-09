@@ -28,7 +28,6 @@ class SystemControl;
 }
 
 namespace fil::cpu {
-
 inline constexpr std::uint32_t xpsr_n = 1U << 31U;
 inline constexpr std::uint32_t xpsr_z = 1U << 30U;
 inline constexpr std::uint32_t xpsr_c = 1U << 29U;
@@ -211,5 +210,4 @@ private:
     NativeJit native_jit_;
     std::uint64_t single_generic_{0U};
 };
-
 } // namespace fil::cpu

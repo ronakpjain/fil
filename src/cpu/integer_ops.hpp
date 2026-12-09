@@ -6,7 +6,6 @@
 #include <limits>
 
 namespace fil::cpu::detail {
-
 [[nodiscard]] inline bool carryFlag(const CpuState& s) noexcept { return (s.xpsr & xpsr_c) != 0U; }
 
 inline void setNz(CpuState& s, const std::uint32_t v) noexcept {
@@ -345,5 +344,4 @@ inline void extendAccumulate(CpuState& s, const DecodedInstruction& op) noexcept
     for (std::uint32_t b = 0U; b < 32U; ++b) r |= ((v >> b) & 1U) << (31U - b);
     return r;
 }
-
 } // namespace fil::cpu::detail

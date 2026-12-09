@@ -11,7 +11,6 @@
 namespace fil::devices { class Dbc; }
 
 namespace fil::gui {
-
 enum class CanDirection { all, tx, rx };
 
 // Pointers refer to the supplied log; consume them before the next receive or view change.
@@ -20,5 +19,4 @@ enum class CanDirection { all, tx, rx };
 
 [[nodiscard]] std::string canLogCsv(
     std::string_view bus, std::span<const CanTraffic* const> rows, const devices::Dbc* decoder);
-
 } // namespace fil::gui

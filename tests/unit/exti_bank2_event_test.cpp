@@ -7,7 +7,6 @@
 #include <vector>
 
 namespace {
-
 constexpr fil::mem::AccessContext write_context{fil::mem::AccessType::data_write, 0};
 constexpr fil::mem::AccessContext read_context{fil::mem::AccessType::data_read, 0};
 constexpr auto word = fil::mem::AccessSize::word;
@@ -203,5 +202,4 @@ TEST(ExtiEventTest, ImrResetAndBank2MasksFollowTheLineMap) {
     EXPECT_TRUE(exti.linePending(41U));
     EXPECT_NE(exti.peekRegister(0x34U) & (1U << 9U), 0U);
 }
-
 } // namespace

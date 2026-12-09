@@ -11,7 +11,6 @@
 
 namespace fil::stm32g4 {
 namespace {
-
 std::string qualifiedTraceSource(const std::string_view prefix, const std::string_view device_name) {
     return prefix.empty() ? std::string(device_name) : std::string(prefix) + '.' + std::string(device_name);
 }
@@ -44,7 +43,6 @@ const char* unknownAccessError(const std::uint32_t offset, const mem::AccessSize
     }
     return nullptr;
 }
-
 } // namespace
 
 RegisterPeripheral::RegisterPeripheral(std::string name, const std::uint32_t register_block_size,
@@ -255,5 +253,4 @@ mem::MemoryResult<std::uint64_t> UnknownMmioDevice::write(const std::uint32_t of
     }
     return std::uint64_t{0U};
 }
-
 } // namespace fil::stm32g4

@@ -22,7 +22,6 @@
 #include <vector>
 
 namespace fil::debug {
-
 /** @brief Bit-masked comparison applied to a watchpoint access value. */
 struct WatchpointValuePredicate {
     std::uint64_t value{0};                              ///< Expected masked value.
@@ -67,7 +66,6 @@ struct WatchpointTrigger {
 };
 
 namespace detail {
-
 [[nodiscard]] inline std::string watchpointHex(const std::uint64_t value, const unsigned digits) {
     static constexpr char hexadecimal[] = "0123456789abcdef";
     std::string text(digits, '0');
@@ -75,7 +73,6 @@ namespace detail {
     for (unsigned index = 0U; index < digits; ++index) { text[digits - index - 1U] = hexadecimal[remaining & 0x0fU]; remaining >>= 4U; }
     return text;
 }
-
 } // namespace detail
 
 /** @brief Stable trace fields for one watchpoint trigger record. */
@@ -195,5 +192,4 @@ private:
     std::vector<SpecState> specs_;
     bool stopped_{false};
 };
-
 } // namespace fil::debug

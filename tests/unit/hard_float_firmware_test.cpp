@@ -14,7 +14,6 @@
 // recorded in CONFLICTS.md.
 
 namespace {
-
 std::optional<std::uint32_t> hardFloatSymbol(
     const fil::elf::ElfImage& image, const std::string_view name ) {
     for (const auto& symbol : image.symbols()) { if (symbol.name == name) return symbol.address; }
@@ -88,5 +87,4 @@ TEST(HardFloatFirmwareTest, ExecutesCompiledHardFloatFirmware) {
     EXPECT_TRUE(readHardFloatWord(board, "hard_unsigned_result") == 255U) << "VCVT.U32.F32 truncates toward zero: 255.75 -> 255";
     EXPECT_TRUE(readHardFloatWord(board, "hard_float_complete") == 0xf00dcafeU) << "hard-float main reaches its completion sentinel";
 }
-
 } // namespace

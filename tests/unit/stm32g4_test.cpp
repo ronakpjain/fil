@@ -19,7 +19,6 @@
 #include <vector>
 
 namespace {
-
 constexpr fil::mem::AccessContext write_context{fil::mem::AccessType::data_write, 0};
 
 
@@ -939,5 +938,4 @@ TEST(Stm32G4Test, ExtiSoftwareTriggerW1SAndSelectivePendingClear) {
     ASSERT_TRUE(exti.write(0x00, fil::mem::AccessSize::word, 0U, write_context));
     EXPECT_EQ(exti.peekRegister(0x14) & (1U << 10U), 1U << 10U); // masking leaves PR latched
 }
-
 } // namespace

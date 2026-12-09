@@ -24,7 +24,6 @@ class MemoryBus;
 }
 
 namespace fil::cpu {
-
 struct CpuState;
 
 /** @brief Reason a native JIT invocation returned control to the caller. */
@@ -164,5 +163,4 @@ private:
     std::unique_ptr<Impl> impl_;
     NativeJitStats stats_{};
 };
-
 } // namespace fil::cpu

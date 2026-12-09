@@ -8,7 +8,6 @@
 #include <gtest/gtest.h>
 
 namespace {
-
 // Encodings are from RM0440 sections 7.4 and 21.8.2, not from the model.
 class AdcClockTest : public ::testing::Test {
 protected:
@@ -918,5 +917,4 @@ TEST(AdcFormatTest, SignedOffsetSixBitAlignmentAndOversamplingRounding) {
         EXPECT_EQ(adcRead(rig.adc, 0x40U), 2U) << "oversampling rounds to nearest";
     }
 }
-
 } // namespace

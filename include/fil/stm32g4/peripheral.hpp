@@ -24,7 +24,6 @@
 #include <vector>
 
 namespace fil::stm32g4 {
-
 /**
  * @brief Per-word access policy for the generic register bank.
  *
@@ -2174,5 +2173,4 @@ private:
 };
 
 using TimPeripheral = TimerPeripheral;
-
 } // namespace fil::stm32g4

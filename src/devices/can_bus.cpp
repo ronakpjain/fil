@@ -8,7 +8,6 @@
 #include <vector>
 
 namespace fil::devices {
-
 namespace { thread_local DeferredCanScope::State* active_can_scope = nullptr; }
 DeferredCanScope::DeferredCanScope(DeferredCanOutbox& outbox, const std::uint32_t board,
                                    sim::EventLoop& clock, const std::uint32_t owner)
@@ -61,14 +60,12 @@ Result<void> validate(const CanFrame& frame) {
 }
 
 namespace {
-
 constexpr std::uint16_t classic_crc_polynomial = 0x4599U;
 constexpr std::uint16_t classic_crc_mask = 0x7fffU;
 
 void appendBits(std::vector<bool>& bits, const std::uint32_t value, const unsigned width) {
     for (unsigned shift = width; shift > 0; --shift) { bits.push_back(((value >> (shift - 1U)) & 1U) != 0U); }
 }
-
 } // namespace
 
 Result<std::uint32_t> classicCanStuffedFrameBits(const CanFrame& frame) {
@@ -137,7 +134,6 @@ Result<std::uint64_t> classicCanDurationNs(const CanFrame& frame,
 }
 
 namespace {
-
 std::uint32_t stuffedSize(const std::vector<bool>& bits) {
     if (bits.empty()) return 0U;
     std::uint32_t stuffed = static_cast<std::uint32_t>(bits.size());
@@ -191,7 +187,6 @@ Result<FdBitCounts> fdBitCounts(const CanFrame& frame) {
     appendBits(bits, 0x0U, 17U); // CRC-17 placeholder: stuffing is data-dependent only by position.
     return FdBitCounts{stuffedSize(bits), before_data};
 }
-
 } // namespace
 
 Result<std::uint32_t> canStuffedFrameBits(const CanFrame& frame) {
@@ -632,5 +627,4 @@ Result<void> VirtualCanBus::inject(const CanFrame& frame, const std::uint64_t ti
     return submit(Transmission{frame, std::nullopt, "external", time_ns, 0U,
                               std::move(completion), {}});
 }
-
 } // namespace fil::devices

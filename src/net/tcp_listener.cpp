@@ -10,7 +10,6 @@
 #include <unistd.h>
 
 namespace fil::net {
-
 TcpListener::~TcpListener() { if (descriptor_ >= 0) static_cast<void>(::close(descriptor_)); }
 
 TcpListener::TcpListener(TcpListener&& other) noexcept : descriptor_(other.descriptor_) { other.descriptor_ = -1; }
@@ -109,5 +108,4 @@ bool writeSocket(const int descriptor, const std::string_view bytes) {
     }
     return true;
 }
-
 } // namespace fil::net

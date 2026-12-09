@@ -17,7 +17,6 @@
 // Conflicts are recorded in CONFLICTS.md.
 
 namespace {
-
 constexpr auto byte = fil::mem::AccessSize::byte;
 constexpr auto word = fil::mem::AccessSize::word;
 constexpr fil::mem::AccessContext read_context{fil::mem::AccessType::data_read, 0};
@@ -320,5 +319,4 @@ TEST(I2cTest, ScriptedReadCallbackSuppliesResponseData) {
     ASSERT_TRUE(second);
     EXPECT_EQ(second.value(), 0xadU);
 }
-
 } // namespace

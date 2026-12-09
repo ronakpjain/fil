@@ -10,7 +10,6 @@
 #include <filesystem>
 
 namespace {
-
 constexpr fil::mem::AccessContext read_context{fil::mem::AccessType::data_read, 0};
 constexpr fil::mem::AccessContext write_context{fil::mem::AccessType::data_write, 0};
 
@@ -237,5 +236,4 @@ TEST(RealTimingTest, Pll170MHzProgramRequiresFourWaitStates) {
     EXPECT_EQ(board.peripherals().rcc().systemClockHz(), 170'000'000U);
     EXPECT_EQ(fil::stm32g4::FlashPeripheral::requiredWaitStates(170'000'000U), 4U);
 }
-
 } // namespace

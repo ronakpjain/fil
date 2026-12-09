@@ -21,7 +21,6 @@
 // Conflicts are recorded in CONFLICTS.md.
 
 namespace {
-
 constexpr fil::mem::AccessContext write_context{fil::mem::AccessType::data_write, 0};
 
 std::uint32_t readWord(fil::mem::MmioDevice& device, const std::uint32_t offset) {
@@ -1468,5 +1467,4 @@ TEST(FdcanTest, ErrorPassiveReceiverAcknowledgesAndReceives) {
     EXPECT_EQ(sender.transmitErrorCounter(), 0U);
     EXPECT_EQ(readWord(receiver, fil::stm32g4::FdcanPeripheral::rxf0sOffset) & 0x0fU, 1U);
 }
-
 } // namespace

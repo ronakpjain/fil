@@ -14,7 +14,6 @@
 #include <vector>
 
 namespace fil::elf {
-
 /**
  * @brief One validated ELF `PT_LOAD` program header.
  *
@@ -138,5 +137,4 @@ private:
  * @return Stable multiline inspection report.
  */
 [[nodiscard]] std::string inspect(const ElfImage& image, const std::filesystem::path& path);
-
 } // namespace fil::elf

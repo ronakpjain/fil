@@ -358,5 +358,4 @@ mem::MemoryResult<std::uint64_t> SystemControl::write(
     writeWord(off & ~3U, static_cast<std::uint32_t>(val) << sh, static_cast<std::uint32_t>(mem::accessWidthMask(size)) << sh);
     return std::uint64_t{0};
 }
-
 } // namespace fil::cortexm

@@ -21,7 +21,6 @@ class World;
 }
 
 namespace fil::debug {
-
 /** @brief TCP endpoints and execution-slice controls for one debug session. */
 struct GdbServerOptions {
     std::string bind_address{"127.0.0.1"};         ///< Local address to listen on.
@@ -123,5 +122,4 @@ private:
  */
 [[nodiscard]] Result<GdbSessionEnd> serveGdb(
     sim::Board& board, const GdbServerOptions& options, std::ostream& out );
-
 } // namespace fil::debug

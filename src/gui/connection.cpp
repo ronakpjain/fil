@@ -19,7 +19,6 @@
 
 namespace fil::gui {
 namespace {
-
 using Clock = std::chrono::steady_clock;
 
 int connectSocket(int fd, const addrinfo& address, Clock::time_point deadline) {
@@ -38,7 +37,6 @@ int connectSocket(int fd, const addrinfo& address, Clock::time_point deadline) {
     if (::getsockopt(fd, SOL_SOCKET, SO_ERROR, &error, &size) < 0) return errno;
     return error;
 }
-
 } // namespace
 
 Connection::Connection(const char* host, const char* port) {
@@ -120,5 +118,4 @@ bool Connection::update(const std::function<void(const cli::network_protocol::Fr
     }
     return true;
 }
-
 } // namespace fil::gui

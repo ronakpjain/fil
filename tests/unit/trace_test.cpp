@@ -10,7 +10,6 @@
 #include <vector>
 
 namespace {
-
 /** @brief Observer input remains valid while streaming without retaining records. */
 TEST(TraceRecorderTest, ObserverCanStreamWithoutRetainingHistory) {
     fil::sim::TraceRecorder trace;
@@ -217,5 +216,4 @@ TEST(ItmTest, MmioPortsEmitAccessWidthBytesAndFaultUnsupportedOffsets) {
     EXPECT_FALSE(ports.write(3U, fil::mem::AccessSize::halfword, 1U, context).hasValue()) << "an access may not cross a stimulus-port word";
     EXPECT_FALSE(ports.write(0U, fil::mem::AccessSize::doubleword, 1U, context).hasValue()) << "ITM ports accept at most one 32-bit word";
 }
-
 } // namespace

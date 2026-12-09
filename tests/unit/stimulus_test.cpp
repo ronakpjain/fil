@@ -24,7 +24,6 @@
 #include <vector>
 
 namespace {
-
 class TempStimulusFiles {
 public:
     [[nodiscard]] std::filesystem::path write(
@@ -612,5 +611,4 @@ TEST(ScriptedPeerTest, CanPeerInjectsFramesAndScriptsResponses) {
         &invalid, 1U));
     EXPECT_FALSE(bad_script.hasValue());
 }
-
 } // namespace

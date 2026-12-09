@@ -7,7 +7,6 @@
 #include <vector>
 
 namespace {
-
 using fil::cli::network_protocol::Frame;
 using fil::cli::network_protocol::FrameDecoder;
 using fil::cli::network_protocol::MessageKind;
@@ -142,5 +141,4 @@ TEST(NetworkProtocolTest, EnforcesPayloadAndBufferBounds) {
         fil::cli::network_protocol::maximum_buffered_size + 1U, 0U);
     EXPECT_FALSE(decoder.append(oversized_input));
 }
-
 } // namespace

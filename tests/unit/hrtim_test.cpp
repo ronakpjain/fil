@@ -9,7 +9,6 @@
 #include <vector>
 
 namespace {
-
 using fil::stm32g4::HrtimEventRecord;
 using fil::stm32g4::HrtimPeripheral;
 
@@ -566,5 +565,4 @@ TEST_F(HrtimTest, UpdateEnableInputAndCmp1cCompoundRegister) {
     EXPECT_EQ(hrtim.activeCompare(0U, 0U), 7U) << "UPDGAT=0011 updates on hrtim_upd_en1";
     EXPECT_EQ(readWord(hrtim, unitOffset(0U, rep)), 2U);
 }
-
 } // namespace

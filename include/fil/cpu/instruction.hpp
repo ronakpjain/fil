@@ -7,7 +7,6 @@
 #include <cstdint>
 
 namespace fil::cpu {
-
 /** @brief Tests whether a value is an ARMv7-M EXC_RETURN token. */
 [[nodiscard]] constexpr bool isExceptionReturn(const std::uint32_t value) noexcept {
     switch (value) {
@@ -321,5 +320,4 @@ struct ShiftResult {
  * `12 - clz(divisor) * 10 / 32` (3-12 cycles), modelling early termination.
  */
 [[nodiscard]] std::uint16_t divideCycles(std::uint32_t divisor) noexcept;
-
 } // namespace fil::cpu

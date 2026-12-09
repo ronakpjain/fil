@@ -8,7 +8,6 @@
 
 namespace fil::stm32g4 {
 namespace {
-
 constexpr std::uint16_t key_unlock = 0x5555U, key_start = 0xccccU, key_reload = 0xaaaaU;
 
 sim::SimTimeNs boundedDuration(const long double duration) noexcept {
@@ -31,7 +30,6 @@ void armTimer(sim::EventLoop* const loop, sim::ScheduledEvent& event,
               const sim::SimTimeNs delay, Fn&& callback) {
     if (loop != nullptr) static_cast<void>(event.scheduleAfter(delay, callback));
 }
-
 } // namespace
 
 IwdgPeripheral::IwdgPeripheral(const bool reset_enabled, sim::EventLoop* const event_loop,
@@ -254,5 +252,4 @@ void WwdgPeripheral::updateInterruptLevel() {
     setInterruptLevel(0U, (registerValue(0x04) & (1U << 9U)) != 0U && (registerValue(0x08) & 1U) != 0U);
 }
 void WwdgPeripheral::cancelTimeout() noexcept { timeout_event_.cancel(); early_event_.cancel(); }
-
 } // namespace fil::stm32g4

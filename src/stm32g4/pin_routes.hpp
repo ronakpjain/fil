@@ -5,7 +5,6 @@
 #include <string_view>
 
 namespace fil::stm32g4::detail {
-
 struct AlternatePin {
     char port;
     std::uint8_t pin;
@@ -108,5 +107,4 @@ constexpr auto usart_pin_routes = std::to_array<UsartPinRoute>({
     {{'B', 8, 7}, 3, UsartPinSignal::rx}, {{'C', 11, 7}, 3, UsartPinSignal::rx},
     {{'A', 13, 7}, 3, UsartPinSignal::cts}, {{'B', 13, 7}, 3, UsartPinSignal::cts}, {{'B', 14, 7}, 3, UsartPinSignal::rts},
 });
-
 } // namespace fil::stm32g4::detail

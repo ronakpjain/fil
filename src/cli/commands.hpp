@@ -7,7 +7,6 @@
 #include <string_view>
 
 namespace fil::cli::detail {
-
 // Internal command handlers: args[0] is the command name.
 ExitCode inspectElfCommand(
     std::span<const std::string_view> args, std::ostream& out, std::ostream& err );
@@ -35,5 +34,4 @@ ExitCode watchNetworkCommand(
 
 ExitCode serveNetworkCommand(
     const std::span<const std::string_view> args, std::ostream& out, std::ostream& err );
-
 } // namespace fil::cli::detail

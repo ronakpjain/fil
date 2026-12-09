@@ -11,7 +11,6 @@
 
 namespace fil::debug::detail {
 namespace {
-
 std::optional<std::string> memoryMapXml(const sim::Board& board) {
     std::vector<mem::MemoryRegionInfo> regions = board.memory().regions();
     std::sort(regions.begin(), regions.end(), [](const auto& left, const auto& right) {
@@ -47,7 +46,6 @@ std::optional<std::string> memoryMapXml(const sim::Board& board) {
     xml += "</memory-map>\n";
     return xml;
 }
-
 } // namespace
 
 /** @brief Shared `qXfer` chunk framing; defined with the target description in registers.cpp. */
@@ -63,5 +61,4 @@ std::optional<std::string> readMemoryMapPacket(
     const std::string xml = *memoryMapXml(board);
     return chunkedXferReply(xml, spec.substr(1U));
 }
-
 } // namespace fil::debug::detail

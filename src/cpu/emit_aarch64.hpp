@@ -14,7 +14,6 @@
 #include <vector>
 
 namespace fil::cpu::aarch64 {
-
 // Register assignment:
 //   w2..w14 : guest r0..r12
 //   w15     : guest r14 (LR)
@@ -1083,5 +1082,4 @@ inline bool emitRegion(
     for (std::size_t i = 0U; i < blocks.size(); ++i) { out_block_word_offsets[i] = a.labels[L_block[i]]; }
     return true;
 }
-
 } // namespace fil::cpu::aarch64

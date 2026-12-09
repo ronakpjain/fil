@@ -9,7 +9,6 @@
 #include <type_traits>
 
 namespace fil {
-
 /** @brief Adds unsigned values and clamps overflow to the type's maximum. */
 template <std::unsigned_integral T, std::unsigned_integral U>
     requires (std::numeric_limits<U>::digits <= std::numeric_limits<T>::digits)
@@ -38,5 +37,4 @@ template <std::integral Offset, std::integral Size, std::integral Total>
     const Common common_total = static_cast<Common>(total);
     return common_offset <= common_total && common_size <= common_total - common_offset;
 }
-
 } // namespace fil

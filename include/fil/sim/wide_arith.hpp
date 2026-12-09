@@ -15,7 +15,6 @@
 #include <cstdint>
 
 namespace fil::sim {
-
 /** @brief Unsigned 128-bit product split into halves (high * 2^64 + low). */
 struct WideProduct {
     std::uint64_t high;
@@ -97,5 +96,4 @@ struct WideQuotient {
     const std::uint64_t a, const std::uint64_t b, const std::uint64_t divisor ) noexcept {
     return wideDivide(wideMultiply(a, b), divisor);
 }
-
 } // namespace fil::sim

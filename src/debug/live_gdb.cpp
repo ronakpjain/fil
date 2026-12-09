@@ -18,13 +18,10 @@
 
 namespace fil::debug {
 namespace {
-
 using detail::parseHex;
-
 } // namespace
 
 namespace detail {
-
 /** @brief Shared GDB helpers defined in gdb_server.cpp for the primary session. */
 [[nodiscard]] std::optional<std::string> readMemoryHexPacket(
     const sim::Board& board, std::string_view packet, bool refuse_unbacked);
@@ -32,7 +29,6 @@ namespace detail {
     const sim::Board& board, std::string_view packet, std::string_view extra_supported);
 [[nodiscard]] std::optional<bool> startNoAckMode(
     RspConnection& connection, std::string_view packet);
-
 } // namespace detail
 
 struct LiveGdbSession::Implementation {
@@ -117,7 +113,6 @@ bool LiveGdbSession::Implementation::handleMemoryRead(
 }
 
 namespace {
-
 using net::setNoSigPipe;
 using net::setNonBlocking;
 using detail::SocketTransport;
@@ -157,7 +152,6 @@ private:
     int listener_{-1};
     std::vector<Client> clients_;
 };
-
 } // namespace
 
 LiveGdbSession::LiveGdbSession(sim::Board& board, RspTransport& transport)
@@ -173,5 +167,4 @@ std::unique_ptr<DebugEndpoint> createLiveGdbServer(
     sim::Board& board, const int listener_descriptor ) {
     return std::make_unique<LiveGdbServer>(board, listener_descriptor);
 }
-
 } // namespace fil::debug

@@ -11,7 +11,6 @@
 #include <utility>
 
 namespace fil {
-
 /** Append-only scratch list for trivially copyable values. Small lists stay
  * inside their owner; overflow grows geometrically without retaining old buffers.
  */
@@ -109,5 +108,4 @@ public:
 private:
     InlineBuffer<std::uint64_t, (Capacity + 63U) / 64U> words_;
 };
-
 } // namespace fil

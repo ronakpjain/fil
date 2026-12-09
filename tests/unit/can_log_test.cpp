@@ -5,7 +5,6 @@
 #include <gtest/gtest.h>
 
 namespace {
-
 using fil::gui::CanDirection;
 using fil::gui::CanTraffic;
 
@@ -42,5 +41,4 @@ TEST(CanLogTest, ExportsCsvWithRawAndDecodedDataAndEscapesFields) {
                    "SensorStatus,Sample=3000 count; Threshold=2048 count; Enable=Enabled; Alarm=Active\r\n");
     EXPECT_TRUE(fil::gui::canLogCsv("sensors", rows, nullptr).ends_with("B8 0B 00 08 01 01,,\r\n"));
 }
-
 } // namespace

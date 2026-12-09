@@ -16,7 +16,6 @@ class World;
 }
 
 namespace fil::cli::detail {
-
 // These values are part of the wire format in docs/serve_network.md.
 enum class ProtocolEndReason : std::uint8_t {
     stop_request = 0U,
@@ -42,5 +41,4 @@ enum class ProtocolRequestOutcome {
 // after applying the request, before attempting to write its reply.
 [[nodiscard]] ProtocolRequestOutcome handleProtocolRequest(
     const network_protocol::Frame& request, sim::World& world, std::ostream& out, std::ostream& err, const bool& trace_output_failed );
-
 } // namespace fil::cli::detail

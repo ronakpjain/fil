@@ -16,7 +16,6 @@
 #endif
 
 namespace fil::sim::detail {
-
 inline void laneSpinPause() noexcept {
 #if defined(__i386__) || defined(__x86_64__)
     __builtin_ia32_pause();
@@ -189,5 +188,4 @@ private:
     std::atomic<bool> stopping_{false}, ready_{false}, startup_failed_{false};
     std::vector<std::jthread> threads_;
 };
-
 } // namespace fil::sim::detail

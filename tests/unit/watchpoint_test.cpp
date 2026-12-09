@@ -15,7 +15,6 @@
 #include <vector>
 
 namespace {
-
 using fil::sim::Board;
 using fil::sim::BoardRunOptions;
 using fil::sim::BoardStopReason;
@@ -43,7 +42,6 @@ BoardRunOptions optionsFor(const std::span<const Watchpoint> watchpoints) {
     options.watchpoints = watchpoints;
     return options;
 }
-
 } // namespace
 
 TEST(WatchpointTest, FiresOnStoreAfterTheAccessingInstruction) {

@@ -8,9 +8,7 @@
 
 namespace fil::mem {
 namespace {
-
 Error routeError(std::string message) { return Error{ErrorCategory::invalid_argument, std::move(message), std::nullopt}; }
-
 } // namespace
 
 MmioRouter::MmioRouter(
@@ -113,5 +111,4 @@ MemoryResult<std::uint64_t> MmioRouter::write(
 }
 
 std::vector<UnknownMmioAccess> MmioRouter::unknownAccesses() const { return unknown_; }
-
 } // namespace fil::mem

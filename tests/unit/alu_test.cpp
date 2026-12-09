@@ -6,7 +6,6 @@
 #include <cstdint>
 
 namespace {
-
 TEST(AluTest, AddWithCarryCoversFlagEdges) {
     const auto wrapped = fil::cpu::addWithCarry(0xffffffffU, 0U, true);
     EXPECT_TRUE(wrapped.value == 0U) << "addWithCarry wraps at 32 bits";
@@ -59,5 +58,4 @@ TEST(AluTest, ConditionsAndItStateAreIndependentHelpers) {
     EXPECT_TRUE(fil::cpu::advanceItState(0x0cU) == 0x18U) << "multi-slot IT block shifts its mask";
     EXPECT_TRUE(fil::cpu::advanceItState(0x18U) == 0U) << "shifted final IT slot terminates";
 }
-
 } // namespace

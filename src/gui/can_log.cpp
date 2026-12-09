@@ -8,7 +8,6 @@
 
 namespace fil::gui {
 namespace {
-
 char lower(char value) { return value >= 'A' && value <= 'Z' ? static_cast<char>(value - 'A' + 'a') : value; }
 
 bool contains(std::string_view text, std::string_view query) {
@@ -32,7 +31,6 @@ void appendCsvField(std::string& output, std::string_view field) {
     for (const char character : field) { if (character == '"') output += '"'; output += character; }
     output += '"';
 }
-
 } // namespace
  std::vector<const CanTraffic*> filterCanLog(
     const std::deque<CanTraffic>& frames, CanDirection direction, std::string_view query, const devices::Dbc* decoder) {
@@ -76,5 +74,4 @@ void appendCsvField(std::string& output, std::string_view field) {
     }
     return csv;
 }
-
 } // namespace fil::gui

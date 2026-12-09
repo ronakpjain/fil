@@ -18,7 +18,6 @@
 #include <vector>
 
 namespace fil::hardware {
-
 /** @brief One non-MMIO target memory interval included in a snapshot. */
 struct MemoryRange {
     std::uint32_t address{0}; ///< First target byte.
@@ -108,5 +107,4 @@ void writeJson(const Snapshot& snapshot, std::ostream& output);
 
 /** @brief Writes one stable JSON comparison object. */
 void writeJson(const Comparison& comparison, std::ostream& output);
-
 } // namespace fil::hardware

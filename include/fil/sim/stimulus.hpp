@@ -16,7 +16,6 @@
 #include <vector>
 
 namespace fil::sim {
-
 class World;
 struct TraceRecord;
 class TraceRecorder;
@@ -193,5 +192,4 @@ private:
 
 /** @brief Produces stable human-readable output for a stimulus script. */
 [[nodiscard]] std::string normalizeStimulusScript(const StimulusScript& script);
-
 } // namespace fil::sim

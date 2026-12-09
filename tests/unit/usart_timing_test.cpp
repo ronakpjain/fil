@@ -15,7 +15,6 @@
 // Conflicts are recorded in CONFLICTS.md.
 
 namespace {
-
 constexpr auto byte = fil::mem::AccessSize::byte;
 constexpr auto word = fil::mem::AccessSize::word;
 constexpr fil::mem::AccessContext read_context{fil::mem::AccessType::data_read, 0};
@@ -469,5 +468,4 @@ TEST(UsartTimingTest, ZeroBrrPreservesInstantaneousLegacyPath) {
     EXPECT_EQ(uart.txLog().size(), 1U);
     EXPECT_NE(uart.peekRegister(isr) & tc_flag, 0U);
 }
-
 } // namespace

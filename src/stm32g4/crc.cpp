@@ -4,7 +4,6 @@
 
 namespace fil::stm32g4 {
 namespace {
-
 constexpr std::uint32_t dr = 0x00U, idr = 0x04U, cr = 0x08U;
 constexpr std::uint32_t init_register = 0x10U, pol_register = 0x14U;
 constexpr std::uint32_t cr_reset = 1U << 0U;
@@ -17,7 +16,6 @@ void updateCrc(std::uint32_t& crc, const std::uint32_t polynomial,
         for (std::uint32_t bit = 0U; bit < 8U; ++bit) { crc = (crc & 0x80000000U) != 0U ? (crc << 1U) ^ polynomial : (crc << 1U); }
     }
 }
-
 } // namespace
 
 CrcPeripheral::CrcPeripheral(sim::EventLoop* const event_loop, sim::TraceRecorder* const trace)
@@ -49,5 +47,4 @@ void CrcPeripheral::storeRegister(const std::uint32_t word_offset, std::uint32_t
 void CrcPeripheral::onReset() { init_ = registerValue(init_register); poly_ = registerValue(pol_register); crc_ = init_; }
 
 void CrcPeripheral::update(const std::uint32_t data_word) { updateCrc(crc_, poly_, data_word, 4U); }
-
 } // namespace fil::stm32g4

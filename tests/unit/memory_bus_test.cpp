@@ -12,7 +12,6 @@
 #include <vector>
 
 namespace {
-
 class RecordingMmio final : public fil::mem::MmioDevice {
 public:
     /** @brief Records one MMIO read and returns a fixed pattern. */
@@ -441,7 +440,6 @@ TEST(MemoryBusTest, BuildsMcuResetMap) {
     const auto aliased_vector = memory.value().read32(0x00000000U);
     EXPECT_TRUE(aliased_vector && aliased_vector.value() == image.value().initialMsp()) << "boot alias exposes loaded vector table";
 }
-
 } // namespace
 
 /** @brief Runs all memory bus unit-test cases. */

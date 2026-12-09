@@ -6,7 +6,6 @@
 
 namespace fil::stm32g4 {
 namespace {
-
 enum Reg : std::uint32_t {
     cr1 = 0x00U, cr2 = 0x04U, cr3 = 0x08U, brr = 0x0cU,
     rqr = 0x18U, isr = 0x1cU, icr = 0x20U, rdr = 0x24U, tdr = 0x28U,
@@ -87,7 +86,6 @@ void scheduleGated(
         cb();
     }));
 }
-
 } // namespace
 
 UsartPeripheral::UsartPeripheral(
@@ -721,5 +719,4 @@ void UsartPeripheral::emitTxByte(const std::uint8_t byte, const sim::SimTimeNs t
     traceEvent("uart_tx", {{"byte", std::to_string(byte)}});
     if (tx_callback_) tx_callback_(byte, time_ns);
 }
-
 } // namespace fil::stm32g4

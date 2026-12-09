@@ -28,7 +28,6 @@
 #include <vector>
 
 namespace fil::cpu::x86_64 {
-
 inline constexpr std::uint8_t kRax = 0U, kRcx = 1U, kRdx = 2U, kRbx = 3U;
 inline constexpr std::uint8_t kRbp = 5U, kRsi = 6U, kRdi = 7U;
 inline constexpr std::uint8_t kR8 = 8U, kR9 = 9U, kR10 = 10U, kR11 = 11U;
@@ -1089,5 +1088,4 @@ inline bool emitRegion(
     for (std::size_t i = 0U; i < blocks.size(); ++i) { out_block_byte_offsets[i] = a.labels[L_block[i]]; }
     return true;
 }
-
 } // namespace fil::cpu::x86_64

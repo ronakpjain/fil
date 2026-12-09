@@ -12,7 +12,6 @@
 
 namespace fil::stm32g4 {
 namespace {
-
 enum : std::uint32_t {
     crel = 0x000U, endn = 0x004U, dbtp = 0x00cU, cccr = FdcanPeripheral::cccrOffset,
     nbtp = 0x01cU, tocc = 0x028U, tocv = 0x02cU, ecr = FdcanPeripheral::ecrOffset,
@@ -128,7 +127,6 @@ std::optional<FdcanPeripheral::BitTiming> decodeTiming(const std::uint32_t v, co
     t.sample_point_permille = static_cast<std::uint32_t>((static_cast<std::uint64_t>(1U + t.tseg1) * 1000U) / total);
     return isValidTiming(t) ? std::optional{t} : std::nullopt;
 }
-
 } // namespace
 
 FdcanMessageRam::FdcanMessageRam(std::string name) : name_(std::move(name)) {}
@@ -830,5 +828,4 @@ void FdcanPeripheral::onReset() {
     updateTxEventStatus();
     updateErrorStatus();
 }
-
 } // namespace fil::stm32g4

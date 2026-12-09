@@ -12,7 +12,6 @@
 #include <variant>
 
 namespace fil::cli::detail {
-
 std::vector<std::string> expectationRecordTypes(
     const std::vector<sim::ExpectationCheck>& expectations ) {
     std::vector<std::string> types{
@@ -89,5 +88,4 @@ Result<config::NetworkConfig> loadNetworkView(const std::filesystem::path& path)
     synthesized.board_paths.push_back(board.value().source_path);
     return synthesized;
 }
-
 } // namespace fil::cli::detail

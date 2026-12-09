@@ -14,7 +14,6 @@
 
 namespace fil::stm32g4 {
 namespace {
-
 constexpr std::uint32_t cr1 = 0x00, cr2 = 0x04, smcr = 0x08, dier = 0x0c, sr = 0x10, egr = 0x14;
 constexpr std::uint32_t ccmr1 = 0x18, ccmr2 = 0x1c, ccer = 0x20, cnt = 0x24, psc = 0x28, arr = 0x2c;
 constexpr std::uint32_t rcr = 0x30, ccr1 = 0x34, bdtr = 0x44, ccr5 = 0x48, ccr6 = 0x4c, ccmr3 = 0x50;
@@ -154,7 +153,6 @@ struct TimerExtras {
 
 std::unordered_map<const TimerPeripheral*, TimerExtras> timer_extras;
 TimerExtras& extrasFor(const TimerPeripheral* const timer) { return timer_extras.at(timer); }
-
 } // namespace
 
 TimerPeripheral::TimerPeripheral(std::string name, const std::uint64_t input_clock_hz,
@@ -1057,5 +1055,4 @@ void TimerPeripheral::handleSelectedTrigger(const bool high, const bool rising,
         applyExternalClockEdge(now);
     }
 }
-
 } // namespace fil::stm32g4

@@ -20,7 +20,6 @@
 namespace fil::sim { class EventLoop; }
 
 namespace fil::devices {
-
 /** One coordinator-replayable CAN mutation captured by a worker shard. */
 struct DeferredCanCommand {
     enum class Operation { send, inject, cancel_sender };
@@ -260,5 +259,4 @@ private:
     std::uint64_t timed_event_id_{0};
     TimedState timed_state_{TimedState::idle};
 };
-
 } // namespace fil::devices

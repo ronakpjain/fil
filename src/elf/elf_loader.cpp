@@ -13,7 +13,6 @@
 
 namespace fil::elf {
 namespace {
-
 constexpr std::uint16_t elf_type_executable = 2;
 constexpr std::uint16_t elf_machine_arm = 40;
 constexpr std::uint32_t program_type_load = 1;
@@ -378,7 +377,6 @@ std::string permissions(const ElfLoadSegment& segment) {
     if (segment.executable) result[2] = 'X';
     return result;
 }
-
 } // namespace
 
 Result<ElfImage> load(
@@ -569,5 +567,4 @@ std::string inspect(const ElfImage& image, const std::filesystem::path& path) {
     if (attributes.unaligned_access.has_value()) output << "Unaligned access tag: " << *attributes.unaligned_access << '\n';
     return output.str();
 }
-
 } // namespace fil::elf

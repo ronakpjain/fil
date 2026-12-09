@@ -7,9 +7,7 @@
 #include <ostream>
 
 namespace fil::cli {
-
 namespace {
-
 constexpr std::string_view version = "0.1.0";
 
 ExitCode runCommand(
@@ -21,7 +19,6 @@ ExitCode runCommand(
     // precedence over the configuration diagnostic.
     return detail::runBoardCommand(args, out, err);
 }
-
 } // namespace
 
 void printHelp(std::ostream& out) {
@@ -100,5 +97,4 @@ ExitCode run(
     err << "fil: unknown command or option: " << args.front() << '\n' << "Try 'fil --help' for usage.\n";
     return ExitCode::usage_error;
 }
-
 } // namespace fil::cli

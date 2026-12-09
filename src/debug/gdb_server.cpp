@@ -29,7 +29,6 @@
 
 namespace fil::debug {
 namespace {
-
 using detail::RspConnection;
 using detail::SocketTransport;
 using detail::double_register_nibbles;
@@ -54,11 +53,9 @@ constexpr std::uint8_t signal_segmentation = 11U;
 // packet even when a smaller PacketSize was advertised, so accept generously
 // more than the advertised packet size.
 constexpr std::size_t maximum_memory_request = 32U * 1024U;
-
 } // namespace
 
 namespace detail {
-
 /** @brief Answers one `m` packet in hex; `refuse_unbacked` refuses unbacked bytes untouched. */
 [[nodiscard]] std::optional<std::string> readMemoryHexPacket(
     const sim::Board& board, const std::string_view packet, const bool refuse_unbacked ) {
@@ -111,7 +108,6 @@ namespace detail {
     connection.setNoAck(true);
     return true;
 }
-
 } // namespace detail
 
 std::string_view gdbSessionEndName(const GdbSessionEnd end) noexcept {
@@ -320,7 +316,6 @@ bool GdbSession::Implementation::resume(const std::string_view packet) {
 }
 
 namespace {
-
 Result<sim::WorldRunResult> advanceNetwork(
     sim::World& world, sim::Board& board, const sim::BoardRunOptions* run, const std::uint64_t window_ns ) {
     sim::WorldRunOptions options;
@@ -359,7 +354,6 @@ private:
     sim::Board& board_;
     std::uint64_t window_ns_;
 };
-
 } // namespace
 
 sim::BoardRunResult GdbSession::Implementation::runSlice(const sim::BoardRunOptions& run) {
@@ -686,7 +680,6 @@ Result<GdbSessionEnd> GdbSession::run() {
 }
 
 namespace {
-
 /** @brief Waits briefly for one acceptable pending GDB connection. */
 bool waitForConnection(const int listener, const bool monitor_active, const bool network = false) {
     pollfd pending{listener, POLLIN, 0};
@@ -694,7 +687,6 @@ bool waitForConnection(const int listener, const bool monitor_active, const bool
     const int ready = ::poll(&pending, 1, timeout_ms);
     return ready > 0 && (pending.revents & POLLIN) != 0;
 }
-
 } // namespace
 
 Result<GdbSessionEnd> serveGdb(
@@ -754,5 +746,4 @@ Result<GdbSessionEnd> serveGdb(
         out << "fil debug: waiting for the next GDB connection\n" << std::flush;
     }
 }
-
 } // namespace fil::debug

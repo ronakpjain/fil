@@ -17,7 +17,6 @@
 
 namespace fil::cpu {
 namespace {
-
 using detail::carryFlag;
 using detail::setNz;
 using detail::setNzc;
@@ -148,7 +147,6 @@ float halfBitsToFloat(const std::uint16_t h) noexcept {
     }
     return std::bit_cast<float>(sign | ((exp + 112U) << 23U) | (mant << 13U));
 }
-
 } // namespace
 
 AddResult addWithCarry(const std::uint32_t x, const std::uint32_t y, const bool c) noexcept {
@@ -644,5 +642,4 @@ StopReason CortexM4::execute(const DecodedInstruction& d, DiagnosticSnapshot& di
     diag.bus_fault.reset(); diag.message = "decoded instruction kind is outside executor table";
     return StopReason::undefined_instruction;
 }
-
 } // namespace fil::cpu

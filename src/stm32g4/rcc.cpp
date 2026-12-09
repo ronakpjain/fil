@@ -10,10 +10,8 @@
 #include <vector>
 
 namespace fil::stm32g4 {
-
 // Process-wide operating point shared by RCC, PWR and FLASH (RM0440 VOS / R1MODE).
 namespace detail {
-
 struct OperatingLimits {
     std::uint64_t sysclk_hz{16'000'000U};
     std::uint64_t hclk_hz{16'000'000U};
@@ -39,11 +37,9 @@ bool operatingRange2() noexcept { return operatingLimits().range2; }
 bool operatingRange1Normal() noexcept { return operatingLimits().range1_normal; }
 std::uint64_t operatingProcClockHz() noexcept { return operatingLimits().sysclk_hz; }
 std::uint64_t operatingHclkHz() noexcept { return operatingLimits().hclk_hz; }
-
 } // namespace detail
 
 namespace {
-
 enum Reg : std::uint32_t {
     cr = 0x00U, cfgr = 0x08U, pllcfgr = 0x0cU, cifr = 0x1cU, cicr = 0x20U,
     ahb1rstr = 0x28U, ahb2rstr = 0x2cU, ahb3rstr = 0x30U,
@@ -130,7 +126,6 @@ std::uint64_t pllPDivider(const std::uint32_t cfg) noexcept {
     if (p == 1U) return 0U;
     return p == 0U ? ((cfg & (1U << 17U)) != 0U ? 17U : 7U) : p;
 }
-
 } // namespace
 
 RccPeripheral::RccPeripheral(
@@ -680,5 +675,4 @@ void RccPeripheral::recomputeClockGraph() {
         if (clock_domain_changed_) clock_domain_changed_(domain);
     }
 }
-
 } // namespace fil::stm32g4

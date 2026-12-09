@@ -13,7 +13,6 @@
 #include <vector>
 
 namespace fil::debug::detail {
-
 /** @brief RSP byte transport owning one accepted TCP connection. */
 class SocketTransport final : public RspTransport {
 public:
@@ -89,5 +88,4 @@ private:
     bool have_last_frame_{false};
     bool no_ack_{false};
 };
-
 } // namespace fil::debug::detail

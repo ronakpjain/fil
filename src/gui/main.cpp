@@ -26,7 +26,6 @@
 #include <vector>
 
 namespace {
-
 using fil::cli::network_protocol::Frame;
 using fil::cli::network_protocol::MessageKind;
 using fil::gui::Connection;
@@ -1435,7 +1434,6 @@ private:
     std::size_t filter_{0};
     float scroll_{0.0F};
 };
-
 } // namespace
 
 int main(int argc, char** argv) {

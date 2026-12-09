@@ -18,7 +18,6 @@
 #include <vector>
 
 namespace {
-
 class TestScheduledPeripheral : public fil::stm32g4::ScheduledPeripheral {
 public:
     explicit TestScheduledPeripheral(fil::sim::EventLoop& loop) : ScheduledPeripheral("test", 4U, &loop) {}
@@ -1011,5 +1010,4 @@ TEST(EventLoopTest, DisablesTraceCollectionWithoutDisturbingSequence) {
     EXPECT_TRUE(trace.records().size() == 1 && trace.records().front().sequence == 0)
         << "reenabling trace preserves contiguous sequence numbering";
 }
-
 } // namespace

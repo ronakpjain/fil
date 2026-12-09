@@ -3,7 +3,6 @@
 #include <sstream>
 
 namespace fil {
-
 std::string formatError(const Error& error) {
     std::ostringstream output;
     if (error.source.has_value()) {
@@ -17,5 +16,4 @@ std::string formatError(const Error& error) {
     output << error.message;
     return output.str();
 }
-
 } // namespace fil

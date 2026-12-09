@@ -13,7 +13,6 @@
 #include <string_view>
 
 namespace fil::test {
-
 /** @brief Collision-safe temporary directory removed when a test scope exits. */
 class TemporaryDirectory {
 public:
@@ -106,7 +105,6 @@ inline std::optional<std::string> reportValue(
     }
     return std::nullopt;
 }
-
 } // namespace fil::test
 
 // Common isolated event/trace/system state for peripheral integration tests.
@@ -115,11 +113,9 @@ inline std::optional<std::string> reportValue(
 #include "fil/sim/trace.hpp"
 
 namespace fil::test {
-
 struct SimulationRig {
     sim::EventLoop events;
     sim::TraceRecorder trace;
     cortexm::SystemControl system;
 };
-
 } // namespace fil::test

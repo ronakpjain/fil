@@ -14,7 +14,6 @@
 // Conflicts are recorded in CONFLICTS.md.
 
 namespace {
-
 using fil::mem::AccessSize;
 using fil::stm32g4::ClockDiagnostic;
 using fil::stm32g4::ClockDomain;
@@ -379,5 +378,4 @@ TEST_F(RccClockTest, PwrVoltageRangeBoundsPllConfiguration) {
     write(0x08U, 3U);
     EXPECT_EQ(rcc.systemClockHz(), 160'000'000U);
 }
-
 } // namespace

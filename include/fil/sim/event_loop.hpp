@@ -201,5 +201,4 @@ private:
     struct BuiltinBinding { ScheduledEvent* handle{nullptr}; BuiltinEvent event{}; };
     BuiltinBinding builtin_binding_{};
 };
-
 } // namespace fil::sim

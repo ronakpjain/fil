@@ -15,7 +15,6 @@
 #include <vector>
 
 namespace fil::stm32g4 {
-
 /** @brief Comparator state for one HRTIM compare channel. */
 struct HrtimCompare {
     std::uint32_t cmp{0};    ///< Active compare value used by the event engine.
@@ -387,5 +386,4 @@ private:
     bool dll_periodic_armed_{false};
     std::array<std::uint8_t, 10> adc_post_count_{};
 };
-
 } // namespace fil::stm32g4

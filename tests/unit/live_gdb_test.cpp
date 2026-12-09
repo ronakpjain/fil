@@ -17,7 +17,6 @@
 #include <vector>
 
 namespace {
-
 using fil::debug::LiveGdbSession;
 using fil::debug::RspTransport;
 using fil::debug::TransportWait;
@@ -88,7 +87,6 @@ std::vector<std::string> runLive(
     session.service(running);
     return repliesOf(transport.output());
 }
-
 } // namespace
 
 TEST(LiveGdbTest, ServesIdentificationAndTargetDescription) {

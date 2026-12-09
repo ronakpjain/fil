@@ -11,7 +11,6 @@
 #include <string_view>
 
 namespace fil {
-
 /** @brief Formats an unsigned value as lowercase hexadecimal with a `0x` prefix. */
 [[nodiscard]] std::string hexValue(
     std::uint64_t value, std::uint32_t minimum_digits = 0U );
@@ -27,5 +26,4 @@ void writeJsonEscaped(std::ostream& output, std::string_view text);
 
 /** @brief Encodes bytes as stable lowercase hexadecimal without separators. */
 [[nodiscard]] std::string bytesToHex(std::span<const std::uint8_t> bytes);
-
 } // namespace fil
