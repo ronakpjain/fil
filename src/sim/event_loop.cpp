@@ -914,21 +914,6 @@ std::optional<SimTimeNs> EventLoop::nextObservationTime(const EventOwner owner) 
     return best;
 }
 
-void EventLoop::setMaximumSameTimeEvents(const std::size_t max_events) {
-    Impl* s = resolvedImpl();
-    Impl::Lock lock(*s);
-    s->maximum_same_time_events = max_events;
-    if (!s->lane_domain && s->lane_domains_active) {
-        for (auto& d : s->lane_domains) d->maximum_same_time_events = max_events;
-    }
-}
-
-std::size_t EventLoop::maximumSameTimeEvents() const {
-    Impl* s = resolvedImpl();
-    Impl::Lock lock(*s);
-    return s->maximum_same_time_events;
-}
-
 ScheduledEvent::~ScheduledEvent() { cancel(); }
 
 EventCallback ScheduledEvent::retireBefore(EventCallback cb) {

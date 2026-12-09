@@ -1,5 +1,7 @@
 #include "fil/sim/stimulus.hpp"
 
+#include "fil/common/format.hpp"
+
 #include "fil/config/config.hpp"
 #include "fil/devices/can_bus.hpp"
 #include "fil/sim/board.hpp"
@@ -373,7 +375,7 @@ bool matchesCanExpectation(const CanExpectation& ex, const TraceRecord& rec) {
     const auto* data = findField(rec, "data");
     return bus && origin && id && ext && data && *bus == ex.bus && *origin != "external"
         && *id == hexId(ex.id) && *ext == (ex.extended ? "true" : "false")
-        && *data == TraceRecorder::hexBytes(ex.data);
+        && *data == fil::bytesToHex(ex.data);
 }
 
 bool matchesGpioExpectation(const GpioExpectation& ex, const TraceRecord& rec) {
@@ -510,7 +512,7 @@ void ExpectationEvaluator::emit(
             fields.emplace_back("expected_bus", ex.bus);
             fields.emplace_back("expected_id", hexId(ex.id));
             fields.emplace_back("expected_extended", ex.extended ? "true" : "false");
-            fields.emplace_back("expected_data", TraceRecorder::hexBytes(ex.data));
+            fields.emplace_back("expected_data", fil::bytesToHex(ex.data));
         } else {
             fields.emplace_back("expected_board", ex.board);
             fields.emplace_back("expected_port", ex.port);

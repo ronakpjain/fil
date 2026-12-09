@@ -204,7 +204,6 @@ public:
         reply_ = fil::debug::executeMonitorCommand(board_, command_, running);
     }
 
-    [[nodiscard]] bool active() const noexcept override { return true; }
     [[nodiscard]] bool executed() const noexcept { return executed_; }
     [[nodiscard]] const std::string& reply() const noexcept { return reply_.output; }
 
@@ -222,7 +221,6 @@ public:
         if (running) ++running_services;
     }
 
-    [[nodiscard]] bool active() const noexcept override { return true; }
     int running_services{0};
 };
 

@@ -61,9 +61,6 @@ public:
     [[nodiscard]] Result<std::optional<Frame>> next();
     [[nodiscard]] Result<void> finish() const;
 
-    /** @brief Current decode phase, for diagnostics. */
-    [[nodiscard]] Phase phase() const noexcept { return phase_; }
-
 private:
     std::vector<std::uint8_t> bytes_;
     std::size_t payload_size_{0U};

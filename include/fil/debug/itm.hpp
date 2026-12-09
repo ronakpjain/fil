@@ -9,6 +9,7 @@
  * can be coalesced into runs for test assertions and host trace sinks.
  */
 
+#include "fil/common/format.hpp"
 #include "fil/common/result.hpp"
 #include "fil/mem/memory_bus.hpp"
 #include "fil/sim/event_loop.hpp"
@@ -101,7 +102,7 @@ public:
         if (trace_ != nullptr && trace_->records("itm")) {
             static_cast<void>(trace_->record(time_ns, source_, "itm", {
                 {"port", std::to_string(port)},
-                {"data", sim::TraceRecorder::hexBytes(bytes)},
+                {"data", fil::bytesToHex(bytes)},
                 {"length", std::to_string(bytes.size())},
             }));
         }
@@ -114,9 +115,6 @@ public:
         taken.swap(runs_);
         return taken;
     }
-
-    /** @brief Spec-spelled alias for takeItm(). */
-    [[nodiscard]] std::vector<ItmRun> take_itm() { return takeItm(); }
 
     /** @brief Gets immutable coalesced runs without clearing them. */
     [[nodiscard]] const std::vector<ItmRun>& runs() const noexcept { return runs_; }

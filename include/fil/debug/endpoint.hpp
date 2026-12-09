@@ -22,9 +22,6 @@ public:
      * @param running Whether the primary debugger currently keeps the target running.
      */
     virtual void service(bool running) = 0;
-
-    /** @brief Whether a listener or connected client needs periodic servicing. */
-    [[nodiscard]] virtual bool active() const noexcept = 0;
 };
 
 } // namespace fil::debug

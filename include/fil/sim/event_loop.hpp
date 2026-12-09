@@ -150,8 +150,6 @@ public:
     [[nodiscard]] bool hasObservationBarrier() const;
     [[nodiscard]] ObservationBarrier exchangeObservationBarrier(ObservationBarrier barrier);
     [[nodiscard]] std::optional<SimTimeNs> nextObservationTime(EventOwner owner);
-    void setMaximumSameTimeEvents(std::size_t maximum);
-    [[nodiscard]] std::size_t maximumSameTimeEvents() const;
 
 private:
     friend class ScheduledEvent;

@@ -130,7 +130,7 @@ std::uint64_t TraceRecorder::recordCanFrame(
         {"brs", frame.brs ? "true" : "false"},
         {"dlc", std::to_string(frame.dlc)},
         {"length", std::to_string(frame.data.size())},
-        {"data", hexBytes(frame.data)},
+        {"data", fil::bytesToHex(frame.data)},
     };
     if (!bus.empty()) fields.emplace_back("bus", std::move(bus));
     if (!origin.empty()) fields.emplace_back("origin", std::move(origin));
@@ -166,10 +166,6 @@ std::string TraceRecorder::jsonLines() const {
     std::ostringstream out;
     writeJsonLines(out);
     return out.str();
-}
-
-std::string TraceRecorder::hexBytes(const std::span<const std::uint8_t> bytes) {
-    return fil::bytesToHex(bytes);
 }
 
 } // namespace fil::sim

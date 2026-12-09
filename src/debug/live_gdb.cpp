@@ -154,8 +154,6 @@ public:
         );
     }
 
-    [[nodiscard]] bool active() const noexcept override { return true; }
-
 private:
     struct Client {
         std::unique_ptr<SocketTransport> transport;

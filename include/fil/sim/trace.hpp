@@ -98,11 +98,6 @@ public:
         lane_buffered, ///< Worker records buffer per lane until flushLaneCapture().
     };
 
-    /** @brief Whether lane capture is currently buffering worker records. */
-    [[nodiscard]] bool capturingLanes() const noexcept {
-        return capture_mode_ == CaptureMode::lane_buffered;
-    }
-
     /**
      * @brief Restricts recorded types to an allowlist (empty allows all).
      *
@@ -161,9 +156,6 @@ public:
 
     /** @brief Returns the entire compact JSON-lines representation. */
     [[nodiscard]] std::string jsonLines() const;
-
-    /** @brief Encodes bytes as stable lowercase hexadecimal without separators. */
-    [[nodiscard]] static std::string hexBytes(std::span<const std::uint8_t> bytes);
 
 private:
     void appendRecord(TraceRecord record);

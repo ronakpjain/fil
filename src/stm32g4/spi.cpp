@@ -1,5 +1,7 @@
 #include "fil/stm32g4/peripheral.hpp"
 
+#include "fil/common/format.hpp"
+
 #include <cstdint>
 #include <span>
 #include <utility>
@@ -270,7 +272,7 @@ void SpiPeripheral::transferWord(const std::uint32_t value, const std::uint32_t 
     for (const std::uint8_t b : rx) receive_bytes_.push_back(b);
     if (retain_transfer_log_) transfers_.push_back(SpiTransfer{now, tx, rx});
     traceEvent("spi_transfer", {
-        {"tx", sim::TraceRecorder::hexBytes(tx)}, {"rx", sim::TraceRecorder::hexBytes(rx)},
+        {"tx", fil::bytesToHex(tx)}, {"rx", fil::bytesToHex(rx)},
     });
     setRegister(sr, (registerValue(sr) & ~bsy) | txe);
     signalRequests();
@@ -361,7 +363,7 @@ void SpiPeripheral::completeFrame(const sim::SimTimeNs now) {
     for (const std::uint8_t b : rx) receive_bytes_.push_back(b);
     if (retain_transfer_log_) transfers_.push_back(SpiTransfer{now, shift_tx_, rx});
     traceEvent("spi_transfer", {
-        {"tx", sim::TraceRecorder::hexBytes(shift_tx_)}, {"rx", sim::TraceRecorder::hexBytes(rx)},
+        {"tx", fil::bytesToHex(shift_tx_)}, {"rx", fil::bytesToHex(rx)},
     });
     shift_tx_.clear();
     shift_rx_.clear();

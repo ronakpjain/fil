@@ -119,7 +119,7 @@ TEST(ItmTest, CoalescesStimulusRunsAndRecordsTimestampedTrace) {
     ASSERT_TRUE(itm.write(3U, 0x44U, 101U).hasValue());
     ASSERT_TRUE(itm.write(4U, 0x45U, 101U).hasValue());
 
-    const auto runs = itm.take_itm();
+    const auto runs = itm.takeItm();
     ASSERT_EQ(runs.size(), 3U);
     EXPECT_EQ(runs[0].port, 3U);
     EXPECT_EQ(runs[0].time_ns, 100U);

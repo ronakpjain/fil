@@ -322,10 +322,6 @@ public:
         }
     }
 
-    [[nodiscard]] bool active() const noexcept override {
-        return listener_.valid() || !clients_.empty();
-    }
-
 private:
     struct Client {
         int descriptor{-1};
