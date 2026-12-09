@@ -7,113 +7,100 @@
 namespace fil::stm32g4 {
 namespace {
 
-constexpr std::uint32_t cr1 = 0x00;
-constexpr std::uint32_t cr2 = 0x04;
-constexpr std::uint32_t cr3 = 0x08;
-constexpr std::uint32_t brr = 0x0c;
-constexpr std::uint32_t rqr = 0x18;
-constexpr std::uint32_t isr = 0x1c;
-constexpr std::uint32_t icr = 0x20;
-constexpr std::uint32_t rdr = 0x24;
-constexpr std::uint32_t tdr = 0x28;
+enum Reg : std::uint32_t {
+    cr1 = 0x00U, cr2 = 0x04U, cr3 = 0x08U, brr = 0x0cU,
+    rqr = 0x18U, isr = 0x1cU, icr = 0x20U, rdr = 0x24U, tdr = 0x28U,
+};
 
-constexpr std::uint32_t parity_error = 1U << 0U;
-constexpr std::uint32_t framing_error = 1U << 1U;
-constexpr std::uint32_t noise_error = 1U << 2U;
-constexpr std::uint32_t overrun_error = 1U << 3U;
-constexpr std::uint32_t idle_flag = 1U << 4U;
-constexpr std::uint32_t rxne_flag = 1U << 5U;
-constexpr std::uint32_t tc_flag = 1U << 6U;
-constexpr std::uint32_t txe_flag = 1U << 7U;
-constexpr std::uint32_t ctsif_flag = 1U << 9U;
-constexpr std::uint32_t cts_flag = 1U << 10U;
-constexpr std::uint32_t busy_flag = 1U << 16U;
-constexpr std::uint32_t teack_flag = 1U << 21U;
-constexpr std::uint32_t reack_flag = 1U << 22U;
-constexpr std::uint32_t txfe_flag = 1U << 23U;
-constexpr std::uint32_t rxff_flag = 1U << 24U;
-constexpr std::uint32_t rxft_flag = 1U << 26U;
-constexpr std::uint32_t txft_flag = 1U << 27U;
+enum IsrBit : std::uint32_t {
+    parity_error = 1U << 0U, framing_error = 1U << 1U, noise_error = 1U << 2U,
+    overrun_error = 1U << 3U, idle_flag = 1U << 4U, rxne_flag = 1U << 5U,
+    tc_flag = 1U << 6U, txe_flag = 1U << 7U, ctsif_flag = 1U << 9U,
+    cts_flag = 1U << 10U, busy_flag = 1U << 16U, teack_flag = 1U << 21U,
+    reack_flag = 1U << 22U, txfe_flag = 1U << 23U, rxff_flag = 1U << 24U,
+    rxft_flag = 1U << 26U, txft_flag = 1U << 27U,
+};
 
-constexpr std::uint32_t ue = 1U << 0U;
-constexpr std::uint32_t re = 1U << 2U;
-constexpr std::uint32_t te = 1U << 3U;
-constexpr std::uint32_t idleie = 1U << 4U;
-constexpr std::uint32_t rxneie = 1U << 5U;
-constexpr std::uint32_t tcie = 1U << 6U;
-constexpr std::uint32_t txeie = 1U << 7U;
-constexpr std::uint32_t peie = 1U << 8U;
-constexpr std::uint32_t pce = 1U << 10U;
-constexpr std::uint32_t m0 = 1U << 12U;
-constexpr std::uint32_t over8 = 1U << 15U;
-constexpr std::uint32_t m1 = 1U << 28U;
-constexpr std::uint32_t fifoen = 1U << 29U;
-constexpr std::uint32_t txfeie = 1U << 30U;
-constexpr std::uint32_t rxffie = 1U << 31U;
+enum Cr1Bit : std::uint32_t {
+    ue = 1U << 0U, re = 1U << 2U, te = 1U << 3U, idleie = 1U << 4U,
+    rxneie = 1U << 5U, tcie = 1U << 6U, txeie = 1U << 7U, peie = 1U << 8U,
+    pce = 1U << 10U, m0 = 1U << 12U, over8 = 1U << 15U, m1 = 1U << 28U,
+    fifoen = 1U << 29U, txfeie = 1U << 30U, rxffie = 1U << 31U,
+};
 
-constexpr std::uint32_t ctsie = 1U << 10U;
-constexpr std::uint32_t dmacr_rx = 1U << 6U;
-constexpr std::uint32_t dmacr_tx = 1U << 7U;
-constexpr std::uint32_t rtse = 1U << 8U;
-constexpr std::uint32_t ctse = 1U << 9U;
-constexpr std::uint32_t eie = 1U << 0U;
-constexpr std::uint32_t txftie = 1U << 23U;
+enum Cr3Bit : std::uint32_t {
+    eie = 1U << 0U, dmacr_rx = 1U << 6U, dmacr_tx = 1U << 7U,
+    rtse = 1U << 8U, ctse = 1U << 9U, ctsie = 1U << 10U,
+    txftie = 1U << 23U, rxftie = 1U << 28U,
+};
+
 constexpr std::uint32_t rxtcfg_shift = 25U;
-constexpr std::uint32_t rxftie = 1U << 28U;
 constexpr std::uint32_t txtcfg_shift = 29U;
-
-constexpr std::uint32_t icr_txfe = 1U << 5U;
-constexpr std::uint32_t fifo_capacity = 8U;
-constexpr std::uint32_t rx_capacity = fifo_capacity + 1U; // RXFIFO plus RDR
-
-std::uint32_t receiveThreshold(const std::uint32_t cr3) noexcept {
-    switch ((cr3 >> rxtcfg_shift) & 0x7U) {
-    case 0U: return 1U; // 1/8
-    case 1U: return 2U; // 1/4
-    case 2U: return 4U; // 1/2
-    case 3U: return 6U; // 3/4
-    case 4U: return 7U; // 7/8
-    default: return fifo_capacity;
-    }
-}
-
-std::uint32_t transmitThreshold(const std::uint32_t cr3) noexcept {
-    switch ((cr3 >> txtcfg_shift) & 0x7U) {
-    case 0U: return 1U; // 1/8
-    case 1U: return 2U; // 1/4
-    case 2U: return 4U; // 1/2
-    case 3U: return 6U; // 3/4
-    case 4U: return 7U; // 7/8
-    default: return fifo_capacity;
-    }
-}
-
 constexpr std::uint32_t rqr_sbk = 1U << 1U;
 constexpr std::uint32_t rqr_rxfrq = 1U << 3U;
 constexpr std::uint32_t rqr_txfrq = 1U << 4U;
+constexpr std::uint32_t icr_txfe = 1U << 5U;
+constexpr std::uint32_t fifo_capacity = 8U;
+constexpr std::uint32_t rx_capacity = fifo_capacity + 1U; // RXFIFO plus RDR.
+
+constexpr std::uint32_t setBitIf(
+    const std::uint32_t value, const std::uint32_t mask, const bool cond
+) noexcept {
+    return cond ? (value | mask) : (value & ~mask);
+}
+
+std::uint32_t fifoThreshold(const std::uint32_t cr3_val, const std::uint32_t shift) noexcept {
+    static constexpr std::array<std::uint32_t, 8> levels{
+        1U, 2U, 4U, 6U, 7U, fifo_capacity, fifo_capacity, fifo_capacity,
+    };
+    return levels[(cr3_val >> shift) & 0x7U];
+}
 
 std::uint32_t errorFlag(const UsartRxError error) noexcept {
-    switch (error) {
-    case UsartRxError::parity: return parity_error;
-    case UsartRxError::framing: return framing_error;
-    case UsartRxError::noise: return noise_error;
-    case UsartRxError::none: return 0U;
+    static constexpr std::array<std::uint32_t, 4> flags{
+        0U, parity_error, framing_error, noise_error,
+    };
+    return flags[static_cast<std::size_t>(error)];
+}
+
+std::uint32_t dataMask(const std::uint32_t count) noexcept {
+    return count >= 32U ? UINT32_MAX : (1U << count) - 1U;
+}
+
+bool parityBit(
+    const std::uint32_t data, const std::uint32_t count, const bool extra, const bool even
+) noexcept {
+    std::uint32_t ones = extra ? 1U : 0U;
+    for (std::uint32_t i = 0U; i < count; ++i) ones += (data >> i) & 1U;
+    return even ? ((ones & 1U) != 0U) : ((ones & 1U) == 0U);
+}
+
+template <class Fn>
+void scheduleGated(
+    sim::ScheduledEvent& ev, const sim::SimTimeNs at_ns, const sim::SimTimeNs now,
+    const bool clock_enabled, sim::EventLoop* const loop,
+    sim::SimTimeNs& deadline, sim::SimTimeNs& remaining, bool& paused, Fn&& fn
+) {
+    deadline = at_ns;
+    if (!clock_enabled || loop == nullptr) {
+        remaining = at_ns > now ? at_ns - now : 0U;
+        paused = true;
+        ev.cancel();
+        return;
     }
-    return 0U;
+    static_cast<void>(ev.scheduleAt(at_ns, [&ev, cb = std::forward<Fn>(fn)]() mutable {
+        ev.retireInvocation();
+        cb();
+    }));
 }
 
 } // namespace
 
 UsartPeripheral::UsartPeripheral(
-    std::string name,
-    sim::EventLoop* const event_loop,
-    sim::TraceRecorder* const trace
+    std::string name, sim::EventLoop* const event_loop, sim::TraceRecorder* const trace
 ) : RegisterPeripheral(std::move(name), 0x30, event_loop, trace),
-    idle_event_(event_loop),
-    tx_event_(event_loop),
-    rx_event_(event_loop),
-    tx_line_event_(event_loop),
-    rx_line_event_(event_loop) {
+    idle_event_(event_loop), tx_event_(event_loop), rx_event_(event_loop),
+    tx_line_event_(event_loop), rx_line_event_(event_loop) {
     setResetValue(isr, tc_flag | txe_flag);
     reset();
 }
@@ -121,16 +108,15 @@ UsartPeripheral::UsartPeripheral(
 UsartPeripheral::~UsartPeripheral() = default;
 
 void UsartPeripheral::injectRx(const std::span<const std::uint8_t> bytes) {
+    next_rx_error_ = UsartRxError::none;
     if (baudTimingEnabled() && eventLoop() != nullptr) {
-        for (const std::uint8_t byte : bytes) enqueueTimedRx(byte, 0U, false);
-        next_rx_error_ = UsartRxError::none;
+        for (const std::uint8_t b : bytes) enqueueTimedRx(b, 0U, false);
         return;
     }
-    for (const std::uint8_t byte : bytes) {
-        rx_queue_.push_back(byte);
-        traceEvent("uart_rx", {{"byte", std::to_string(byte)}});
+    for (const std::uint8_t b : bytes) {
+        rx_queue_.push_back(b);
+        traceEvent("uart_rx", {{"byte", std::to_string(b)}});
     }
-    next_rx_error_ = UsartRxError::none;
     updateStatus();
     scheduleIdle();
     signalInterruptIfEnabled();
@@ -138,17 +124,17 @@ void UsartPeripheral::injectRx(const std::span<const std::uint8_t> bytes) {
 }
 
 void UsartPeripheral::injectRx(const std::uint8_t byte) {
-    const std::array<std::uint8_t, 1> bytes{byte};
-    injectRx(bytes);
+    injectRx(std::array<std::uint8_t, 1>{byte});
 }
 
 void UsartPeripheral::injectRxWithError(const std::uint8_t byte, const UsartRxError error) {
+    const std::uint32_t flag = errorFlag(error);
     if (baudTimingEnabled() && eventLoop() != nullptr) {
-        enqueueTimedRx(byte, errorFlag(error), false);
+        enqueueTimedRx(byte, flag, false);
         return;
     }
     rx_queue_.push_back(byte);
-    setRegister(isr, registerValue(isr) | errorFlag(error));
+    setRegister(isr, registerValue(isr) | flag);
     traceEvent("uart_rx", {{"byte", std::to_string(byte)}});
     updateStatus();
     scheduleIdle();
@@ -170,26 +156,18 @@ void UsartPeripheral::injectBreak() {
     signalDmaRequests();
 }
 
-void UsartPeripheral::setTxCallback(TxCallback callback) {
-    tx_callback_ = std::move(callback);
-}
-
-void UsartPeripheral::setRxProvider(RxProvider provider) {
-    rx_provider_ = std::move(provider);
-}
-
-void UsartPeripheral::setInterruptCallback(InterruptCallback callback) {
-    interrupt_callback_ = std::move(callback);
+void UsartPeripheral::setTxCallback(TxCallback cb) { tx_callback_ = std::move(cb); }
+void UsartPeripheral::setRxProvider(RxProvider p) { rx_provider_ = std::move(p); }
+void UsartPeripheral::setInterruptCallback(InterruptCallback cb) {
+    interrupt_callback_ = std::move(cb);
     signalInterruptIfEnabled();
 }
-
-void UsartPeripheral::setDmaRequestCallback(DmaRequestCallback callback) {
-    dma_request_callback_ = std::move(callback);
+void UsartPeripheral::setDmaRequestCallback(DmaRequestCallback cb) {
+    dma_request_callback_ = std::move(cb);
     signalDmaRequests();
 }
-
-void UsartPeripheral::setRtsCallback(RtsCallback callback) {
-    rts_callback_ = std::move(callback);
+void UsartPeripheral::setRtsCallback(RtsCallback cb) {
+    rts_callback_ = std::move(cb);
     if (rts_callback_) rts_callback_(rts_asserted_);
 }
 
@@ -219,53 +197,39 @@ void UsartPeripheral::setClockEnabled(const bool enabled) {
 void UsartPeripheral::setTxLineCallback(LineCallback callback) {
     tx_line_callback_ = std::move(callback);
     if (tx_line_callback_ && tx_shift_active_ && clock_enabled_) {
-        tx_line_level_ = txLineAt(currentTime());
-        tx_line_callback_(tx_line_level_, currentTime());
-        scheduleTxLine(currentTime() + bitDurationNs());
+        const sim::SimTimeNs now = currentTime();
+        tx_line_level_ = txLineAt(now);
+        tx_line_callback_(tx_line_level_, now);
+        scheduleTxLine(now + bitDurationNs());
     }
 }
 
-bool UsartPeripheral::txLineLevel() const noexcept {
-    return txLineAt(currentTime());
-}
-
-void UsartPeripheral::setRxLine(const bool high) {
-    setRxLine(high, currentTime());
-}
+bool UsartPeripheral::txLineLevel() const noexcept { return txLineAt(currentTime()); }
+void UsartPeripheral::setRxLine(const bool high) { setRxLine(high, currentTime()); }
 
 void UsartPeripheral::setRxLine(const bool high, sim::SimTimeNs time_ns) {
     const bool previous = rx_line_high_;
     rx_line_high_ = high;
     if (time_ns < currentTime()) time_ns = currentTime();
-    if (!previous && high) {
-        // A rising edge only ends a start glitch; sampling is deadline driven.
-        return;
-    }
-    if (previous && !high && !rx_line_active_ && clock_enabled_ &&
-        baudTimingEnabled() && (registerValue(cr1) & re) != 0U &&
-        eventLoop() != nullptr) {
+    if (!previous && high) return;
+    if (previous && !high && !rx_line_active_ && clock_enabled_
+        && baudTimingEnabled() && (registerValue(cr1) & re) != 0U && eventLoop() != nullptr) {
         rx_line_active_ = true;
         rx_line_start_ns_ = time_ns;
-        rx_line_sample_ = 0U;
-        rx_line_data_ = 0U;
+        rx_line_sample_ = rx_line_data_ = 0U;
         rx_line_parity_bit_ = false;
         scheduleRxLineSample(time_ns + durationForTenths(5U));
     }
 }
 
-sim::SimTimeNs UsartPeripheral::bitDurationNs() const noexcept {
-    return durationForTenths(10U);
-}
+sim::SimTimeNs UsartPeripheral::bitDurationNs() const noexcept { return durationForTenths(10U); }
 
 void UsartPeripheral::setCts(const bool high) {
     if (cts_high_ == high) return;
     cts_high_ = high;
-    setRegister(isr, high ? (registerValue(isr) | cts_flag)
-                          : (registerValue(isr) & ~cts_flag));
-    // RM0440 §40.8.10: CTSIF is set on any CTS toggle while CTSE=1.
-    if ((registerValue(cr3) & ctse) != 0U) {
-        setRegister(isr, registerValue(isr) | ctsif_flag);
-    }
+    std::uint32_t status = setBitIf(registerValue(isr), cts_flag, high);
+    if ((registerValue(cr3) & ctse) != 0U) status |= ctsif_flag;
+    setRegister(isr, status);
     if (high) startNextTimedTx(currentTime());
     updateStatus();
     signalInterruptIfEnabled();
@@ -273,53 +237,38 @@ void UsartPeripheral::setCts(const bool high) {
 }
 
 bool UsartPeripheral::baudTimingEnabled() const noexcept {
-    const std::uint32_t divider = registerValue(brr);
-    if (divider == 0U) return false;
-    if (timing_override_.has_value()) return *timing_override_;
-    return (registerValue(cr1) & ue) != 0U;
+    if (registerValue(brr) == 0U) return false;
+    return timing_override_.has_value() ? *timing_override_ : (registerValue(cr1) & ue) != 0U;
 }
 
 std::uint32_t UsartPeripheral::baudRate() const noexcept {
+    const std::uint32_t raw_brr = registerValue(brr);
     const std::uint32_t divider = (registerValue(cr1) & over8) != 0U
-        ? ((registerValue(brr) >> 4U) * 8U) + (registerValue(brr) & 0x7U)
-        : (registerValue(brr) & 0xffffU);
+        ? ((raw_brr >> 4U) * 8U) + (raw_brr & 0x7U) : (raw_brr & 0xffffU);
     if (divider == 0U || input_clock_hz_ == 0U) return 0U;
     return static_cast<std::uint32_t>(input_clock_hz_ / divider);
 }
 
 std::uint32_t UsartPeripheral::dataBits() const noexcept {
-    const std::uint32_t control = registerValue(cr1);
-    const bool word0 = (control & m0) != 0U;
-    const bool word1 = (control & m1) != 0U;
-    if (word0 && !word1) return 9U;
-    if (!word0 && word1) return 7U;
+    const std::uint32_t c = registerValue(cr1);
+    if ((c & m0) != 0U && (c & m1) == 0U) return 9U;
+    if ((c & m0) == 0U && (c & m1) != 0U) return 7U;
     return 8U;
-}
-
-std::uint32_t UsartPeripheral::stopTenths() const noexcept {
-    switch ((registerValue(cr2) >> 12U) & 0x3U) {
-    case 0U: return 10U;
-    case 1U: return 5U;
-    case 2U: return 20U;
-    default: return 15U;
-    }
-}
-
-std::uint32_t UsartPeripheral::frameTenths() const noexcept {
-    const std::uint32_t parity = (registerValue(cr1) & pce) != 0U ? 10U : 0U;
-    return 10U + dataBits() * 10U + parity + stopTenths();
 }
 
 std::uint64_t UsartPeripheral::durationForTenths(const std::uint32_t tenths) const noexcept {
     const std::uint32_t baud = baudRate();
     if (baud == 0U || tenths == 0U) return 0U;
-    const std::uint64_t numerator = static_cast<std::uint64_t>(1'000'000'000U) * tenths;
-    const std::uint64_t denominator = static_cast<std::uint64_t>(baud) * 10U;
-    return (numerator + denominator - 1U) / denominator;
+    const std::uint64_t num = static_cast<std::uint64_t>(1'000'000'000U) * tenths;
+    const std::uint64_t den = static_cast<std::uint64_t>(baud) * 10U;
+    return (num + den - 1U) / den;
 }
 
 sim::SimTimeNs UsartPeripheral::frameDurationNs() const noexcept {
-    return durationForTenths(frameTenths());
+    static constexpr std::array<std::uint32_t, 4> stop_tenths{10U, 5U, 20U, 15U};
+    const std::uint32_t parity = (registerValue(cr1) & pce) != 0U ? 10U : 0U;
+    const std::uint32_t stop = stop_tenths[(registerValue(cr2) >> 12U) & 0x3U];
+    return durationForTenths(10U + dataBits() * 10U + parity + stop);
 }
 
 bool UsartPeripheral::canTransmit() const noexcept {
@@ -327,42 +276,48 @@ bool UsartPeripheral::canTransmit() const noexcept {
 }
 
 std::uint32_t UsartPeripheral::loadRegister(
-    const std::uint32_t word_offset,
-    const mem::AccessContext& context
+    const std::uint32_t word_offset, const mem::AccessContext&
 ) {
-    static_cast<void>(context);
-    if (word_offset == isr) {
-        refillRx();
-        updateStatus();
-        signalInterruptIfEnabled();
-        signalDmaRequests();
-    } else if (word_offset == rdr) {
-        refillRx();
-        std::uint32_t value = 0;
-        if (!rx_queue_.empty()) {
-            value = rx_queue_.front();
-            rx_queue_.pop_front();
+    if (word_offset == isr || word_offset == rdr) {
+        if (rx_queue_.empty() && rx_scheduled_.empty() && rx_provider_) {
+            if (const auto byte = rx_provider_(currentTime()); byte.has_value()) {
+                if (baudTimingEnabled() && eventLoop() != nullptr) {
+                    enqueueTimedRx(*byte, 0U, false);
+                } else {
+                    rx_queue_.push_back(*byte);
+                    traceEvent("uart_rx", {{"byte", std::to_string(*byte)}});
+                    scheduleIdle();
+                }
+            }
         }
-        setRegister(rdr, value);
+        std::uint32_t value = 0U;
+        if (word_offset == rdr) {
+            if (!rx_queue_.empty()) {
+                value = rx_queue_.front();
+                rx_queue_.pop_front();
+            }
+            setRegister(rdr, value);
+        }
         updateStatus();
         signalInterruptIfEnabled();
         signalDmaRequests();
-        return value;
+        if (word_offset == rdr) return value;
     }
     return registerValue(word_offset);
 }
 
 void UsartPeripheral::storeRegister(
-    const std::uint32_t word_offset,
-    const std::uint32_t previous,
-    const std::uint32_t value,
-    const std::uint32_t write_mask,
-    const mem::AccessContext& context
+    const std::uint32_t word_offset, const std::uint32_t previous,
+    const std::uint32_t value, const std::uint32_t, const mem::AccessContext&
 ) {
-    static_cast<void>(previous);
-    static_cast<void>(write_mask);
-    static_cast<void>(context);
-    if (word_offset == tdr) {
+    const auto flush_tx = [this]() {
+        tx_queue_.clear();
+        cancelTimedTx();
+        tx_break_active_ = break_pending_ = false;
+    };
+
+    switch (word_offset) {
+    case tdr: {
         const std::uint8_t byte = static_cast<std::uint8_t>(value & 0xffU);
         const bool fifo = (registerValue(cr1) & fifoen) != 0U;
         if (baudTimingEnabled()) {
@@ -383,37 +338,30 @@ void UsartPeripheral::storeRegister(
             signalInterruptIfEnabled();
             signalDmaRequests();
         } else {
-            const UsartTxByte output{currentTime(), byte};
-            emitTxByte(byte, output.time_ns);
-            setRegister(isr, registerValue(isr) | tc_flag); // Instantaneous TX completion.
-            if (fifo) setRegister(isr, registerValue(isr) | txfe_flag);
+            emitTxByte(byte, currentTime());
+            setRegister(isr, registerValue(isr) | tc_flag | (fifo ? txfe_flag : 0U));
             updateStatus();
             signalInterruptIfEnabled();
         }
-    } else if (word_offset == icr) {
-        constexpr std::uint32_t clearable =
-            parity_error | framing_error | noise_error | overrun_error | idle_flag |
-            tc_flag | ctsif_flag;
+        break;
+    }
+    case icr: {
+        constexpr std::uint32_t clearable = parity_error | framing_error | noise_error
+            | overrun_error | idle_flag | tc_flag | ctsif_flag;
         std::uint32_t status = registerValue(isr) & ~(value & clearable);
-        // RM0440 §40.8.11: ICR.TXFECF (bit 5) clears ISR.TXFE (bit 23).
         if ((value & icr_txfe) != 0U) status &= ~txfe_flag;
         setRegister(isr, status);
-        setRegister(icr, 0);
+        setRegister(icr, 0U);
         updateStatus();
         signalInterruptIfEnabled();
-    } else if (word_offset == rqr) {
-        if ((value & rqr_rxfrq) != 0U) {
-            rx_queue_.clear();
-        }
+        break;
+    }
+    case rqr:
+        if ((value & rqr_rxfrq) != 0U) rx_queue_.clear();
         if ((value & rqr_txfrq) != 0U) {
-            tx_queue_.clear();
-            cancelTimedTx();
-            tx_break_active_ = false;
-            break_pending_ = false;
-            setRegister(isr, registerValue(isr) | txe_flag);
-            if ((registerValue(cr1) & fifoen) != 0U) {
-                setRegister(isr, registerValue(isr) | txfe_flag);
-            }
+            flush_tx();
+            const bool fifo = (registerValue(cr1) & fifoen) != 0U;
+            setRegister(isr, registerValue(isr) | txe_flag | (fifo ? txfe_flag : 0U));
         }
         if ((value & rqr_sbk) != 0U) {
             if (baudTimingEnabled() && eventLoop() != nullptr) {
@@ -424,47 +372,44 @@ void UsartPeripheral::storeRegister(
                 setRegister(isr, registerValue(isr) | tc_flag);
             }
         }
-        setRegister(rqr, 0);
+        setRegister(rqr, 0U);
         updateStatus();
         signalInterruptIfEnabled();
         signalDmaRequests();
-    } else if (word_offset == cr1) {
+        break;
+    case cr1: {
         const bool fifo_before = (previous & fifoen) != 0U;
         const bool fifo_now = (value & fifoen) != 0U;
-        if (fifo_now && !fifo_before) {
-            // FIFO-enabled reset state: TXFIFO empty, TXFNF set.
-            setRegister(isr, registerValue(isr) | txfe_flag);
-        } else if (!fifo_now && fifo_before) {
+        if (fifo_now && !fifo_before) setRegister(isr, registerValue(isr) | txfe_flag);
+        else if (!fifo_now && fifo_before) {
             setRegister(isr, registerValue(isr) & ~(txfe_flag | rxff_flag | rxft_flag | txft_flag));
         }
-        if ((value & ue) == 0U || (value & te) == 0U) {
-            tx_queue_.clear();
-            cancelTimedTx();
-            tx_break_active_ = false;
-            break_pending_ = false;
-        }
+        if ((value & ue) == 0U || (value & te) == 0U) flush_tx();
         updateStatus();
         scheduleIdle();
         signalInterruptIfEnabled();
         signalDmaRequests();
-    } else if (word_offset == cr2) {
+        break;
+    }
+    case cr2:
         updateStatus();
         signalInterruptIfEnabled();
-    } else if (word_offset == cr3) {
+        break;
+    case cr3:
+    case brr:
         updateStatus();
         signalInterruptIfEnabled();
-        signalDmaRequests();
+        if (word_offset == cr3) signalDmaRequests();
         if (canTransmit() && !tx_shift_active_ && !tx_queue_.empty()) {
             startNextTimedTx(currentTime());
         }
-    } else if (word_offset == brr) {
-        updateStatus();
-        signalInterruptIfEnabled();
-        if (canTransmit() && !tx_shift_active_ && !tx_queue_.empty()) {
-            startNextTimedTx(currentTime());
-        }
-    } else if (word_offset == rdr || word_offset == isr) {
+        break;
+    case rdr:
+    case isr:
         setRegister(word_offset, previous);
+        break;
+    default:
+        break;
     }
 }
 
@@ -477,60 +422,29 @@ void UsartPeripheral::onReset() {
     rx_queue_.clear();
     rx_scheduled_.clear();
     tx_queue_.clear();
-    tx_shift_active_ = false;
-    tx_break_active_ = false;
-    break_pending_ = false;
-    cts_high_ = true;
-    rts_asserted_ = false;
+    tx_shift_active_ = tx_break_active_ = break_pending_ = false;
+    cts_high_ = tx_line_level_ = true;
+    rts_asserted_ = rx_line_active_ = false;
     next_rx_error_ = UsartRxError::none;
-    idle_paused_ = false;
-    idle_remaining_ns_ = 0U;
-    tx_paused_ = false;
-    tx_remaining_ns_ = 0U;
-    tx_line_paused_ = false;
-    tx_line_remaining_ns_ = 0U;
-    rx_paused_ = false;
-    rx_line_paused_ = false;
-    rx_line_active_ = false;
-    rx_line_data_ = 0U;
-    rx_line_sample_ = 0U;
-    tx_line_level_ = true;
+    idle_paused_ = tx_paused_ = tx_line_paused_ = rx_paused_ = rx_line_paused_ = false;
+    idle_remaining_ns_ = tx_remaining_ns_ = tx_line_remaining_ns_ = 0U;
+    rx_line_data_ = rx_line_sample_ = 0U;
     setRegister(isr, tc_flag | txe_flag);
     updateRts();
 }
 
-void UsartPeripheral::refillRx() {
-    if (!rx_queue_.empty() || !rx_scheduled_.empty() || !rx_provider_) {
-        return;
-    }
-    const std::optional<std::uint8_t> byte = rx_provider_(currentTime());
-    if (!byte.has_value()) return;
-    if (baudTimingEnabled() && eventLoop() != nullptr) {
-        enqueueTimedRx(*byte, 0U, false);
-        return;
-    }
-    rx_queue_.push_back(*byte);
-    traceEvent("uart_rx", {{"byte", std::to_string(*byte)}});
-    scheduleIdle();
-}
-
 void UsartPeripheral::enqueueTimedRx(
-    const std::uint8_t byte,
-    const std::uint32_t error_flags,
-    const bool is_break
+    const std::uint8_t byte, const std::uint32_t error_flags, const bool is_break
 ) {
-    const sim::SimTimeNs frame_ns = frameDurationNs();
     const sim::SimTimeNs base = rx_scheduled_.empty()
-        ? currentTime()
-        : rx_scheduled_.back().arrival_ns;
-    rx_scheduled_.push_back(TimedRxByte{base + frame_ns, byte, error_flags, is_break});
+        ? currentTime() : rx_scheduled_.back().arrival_ns;
+    rx_scheduled_.push_back(TimedRxByte{base + frameDurationNs(), byte, error_flags, is_break});
     scheduleTimedRx();
 }
 
 void UsartPeripheral::scheduleTimedRx() {
     if (eventLoop() == nullptr || rx_scheduled_.empty() || rx_event_.pending()) return;
-    const sim::SimTimeNs arrival = rx_scheduled_.front().arrival_ns;
-    static_cast<void>(rx_event_.scheduleAt(arrival, [this]() {
+    static_cast<void>(rx_event_.scheduleAt(rx_scheduled_.front().arrival_ns, [this]() {
         rx_event_.retireInvocation();
         deliverDueRx(currentTime());
     }));
@@ -540,13 +454,13 @@ void UsartPeripheral::deliverDueRx(const sim::SimTimeNs now) {
     const bool fifo = (registerValue(cr1) & fifoen) != 0U;
     const std::size_t capacity = fifo ? rx_capacity : 1U;
     while (!rx_scheduled_.empty() && rx_scheduled_.front().arrival_ns <= now) {
-        const TimedRxByte incoming = rx_scheduled_.front();
+        const TimedRxByte in = rx_scheduled_.front();
         rx_scheduled_.pop_front();
         if (fifo ? rx_queue_.size() < capacity : rx_queue_.empty()) {
-            rx_queue_.push_back(incoming.value);
-            setRegister(isr, registerValue(isr) | incoming.error_flags);
-            if (incoming.is_break) traceEvent("uart_break_rx");
-            else traceEvent("uart_rx", {{"byte", std::to_string(incoming.value)}});
+            rx_queue_.push_back(in.value);
+            setRegister(isr, registerValue(isr) | in.error_flags);
+            if (in.is_break) traceEvent("uart_break_rx");
+            else traceEvent("uart_rx", {{"byte", std::to_string(in.value)}});
         } else {
             setRegister(isr, registerValue(isr) | overrun_error);
             traceEvent("uart_overrun");
@@ -563,63 +477,39 @@ void UsartPeripheral::updateStatus() {
     std::uint32_t status = registerValue(isr);
     const std::uint32_t control = registerValue(cr1);
     const bool fifo = (control & fifoen) != 0U;
-    const bool timed = baudTimingEnabled();
-    if (timed) {
-        const std::uint32_t tx_level = static_cast<std::uint32_t>(tx_queue_.size())
-            + (tx_shift_active_ ? 1U : 0U);
-        if (fifo) {
-            // RM0440 §40.8.10: ISR.TXE is TXFNF and follows the 8-entry FIFO.
-            status = tx_level < fifo_capacity
-                ? (status | txe_flag)
-                : (status & ~txe_flag);
-        } else {
-            status = tx_queue_.empty()
-                ? (status | txe_flag)
-                : (status & ~txe_flag);
-            status &= ~txfe_flag;
-        }
-        status = tx_shift_active_ ? (status | busy_flag) : (status & ~busy_flag);
+    const std::uint32_t tx_level = static_cast<std::uint32_t>(tx_queue_.size())
+        + (tx_shift_active_ ? 1U : 0U);
+
+    if (baudTimingEnabled()) {
+        status = setBitIf(status, txe_flag, fifo ? tx_level < fifo_capacity : tx_queue_.empty());
+        if (!fifo) status &= ~txfe_flag;
+        status = setBitIf(status, busy_flag, tx_shift_active_);
     } else {
-        status |= txe_flag;
-        status &= ~busy_flag;
+        status = (status | txe_flag) & ~busy_flag;
         if (!fifo) status &= ~(txfe_flag | txft_flag);
     }
+
+    status = setBitIf(status, rxne_flag, !rx_queue_.empty());
     if (fifo) {
-        status = rx_queue_.empty() ? (status & ~rxne_flag) : (status | rxne_flag);
-        status = rx_queue_.size() >= fifo_capacity
-            ? (status | rxff_flag)
-            : (status & ~rxff_flag);
-        status = rx_queue_.size() >= receiveThreshold(registerValue(cr3))
-            ? (status | rxft_flag)
-            : (status & ~rxft_flag);
-        const std::uint32_t tx_level = static_cast<std::uint32_t>(tx_queue_.size())
-            + (tx_shift_active_ ? 1U : 0U);
-        // RM0440 §40.5.4/§40.8.9: TXFT is set when the number of empty TXFIFO
-        // locations reaches the programmed threshold.
-        const std::uint32_t empty_locations = tx_level >= fifo_capacity
-            ? 0U
-            : fifo_capacity - tx_level;
-        status = empty_locations == transmitThreshold(registerValue(cr3))
-            ? (status | txft_flag)
-            : (status & ~txft_flag);
+        const std::uint32_t c3 = registerValue(cr3);
+        const std::uint32_t empty = tx_level >= fifo_capacity ? 0U : fifo_capacity - tx_level;
+        status = setBitIf(status, rxff_flag, rx_queue_.size() >= fifo_capacity);
+        status = setBitIf(status, rxft_flag, rx_queue_.size() >= fifoThreshold(c3, rxtcfg_shift));
+        status = setBitIf(status, txft_flag, empty == fifoThreshold(c3, txtcfg_shift));
     } else {
-        status = rx_queue_.empty()
-            ? (status & ~(rxne_flag | rxff_flag))
-            : (status | rxne_flag);
         status &= ~(rxff_flag | rxft_flag | txft_flag);
     }
+
     const bool enabled = (control & ue) != 0U;
-    status = (enabled && (control & te) != 0U) ? (status | teack_flag) : (status & ~teack_flag);
-    status = (enabled && (control & re) != 0U) ? (status | reack_flag) : (status & ~reack_flag);
-    status = cts_high_ ? (status | cts_flag) : (status & ~cts_flag);
+    status = setBitIf(status, teack_flag, enabled && (control & te) != 0U);
+    status = setBitIf(status, reack_flag, enabled && (control & re) != 0U);
+    status = setBitIf(status, cts_flag, cts_high_);
     setRegister(isr, status);
     updateRts();
 }
 
 void UsartPeripheral::updateRts() {
     const bool fifo = (registerValue(cr1) & fifoen) != 0U;
-    // RM0440 §40.5.8: RTS is asserted only when the receive register (or the
-    // RXFIFO in FIFO mode) is full, not merely when a frame is in flight.
     const bool full = fifo ? rx_queue_.size() >= fifo_capacity : !rx_queue_.empty();
     const bool should_assert = (registerValue(cr3) & rtse) != 0U && full;
     if (should_assert == rts_asserted_) return;
@@ -628,49 +518,35 @@ void UsartPeripheral::updateRts() {
 }
 
 void UsartPeripheral::signalInterruptIfEnabled() {
-    const std::uint32_t control = registerValue(cr1);
-    const std::uint32_t control3 = registerValue(cr3);
-    const std::uint32_t status = registerValue(isr);
-    const bool pending =
-        (((control & idleie) != 0U) && ((status & idle_flag) != 0U))
-        // RM0440 §40.8.2: RXNEIE also fires for ORE.
-        || (((control & rxneie) != 0U) && ((status & (rxne_flag | overrun_error)) != 0U))
-        || (((control & tcie) != 0U) && ((status & tc_flag) != 0U))
-        || (((control & txeie) != 0U) && ((status & txe_flag) != 0U))
-        // PEIE enables only PE; EIE enables FE, ORE and NE.
-        || (((control & peie) != 0U) && ((status & parity_error) != 0U))
-        || (((control3 & eie) != 0U) &&
-            ((status & (framing_error | overrun_error | noise_error)) != 0U))
-        || (((control3 & ctsie) != 0U) && ((status & ctsif_flag) != 0U))
-        || (((control & txfeie) != 0U) && ((status & txfe_flag) != 0U))
-        || (((control & rxffie) != 0U) && ((status & rxff_flag) != 0U))
-        || (((control3 & txftie) != 0U) && ((status & txft_flag) != 0U))
-        || (((control3 & rxftie) != 0U) && ((status & rxft_flag) != 0U));
+    const std::uint32_t c1 = registerValue(cr1);
+    const std::uint32_t c3 = registerValue(cr3);
+    const std::uint32_t s = registerValue(isr);
+    const auto active = [](const std::uint32_t reg, const std::uint32_t ie,
+                           const std::uint32_t fl, const std::uint32_t mask) {
+        return (reg & ie) != 0U && (fl & mask) != 0U;
+    };
+    const bool pending = ((c1 & s & (idleie | tcie | txeie)) != 0U)
+        || active(c1, rxneie, s, rxne_flag | overrun_error)
+        || active(c1, peie, s, parity_error)
+        || active(c3, eie, s, framing_error | overrun_error | noise_error)
+        || active(c3, ctsie, s, ctsif_flag) || active(c1, txfeie, s, txfe_flag)
+        || active(c1, rxffie, s, rxff_flag) || active(c3, txftie, s, txft_flag)
+        || active(c3, rxftie, s, rxft_flag);
     setInterruptLevel(0, pending);
-    if (pending && interrupt_callback_) {
-        interrupt_callback_();
-    }
+    if (pending && interrupt_callback_) interrupt_callback_();
 }
 
 void UsartPeripheral::signalDmaRequests() {
     if (dma_suppress_ || !dma_request_callback_) return;
     const std::uint32_t control = registerValue(cr3);
     const std::uint32_t status = registerValue(isr);
-    // TX: DMAT (CR3.7) requests whenever TDR/FIFO has room. RX: DMAR (CR3.6)
-    // requests while RXNE is set.
-    if ((control & dmacr_tx) != 0U && (status & txe_flag) != 0U) {
-        dma_request_callback_(true);
-    }
-    if ((control & dmacr_rx) != 0U && (status & rxne_flag) != 0U) {
-        dma_request_callback_(false);
-    }
+    if ((control & dmacr_tx) != 0U && (status & txe_flag) != 0U) dma_request_callback_(true);
+    if ((control & dmacr_rx) != 0U && (status & rxne_flag) != 0U) dma_request_callback_(false);
 }
 
 void UsartPeripheral::scheduleIdle() {
     cancelIdle();
-    if (!clock_enabled_ || eventLoop() == nullptr || rx_queue_.empty()) {
-        return;
-    }
+    if (!clock_enabled_ || eventLoop() == nullptr || rx_queue_.empty()) return;
     armIdle(currentTime() + idle_gap_ns_);
 }
 
@@ -687,14 +563,9 @@ void UsartPeripheral::armIdle(const sim::SimTimeNs deadline_ns) {
 }
 
 void UsartPeripheral::cancelIdle() noexcept {
-    switch (idle_state_) {
-    case IdleLineState::armed:
-        idle_event_.cancel();
-        idle_state_ = IdleLineState::disarmed;
-        return;
-    case IdleLineState::disarmed:
-        return;
-    }
+    if (idle_state_ != IdleLineState::armed) return;
+    idle_event_.cancel();
+    idle_state_ = IdleLineState::disarmed;
 }
 
 void UsartPeripheral::beginTimedTx(const std::uint8_t byte, const sim::SimTimeNs now) {
@@ -715,9 +586,8 @@ void UsartPeripheral::beginTimedTx(const std::uint8_t byte, const sim::SimTimeNs
 }
 
 void UsartPeripheral::beginTimedBreak(const sim::SimTimeNs now) {
-    tx_shift_active_ = true;
-    tx_break_active_ = true;
-    tx_shift_byte_ = 0;
+    tx_shift_active_ = tx_break_active_ = true;
+    tx_shift_byte_ = 0U;
     tx_frame_start_ns_ = now;
     tx_frame_duration_ns_ = frameDurationNs();
     tx_line_boundary_ = 1U;
@@ -731,26 +601,16 @@ void UsartPeripheral::beginTimedBreak(const sim::SimTimeNs now) {
 }
 
 void UsartPeripheral::scheduleTx(const std::uint64_t at_ns) {
-    tx_deadline_ns_ = at_ns;
-    if (!clock_enabled_ || eventLoop() == nullptr) {
-        const sim::SimTimeNs now = currentTime();
-        tx_remaining_ns_ = at_ns > now ? at_ns - now : 0U;
-        tx_paused_ = true;
-        tx_event_.cancel();
-        return;
-    }
-    static_cast<void>(tx_event_.scheduleAt(at_ns, [this]() {
-        tx_event_.retireInvocation();
-        completeTimedTx(currentTime());
-    }));
+    scheduleGated(tx_event_, at_ns, currentTime(), clock_enabled_, eventLoop(),
+        tx_deadline_ns_, tx_remaining_ns_, tx_paused_,
+        [this]() { completeTimedTx(currentTime()); });
 }
 
 void UsartPeripheral::completeTimedTx(const sim::SimTimeNs now) {
     if (!tx_shift_active_) return;
     if (tx_break_active_) traceEvent("uart_break_tx");
     else emitTxByte(tx_shift_byte_, now);
-    tx_shift_active_ = false;
-    tx_break_active_ = false;
+    tx_shift_active_ = tx_break_active_ = false;
     tx_line_event_.cancel();
     tx_line_level_ = true;
     if (tx_line_callback_) tx_line_callback_(true, now);
@@ -777,11 +637,8 @@ void UsartPeripheral::startNextTimedTx(const sim::SimTimeNs now) {
     }
     if (!canTransmit() || tx_queue_.empty()) {
         if (tx_queue_.empty()) {
-            setRegister(isr, registerValue(isr) | tc_flag);
-            // RM0440 §40.8.10: TXFE is set when the TXFIFO becomes empty.
-            if ((registerValue(cr1) & fifoen) != 0U) {
-                setRegister(isr, registerValue(isr) | txfe_flag);
-            }
+            const bool fifo = (registerValue(cr1) & fifoen) != 0U;
+            setRegister(isr, registerValue(isr) | tc_flag | (fifo ? txfe_flag : 0U));
         }
         updateStatus();
         signalInterruptIfEnabled();
@@ -796,32 +653,27 @@ void UsartPeripheral::startNextTimedTx(const sim::SimTimeNs now) {
 void UsartPeripheral::cancelTimedTx() noexcept {
     tx_event_.cancel();
     tx_line_event_.cancel();
-    tx_paused_ = false;
-    tx_line_paused_ = false;
-    tx_shift_active_ = false;
+    tx_paused_ = tx_line_paused_ = tx_shift_active_ = false;
 }
 
 void UsartPeripheral::pauseTimedClock(const sim::SimTimeNs now) {
-    if (tx_event_.pending()) {
-        tx_remaining_ns_ = tx_deadline_ns_ > now ? tx_deadline_ns_ - now : 0U;
-        tx_event_.cancel();
-        tx_paused_ = true;
-    }
-    if (tx_line_event_.pending()) {
-        tx_line_remaining_ns_ = tx_line_deadline_ns_ > now ? tx_line_deadline_ns_ - now : 0U;
-        tx_line_event_.cancel();
-        tx_line_paused_ = true;
-    }
-    if (rx_event_.pending()) {
-        rx_pause_start_ns_ = now;
-        rx_event_.cancel();
-        rx_paused_ = true;
-    }
-    if (rx_line_event_.pending()) {
-        rx_line_pause_start_ns_ = now;
-        rx_line_event_.cancel();
-        rx_line_paused_ = true;
-    }
+    const auto pause_rem = [now](sim::ScheduledEvent& ev, const sim::SimTimeNs dl,
+                                 sim::SimTimeNs& rem, bool& paused) {
+        if (!ev.pending()) return;
+        rem = dl > now ? dl - now : 0U;
+        ev.cancel();
+        paused = true;
+    };
+    const auto pause_at = [now](sim::ScheduledEvent& ev, sim::SimTimeNs& start, bool& paused) {
+        if (!ev.pending()) return;
+        start = now;
+        ev.cancel();
+        paused = true;
+    };
+    pause_rem(tx_event_, tx_deadline_ns_, tx_remaining_ns_, tx_paused_);
+    pause_rem(tx_line_event_, tx_line_deadline_ns_, tx_line_remaining_ns_, tx_line_paused_);
+    pause_at(rx_event_, rx_pause_start_ns_, rx_paused_);
+    pause_at(rx_line_event_, rx_line_pause_start_ns_, rx_line_paused_);
     if (idle_state_ == IdleLineState::armed) {
         idle_remaining_ns_ = idle_deadline_ns_ > now ? idle_deadline_ns_ - now : 0U;
         idle_event_.cancel();
@@ -831,35 +683,23 @@ void UsartPeripheral::pauseTimedClock(const sim::SimTimeNs now) {
 }
 
 void UsartPeripheral::resumeTimedClock(const sim::SimTimeNs now) {
-    if (tx_paused_) {
-        tx_paused_ = false;
-        scheduleTx(now + tx_remaining_ns_);
-    }
-    if (tx_line_paused_) {
-        tx_line_paused_ = false;
-        scheduleTxLine(now + tx_line_remaining_ns_);
-    }
+    if (tx_paused_) { tx_paused_ = false; scheduleTx(now + tx_remaining_ns_); }
+    if (tx_line_paused_) { tx_line_paused_ = false; scheduleTxLine(now + tx_line_remaining_ns_); }
     if (rx_paused_) {
         const sim::SimTimeNs delta = now - rx_pause_start_ns_;
-        for (TimedRxByte& byte : rx_scheduled_) byte.arrival_ns += delta;
+        for (TimedRxByte& b : rx_scheduled_) b.arrival_ns += delta;
         rx_paused_ = false;
         scheduleTimedRx();
     }
     if (rx_line_paused_) {
-        const sim::SimTimeNs delta = now - rx_line_pause_start_ns_;
-        rx_line_start_ns_ += delta;
+        rx_line_start_ns_ += now - rx_line_pause_start_ns_;
         rx_line_paused_ = false;
         if (rx_line_active_) {
-            scheduleRxLineSample(
-                rx_line_start_ns_ +
-                ((static_cast<std::uint64_t>(rx_line_sample_) * 2U + 1U) * bitDurationNs()) / 2U
-            );
+            scheduleRxLineSample(rx_line_start_ns_
+                + ((static_cast<std::uint64_t>(rx_line_sample_) * 2U + 1U) * bitDurationNs()) / 2U);
         }
     }
-    if (idle_paused_) {
-        idle_paused_ = false;
-        armIdle(now + idle_remaining_ns_);
-    }
+    if (idle_paused_) { idle_paused_ = false; armIdle(now + idle_remaining_ns_); }
     if (!tx_shift_active_ && !tx_queue_.empty()) startNextTimedTx(now);
 }
 
@@ -867,28 +707,20 @@ bool UsartPeripheral::txLineAt(const sim::SimTimeNs time_ns) const noexcept {
     if (!tx_shift_active_ || time_ns < tx_frame_start_ns_) return true;
     if (tx_break_active_) return false;
     const sim::SimTimeNs elapsed = time_ns - tx_frame_start_ns_;
-    if (tx_frame_duration_ns_ == 0U || elapsed >= tx_frame_duration_ns_) return true;
     const sim::SimTimeNs bit = bitDurationNs();
-    if (bit == 0U) return true;
+    if (tx_frame_duration_ns_ == 0U || elapsed >= tx_frame_duration_ns_ || bit == 0U) return true;
     const std::uint32_t index = static_cast<std::uint32_t>(elapsed / bit);
-    if (index == 0U) return false; // start bit
+    if (index == 0U) return false;
     const std::uint32_t count = dataBits();
-    const std::uint32_t mask = (count >= 32U ? UINT32_MAX : (1U << count) - 1U);
-    const std::uint32_t data = static_cast<std::uint32_t>(tx_shift_byte_) & mask;
+    const std::uint32_t data = static_cast<std::uint32_t>(tx_shift_byte_) & dataMask(count);
     if (index <= count) {
-        const bool msb_first = (registerValue(cr2) & (1U << 19U)) != 0U;
-        const std::uint32_t shift = msb_first ? count - index : index - 1U;
-        return ((data >> shift) & 1U) != 0U;
+        const bool msb = (registerValue(cr2) & (1U << 19U)) != 0U;
+        return ((data >> (msb ? count - index : index - 1U)) & 1U) != 0U;
     }
     if ((registerValue(cr1) & pce) != 0U && index == count + 1U) {
-        std::uint32_t ones = 0U;
-        for (std::uint32_t bit_index = 0U; bit_index < count; ++bit_index) {
-            ones += (data >> bit_index) & 1U;
-        }
-        const bool even_parity = (registerValue(cr1) & (1U << 9U)) == 0U;
-        return even_parity ? (ones & 1U) != 0U : (ones & 1U) == 0U;
+        return parityBit(data, count, false, (registerValue(cr1) & (1U << 9U)) == 0U);
     }
-    return true; // stop bit or idle
+    return true;
 }
 
 void UsartPeripheral::publishTxLine(const sim::SimTimeNs now) {
@@ -899,18 +731,9 @@ void UsartPeripheral::publishTxLine(const sim::SimTimeNs now) {
 }
 
 void UsartPeripheral::scheduleTxLine(const std::uint64_t at_ns) {
-    tx_line_deadline_ns_ = at_ns;
-    if (!clock_enabled_ || eventLoop() == nullptr) {
-        const sim::SimTimeNs now = currentTime();
-        tx_line_remaining_ns_ = at_ns > now ? at_ns - now : 0U;
-        tx_line_paused_ = true;
-        tx_line_event_.cancel();
-        return;
-    }
-    static_cast<void>(tx_line_event_.scheduleAt(at_ns, [this]() {
-        tx_line_event_.retireInvocation();
-        txLineEvent(currentTime());
-    }));
+    scheduleGated(tx_line_event_, at_ns, currentTime(), clock_enabled_, eventLoop(),
+        tx_line_deadline_ns_, tx_line_remaining_ns_, tx_line_paused_,
+        [this]() { txLineEvent(currentTime()); });
 }
 
 void UsartPeripheral::txLineEvent(const sim::SimTimeNs now) {
@@ -919,8 +742,8 @@ void UsartPeripheral::txLineEvent(const sim::SimTimeNs now) {
     ++tx_line_boundary_;
     const sim::SimTimeNs bit = bitDurationNs();
     if (bit == 0U) return;
-    const std::uint64_t next = tx_frame_start_ns_ +
-        static_cast<std::uint64_t>(tx_line_boundary_) * bit;
+    const std::uint64_t next = tx_frame_start_ns_
+        + static_cast<std::uint64_t>(tx_line_boundary_) * bit;
     if (next < tx_frame_duration_ns_) scheduleTxLine(next);
 }
 
@@ -936,79 +759,54 @@ void UsartPeripheral::scheduleRxLineSample(const std::uint64_t at_ns) {
     }));
 }
 
-void UsartPeripheral::rxLineEvent(const sim::SimTimeNs now) {
-    static_cast<void>(now);
+void UsartPeripheral::rxLineEvent(const sim::SimTimeNs) {
     if (!rx_line_active_ || !clock_enabled_) return;
     const sim::SimTimeNs bit = bitDurationNs();
-    if (bit == 0U) {
-        rx_line_active_ = false;
-        return;
-    }
+    if (bit == 0U) { rx_line_active_ = false; return; }
     const std::uint32_t count = dataBits();
-    const bool parity_enabled = (registerValue(cr1) & pce) != 0U;
+    const bool parity_en = (registerValue(cr1) & pce) != 0U;
 
     if (rx_line_sample_ == 0U) {
-        if (rx_line_high_) { // false start
-            rx_line_active_ = false;
-            return;
-        }
+        if (rx_line_high_) { rx_line_active_ = false; return; }
         ++rx_line_sample_;
     } else if (rx_line_sample_ <= count) {
-        if (rx_line_high_) {
-            rx_line_data_ |= 1U << (rx_line_sample_ - 1U);
-        }
+        if (rx_line_high_) rx_line_data_ |= 1U << (rx_line_sample_ - 1U);
         ++rx_line_sample_;
-    } else if (parity_enabled && rx_line_sample_ == count + 1U) {
+    } else if (parity_en && rx_line_sample_ == count + 1U) {
         rx_line_parity_bit_ = rx_line_high_;
         ++rx_line_sample_;
     } else {
-        std::uint32_t errors = 0U;
-        if (!rx_line_high_) errors |= framing_error;
-        if (parity_enabled) {
-            std::uint32_t ones = 0U;
-            for (std::uint32_t index = 0U; index < count; ++index) {
-                ones += (rx_line_data_ >> index) & 1U;
-            }
-            if (rx_line_parity_bit_) ++ones;
-            const bool even_parity = (registerValue(cr1) & (1U << 9U)) == 0U;
-            if (even_parity ? (ones & 1U) != 0U : (ones & 1U) == 0U) {
-                errors |= parity_error;
-            }
+        std::uint32_t errors = rx_line_high_ ? 0U : framing_error;
+        if (parity_en && parityBit(
+                rx_line_data_, count, rx_line_parity_bit_,
+                (registerValue(cr1) & (1U << 9U)) == 0U)) {
+            errors |= parity_error;
         }
-        const std::uint32_t mask = (count >= 32U ? UINT32_MAX : (1U << count) - 1U);
         rx_line_active_ = false;
-        deliverLineRx(rx_line_data_ & mask, errors);
+        const std::uint32_t data = rx_line_data_ & dataMask(count);
+        const bool fifo = (registerValue(cr1) & fifoen) != 0U;
+        if (fifo ? rx_queue_.size() < rx_capacity : rx_queue_.empty()) {
+            rx_queue_.push_back(static_cast<std::uint8_t>(data & 0xffU));
+            setRegister(isr, registerValue(isr) | errors);
+            traceEvent("uart_rx", {{"byte", std::to_string(data & 0xffU)}});
+        } else {
+            setRegister(isr, registerValue(isr) | overrun_error);
+            traceEvent("uart_overrun");
+        }
+        updateStatus();
+        if (!rx_queue_.empty()) scheduleIdle();
+        signalInterruptIfEnabled();
+        signalDmaRequests();
         return;
     }
-
-    scheduleRxLineSample(
-        rx_line_start_ns_ +
-        ((static_cast<std::uint64_t>(rx_line_sample_) * 2U + 1U) * bit) / 2U
-    );
-}
-
-void UsartPeripheral::deliverLineRx(const std::uint32_t data, const std::uint32_t error_flags) {
-    const bool fifo = (registerValue(cr1) & fifoen) != 0U;
-    const std::size_t capacity = fifo ? rx_capacity : 1U;
-    if (fifo ? rx_queue_.size() < capacity : rx_queue_.empty()) {
-        rx_queue_.push_back(static_cast<std::uint8_t>(data & 0xffU));
-        setRegister(isr, registerValue(isr) | error_flags);
-        traceEvent("uart_rx", {{"byte", std::to_string(data & 0xffU)}});
-    } else {
-        setRegister(isr, registerValue(isr) | overrun_error);
-        traceEvent("uart_overrun");
-    }
-    updateStatus();
-    if (!rx_queue_.empty()) scheduleIdle();
-    signalInterruptIfEnabled();
-    signalDmaRequests();
+    scheduleRxLineSample(rx_line_start_ns_
+        + ((static_cast<std::uint64_t>(rx_line_sample_) * 2U + 1U) * bit) / 2U);
 }
 
 void UsartPeripheral::emitTxByte(const std::uint8_t byte, const sim::SimTimeNs time_ns) {
-    const UsartTxByte output{time_ns, byte};
-    if (retain_tx_log_) tx_log_.push_back(output);
+    if (retain_tx_log_) tx_log_.push_back(UsartTxByte{time_ns, byte});
     traceEvent("uart_tx", {{"byte", std::to_string(byte)}});
-    if (tx_callback_) tx_callback_(byte, output.time_ns);
+    if (tx_callback_) tx_callback_(byte, time_ns);
 }
 
 } // namespace fil::stm32g4
