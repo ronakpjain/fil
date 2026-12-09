@@ -348,7 +348,6 @@ private:
     void rephaseAll(sim::SimTimeNs now) noexcept;
     void applyMasterControl(std::uint32_t previous, std::uint32_t value);
     void applyUnitControl(std::uint32_t unit, std::uint32_t previous, std::uint32_t value);
-    void applyCommonControl1(std::uint32_t previous, std::uint32_t value);
     void processMasterAt(sim::SimTimeNs time_ns);
     void processUnitAt(std::uint32_t unit, sim::SimTimeNs time_ns);
     void processDueOutputs(sim::SimTimeNs time_ns);

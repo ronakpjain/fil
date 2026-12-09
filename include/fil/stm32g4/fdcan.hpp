@@ -348,7 +348,6 @@ private:
     void scheduleBusOffRecovery(sim::SimTimeNs now);
     void cancelBusOffRecovery() noexcept;
     void finishBusOffRecovery(std::uint64_t generation);
-    [[nodiscard]] static bool validBitTiming(const BitTiming& timing) noexcept;
     void setInterruptFlags(std::uint32_t flags);
     void updateInterruptLines();
     [[nodiscard]] bool interruptLinePending(std::uint32_t line) const noexcept;

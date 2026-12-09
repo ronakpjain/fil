@@ -150,7 +150,6 @@ bool PwrPeripheral::wakeupPinActive(const std::uint32_t pin, const bool high) co
 }
 bool PwrPeripheral::standbyFlag() const noexcept { return (registerValue(sr1) & sbf) != 0U; }
 std::uint32_t PwrPeripheral::wakeupFlags() const noexcept { return registerValue(sr1) & (wuf_pin_mask | wuf_internal); }
-void PwrPeripheral::updateWakeInterruptLevel() {}
 
 bool PwrPeripheral::enterLowPower() {
     if (low_power_) return false;

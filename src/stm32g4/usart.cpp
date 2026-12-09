@@ -748,7 +748,6 @@ void UsartPeripheral::txLineEvent(const sim::SimTimeNs now) {
 }
 
 void UsartPeripheral::scheduleRxLineSample(const std::uint64_t at_ns) {
-    rx_line_deadline_ns_ = at_ns;
     if (!clock_enabled_ || eventLoop() == nullptr) {
         rx_line_paused_ = true;
         return;

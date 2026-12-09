@@ -535,14 +535,6 @@ void HrtimPeripheral::applyUnitControl(
     }
 }
 
-void HrtimPeripheral::applyCommonControl1(
-    const std::uint32_t previous,
-    const std::uint32_t value
-) {
-    static_cast<void>(previous);
-    static_cast<void>(value);
-}
-
 void HrtimPeripheral::processMasterAt(const sim::SimTimeNs time_ns) {
     auto& runtime = master_runtime_.counter;
     const std::uint32_t value = masterLiveCounter(time_ns);
@@ -1923,7 +1915,6 @@ void HrtimPeripheral::storeRegister(
 
     // Common block.
     if (word_offset == regCr1) {
-        applyCommonControl1(previous, value);
         return;
     }
     if (word_offset == regCr2) {

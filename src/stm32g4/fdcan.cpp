@@ -266,7 +266,6 @@ void FdcanPeripheral::setTxBufferState(const std::uint32_t idx, const TxBufferSt
 }
 void FdcanPeripheral::setClockHz(const std::uint64_t hz) noexcept { clock_hz_ = hz; }
 void FdcanPeripheral::setRemoteResponseCallback(RemoteResponseCallback cb) { remote_response_ = std::move(cb); }
-bool FdcanPeripheral::validBitTiming(const BitTiming& t) noexcept { return isValidTiming(t); }
 std::optional<FdcanPeripheral::BitTiming> FdcanPeripheral::nominalBitTiming() const noexcept {
     return decodeTiming(registerValue(nbtp), clock_hz_, false);
 }

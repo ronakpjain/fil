@@ -854,7 +854,6 @@ private:
 
     void setRegulatorState(RegulatorState state);
     void beginVoltageScaling();
-    void updateWakeInterruptLevel();
     [[nodiscard]] bool wakeupPinEnabled(std::uint32_t pin) const noexcept;
     [[nodiscard]] bool wakeupPinActive(std::uint32_t pin, bool high) const noexcept;
 
@@ -1243,7 +1242,6 @@ private:
     bool rx_line_high_{true};
     bool rx_line_active_{false};
     sim::SimTimeNs rx_line_start_ns_{0};
-    sim::SimTimeNs rx_line_deadline_ns_{0};
     sim::SimTimeNs rx_line_pause_start_ns_{0};
     bool rx_line_paused_{false};
     std::uint32_t rx_line_sample_{0};
@@ -2457,9 +2455,6 @@ protected:
         const mem::AccessContext& context
     ) override;
     void onReset() override;
-
-private:
-    bool swpr_unlocked_{false};
 };
 
 /** @brief STM32G4 EXTI with rising/falling edge triggers and NVIC lines. */
@@ -2501,20 +2496,6 @@ protected:
     void onReset() override;
 
 private:
-    /** @brief Explicit per-line state; the PR/IMR registers mirror it. */
-    enum class LineState : std::uint8_t {
-        idle,           ///< No latched request; interrupt masked.
-        armed,          ///< No latched request; interrupt unmasked.
-        pending,        ///< Latched request; interrupt unmasked.
-        pending_masked, ///< Latched request; interrupt masked.
-    };
-    /** @brief External events applied to a line's explicit state. */
-    enum class LineEvent : std::uint8_t { request, cleared, mask, unmask };
-
-    /** @brief Applies one event to a line, switching on its current state. */
-    void transitionLine(std::uint32_t line, LineEvent event) noexcept;
-    /** @brief Re-derives line states from PR/IMR after SWIER's rewritten image. */
-    void resyncPendingLines() noexcept;
     void updateInterruptLevels();
     [[nodiscard]] bool linePendingEnabled(std::uint32_t line) const noexcept;
     [[nodiscard]] static std::uint32_t bankRegisterOffset(
@@ -2528,7 +2509,6 @@ private:
     void latchEvent(std::uint32_t line);
 
     const SyscfgPeripheral* syscfg_{nullptr};
-    std::array<LineState, lineCount> line_state_{};
     std::uint64_t event_latch_{0U};
     EventCallback event_callback_;
 };

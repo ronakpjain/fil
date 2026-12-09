@@ -87,7 +87,7 @@ void SyscfgPeripheral::storeRegister(const std::uint32_t word_offset, const std:
     }
 }
 
-void SyscfgPeripheral::onReset() { swpr_unlocked_ = false; syscfg_key_stages[this] = 0U; }
+void SyscfgPeripheral::onReset() { syscfg_key_stages[this] = 0U; }
 
 ExtiPeripheral::ExtiPeripheral(std::string name, sim::EventLoop* const event_loop,
                                sim::TraceRecorder* const trace)
@@ -150,12 +150,9 @@ void ExtiPeripheral::storeRegister(const std::uint32_t word_offset, const std::u
 
 void ExtiPeripheral::onReset() {
     event_latch_ = 0U;
-    line_state_.fill(LineState::idle);
     for (std::uint32_t line = 0U; line < 8U; ++line) setInterruptLevel(line, false);
 }
 
-void ExtiPeripheral::transitionLine(std::uint32_t, LineEvent) noexcept {}
-void ExtiPeripheral::resyncPendingLines() noexcept {}
 void ExtiPeripheral::clearEventLatch(const std::uint64_t mask) noexcept { event_latch_ &= ~mask; }
 bool ExtiPeripheral::linePending(const std::uint32_t line) const noexcept { return linePendingEnabled(line); }
 
