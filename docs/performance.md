@@ -14,6 +14,10 @@ execution can pick up at the next instruction. Accesses that require the
 device model (such as MMIO), unsupported instructions, and accesses outside the
 direct memory windows return to checked execution.
 
+The x86-64 emitter handles core integer operations, control flow, and folded
+literal loads. AArch64 also emits general memory accesses, register-list
+transfers, and a wider set of integer operations.
+
 Instruction tracing, spin detection, breakpoints, watchpoints, and detailed
 data-bus timing require checked execution where those options apply. Library
 callers can set `BoardRunOptions::enable_jit` or `WorldRunOptions::enable_jit`

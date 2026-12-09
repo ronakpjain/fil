@@ -276,28 +276,43 @@ inline bool emitRegion(
         a.bind(done);
     };
 
-    // Merge one x86 EFLAGS bit into NZCV in r9d: setcc materialises the flag as
-    // 0/1 in ecx, and the shift and OR merge it into r9d (31=N, 30=Z, 29=C, 28=V).
-    auto insertFlag = [&](const std::uint8_t cc, const std::uint8_t bit) {
-        a.movImm32(kRcx, 0U);
-        a.setcc(cc, kRcx);
-        a.shiftImm32(4U, kRcx, bit);
-        a.aluRR(false, 0x09U, kR9, kRcx);
+    // Merge x86 EFLAGS into guest NZCV in r9d (31=N, 30=Z, 29=C, 28=V).
+    //
+    // SETcc reads EFLAGS, but every merge step (AND/SHL/OR) rewrites EFLAGS.
+    // All four flags must therefore be latched into byte registers by four
+    // back-to-back SETcc instructions before any shift or OR happens; merging
+    // one flag at a time would let the previous merge clobber the flags the
+    // next SETcc still has to read.  Additionally the "zero a register" idiom
+    // (movImm32(reg, 0)) lowers to XOR, which also destroys EFLAGS, so nothing
+    // in this sequence may touch EFLAGS until all four SETcc have retired.
+    //
+    // Scratch is ecx/edx/esi/edi: eax can still hold the ALU result the caller
+    // stores after the capture, and r9d is the accumulator.
+    auto captureAllFlags = [&](const bool invert_c) {
+        a.setcc(0x98U, kRcx);                    // SF -> N
+        a.setcc(0x94U, kRdx);                    // ZF -> Z
+        a.setcc(invert_c ? 0x93U : 0x92U, kRsi); // !CF (SUB/CMP) or CF (ADD) -> C
+        a.setcc(0x90U, kRdi);                    // OF -> V
+        a.aluRI(false, 4U, kRcx, 1); a.shiftImm32(4U, kRcx, 31U);
+        a.aluRI(false, 4U, kRdx, 1); a.shiftImm32(4U, kRdx, 30U);
+        a.aluRI(false, 4U, kRsi, 1); a.shiftImm32(4U, kRsi, 29U);
+        a.aluRI(false, 4U, kRdi, 1); a.shiftImm32(4U, kRdi, 28U);
+        a.aluRR(false, 0x09U, kRdx, kRsi);
+        a.aluRR(false, 0x09U, kRdi, kRcx);
+        a.aluRR(false, 0x09U, kRdx, kRdi);
+        a.movRR(false, kR9, kRdx);
     };
 
-    // Capture x86 EFLAGS into ARM NZCV in r9d (invert_c=true for SUB/CMP since x86 CF is borrow)
-    auto captureAllFlags = [&](const bool invert_c) {
-        a.movImm32(kR9, 0U);
-        insertFlag(0x98U, 31U);
-        insertFlag(0x94U, 30U);
-        insertFlag(invert_c ? 0x93U : 0x92U, 29U);
-        insertFlag(0x90U, 28U);
-    };
+    // Logical/MOV/MUL flags: N and Z from `val`, C and V untouched.
     auto updateNZ = [&](const std::uint8_t val) {
         a.aluRI(false, 4U, kR9, 0x30000000);
-        a.testRR(val, val);
-        insertFlag(0x98U, 31U);
-        insertFlag(0x94U, 30U);
+        a.testRR(val, val);                      // SF/ZF from val ...
+        a.setcc(0x98U, kRcx);                    // ... latched before any clobber
+        a.setcc(0x94U, kRdx);
+        a.aluRI(false, 4U, kRcx, 1); a.shiftImm32(4U, kRcx, 31U);
+        a.aluRI(false, 4U, kRdx, 1); a.shiftImm32(4U, kRdx, 30U);
+        a.aluRR(false, 0x09U, kR9, kRdx);
+        a.aluRR(false, 0x09U, kR9, kRcx);
     };
 
     // Prologue

@@ -19,6 +19,15 @@ constexpr std::uint32_t kSramSize = 0x4000U;
 constexpr std::uint32_t kCcmBase = 0x10000000U;
 constexpr std::uint32_t kCcmSize = 0x2000U;
 
+// The x86-64 emitter handles integer and control-flow blocks and folded
+// literal loads. The AArch64 emitter also handles general loads and stores,
+// stack transfers, and the wider set of Thumb ALU operations.
+#if defined(__aarch64__) || defined(_M_ARM64)
+constexpr bool kAdvancedNativeOps = true;
+#else
+constexpr bool kAdvancedNativeOps = false;
+#endif
+
 struct Machine {
     mem::MemoryBus bus;
     std::unique_ptr<CortexM4> cpu;
@@ -156,6 +165,40 @@ TEST(NativeJitUnifiedTest, NonExecutableBackingRequiresCheckedFetch) {
     EXPECT_FALSE(result.retired_any);
     EXPECT_EQ(cpu.state().r[15], kSramBase);
     EXPECT_EQ(cpu.stepFast().reason, StopReason::bus_fault);
+}
+
+TEST(NativeJitUnifiedTest, PublishesIntegerFlagsFromTheSameOperation) {
+    if (!NativeJit::hostSupported()) GTEST_SKIP() << "native emitter unavailable";
+
+    struct Case {
+        std::uint16_t opcode;
+        std::uint32_t operand;
+        std::uint32_t initial_flags;
+    };
+    constexpr std::array cases{
+        Case{0x3001U, 0xFFFFFFFFU, 0U},         // ADDS: zero and carry
+        Case{0x3001U, 0x7FFFFFFFU, 0U},         // ADDS: negative and overflow
+        Case{0x3801U, 0U, 0U},                  // SUBS: negative with borrow
+        Case{0x3801U, 0x80000000U, 0U},         // SUBS: carry and overflow
+        Case{0x4040U, 0x80000000U, 0x30000000U}, // EORS r0, r0: zero, preserve C and V
+        Case{0x4048U, 0x80000000U, 0x30000000U}, // EORS r0, r1: negative, preserve C and V
+    };
+    for (const auto& test : cases) {
+        SCOPED_TRACE(test.opcode);
+        SCOPED_TRACE(test.operand);
+        Machine checked({test.opcode, 0xBE00U});
+        Machine native({test.opcode, 0xBE00U});
+        checked.cpu->state().r[0] = native.cpu->state().r[0] = test.operand;
+        checked.cpu->state().xpsr = native.cpu->state().xpsr = xpsr_t | test.initial_flags;
+
+        ASSERT_EQ(checked.cpu->stepFast().reason, StopReason::step_complete);
+        auto& jit = native.cpu->nativeJit();
+        const auto result = jit.execute(
+            native.cpu->state(), native.bus, 1U, 10U, 0U, 0U, 0U, false, 0U);
+        ASSERT_EQ(result.instructions, 1U);
+        EXPECT_EQ(native.cpu->state().r[0], checked.cpu->state().r[0]);
+        EXPECT_EQ(native.cpu->state().xpsr, checked.cpu->state().xpsr);
+    }
 }
 
 TEST(NativeJitUnifiedTest, PureIdleLoopFoldingMatchesEveryBudgetAndStall) {
@@ -316,7 +359,9 @@ TEST(NativeJitUnifiedTest, ShiftsBitfieldsAndFlagsMatchInterpreterAcrossSeeds) {
         const auto rt = runInterpreter(ref, 100U, 10000U, 0U, 1U);
         const auto gt = runWithJit(got, jit, 100U, 10000U, 0U, 1U);
         expectIdentical(ref, rt, got, gt);
-        if (NativeJit::hostSupported()) EXPECT_GT(jit.stats().instructions, 20U);
+        if (NativeJit::hostSupported() && kAdvancedNativeOps) {
+            EXPECT_GT(jit.stats().instructions, 20U);
+        }
     }
 }
 
@@ -341,7 +386,11 @@ TEST(NativeJitUnifiedTest, CcmAndFlashLoadsAndWritebackMatchInterpreter) {
         const auto rt = runInterpreter(ref, 50U, 1000U, 0U, 1U);
         const auto gt = runWithJit(got, jit, 50U, 1000U, 0U, 1U);
         expectIdentical(ref, rt, got, gt);
-        if (NativeJit::hostSupported()) EXPECT_GT(jit.stats().instructions, 0U);
+        if (NativeJit::hostSupported() && kAdvancedNativeOps) {
+            EXPECT_GT(jit.stats().instructions, 0U);
+        } else {
+            EXPECT_EQ(jit.stats().instructions, 0U);
+        }
     }
 }
 
@@ -377,7 +426,9 @@ TEST(NativeJitUnifiedTest, LdmStmCbzConditionsAndPspBankingMatchInterpreter) {
         const auto rt = runInterpreter(ref, 100U, 10000U, 0U, 1U);
         const auto gt = runWithJit(got, jit, 100U, 10000U, 0U, 1U);
         expectIdentical(ref, rt, got, gt);
-        if (NativeJit::hostSupported()) EXPECT_GT(jit.stats().instructions, 5U);
+        if (NativeJit::hostSupported()) {
+            EXPECT_GT(jit.stats().instructions, kAdvancedNativeOps ? 5U : 0U);
+        }
     }
 }
 
