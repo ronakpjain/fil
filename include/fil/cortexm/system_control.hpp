@@ -117,11 +117,6 @@ public:
         bfar_ = address;
         cfsr_ |= cfsr_bfarvalid;
     }
-    /** @brief Records a memory-management fault address and MMARVALID. */
-    void setMmfar(const std::uint32_t address) noexcept {
-        mmfar_ = address;
-        cfsr_ |= cfsr_mmarvalid;
-    }
     /** @brief True when UsageFault is enabled in SHCSR. */
     [[nodiscard]] bool usageFaultEnabled() const noexcept {
         return (shcsr_ & shcsr_usgfaultena) != 0U;
@@ -141,17 +136,6 @@ public:
      * Returns the programmed 8-bit priority for configurable exceptions.
      */
     [[nodiscard]] std::int32_t exceptionPriority(std::uint16_t exception_number) const noexcept;
-
-    /**
-     * @brief Highest execution priority implied by masks/mode/active exception.
-     *
-     * Lower numeric values are more urgent. Mirrors ARMv7-M B1.5.4: FAULTMASK
-     * forces -1, an active exception uses its own priority, PRIMASK forces 0,
-     * and BASEPRI masks priorities >= the programmed value.
-     */
-    [[nodiscard]] std::int32_t executionPriority(
-        std::uint32_t primask, std::uint32_t basepri, std::uint32_t faultmask
-    ) const noexcept;
 
     /**
      * @brief Tests whether an exception can preempt now.

@@ -166,8 +166,6 @@ public:
         state_.event_register = false;
         return set;
     }
-    void clearExclusiveMonitor() noexcept { state_.exclusive_valid = false; }
-
     /** @brief Resets the core from ELF vector metadata. */
     [[nodiscard]] bool reset(const elf::ElfImage& image) noexcept;
 
@@ -196,14 +194,8 @@ public:
     [[nodiscard]] const NativeJit& nativeJit() const noexcept { return native_jit_; }
 
     [[nodiscard]] JitStats jitStats() const noexcept;
-    void resetJitStats() noexcept {
-        native_jit_.resetStats();
-        single_generic_ = 0U;
-    }
 
 private:
-    [[nodiscard]] std::optional<DecodedInstruction> fetchDecode(
-        std::uint32_t pc, std::uint32_t& raw_out, std::uint8_t& size_out) const noexcept;
     [[nodiscard]] StopReason execute(
         const DecodedInstruction& instruction, DiagnosticSnapshot& diagnostic);
     void raiseUsageFault(std::uint32_t cfsr_bits, std::uint32_t stacked_pc) noexcept;
@@ -222,8 +214,5 @@ private:
     NativeJit native_jit_;
     std::uint64_t single_generic_{0U};
 };
-
-/** @brief Stable lowercase name for diagnostics and tests. */
-[[nodiscard]] const char* stopReasonName(StopReason reason) noexcept;
 
 } // namespace fil::cpu

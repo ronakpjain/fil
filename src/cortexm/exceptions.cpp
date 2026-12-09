@@ -48,11 +48,6 @@ void requestFault(cpu::CpuState& s, SystemControl& sys, const ExceptionNumber ex
 ExceptionController::ExceptionController(mem::MemoryBus& memory, SystemControl& system) noexcept
     : memory_(memory), system_(system) {}
 
-Result<void> ExceptionController::validateStackRange(const std::uint32_t addr, const std::uint32_t size) const {
-    if (memory_.containsWritableRange(addr, size)) return {};
-    return runtimeError("exception stack frame is outside writable memory");
-}
-
 Result<void> ExceptionController::enter(cpu::CpuState& state, const std::uint16_t exc) {
     if (exc == 0U || exc >= 256U) return runtimeError("invalid Cortex-M exception number");
     const bool from_handler = state.inHandlerMode();
@@ -139,13 +134,11 @@ Result<bool> ExceptionController::enterPending(cpu::CpuState& state) {
     return true;
 }
 
-bool ExceptionController::isExceptionReturn(const std::uint32_t v) noexcept { return cpu::isExceptionReturn(v); }
-
 Result<void> ExceptionController::exceptionReturn(cpu::CpuState& state, const std::uint32_t exc_return) {
     const bool use_psp = (exc_return & (1U << 2U)) != 0U;
     const bool to_thread = (exc_return & (1U << 3U)) != 0U;
     const bool ext_fp = (exc_return & (1U << 4U)) == 0U;
-    if (!isExceptionReturn(exc_return) || active_stack_.empty() || !state.inHandlerMode()
+    if (!cpu::isExceptionReturn(exc_return) || active_stack_.empty() || !state.inHandlerMode()
         || (!to_thread && active_stack_.size() <= 1U) || (to_thread && active_stack_.size() > 1U)) {
         requestFault(state, system_, ExceptionNumber::usage_fault, SystemControl::cfsr_invpc);
         return {};

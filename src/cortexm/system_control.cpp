@@ -165,15 +165,6 @@ std::int32_t SystemControl::exceptionPriority(const std::uint16_t n) const noexc
     return static_cast<std::int32_t>(priority(n));
 }
 
-std::int32_t SystemControl::executionPriority(
-    const std::uint32_t primask, const std::uint32_t basepri, const std::uint32_t faultmask) const noexcept {
-    if (faultmask != 0U) return -1;
-    if (active_exception_ != 0U) return exceptionPriority(active_exception_);
-    if (primask != 0U) return 0;
-    const std::uint32_t masked = basepri & 0xf0U;
-    return masked != 0U ? static_cast<std::int32_t>(masked) : 0x100;
-}
-
 bool SystemControl::canTake(
     const std::uint16_t n, const std::uint32_t primask,
     const std::uint32_t basepri, const std::uint32_t faultmask) const noexcept {

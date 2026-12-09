@@ -30,7 +30,7 @@
 namespace fil::cpu::x86_64 {
 
 inline constexpr std::uint8_t kRax = 0U, kRcx = 1U, kRdx = 2U, kRbx = 3U;
-inline constexpr std::uint8_t kRsp = 4U, kRbp = 5U, kRsi = 6U, kRdi = 7U;
+inline constexpr std::uint8_t kRbp = 5U, kRsi = 6U, kRdi = 7U;
 inline constexpr std::uint8_t kR8 = 8U, kR9 = 9U, kR10 = 10U, kR11 = 11U;
 inline constexpr std::uint8_t kR12 = 12U, kR13 = 13U, kR14 = 14U, kR15 = 15U;
 
@@ -155,7 +155,6 @@ public:
         // ext: 4=SHL, 5=SHR, 7=SAR, 1=ROR. x86 masks CL to five bits.
         rex(false, 0U, 0U, dst); b(0xD3U); modrm(3U, ext, dst);
     }
-    void not32(const std::uint8_t dst) { rex(false, 0U, 0U, dst); b(0xF7U); modrm(3U, 2U, dst); }
     void imul32(const std::uint8_t dst, const std::uint8_t src) {
         rex(false, dst, 0U, src); b(0x0FU); b(0xAFU); modrm(3U, dst, src);
     }

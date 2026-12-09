@@ -32,9 +32,6 @@ public:
     /** @brief Enters the highest-priority pending unmasked exception, when any. */
     [[nodiscard]] Result<bool> enterPending(cpu::CpuState& state);
 
-    /** @brief Recognizes the EXC_RETURN encodings supported by this model. */
-    [[nodiscard]] static bool isExceptionReturn(std::uint32_t value) noexcept;
-
     /** @brief Restores one basic frame selected by an EXC_RETURN value. */
     [[nodiscard]] Result<void> exceptionReturn(cpu::CpuState& state, std::uint32_t exc_return);
 
@@ -42,8 +39,6 @@ public:
     [[nodiscard]] const std::vector<std::uint16_t>& activeStack() const noexcept { return active_stack_; }
 
 private:
-    [[nodiscard]] Result<void> validateStackRange(std::uint32_t address, std::uint32_t size) const;
-
     mem::MemoryBus& memory_;
     SystemControl& system_;
     std::vector<std::uint16_t> active_stack_;

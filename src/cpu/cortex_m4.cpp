@@ -190,23 +190,6 @@ bool CortexM4::escalateStopReason(
     return false;
 }
 
-std::optional<DecodedInstruction> CortexM4::fetchDecode(
-    const std::uint32_t pc, std::uint32_t& raw_out, std::uint8_t& size_out) const noexcept {
-    const mem::AccessContext ctx{mem::AccessType::instruction_fetch, pc};
-    std::uint64_t lo = 0U, hi = 0U;
-    if (!memory_.tryFastRead(pc, mem::AccessSize::halfword, lo, ctx)) return std::nullopt;
-    const bool wide = is32BitThumbPrefix(static_cast<std::uint16_t>(lo));
-    if (wide && (pc > std::numeric_limits<std::uint32_t>::max() - 2U
-        || !memory_.tryFastRead(pc + 2U, mem::AccessSize::halfword, hi, ctx))) return std::nullopt;
-    const auto d = wide ? decode32(static_cast<std::uint16_t>(lo), static_cast<std::uint16_t>(hi))
-                        : decode16(static_cast<std::uint16_t>(lo));
-    if (!d) return std::nullopt;
-    raw_out = wide ? (static_cast<std::uint32_t>(lo) << 16U) | static_cast<std::uint32_t>(hi)
-                   : static_cast<std::uint32_t>(lo);
-    size_out = wide ? 4U : 2U;
-    return d;
-}
-
 FastStepResult CortexM4::stepFast() {
     FastStepResult res;
     auto failDiag = [&](const StopReason reason, const std::uint32_t pc, const std::uint32_t raw,
@@ -367,20 +350,6 @@ RunResult CortexM4::run(const std::uint64_t budget) {
     }
     capture(agg.diagnostic);
     return agg;
-}
-
-const char* stopReasonName(const StopReason r) noexcept {
-    switch (r) {
-    case StopReason::step_complete: return "step-complete";
-    case StopReason::instruction_budget: return "instruction-budget";
-    case StopReason::breakpoint: return "breakpoint";
-    case StopReason::halted: return "halted";
-    case StopReason::bus_fault: return "bus-fault";
-    case StopReason::synchronization_required: return "synchronization-required";
-    case StopReason::undefined_instruction: return "undefined-instruction";
-    case StopReason::invalid_state: return "invalid-state";
-    }
-    return "unknown";
 }
 
 } // namespace fil::cpu

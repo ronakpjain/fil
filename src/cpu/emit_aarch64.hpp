@@ -94,14 +94,6 @@ public:
         if ((imm >> 16U) != 0U) emit(0x72A00000U | (((imm >> 16U) & 0xFFFFU) << 5U) | rd);
     }
 
-    void movImm64(const std::uint32_t rd, const std::uint64_t imm) {
-        emit(0xD2800000U | (static_cast<std::uint32_t>(imm & 0xFFFFU) << 5U) | rd);
-        for (std::uint32_t hw = 1U; hw < 4U; ++hw) {
-            const auto chunk = static_cast<std::uint32_t>((imm >> (hw * 16U)) & 0xFFFFU);
-            if (chunk != 0U) emit(0xF2800000U | (hw << 21U) | (chunk << 5U) | rd);
-        }
-    }
-
     void movW(const std::uint32_t rd, const std::uint32_t rn) {
         if (rd != rn) emit(0x2A0003E0U | (rn << 16U) | rd); // orr wd, wzr, wn
     }
@@ -256,10 +248,6 @@ public:
     void cbzX(const std::uint32_t rt, const std::size_t label) {
         fixups.push_back({words.size(), label, 2U});
         emit(0xB4000000U | rt);
-    }
-    void cbnzX(const std::uint32_t rt, const std::size_t label) {
-        fixups.push_back({words.size(), label, 2U});
-        emit(0xB5000000U | rt);
     }
     void br(const std::uint32_t rn) { emit(0xD61F0000U | (rn << 5U)); }
     void ret() { emit(0xD65F03C0U); }
