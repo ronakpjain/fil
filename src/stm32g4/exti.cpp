@@ -1,147 +1,72 @@
 #include "fil/stm32g4/peripheral.hpp"
 
+#include <bit>
 #include <cstdint>
 #include <unordered_map>
 
 namespace fil::stm32g4 {
 namespace {
 
-constexpr std::uint32_t exticr1 = 0x08;
-constexpr std::uint32_t exticr2 = 0x0c;
-constexpr std::uint32_t exticr3 = 0x10;
-constexpr std::uint32_t exticr4 = 0x14;
+constexpr std::uint32_t memrmp = 0x00U, cfgr1 = 0x04U, exticr1 = 0x08U, exticr4 = 0x14U;
+constexpr std::uint32_t scsr = 0x18U, cfgr2 = 0x1cU, swpr = 0x20U, skr = 0x24U, reserved_swpr2 = 0x28U;
 
-constexpr std::uint32_t memrmp = 0x00;
-constexpr std::uint32_t cfgr1 = 0x04;
-constexpr std::uint32_t cfgr2 = 0x1c;
-constexpr std::uint32_t scsr = 0x18;
-constexpr std::uint32_t swpr = 0x20;
-constexpr std::uint32_t skr = 0x24;
-constexpr std::uint32_t reserved_swpr2 = 0x28;
+// Bank 1 starts at 0x00, bank 2 at 0x20 with identical relative register offsets.
+constexpr std::uint32_t imr_off = 0x00U, emr_off = 0x04U, rtsr_off = 0x08U;
+constexpr std::uint32_t ftsr_off = 0x0cU, swier_off = 0x10U, pr_off = 0x14U, bank2_base = 0x20U;
 
-constexpr std::uint32_t imr1 = 0x00;
-constexpr std::uint32_t emr1 = 0x04;
-constexpr std::uint32_t rtsr1 = 0x08;
-constexpr std::uint32_t ftsr1 = 0x0c;
-constexpr std::uint32_t swier1 = 0x10;
-constexpr std::uint32_t pr1 = 0x14;
-
-constexpr std::uint32_t imr2 = 0x20;
-constexpr std::uint32_t emr2 = 0x24;
-constexpr std::uint32_t rtsr2 = 0x28;
-constexpr std::uint32_t ftsr2 = 0x2c;
-constexpr std::uint32_t swier2 = 0x30;
-constexpr std::uint32_t pr2 = 0x34;
-
-// RM0440 §15.5: IMR2/EMR2 cover lines 32-37 and 40-43 (mask 0xF3F);
-// RTSR2/FTSR2/SWIER2/PR2 only exist for configurable lines 32,33,40,41
-// (mask 0x303). IMR1/EMR1 direct lines 18 and 23-28 are enabled after reset.
-constexpr std::uint32_t bank2_valid_mask = 0xf3fU;
-constexpr std::uint32_t bank2_configurable_mask = 0x303U;
+// RM0440 §15.5: IMR2/EMR2 cover 32-37,40-43 (0xF3F); RTSR2/FTSR2/SWIER2/PR2 cover 32,33,40,41 (0x303).
+constexpr std::uint32_t bank2_valid_mask = 0xf3fU, bank2_configurable_mask = 0x303U;
 constexpr std::uint32_t bank1_trigger_mask = 0xe07fffffU;
-constexpr std::uint32_t imr1_reset_value = 0x1f840000U;
-constexpr std::uint32_t imr2_reset_value = 0x00000c3cU;
+constexpr std::uint32_t imr1_reset_value = 0x1f840000U, imr2_reset_value = 0x00000c3cU;
 constexpr std::uint32_t modeled_line_count = 44U;
 
 bool configurableLine(const std::uint32_t line) noexcept {
-    return line <= 17U || (line >= 19U && line <= 22U)
-        || (line >= 29U && line <= 33U) || line == 40U || line == 41U;
+    return line <= 17U || (line >= 19U && line <= 22U) ||
+           (line >= 29U && line <= 33U) || line == 40U || line == 41U;
 }
 
-/** @brief SKR two-write state (0 locked, 1 after 0xCA, 2 unlocked). */
-struct SyscfgKeyState {
-    std::uint32_t stage{0U};
-};
-std::unordered_map<const SyscfgPeripheral*, SyscfgKeyState> syscfg_key_states;
-
-SyscfgKeyState& syscfgState(const SyscfgPeripheral* const syscfg) {
-    return syscfg_key_states[syscfg];
-}
+// SKR two-write unlock stage per instance (0 locked, 1 after 0xCA, 2 unlocked).
+std::unordered_map<const SyscfgPeripheral*, std::uint32_t> syscfg_key_stages;
 
 } // namespace
 
-SyscfgPeripheral::SyscfgPeripheral(
-    std::string name,
-    sim::EventLoop* const event_loop,
-    sim::TraceRecorder* const trace
-) : RegisterPeripheral(std::move(name), 0x400, event_loop, trace) {
-    // RM0440 §10.2.2: CFGR1 resets to 0x7C000000 (FPU_IE[5:2] set).
-    setResetValue(cfgr1, 0x7c000000U);
+SyscfgPeripheral::SyscfgPeripheral(std::string name, sim::EventLoop* const event_loop,
+                                   sim::TraceRecorder* const trace)
+    : RegisterPeripheral(std::move(name), 0x400U, event_loop, trace) {
+    setResetValue(cfgr1, 0x7c000000U); // RM0440 §10.2.2: FPU_IE[5:2] set.
     reset();
 }
 
 std::int32_t SyscfgPeripheral::portForLine(const std::uint32_t line) const noexcept {
     if (line > 15U) return -1;
-    const std::uint32_t reg = line / 4U;
-    const std::uint32_t field = line % 4U;
-    const std::uint32_t offsets[4] = {exticr1, exticr2, exticr3, exticr4};
-    const std::uint32_t value = peekRegister(offsets[reg]);
-    const std::uint32_t port = (value >> (field * 4U)) & 0xFU;
-    // RM0440: 0=PA,1=PB,2=PC,3=PD,4=PE,5=PF,6=PG. Values 7-15 are reserved;
-    // treat them as unrouted so edges never pend.
-    if (port > 6U) return -1;
-    return static_cast<std::int32_t>(port);
+    const std::uint32_t port = (peekRegister(exticr1 + (line / 4U) * 4U) >> ((line % 4U) * 4U)) & 0xfU;
+    return port > 6U ? -1 : static_cast<std::int32_t>(port);
 }
 
-std::uint32_t SyscfgPeripheral::memoryRemap() const noexcept {
-    return peekRegister(memrmp) & 0x7U;
-}
+std::uint32_t SyscfgPeripheral::memoryRemap() const noexcept { return peekRegister(memrmp) & 0x7U; }
+bool SyscfgPeripheral::flashBankMode() const noexcept { return (peekRegister(memrmp) & (1U << 8U)) != 0U; }
+std::uint32_t SyscfgPeripheral::config2Locks() const noexcept { return peekRegister(cfgr2) & 0x0fU; }
+std::uint32_t SyscfgPeripheral::sram2WriteProtection() const noexcept { return peekRegister(swpr); }
+std::uint32_t SyscfgPeripheral::sram2WriteProtection2() const noexcept { return 0U; }
 
-bool SyscfgPeripheral::flashBankMode() const noexcept {
-    return (peekRegister(memrmp) & (1U << 8U)) != 0U;
-}
-
-std::uint32_t SyscfgPeripheral::config2Locks() const noexcept {
-    return peekRegister(cfgr2) & 0x0fU;
-}
-
-std::uint32_t SyscfgPeripheral::sram2WriteProtection() const noexcept {
-    return peekRegister(swpr);
-}
-
-std::uint32_t SyscfgPeripheral::sram2WriteProtection2() const noexcept {
-    // SWPR2 does not exist on STM32G474 (RM0440 §10.2.11 ends at SKR).
-    return 0U;
-}
-
-void SyscfgPeripheral::storeRegister(
-    const std::uint32_t word_offset,
-    const std::uint32_t previous,
-    const std::uint32_t value,
-    const std::uint32_t write_mask,
-    const mem::AccessContext& context
-) {
-    static_cast<void>(context);
-    if (word_offset == memrmp) {
-        // MEM_MODE[2:0] and FB_MODE[8]; reserved bits read as zero.
-        setRegister(memrmp, value & 0x107U);
-        return;
-    }
-    if (word_offset == cfgr1) {
-        // FPU_IE[5:0], I2C1-4/PB6-9 FMP, ANASWVDD, BOOSTEN, FWDIS.
-        setRegister(cfgr1, value & 0xfcff0301U);
-        return;
-    }
+void SyscfgPeripheral::storeRegister(const std::uint32_t word_offset, const std::uint32_t previous,
+                                     const std::uint32_t value, const std::uint32_t write_mask,
+                                     const mem::AccessContext&) {
     if (word_offset >= exticr1 && word_offset <= exticr4) {
         setRegister(word_offset, value & 0xffffU);
         return;
     }
-    if (word_offset == cfgr2) {
-        // CFGR2 lock bits (CLL/SPL/PVDL/ECCL) can only be set until reset;
-        // SPF is write-one-to-clear and has no modeled error source.
+    switch (word_offset) {
+    case memrmp: setRegister(memrmp, value & 0x107U); return;
+    case cfgr1: setRegister(cfgr1, value & 0xfcff0301U); return;
+    case cfgr2: {
+        // Lock bits [3:0] are set-only until reset; SPF (bit 8) is W1C.
         const std::uint32_t written = value & write_mask;
-        std::uint32_t next = (previous | (written & 0x0fU)) & 0x10fU;
-        if ((written & (1U << 8U)) != 0U) next &= ~(1U << 8U);
-        setRegister(cfgr2, next);
+        setRegister(cfgr2, ((previous | (written & 0x0fU)) & 0x10fU) & ~(written & (1U << 8U)));
         return;
     }
-    if (word_offset == scsr) {
-        // RM0440 §10.2.7: CCMER is writable only after the SKR 0xCA/0x53
-        // sequence; it self-clears when the erase completes. CCMBSY is
-        // read-only. The functional model completes the erase immediately.
-        auto& state = syscfgState(this);
-        const bool erase_requested = (value & 1U) != 0U;
-        if (erase_requested && state.stage == 2U) {
+    case scsr:
+        if ((value & 1U) != 0U && syscfg_key_stages[this] == 2U) {
             setRegister(scsr, 1U);
             traceEvent("syscfg_ccm_erase");
             setRegister(scsr, 0U);
@@ -149,168 +74,92 @@ void SyscfgPeripheral::storeRegister(
             setRegister(scsr, previous & 0x3U);
         }
         return;
-    }
-    if (word_offset == swpr) {
-        // RM0440 §10.2.9: page protection bits are set-only and do not need
-        // the SKR key; only a system reset clears them.
-        setRegister(swpr, previous | (value & write_mask));
-        return;
-    }
-    if (word_offset == reserved_swpr2) {
-        // SWPR2 does not exist on STM32G474.
-        setRegister(reserved_swpr2, 0U);
-        return;
-    }
-    if (word_offset == skr) {
-        // RM0440 §10.2.10: write 0xCA then 0x53; a wrong key re-locks.
-        auto& state = syscfgState(this);
+    case swpr: setRegister(swpr, previous | (value & write_mask)); return;
+    case reserved_swpr2: setRegister(reserved_swpr2, 0U); return;
+    case skr: {
+        auto& stage = syscfg_key_stages[this];
         const std::uint32_t key = value & 0xffU;
-        if (key == 0xcaU) {
-            state.stage = 1U;
-        } else if (key == 0x53U && state.stage == 1U) {
-            state.stage = 2U;
-        } else {
-            state.stage = 0U;
-        }
+        stage = key == 0xcaU ? 1U : ((key == 0x53U && stage == 1U) ? 2U : 0U);
         setRegister(skr, 0U);
         return;
     }
+    default: return;
+    }
 }
 
-void SyscfgPeripheral::onReset() {
-    swpr_unlocked_ = false;
-    syscfgState(this).stage = 0U;
-}
+void SyscfgPeripheral::onReset() { swpr_unlocked_ = false; syscfg_key_stages[this] = 0U; }
 
-ExtiPeripheral::ExtiPeripheral(
-    std::string name,
-    sim::EventLoop* const event_loop,
-    sim::TraceRecorder* const trace
-) : RegisterPeripheral(std::move(name), 0x400, event_loop, trace) {
-    // RM0440 §15.5.1/§15.5.7: direct lines are unmasked after reset.
-    setResetValue(imr1, imr1_reset_value);
-    setResetValue(imr2, imr2_reset_value);
+ExtiPeripheral::ExtiPeripheral(std::string name, sim::EventLoop* const event_loop,
+                               sim::TraceRecorder* const trace)
+    : RegisterPeripheral(std::move(name), 0x400U, event_loop, trace) {
+    setResetValue(imr_off, imr1_reset_value);
+    setResetValue(bank2_base + imr_off, imr2_reset_value);
     reset();
 }
 
-std::uint32_t ExtiPeripheral::bankRegisterOffset(
-    const std::uint32_t line,
-    const std::uint32_t first_bank_offset,
-    const std::uint32_t second_bank_offset
-) noexcept {
-    return line < secondBankFirstLine ? first_bank_offset : second_bank_offset;
+std::uint32_t ExtiPeripheral::bankRegisterOffset(const std::uint32_t line, const std::uint32_t first_off,
+                                                 const std::uint32_t second_off) noexcept {
+    return line < secondBankFirstLine ? first_off : second_off;
 }
-
-std::uint32_t ExtiPeripheral::lineBit(const std::uint32_t line) noexcept {
-    return 1U << (line % 32U);
-}
-
+std::uint32_t ExtiPeripheral::lineBit(const std::uint32_t line) noexcept { return 1U << (line % 32U); }
 std::uint32_t ExtiPeripheral::pendingRegisterValue(const std::uint32_t line) const noexcept {
-    return registerValue(bankRegisterOffset(line, pr1, pr2));
+    return registerValue(bankRegisterOffset(line, pr_off, bank2_base + pr_off));
 }
-
 std::uint32_t ExtiPeripheral::maskRegisterValue(const std::uint32_t line) const noexcept {
-    return registerValue(bankRegisterOffset(line, imr1, imr2));
+    return registerValue(bankRegisterOffset(line, imr_off, bank2_base + imr_off));
 }
 
-void ExtiPeripheral::storeRegister(
-    const std::uint32_t word_offset,
-    const std::uint32_t previous,
-    const std::uint32_t value,
-    const std::uint32_t write_mask,
-    const mem::AccessContext& context
-) {
-    static_cast<void>(context);
-    if (word_offset == swier1 || word_offset == swier2) {
-        // RM0440 §15.5.5/§15.5.11: SWIER sets PR only for a configurable line
-        // that is enabled in IMR. SWIER reads back zero.
-        const bool second_bank = word_offset == swier2;
-        const std::uint32_t valid = second_bank
-            ? bank2_configurable_mask : bank1_trigger_mask;
-        const std::uint32_t requested = (value & write_mask) & valid;
-        const std::uint32_t pending = second_bank ? pr2 : pr1;
-        const std::uint32_t imr = registerValue(second_bank ? imr2 : imr1);
-        const std::uint32_t set_bits = requested & imr & valid;
-        const std::uint32_t first_line = second_bank ? secondBankFirstLine : 0U;
+void ExtiPeripheral::storeRegister(const std::uint32_t word_offset, const std::uint32_t previous,
+                                   const std::uint32_t value, const std::uint32_t write_mask,
+                                   const mem::AccessContext&) {
+    const bool second = word_offset >= bank2_base;
+    const std::uint32_t base = second ? bank2_base : 0U, reg = word_offset - base;
+    const std::uint32_t mask_valid = second ? bank2_valid_mask : 0xffffffffU;
+    const std::uint32_t trig_valid = second ? bank2_configurable_mask : bank1_trigger_mask;
+
+    switch (reg) {
+    case swier_off: {
+        const std::uint32_t set_bits = (value & write_mask) & registerValue(base + imr_off) & trig_valid;
         if (set_bits != 0U) {
-            setRegister(pending, registerValue(pending) | set_bits);
-            const std::uint32_t emr = registerValue(second_bank ? emr2 : emr1);
-            for (std::uint32_t index = 0; index < 32U; ++index) {
-                const std::uint32_t bit = 1U << index;
-                if ((set_bits & bit) == 0U) continue;
-                const std::uint32_t line = first_line + index;
-                if ((emr & bit) != 0U) latchEvent(line);
-                traceEvent("exti_pending", {
-                    {"line", std::to_string(line)},
-                    {"source", "software"},
-                });
+            setRegister(base + pr_off, registerValue(base + pr_off) | set_bits);
+            const std::uint32_t emr = registerValue(base + emr_off);
+            const std::uint32_t first_line = second ? secondBankFirstLine : 0U;
+            for (std::uint32_t bits = set_bits; bits != 0U; bits &= bits - 1U) {
+                const auto i = static_cast<std::uint32_t>(std::countr_zero(bits));
+                const std::uint32_t line = first_line + i;
+                if ((emr & (1U << i)) != 0U) latchEvent(line);
+                traceEvent("exti_pending", {{"line", std::to_string(line)}, {"source", "software"}});
             }
         }
-        setRegister(word_offset, 0);
-        updateInterruptLevels();
-        return;
+        setRegister(word_offset, 0U);
+        break;
     }
-    if (word_offset == pr1 || word_offset == pr2) {
-        // PR is W1C (rc_w1). Only configurable lines have a pending bit.
-        const bool second_bank = word_offset == pr2;
-        const std::uint32_t valid = second_bank
-            ? bank2_configurable_mask : bank1_trigger_mask;
-        const std::uint32_t clear_bits = (value & write_mask) & valid;
+    case pr_off: {
+        const std::uint32_t clear_bits = (value & write_mask) & trig_valid;
         setRegister(word_offset, previous & ~clear_bits);
-        if (clear_bits != 0U) {
-            traceEvent("exti_clear", {{"mask", std::to_string(clear_bits)}});
-        }
-        updateInterruptLevels();
-        return;
+        if (clear_bits != 0U) traceEvent("exti_clear", {{"mask", std::to_string(clear_bits)}});
+        break;
     }
-    if (word_offset == imr1 || word_offset == imr2) {
-        const bool second_bank = word_offset == imr2;
-        setRegister(word_offset,
-            second_bank ? (value & bank2_valid_mask) : value);
-        updateInterruptLevels();
-        return;
+    case imr_off: setRegister(word_offset, value & mask_valid); break;
+    case emr_off: setRegister(word_offset, value & mask_valid); return;
+    case rtsr_off: case ftsr_off: setRegister(word_offset, value & trig_valid); return;
+    default: return;
     }
-    if (word_offset == emr1 || word_offset == emr2) {
-        const bool second_bank = word_offset == emr2;
-        setRegister(word_offset,
-            second_bank ? (value & bank2_valid_mask) : value);
-        return;
-    }
-    if (word_offset == rtsr1 || word_offset == ftsr1) {
-        setRegister(word_offset, value & bank1_trigger_mask);
-        return;
-    }
-    if (word_offset == rtsr2 || word_offset == ftsr2) {
-        setRegister(word_offset, value & bank2_configurable_mask);
-        return;
-    }
-    // Other offsets are generic storage with no modeled lines.
+    updateInterruptLevels();
 }
 
 void ExtiPeripheral::onReset() {
     event_latch_ = 0U;
     line_state_.fill(LineState::idle);
-    for (std::uint32_t line = 0; line < 8U; ++line) {
-        setInterruptLevel(line, false);
-    }
+    for (std::uint32_t line = 0U; line < 8U; ++line) setInterruptLevel(line, false);
 }
 
-void ExtiPeripheral::transitionLine(const std::uint32_t line, const LineEvent event) noexcept {
-    // Pending state is derived directly from PR/IMR, so no shadow line state
-    // is needed. Kept as a no-op for the private declaration.
-    static_cast<void>(line);
-    static_cast<void>(event);
-}
+void ExtiPeripheral::transitionLine(std::uint32_t, LineEvent) noexcept {}
+void ExtiPeripheral::resyncPendingLines() noexcept {}
+void ExtiPeripheral::clearEventLatch(const std::uint64_t mask) noexcept { event_latch_ &= ~mask; }
+bool ExtiPeripheral::linePending(const std::uint32_t line) const noexcept { return linePendingEnabled(line); }
 
-void ExtiPeripheral::resyncPendingLines() noexcept {
-    // Pending state is always read from PR/IMR on demand.
-}
-
-void ExtiPeripheral::notifyGpioEdge(
-    const std::uint32_t port,
-    const std::uint32_t pin,
-    const bool high
-) {
+void ExtiPeripheral::notifyGpioEdge(const std::uint32_t port, const std::uint32_t pin, const bool high) {
     if (pin > 15U || port > 6U) return;
     if (syscfg_ != nullptr) {
         const std::int32_t routed = syscfg_->portForLine(pin);
@@ -321,27 +170,16 @@ void ExtiPeripheral::notifyGpioEdge(
 
 void ExtiPeripheral::notifyLine(const std::uint32_t line, const bool high) {
     if (line >= modeled_line_count) return;
-    const std::uint32_t bit = lineBit(line);
-    const std::uint32_t emr = registerValue(bankRegisterOffset(line, emr1, emr2));
+    const std::uint32_t base = line < secondBankFirstLine ? 0U : bank2_base, bit = lineBit(line);
+    const std::uint32_t emr = registerValue(base + emr_off);
     if (!configurableLine(line)) {
-        // Direct lines have no pending bit; their status comes from the
-        // peripheral. Keep the model's event-mask path.
         if ((emr & bit) != 0U) latchEvent(line);
         return;
     }
-    const std::uint32_t rtsr = registerValue(bankRegisterOffset(line, rtsr1, rtsr2));
-    const std::uint32_t ftsr = registerValue(bankRegisterOffset(line, ftsr1, ftsr2));
-    const bool rising_armed = (rtsr & bit) != 0U;
-    const bool falling_armed = (ftsr & bit) != 0U;
-    const bool triggered = (high && rising_armed) || (!high && falling_armed);
-    if (!triggered) return;
-
-    const std::uint32_t pending = bankRegisterOffset(line, pr1, pr2);
-    setRegister(pending, registerValue(pending) | bit);
-    traceEvent("exti_pending", {
-        {"line", std::to_string(line)},
-        {"source", high ? "rising" : "falling"},
-    });
+    const std::uint32_t trig_reg = high ? (base + rtsr_off) : (base + ftsr_off);
+    if ((registerValue(trig_reg) & bit) == 0U) return;
+    setRegister(base + pr_off, registerValue(base + pr_off) | bit);
+    traceEvent("exti_pending", {{"line", std::to_string(line)}, {"source", high ? "rising" : "falling"}});
     if ((emr & bit) != 0U) latchEvent(line);
     updateInterruptLevels();
 }
@@ -351,55 +189,24 @@ void ExtiPeripheral::latchEvent(const std::uint32_t line) {
     const std::uint64_t bit = std::uint64_t{1U} << line;
     if ((event_latch_ & bit) != 0U) return;
     event_latch_ |= bit;
-    if (tracePasses("exti_event")) traceEvent("exti_event", {
-        {"line", std::to_string(line)},
-    });
+    if (tracePasses("exti_event")) traceEvent("exti_event", {{"line", std::to_string(line)}});
     if (event_callback_) event_callback_(line, currentTime());
-}
-
-void ExtiPeripheral::clearEventLatch(const std::uint64_t mask) noexcept {
-    event_latch_ &= ~mask;
 }
 
 bool ExtiPeripheral::linePendingEnabled(const std::uint32_t line) const noexcept {
     if (line >= modeled_line_count || !configurableLine(line)) return false;
     const std::uint32_t bit = lineBit(line);
-    return (pendingRegisterValue(line) & bit) != 0U
-        && (maskRegisterValue(line) & bit) != 0U;
-}
-
-bool ExtiPeripheral::linePending(const std::uint32_t line) const noexcept {
-    return linePendingEnabled(line);
+    return (pendingRegisterValue(line) & bit) != 0U && (maskRegisterValue(line) & bit) != 0U;
 }
 
 void ExtiPeripheral::updateInterruptLevels() {
-    // Lines 0-4 have dedicated NVIC IRQs; 5-9 share one; 10-15 share another.
-    // RegisterPeripheral supports 8 lines; line 7 aggregates bank-2 lines 32-39.
-    for (std::uint32_t dedicated = 0; dedicated < 5U; ++dedicated) {
-        setInterruptLevel(dedicated, linePendingEnabled(dedicated));
-    }
-    bool shared_5_9 = false;
-    for (std::uint32_t line = 5U; line <= 9U; ++line) {
-        if (linePendingEnabled(line)) {
-            shared_5_9 = true;
-            break;
-        }
-    }
-    setInterruptLevel(5, shared_5_9);
-    bool shared_10_15 = false;
-    for (std::uint32_t line = 10U; line <= 15U; ++line) {
-        if (linePendingEnabled(line)) {
-            shared_10_15 = true;
-            break;
-        }
-    }
-    setInterruptLevel(6, shared_10_15);
-    // RM0440 §15.5.12: bank-2 pending exists only for the configurable lines
-    // 32, 33, 40 and 41 (mask 0x303). The model aggregates them onto its spare
-    // device-local line 7; stm32g4.cpp must map that line to a real NVIC IRQ.
-    const std::uint32_t bank2_pending =
-        registerValue(pr2) & registerValue(imr2) & bank2_configurable_mask;
-    setInterruptLevel(7, bank2_pending != 0U);
+    const std::uint32_t b1 = registerValue(pr_off) & registerValue(imr_off);
+    for (std::uint32_t i = 0U; i < 5U; ++i) setInterruptLevel(i, (b1 & (1U << i)) != 0U);
+    setInterruptLevel(5U, (b1 & 0x03e0U) != 0U);
+    setInterruptLevel(6U, (b1 & 0xfc00U) != 0U);
+    const std::uint32_t b2 = registerValue(bank2_base + pr_off) &
+                             registerValue(bank2_base + imr_off) & bank2_configurable_mask;
+    setInterruptLevel(7U, b2 != 0U);
 }
 
 } // namespace fil::stm32g4
