@@ -184,6 +184,8 @@ public:
         std::uint32_t address, std::uint32_t size, bool is_store) const noexcept;
 
     [[nodiscard]] bool directReadWindow(std::uint32_t probe, DirectReadWindow& out) const noexcept;
+    /** @brief Borrows a directly backed window that permits instruction fetches. */
+    [[nodiscard]] bool directFetchWindow(std::uint32_t probe, DirectReadWindow& out) const noexcept;
     [[nodiscard]] bool directWriteWindow(std::uint32_t probe, DirectWriteWindow& out) noexcept;
 
     [[nodiscard]] std::vector<MemoryRegionInfo> regions() const;
@@ -212,6 +214,8 @@ private:
 
     void storeBackedBytes(Region& region, std::uint32_t address, std::uint32_t width,
                           std::uint64_t value) noexcept;
+    [[nodiscard]] bool borrowReadWindow(
+        std::uint32_t probe, DirectReadWindow& out, bool fetch) const noexcept;
     [[nodiscard]] MemoryResult<std::uint64_t> read(
         std::uint32_t address, AccessSize size, const AccessContext& context, std::uint32_t alias_depth) const;
     [[nodiscard]] MemoryResult<std::uint64_t> write(

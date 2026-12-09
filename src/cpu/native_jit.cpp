@@ -70,8 +70,7 @@ std::vector<JitBasicBlock> buildBlocks(
     const std::span<const std::uint8_t> code,
     const std::uint32_t code_base,
     const std::uint32_t entry_pc,
-    const std::uint32_t seq_stall,
-    const bool allow_literal_folding
+    const std::uint32_t seq_stall
 ) {
     const auto inCode = [&](const std::uint32_t pc, const std::uint32_t width) noexcept {
         return pc >= code_base
@@ -93,7 +92,8 @@ std::vector<JitBasicBlock> buildBlocks(
         out.base_cycles = basePipelineCycles(*decoded);
         out.taken_penalty = takenBranchPenalty(decoded->kind);
         if (decoded->kind == InstrKind::ldr && decoded->rn == 15U) {
-            if (!allow_literal_folding) return false;
+            // Native stores cannot modify executable windows. Checked writes
+            // that do invalidate this region through the execution generation.
             const std::uint32_t base_pc = (pc + 4U) & ~3U;
             const std::uint32_t addr = decoded->add ? base_pc + decoded->imm : base_pc - decoded->imm;
             if (!inCode(addr, 4U)) return false;
@@ -342,7 +342,6 @@ struct NativeJit::Impl {
         const std::uint64_t cur_flash_gen,
         const std::uint32_t cur_seq_stall,
         const std::uint32_t cur_nonseq_stall,
-        const bool allow_literal_folding,
         NativeJitStats& stats
     ) {
         const std::uint32_t cur_code_size = static_cast<std::uint32_t>(
@@ -366,8 +365,7 @@ struct NativeJit::Impl {
 
         const std::uint32_t delta = cur_nonseq_stall >= cur_seq_stall
             ? cur_nonseq_stall - cur_seq_stall : 0U;
-        auto blocks = buildBlocks(code.first(cur_code_size), base, entry_pc,
-                                  cur_seq_stall, allow_literal_folding);
+        auto blocks = buildBlocks(code.first(cur_code_size), base, entry_pc, cur_seq_stall);
         if (blocks.empty()) return false;
 
         std::uint8_t* installed = nullptr;
@@ -593,7 +591,7 @@ bool NativeJit::isPureIdleLoop(
     }
     if ((pc & 1U) != 0U) return false;
     mem::MemoryBus::DirectReadWindow win;
-    if (!memory.directReadWindow(pc, win) || win.bytes == nullptr) return false;
+    if (!memory.directFetchWindow(pc, win)) return false;
     const std::span<const std::uint8_t> code(win.bytes, win.size);
     std::uint32_t cur = pc;
     for (std::size_t step = 0U; step < 16U; ++step) {
@@ -636,16 +634,10 @@ NativeRunResult NativeJit::execute(
 
     const std::uint32_t entry_pc = cpu.r[15];
     mem::MemoryBus::DirectReadWindow code_window;
-    if (!memory.directReadWindow(entry_pc, code_window) || code_window.bytes == nullptr
-        || code_window.size < 2U) {
+    if (!memory.directFetchWindow(entry_pc, code_window)) {
         result.reason = NativeExitReason::fallback;
         return result;
     }
-
-    // Only allow literal constant folding when code_window is non-writable (Flash/ROM).
-    mem::MemoryBus::DirectWriteWindow code_write_probe;
-    const bool code_writable = memory.directWriteWindow(entry_pc, code_write_probe);
-    const bool allow_literal_folding = !code_writable;
 
     // Look up or lazily compile entry_pc.
     const std::uint64_t cur_exec_gen = memory.executionGeneration();
@@ -661,7 +653,7 @@ NativeRunResult NativeJit::execute(
         if (!impl_->compileFor(
                 std::span<const std::uint8_t>(code_window.bytes, code_window.size),
                 code_window.begin, entry_pc, cur_exec_gen, flash_generation,
-                seq_stall, nonseq_stall, allow_literal_folding, stats_)) {
+                seq_stall, nonseq_stall, stats_)) {
             result.reason = NativeExitReason::fallback;
             return result;
         }

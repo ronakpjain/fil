@@ -485,9 +485,19 @@ bool MemoryBus::isBackedRange(
 }
 
 bool MemoryBus::directReadWindow(const std::uint32_t probe, DirectReadWindow& out) const noexcept {
+    return borrowReadWindow(probe, out, false);
+}
+
+bool MemoryBus::directFetchWindow(const std::uint32_t probe, DirectReadWindow& out) const noexcept {
+    return borrowReadWindow(probe, out, true);
+}
+
+bool MemoryBus::borrowReadWindow(
+    const std::uint32_t probe, DirectReadWindow& out, const bool fetch
+) const noexcept {
     if (access_watch_log_enabled_) return false;
     const Region* const region = find(probe);
-    if (region == nullptr || !region->info.readable || !region->backed()) return false;
+    if (region == nullptr || !region->canReadBacked(probe, fetch ? 2U : 1U, fetch)) return false;
     out = {region->bytes.data(), region->info.base, region->info.size};
     return true;
 }

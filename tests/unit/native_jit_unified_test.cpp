@@ -143,6 +143,21 @@ void expectIdentical(
     EXPECT_EQ(got.cpu->state().instruction_address, ref.cpu->state().instruction_address);
 }
 
+TEST(NativeJitUnifiedTest, NonExecutableBackingRequiresCheckedFetch) {
+    Machine machine({});
+    auto& cpu = *machine.cpu;
+    auto& jit = cpu.nativeJit();
+    constexpr std::array idle{std::uint8_t{0xFEU}, std::uint8_t{0xE7U}}; // b .
+    ASSERT_TRUE(machine.bus.loadBytes(kSramBase, idle));
+    cpu.state().r[15] = kSramBase;
+
+    EXPECT_FALSE(jit.isPureIdleLoop(kSramBase, machine.bus, 0U, 0U, 0U));
+    const auto result = jit.execute(cpu.state(), machine.bus, 16U, 100U, 0U, 0U, 0U, false, 0U);
+    EXPECT_FALSE(result.retired_any);
+    EXPECT_EQ(cpu.state().r[15], kSramBase);
+    EXPECT_EQ(cpu.stepFast().reason, StopReason::bus_fault);
+}
+
 TEST(NativeJitUnifiedTest, PureIdleLoopFoldingMatchesEveryBudgetAndStall) {
     // 4x NOP + B -10 (idle16 loop)
     const std::vector<std::uint16_t> idle = {0xBF00U, 0xBF00U, 0xBF00U, 0xBF00U, 0xE7FAU};

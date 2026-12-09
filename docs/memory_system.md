@@ -31,8 +31,10 @@ into the existing bank. Interrupt and override flags use bitsets.
 ## Native execution bindings
 
 `directReadWindow()` borrows readable RAM, ROM, or flash backing.
+`directFetchWindow()` also requires execute permission and a complete first
+Thumb halfword.
 `directWriteWindow()` borrows writable, non-executable RAM on little-endian
-hosts. Both decline while access watch logging is enabled. Native accesses
+hosts. These views decline while access watch logging is enabled. Native accesses
 check their width against the borrowed windows; MMIO and alias mappings
 require checked execution.
 
