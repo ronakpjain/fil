@@ -3,6 +3,7 @@
 #include <gtest/gtest.h>
 
 #include <cstdint>
+#include <span>
 #include <sstream>
 #include <vector>
 
@@ -140,5 +141,39 @@ TEST(NetworkProtocolTest, EnforcesPayloadAndBufferBounds) {
     const std::vector<std::uint8_t> oversized_input(
         fil::cli::network_protocol::maximum_buffered_size + 1U, 0U);
     EXPECT_FALSE(decoder.append(oversized_input));
+}
+
+TEST(NetworkProtocolTest, PreservesUnknownKindBytesAndFullRequestIdRange) {
+    // Unknown message kinds are preserved verbatim (see the Frame contract).
+    for (const std::uint32_t kind_bits : {0x00U, 0x07U, 0x7fU, 0xffU}) {
+        const auto kind_value = static_cast<std::uint8_t>(kind_bits);
+        SCOPED_TRACE(kind_bits);
+        const Frame expected{static_cast<MessageKind>(kind_value), 0xffffffffU, {0xaau}};
+        const auto encoded = encodedFrame(expected);
+        EXPECT_EQ(encoded[5U], kind_value);
+        FrameDecoder decoder;
+        ASSERT_TRUE(decoder.append(encoded));
+        auto decoded = decoder.next();
+        ASSERT_TRUE(decoded && decoded.value().has_value());
+        EXPECT_EQ(static_cast<std::uint8_t>(decoded.value()->kind), kind_value);
+        EXPECT_EQ(decoded.value()->request_id, 0xffffffffU);
+        EXPECT_EQ(decoded.value()->payload, expected.payload);
+        EXPECT_TRUE(decoder.finish());
+    }
+}
+
+TEST(NetworkProtocolTest, ReportsPartialStreamWriteFailures) {
+    std::ostringstream output(std::ios::out | std::ios::binary);
+    output.setstate(std::ios::badbit);
+    EXPECT_FALSE(fil::cli::network_protocol::writeFrame(output, Frame{MessageKind::stop, 1U, {}}));
+}
+
+TEST(NetworkProtocolTest, EmptyAppendLeavesCleanDecoder) {
+    FrameDecoder decoder;
+    ASSERT_TRUE(decoder.append(std::span<const std::uint8_t>{}));
+    auto next = decoder.next();
+    ASSERT_TRUE(next);
+    EXPECT_FALSE(next.value().has_value());
+    EXPECT_TRUE(decoder.finish());
 }
 } // namespace

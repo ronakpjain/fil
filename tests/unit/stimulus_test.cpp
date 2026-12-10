@@ -131,6 +131,9 @@ const std::vector<ExpectationMatchCase> can_expectation_match_cases{
     {"NestedBusFirmware", [](fil::sim::TraceRecord&) {}, false},
     {"ParentBusFirmware", [](fil::sim::TraceRecord& record) { record.fields[0].second = "vehicle"; }, true},
     {"NestedExternalInjection", [](fil::sim::TraceRecord& record) { record.fields[1].second = "external"; }, false},
+    {"WrongId", [](fil::sim::TraceRecord& record) { record.fields[0].second = "vehicle"; record.fields[2].second = "0x124"; }, false},
+    {"WrongExtended", [](fil::sim::TraceRecord& record) { record.fields[0].second = "vehicle"; record.fields[3].second = "true"; }, false},
+    {"WrongData", [](fil::sim::TraceRecord& record) { record.fields[0].second = "vehicle"; record.fields[4].second = "02"; }, false},
 };
 
 class StimulusCanMatchTest : public testing::TestWithParam<ExpectationMatchCase> {};
@@ -179,6 +182,8 @@ TEST(StimulusTest, ParsesGpioOutputExpectations) {
 const std::vector<ExpectationMatchCase> gpio_expectation_match_cases{
     {"CorrectOutput", [](fil::sim::TraceRecord&) {}, true},
     {"WrongLevel", [](fil::sim::TraceRecord& record) { record.fields[1].second = "0"; }, false},
+    {"WrongPin", [](fil::sim::TraceRecord& record) { record.fields[0].second = "13"; }, false},
+    {"WrongBoard", [](fil::sim::TraceRecord& record) { record.source = "other.GPIOB"; }, false},
     {"WrongPort", [](fil::sim::TraceRecord& record) { record.source = "dashboard.GPIOA"; }, false},
     {"WrongTime", [](fil::sim::TraceRecord& record) { record.time_ns = 4'000'000U; }, false},
     {"WrongType", [](fil::sim::TraceRecord& record) { record.type = "gpio_input"; }, false},

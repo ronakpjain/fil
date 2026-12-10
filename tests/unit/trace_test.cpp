@@ -5,6 +5,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <span>
 #include <string>
 #include <thread>
 #include <vector>
@@ -78,6 +79,32 @@ TEST(TraceRecorderTest, LaneCaptureMergesWorkerRecordsInTimeOrder) {
     EXPECT_EQ(observed.back().source, "new-window");
 }
 
+TEST(TraceRecorderTest, LaneCaptureKeepsTieOrderAcrossAllLanes) {
+    fil::sim::TraceRecorder trace;
+    trace.setTypeAllowlist({"lane"});
+    trace.beginLaneCapture(3U);
+    for (std::size_t lane = 0U; lane < 3U; ++lane) {
+        fil::sim::TraceRecorder::setCurrentLane(lane);
+        for (const auto time : {500U, 500U, 700U}) {
+            static_cast<void>(trace.record(time, "lane" + std::to_string(lane), "lane"));
+        }
+        fil::sim::TraceRecorder::clearCurrentLane();
+    }
+    trace.flushLaneCapture();
+    ASSERT_EQ(trace.records().size(), 9U);
+    // Equal timestamps merge in lane order; duplicate timestamps within one
+    // lane keep emission order (stable sort on time only).
+    const std::vector<std::string> expected_sources{
+        "lane0", "lane0", "lane1", "lane1", "lane2", "lane2", "lane0", "lane1", "lane2",
+    };
+    for (std::size_t index = 0U; index < expected_sources.size(); ++index) {
+        EXPECT_EQ(trace.records()[index].source, expected_sources[index]) << "record " << index;
+        EXPECT_EQ(trace.records()[index].sequence, index);
+    }
+    for (std::size_t index = 0U; index < 6U; ++index) { EXPECT_EQ(trace.records()[index].time_ns, 500U); }
+    for (std::size_t index = 6U; index < 9U; ++index) { EXPECT_EQ(trace.records()[index].time_ns, 700U); }
+}
+
 TEST(TraceRecorderTest, ObserverRecordSurvivesRecursiveAppend) {
     fil::sim::TraceRecorder trace;
     bool expanding = false;
@@ -132,6 +159,17 @@ TEST(ItmTest, CoalescesStimulusRunsAndRecordsTimestampedTrace) {
         trace.records()[0].fields.end(), [](const auto& field) { return field.first == "data"; });
     ASSERT_NE(data, trace.records()[0].fields.end());
     EXPECT_EQ(data->second, "41");
+}
+
+TEST(ItmTest, EmptyWritesRecordNothingAndOutOfRangePortsFail) {
+    fil::sim::TraceRecorder trace;
+    fil::debug::ItmStimulus itm("cpu.itm", &trace);
+    EXPECT_TRUE(itm.write(3U, std::span<const std::uint8_t>{}, 100U).hasValue());
+    EXPECT_TRUE(itm.empty());
+    EXPECT_TRUE(trace.records().empty());
+    EXPECT_FALSE(itm.write(32U, 0x41U, 100U).hasValue());
+    EXPECT_TRUE(itm.empty());
+    EXPECT_TRUE(trace.records().empty());
 }
 
 TEST(ItmTest, EncodesAndDecodesContinuationPackets) {
