@@ -110,6 +110,6 @@ TEST(WideArithTest, ConstexprPathsMatchRuntime) {
     static_assert(fil::sim::wideDivide({0U, 100U}, 7U).low == 14U);
     static_assert(fil::sim::wideDivide({0U, 100U}, 7U).rem == 2U);
     static_assert(fil::sim::wideDivide({0U, 100U}, 7U).high == 0U);
-    EXPECT_TRUE(true);
+    EXPECT_EQ(fil::sim::wideMultiply(6U, 7U).low, 42U) << "runtime path matches the constexpr path";
 }
 } // namespace

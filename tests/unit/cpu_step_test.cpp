@@ -100,12 +100,12 @@ TEST_F(CpuStepTest, ExecutesTbbAndTbhWithArchitecturalPcAndPreservesFlags) {
             const auto entry = bus.read16(table + 4U,
                 {fil::mem::AccessType::data_read, flash_base});
             ASSERT_TRUE(entry);
-            EXPECT_EQ(entry.value(), 3U);
+            ASSERT_EQ(entry.value(), 3U);
         } else {
             const auto entry = bus.read8(table + 1U,
                 {fil::mem::AccessType::data_read, flash_base});
             ASSERT_TRUE(entry);
-            EXPECT_EQ(entry.value(), 3U);
+            ASSERT_EQ(entry.value(), 3U);
         }
 
         fil::cpu::CortexM4 cpu(bus);
@@ -957,17 +957,19 @@ TEST_F(CpuStepTest, ExecutesExclusiveMonitorWidthsAndClearRules) {
 
     ASSERT_EQ(cpu.step().reason, fil::cpu::StopReason::step_complete); // LDREXB
     EXPECT_EQ(cpu.state().r[4], 0xabU);
+    cpu.state().r[4] = 0xcdU;
     ASSERT_EQ(cpu.step().reason, fil::cpu::StopReason::step_complete); // STREXB
     EXPECT_EQ(cpu.state().r[6], 0U) << "byte exclusive store succeeds";
     const auto stored_byte = bus.read8(byte_address);
-    EXPECT_TRUE(stored_byte && stored_byte.value() == 0xabU);
+    EXPECT_TRUE(stored_byte && stored_byte.value() == 0xcdU) << "STREXB stores the source register, proving the store executed";
 
     ASSERT_EQ(cpu.step().reason, fil::cpu::StopReason::step_complete); // LDREXH
     EXPECT_EQ(cpu.state().r[7], 0xbeefU);
+    cpu.state().r[7] = 0x1234U;
     ASSERT_EQ(cpu.step().reason, fil::cpu::StopReason::step_complete); // STREXH
     EXPECT_EQ(cpu.state().r[9], 0U) << "halfword exclusive store succeeds";
     const auto stored_half = bus.read16(half_address);
-    EXPECT_TRUE(stored_half && stored_half.value() == 0xbeefU);
+    EXPECT_TRUE(stored_half && stored_half.value() == 0x1234U) << "STREXH stores the source register, proving the store executed";
 
     // Unaligned exclusive accesses are UsageFaults even without
     // CCR.UNALIGN_TRP.
@@ -1099,7 +1101,6 @@ TEST_F(CpuStepTest, ExecutesDspPackingParallelAndBitfieldAdditions) {
     ASSERT_EQ(cpu.step().reason, fil::cpu::StopReason::step_complete);
     // PKHBT Rd,Rn,Rm,LSL #4: low half from Rn (0xffff), high half from
     // (Rm << 4) = 0x23456780 -> 0x2345. ARMv7-M A7.7.93.
-    // CONFLICT: old expectation 0xAAAA6780 is not the PKHBT result.
     EXPECT_EQ(cpu.state().r[6], 0x2345ffffU) << "PKHBT shifts Rm and merges low Rn";
 
     cpu.state().r[10] = 0x00010000U;

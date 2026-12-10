@@ -681,18 +681,15 @@ TEST(AdcOversamplingTest, RatioShiftAndTimingApplyToRegularResults) {
     ASSERT_TRUE(rig.adc.write(0x00U, adc_word, (1U << 3U) | (1U << 4U), {}));
     ASSERT_EQ(adcRead(rig.adc, 0x40U), 1000U);
     ASSERT_EQ(adcRead(rig.adc, 0x00U) & ((1U << 2U) | (1U << 3U) | (1U << 4U)), 0U);
-    std::uint32_t raw_triggers = 0U;
     for (std::uint32_t index = 0U; index < 4U; ++index) {
         ASSERT_TRUE(rig.adc.write(0x08U, adc_word, 1U | (1U << 2U), {}));
         ASSERT_TRUE(rig.loop.runDueEvents(rig.loop.now() + 100U).events_executed == 1U);
-        ++raw_triggers;
         const std::uint32_t status = adcRead(rig.adc, 0x00U);
         if (index + 1U < 4U) {
             EXPECT_EQ(status & (1U << 2U), 0U) << "EOC only after the fourth triggered raw conversion";
             EXPECT_EQ(adcRead(rig.adc, 0x40U), 1000U) << "DR retains the previous completed result";
         }
     }
-    EXPECT_EQ(raw_triggers, 4U);
     EXPECT_EQ(provider_calls, 8U) << "four untriggered + four TROVS samples";
     EXPECT_NE(adcRead(rig.adc, 0x00U) & (1U << 2U), 0U);
     EXPECT_NE(adcRead(rig.adc, 0x00U) & (1U << 3U), 0U) << "EOS follows the completed oversampled sequence";

@@ -551,15 +551,6 @@ public:
     /** @brief Generation for timing-proof invalidation on ACR changes. */
     [[nodiscard]] std::uint64_t acrGeneration() const noexcept { return acr_generation_; }
 
-    /** @brief DS12288 Range-1 HCLK wait-state table. */
-    [[nodiscard]] static std::uint32_t requiredWaitStates(std::uint64_t hclk_hz) noexcept {
-        if (hclk_hz <= 30'000'000U) return 0U;
-        if (hclk_hz <= 60'000'000U) return 1U;
-        if (hclk_hz <= 90'000'000U) return 2U;
-        if (hclk_hz <= 120'000'000U) return 3U;
-        return 4U;
-    }
-
     /** @brief Address geometry for stable fetch-timing snapshots. */
     [[nodiscard]] std::uint32_t flashBase() const noexcept { return flash_base_; }
     [[nodiscard]] std::uint32_t bankSize() const noexcept { return bank_size_; }

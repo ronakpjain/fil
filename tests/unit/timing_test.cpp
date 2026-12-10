@@ -77,13 +77,75 @@ TEST(RealTimingTest, FlashResetEnablesCachesAndOneWaitState) {
 }
 
 TEST(RealTimingTest, FlashWaitStateTableMatchesDatasheet) {
-    using fil::stm32g4::FlashPeripheral;
-    EXPECT_EQ(FlashPeripheral::requiredWaitStates(16'000'000U), 0U);
-    EXPECT_EQ(FlashPeripheral::requiredWaitStates(30'000'000U), 0U);
-    EXPECT_EQ(FlashPeripheral::requiredWaitStates(60'000'000U), 1U);
-    EXPECT_EQ(FlashPeripheral::requiredWaitStates(90'000'000U), 2U);
-    EXPECT_EQ(FlashPeripheral::requiredWaitStates(120'000'000U), 3U);
-    EXPECT_EQ(FlashPeripheral::requiredWaitStates(170'000'000U), 4U);
+    // RM0440 Table 9 knees exercised through the production ACR path: an ACR
+    // write diagnoses LATENCY below the range-specific minimum and stays
+    // silent at or above it. Range 2: {12, 24, 26} MHz; Range 1 normal:
+    // {30, 60, 90, 120, 150} MHz; Range 1 boost: {34, 68, 102, 136, 170} MHz.
+    struct Case {
+        const char* name;
+        bool range2;
+        bool boost;
+        std::uint64_t hclk_hz;
+        std::uint32_t latency;
+        bool diagnosed;
+    };
+    static constexpr Case cases[] = {
+        {"range2-12M-ok", true, false, 12'000'000U, 0U, false},
+        {"range2-12M-plus1", true, false, 12'000'001U, 0U, true},
+        {"range2-24M-ok", true, false, 24'000'000U, 1U, false},
+        {"range2-24M-low", true, false, 24'000'000U, 0U, true},
+        {"range2-24M-plus1", true, false, 24'000'001U, 1U, true},
+        {"range2-26M-ok", true, false, 26'000'000U, 2U, false},
+        {"range2-26M-low", true, false, 26'000'000U, 1U, true},
+        {"range2-26M-plus1", true, false, 26'000'001U, 2U, true},
+        {"range1-30M-ok", false, false, 30'000'000U, 0U, false},
+        {"range1-30M-plus1", false, false, 30'000'001U, 0U, true},
+        {"range1-60M-ok", false, false, 60'000'000U, 1U, false},
+        {"range1-60M-low", false, false, 60'000'000U, 0U, true},
+        {"range1-90M-ok", false, false, 90'000'000U, 2U, false},
+        {"range1-90M-low", false, false, 90'000'000U, 1U, true},
+        {"range1-120M-ok", false, false, 120'000'000U, 3U, false},
+        {"range1-120M-low", false, false, 120'000'000U, 2U, true},
+        {"range1-150M-ok", false, false, 150'000'000U, 4U, false},
+        {"range1-150M-low", false, false, 150'000'000U, 3U, true},
+        {"range1-150M-plus1", false, false, 150'000'001U, 4U, true},
+        {"boost-34M-ok", false, true, 34'000'000U, 0U, false},
+        {"boost-34M-plus1", false, true, 34'000'001U, 0U, true},
+        {"boost-68M-ok", false, true, 68'000'000U, 1U, false},
+        {"boost-68M-low", false, true, 68'000'000U, 0U, true},
+        {"boost-102M-ok", false, true, 102'000'000U, 2U, false},
+        {"boost-102M-low", false, true, 102'000'000U, 1U, true},
+        {"boost-136M-ok", false, true, 136'000'000U, 3U, false},
+        {"boost-136M-low", false, true, 136'000'000U, 2U, true},
+        {"boost-170M-ok", false, true, 170'000'000U, 4U, false},
+        {"boost-170M-low", false, true, 170'000'000U, 3U, true},
+        {"boost-170M-plus1", false, true, 170'000'001U, 4U, true},
+    };
+    for (const auto& test_case : cases) {
+        SCOPED_TRACE(test_case.name);
+        fil::sim::EventLoop loop;
+        fil::sim::TraceRecorder trace;
+        fil::stm32g4::RccPeripheral rcc(true, 16'000'000U, &loop, &trace);
+        fil::stm32g4::PwrPeripheral pwr(&loop, &trace);
+        fil::stm32g4::FlashPeripheral flash(&loop, &trace);
+        if (test_case.range2) {
+            ASSERT_TRUE(pwr.write(0x00U, fil::mem::AccessSize::word, 2U << 9U, write_context));
+        } else if (test_case.boost) {
+            ASSERT_TRUE(pwr.write(0x80U, fil::mem::AccessSize::word, 0U, write_context));
+        }
+        rcc.forceSystemClockHz(test_case.hclk_hz);
+        const std::size_t before = trace.records().size();
+        ASSERT_TRUE(flash.write(0x00U, fil::mem::AccessSize::word, test_case.latency, write_context));
+        bool diagnosed = false;
+        for (std::size_t index = before; index < trace.records().size(); ++index) {
+            const auto& record = trace.records()[index];
+            if (record.type != "clock_diagnostic") continue;
+            for (const auto& field : record.fields) {
+                if (field.first == "reason" && field.second.find("LATENCY") != std::string::npos) diagnosed = true;
+            }
+        }
+        EXPECT_EQ(diagnosed, test_case.diagnosed);
+    }
 }
 
 TEST(RealTimingTest, FlashAcrProgramsLatencyAndPrefetch) {
@@ -234,6 +296,20 @@ TEST(RealTimingTest, Pll170MHzProgramRequiresFourWaitStates) {
         (1U << 16U) | (1U << 24U), context).hasValue());
     ASSERT_TRUE(board.peripherals().rcc().write(0x08U, fil::mem::AccessSize::word, 3U, context) .hasValue());
     EXPECT_EQ(board.peripherals().rcc().systemClockHz(), 170'000'000U);
-    EXPECT_EQ(fil::stm32g4::FlashPeripheral::requiredWaitStates(170'000'000U), 4U);
+    const auto latencyDiagnostics = [&] {
+        std::size_t count = 0U;
+        for (const auto& record : board.trace().records()) {
+            if (record.type != "clock_diagnostic") continue;
+            for (const auto& field : record.fields) {
+                if (field.first == "reason" && field.second.find("LATENCY") != std::string::npos) ++count;
+            }
+        }
+        return count;
+    };
+    const std::size_t before = latencyDiagnostics();
+    ASSERT_TRUE(board.memory().write32(0x40022000U, 4U));
+    EXPECT_EQ(latencyDiagnostics(), before) << "4 WS at 170 MHz in Range-1 boost is legal";
+    ASSERT_TRUE(board.memory().write32(0x40022000U, 3U));
+    EXPECT_EQ(latencyDiagnostics(), before + 1U) << "3 WS at 170 MHz is diagnosed";
 }
 } // namespace

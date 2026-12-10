@@ -595,7 +595,7 @@ TEST(FlashPeripheralTest, ProgramValidationSetsSequenceAlignmentAndSizeFlags) {
 // Spec: RM0440 §3.7.5 FLASH_SR: PROGERR bit3 reports a programming failure;
 // model callback failure maps to it without EOP. MODEL CONTRACT: mapping a
 // host callback error to the architectural flag.
-TEST(FlashPeripheralTest, ProgramCallbackFailureReportsProgerr) {
+TEST(FlashPeripheralTest, ProgramCallbackFailureReportsOperr) {
     const OperatingPointGuard operating_point_guard;
     fil::sim::EventLoop loop;
     fil::stm32g4::FlashPeripheral flash(&loop);

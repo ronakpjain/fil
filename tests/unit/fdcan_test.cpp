@@ -380,6 +380,8 @@ TEST(FdcanTest, ClassicDlcAboveEightTransmitsEightDataBytes) {
     ram.storeWord(0U, offset + 4U, 15U << 16U);
     ram.storeWord(0U, offset + 8U, 0x04030201U);
     ram.storeWord(0U, offset + 12U, 0x08070605U);
+    ram.storeWord(0U, offset + 16U, 0xDEADBEEFU);
+    ram.storeWord(0U, offset + 20U, 0xCAFEBABEUL);
     writeWord(sender, fil::stm32g4::FdcanPeripheral::txbarOffset, 1U);
     static_cast<void>(loop.runDueEvents(loop.now() + 1'000'000U));
 
