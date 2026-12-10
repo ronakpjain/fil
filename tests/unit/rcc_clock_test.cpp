@@ -68,8 +68,7 @@ TEST_F(RccClockTest, ComputesAhbApbTimerAndUartDomainsFromRegisters) {
 
 // Spec: RM0440 §7.4.1: HSION is forced to 1 by hardware while HSI16 is used
 // directly or indirectly as SYSCLK, and HSIRDY follows HSION; HSEON/PLLON are
-// software enables with read-only RDY bits. CONFLICT: model clears all three
-// (see CONFLICTS.md).
+// software enables with read-only RDY bits. Resolved conflict (see CONFLICTS.md).
 TEST_F(RccClockTest, LegacyReadyFlagsMirrorEnableBits) {
     // Valid PLL configuration so PLLRDY is meaningful: HSI/1*18/2 = 144 MHz.
     ASSERT_TRUE(rcc.write(0x0cU, word, 2U | (18U << 8U) | (1U << 24U), {}));
@@ -242,12 +241,12 @@ TEST_F(RccClockTest, InvalidPllProgrammingIsDiagnosedAndNotSelected) {
 }
 
 // Spec: RM0440 §7.4.4/§7.4.26: PLLQ[1:0]=00 -> /2, PLLQEN bit20 enables Q;
-// FDCANSEL[1:0]=01 selects PLLQ. VCO=160 MHz, Q=80 MHz. CONFLICT: the old
+// FDCANSEL[1:0]=01 selects PLLQ. VCO=160 MHz, Q=80 MHz. History: an old
 // config used N=24 (384 MHz VCO, above the 344 MHz max) and expected 192 MHz.
 TEST_F(RccClockTest, PllQFeedsFdcanWhilePllRRemainsIndependent) {
     // HSI 16 MHz, PLLM=0 (/1), PLLN=10 -> 160 MHz VCO; PLLQ=00 (/2) ->
     // 80 MHz; PLLQEN=1. FDCANSEL=01 selects PLLQ (RM0440 §7.4.4/§7.4.26).
-    // CONFLICT: the old config used N=24 (384 MHz VCO, above the 344 MHz
+    // History: the old config used N=24 (384 MHz VCO, above the 344 MHz
     // limit) with Q=/4 and expected 192 MHz.
     write(0x0cU, 2U | (10U << 8U) | (1U << 20U));
     write(0x00U, (1U << 8U) | (1U << 24U));

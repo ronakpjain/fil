@@ -707,8 +707,7 @@ TEST(PeripheralTest, RccReadyFlagsMirrorEnableAndHonorAbsentHse) {
     // RM0440 §7.4.1: HSION is set by hardware while HSI16 is used directly or
     // indirectly as SYSCLK, so clearing it is ignored and HSIRDY stays high.
     // HSE and PLL are ordinary software enables and do drop.
-    // CONFLICT: model clears HSION/HSIRDY because it does not enforce the
-    // hardware override (implementation yields 0 for all four bits).
+    // Resolved conflict (see CONFLICTS.md): HSION/HSIRDY follow the hardware override.
     EXPECT_EQ(cr.value() & ((1U << 8U) | (1U << 10U) | (1U << 17U) | (1U << 25U)),
               (1U << 8U) | (1U << 10U));
     ASSERT_TRUE(absent.write(0, word, 1U << 16U, write_context));
@@ -750,7 +749,7 @@ TEST(PeripheralTest, RccSysclkPllCalculationIsExplicitlyPermissive) {
     EXPECT_EQ(no_hse.systemClockHz(), 16'000'000U); // HSE never ready: stay on HSI16.
     // RM0440 §7.4.3: SWS is set by hardware to the clock actually used. With no
     // HSE the switch cannot complete, so SWS must remain 01 (HSI16).
-    // CONFLICT: model reports SWS=10 (implementation yields 0x08).
+    // Resolved conflict (see CONFLICTS.md): SWS tracks the active clock.
     EXPECT_EQ(no_hse.read(0x08, word, read_context).value() & 0x0cU, 0x04U);
 }
 
@@ -796,7 +795,8 @@ TEST(PeripheralTest, PwrResetVoltageRangeAndBoostFieldAreStable) {
     EXPECT_EQ(pwr.read(0, word, read_context).value(), 1U << 9U);
     // CR5 survives system reset (POR-only); R1MODE stays cleared.
     EXPECT_EQ(pwr.read(0x80, word, read_context).value(), 0U);
-    // VOSF is deliberately simplified to always complete immediately; no regulator delay modeled.
+    // Without an explicit scaling delay the transition completes synchronously;
+    // see PwrVoltageScalingFlagTracksRegulatorTiming for the delayed path.
 }
 
 // RM0440 §9.3.5, §9.4.5–7, §9.4.11: set wins simultaneous BSRR set/reset.
@@ -2408,7 +2408,7 @@ TEST(PeripheralTest, WwdgEarlyWakeupPrecedesResetAndClears) {
         asserted = level;
     });
 
-    // W[6:0]=0x20, WDGTB=/2, EWI enabled.
+    // W[6:0]=0x20, WDGTB=0 (/1 per WWDG_CFR_WDGTB[13:11]), EWI enabled.
     ASSERT_TRUE(watchdog.write(0x04, word, 0x20U | (1U << 7U) | (1U << 9U), write_context));
     ASSERT_TRUE(watchdog.write(0x00, word, (1U << 7U) | 0x42U, write_context));
 

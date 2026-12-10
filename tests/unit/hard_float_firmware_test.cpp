@@ -81,7 +81,7 @@ TEST(HardFloatFirmwareTest, ExecutesCompiledHardFloatFirmware) {
     // The fixture's C cast `(int32_t)value` compiles to VCVT.S32.F32 without
     // the R suffix, which always rounds toward zero (DDI0403 A7.7.228), not
     // FPSCR.RMode. -12.75 -> -12 and 255.75 -> 255.
-    // CONFLICT: the old expectations (-13/256) assumed rounding-to-nearest.
+    // (Historical note: old expectations -13/256 assumed rounding-to-nearest; see CONFLICTS.md.)
     EXPECT_TRUE(readHardFloatWord(board, "hard_signed_result") == 0xfffffff4U) << "VCVT.S32.F32 truncates toward zero: -12.75 -> -12";
     EXPECT_TRUE(readHardFloatWord(board, "hard_unsigned_result") == 255U) << "VCVT.U32.F32 truncates toward zero: 255.75 -> 255";
     EXPECT_TRUE(readHardFloatWord(board, "hard_float_complete") == 0xf00dcafeU) << "hard-float main reaches its completion sentinel";

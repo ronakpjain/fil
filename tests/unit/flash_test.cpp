@@ -218,12 +218,12 @@ TEST(FlashIntegrationTest, RoutesEraseThroughStm32G4) {
     EXPECT_TRUE(page && page.value() == 0xffffffffU) << "integrated erase clears the mapped flash page";
 }
 
-// RM0440 §3.7.1: LATENCY[2:0], PRFTEN/ICEN/DCEN, ICRST/DCRST.
+// RM0440 §3.7.1: LATENCY[3:0], PRFTEN/ICEN/DCEN, ICRST/DCRST.
 // Spec: RM0440 §3.7.1 FLASH_ACR: LATENCY[3:0] bits 3:0 (0-15), PRFTEN bit8,
 // ICEN bit9, DCEN bit10, ICRST bit11, DCRST bit12, RUN_PD bit13 (PDKEYR),
 // SLEEP_PD bit14 (PDKEYR), DBG_SWEN bit18 (rw, reset 1). ICRST/DCRST only
-// writable with the corresponding cache disabled. CONFLICT: the model masks
-// LATENCY to 3 bits and treats DBG_SWEN as non-writable (see CONFLICTS.md).
+// writable with the corresponding cache disabled.
+// (Historical conflicts, now resolved: see CONFLICTS.md.)
 TEST(FlashPeripheralTest, AcrMasksWritesAndClearsCacheResetPulses) {
     const OperatingPointGuard operating_point_guard;
     fil::stm32g4::FlashPeripheral flash;
@@ -236,7 +236,7 @@ TEST(FlashPeripheralTest, AcrMasksWritesAndClearsCacheResetPulses) {
     // bits 8-10; ICRST/DCRST are ignored while the caches are enabled and
     // SLEEP_PD/RUN_PD require the power-down key. DBG_SWEN (bit18) is rw and
     // remains at its reset value 1. 0xFFFFFFFF therefore stores 0x0004070F.
-    // CONFLICT: model masks LATENCY to 3 bits (yields 0x00040707).
+    // Resolved conflict (see CONFLICTS.md): LATENCY is 4 bits.
     EXPECT_EQ(acr.value(), 0x0004070fU);
     EXPECT_EQ(flash.waitStates(), 15U);
     EXPECT_TRUE(flash.prefetchEnabled());
@@ -245,7 +245,7 @@ TEST(FlashPeripheralTest, AcrMasksWritesAndClearsCacheResetPulses) {
     EXPECT_EQ(flash.read(0, word, read_context).value(), 0x00040703U);
     ASSERT_TRUE(flash.write(0, word, 0U, write_context));
     // DBG_SWEN is software-writable (rw), so a zero word clears it too.
-    // CONFLICT: model treats bit18 as sticky (yields 0x00040000).
+    // Resolved conflict (see CONFLICTS.md): DBG_SWEN is software-writable.
     EXPECT_EQ(flash.read(0, word, read_context).value(), 0U);
     EXPECT_GT(flash.acrGeneration(), 1U); // effective ACR changes invalidate timing generations
 }
