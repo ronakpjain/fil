@@ -33,6 +33,11 @@ void setOperatingVoltage(const bool range2, const bool range1_normal) noexcept {
     operatingLimits().range1_normal = range1_normal;
 }
 void resetOperatingVoltage() noexcept { setOperatingVoltage(false, true); }
+void resetOperatingPoint() noexcept {
+    setOperatingSystemClock(16'000'000U);
+    setOperatingHclk(16'000'000U);
+    resetOperatingVoltage();
+}
 bool operatingRange2() noexcept { return operatingLimits().range2; }
 bool operatingRange1Normal() noexcept { return operatingLimits().range1_normal; }
 std::uint64_t operatingProcClockHz() noexcept { return operatingLimits().sysclk_hz; }

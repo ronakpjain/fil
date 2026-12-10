@@ -225,7 +225,7 @@ std::uint32_t SystemControl::readWord(const std::uint32_t off) {
     if (off >= 0xed18U && off < 0xed24U) return readPriorityWord(system_priority_, off - 0xed18U);
     switch (off) {
     case 0x0e00U: return itm_trace_enable_;
-    case 0x0e04U: return 3U;
+    case 0xe004U: return 3U;
     case 0x0e80U: return itm_trace_control_;
     case 0x1000U: return dwt_ctrl_;
     case 0x1004U: return dwt_cyccnt_;

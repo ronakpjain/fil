@@ -8,7 +8,7 @@
 // Sources: ARM DUI 0553B (Cortex-M4 Devices Generic User Guide) and ARM DDI
 // 0403E.e B3 (SCS/SCB/NVIC) and B1.5.4 (priority/preemption); RM0440 §14.2
 // fixes the SysTick calibration value (0x3E8) and §14.1 the 4 priority bits.
-// Register offsets below are from 0xE000E000 (SCS).
+// Register offsets below are from the PPB base 0xE0000000.
 // Conflicts are recorded in CONFLICTS.md.
 
 namespace {
@@ -335,7 +335,8 @@ TEST(CortexMTest, ReportsFpuDebugAndInterruptControllerRegisters) {
     ASSERT_TRUE(system.write(0xef34U, word, 0U, {}));
     EXPECT_TRUE((system.fpccr() & 1U) != 0U) << "LSPACT is read-only from the MMIO write path";
     system.setLspact(false);
-    EXPECT_EQ(system.read(0x0e04U, word, {}).value(), 3U) << "ICTR INTLINESNUM";
+    EXPECT_EQ(system.read(0xe004U, word, {}).value(), 3U) << "ICTR reports INTLINESNUM=3 for 102 IRQs";
+    EXPECT_EQ(system.read(0x0e04U, word, {}).value(), 0U) << "reserved ITM offset does not alias ICTR";
     EXPECT_EQ(system.read(0xed30U, word, {}).value(), 0U) << "DFSR present";
     EXPECT_EQ(system.read(0x1000U, word, {}).value(), 0x40000000U) << "DWT_CTRL resets with NUMCOMP=4";
     EXPECT_EQ(system.read(0x2000U, word, {}).value(), 0x150U) << "FPB_CTRL reports six code and two literal comparators";

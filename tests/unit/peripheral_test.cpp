@@ -13,6 +13,8 @@
 #include <utility>
 #include <vector>
 
+namespace fil::stm32g4::detail { void resetOperatingPoint() noexcept; }
+
 namespace {
 constexpr fil::mem::AccessContext read_context{fil::mem::AccessType::data_read, 0};
 constexpr fil::mem::AccessContext write_context{fil::mem::AccessType::data_write, 0};
@@ -163,6 +165,7 @@ TEST(PeripheralTest, ModelsRangeOneBoostControl) {
     // reset preserves the cleared R1MODE (boost) selection.
     EXPECT_EQ(reset.value(), 0U);
     EXPECT_FALSE(pwr.read(0x84U, fil::mem::AccessSize::word, read_context));
+    fil::stm32g4::detail::resetOperatingPoint();
 }
 
 TEST(PeripheralTest, ModelsClockFlashAndGpioStartup) {
@@ -2261,6 +2264,7 @@ TEST(PeripheralTest, PwrVoltageScalingFlagTracksRegulatorTiming) {
     ASSERT_TRUE(pwr.write(0x00, word, 3U << 9U, write_context));
     EXPECT_EQ(pwr.read(0x00, word, read_context).value() & (3U << 9U), 2U << 9U) << "VOS=11 is forbidden and leaves Range 2 programmed";
     EXPECT_EQ(pwr.read(0x08, word, read_context).value(), 1U << 15U) << "CR3.EIWUL has its documented reset value";
+    fil::stm32g4::detail::resetOperatingPoint();
 }
 
 // RM0440 §6.3.6: LPR switches the regulator to low-power mode and REGLPF stays
