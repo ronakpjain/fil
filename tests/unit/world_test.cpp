@@ -645,7 +645,11 @@ TEST(WorldTest, StopsWatchNetworkFromStdin) {
     TempWorldConfigs files;
     const auto network_path = files.writeNetwork({files.writeBoard("watch-quit.json", "watch")});
     const std::string path = network_path.string();
-    const std::string_view args[]{"watch", path, "--refresh-ms", "1"};
+    // A one-instruction budget keeps the board non-terminal past the first
+    // slice, so the only way this run exits cleanly is by consuming `quit`
+    // from stdin (a terminal board would stop before stdin is ever polled).
+    const std::string_view args[]{"watch", path, "--refresh-ms", "1",
+        "--instruction-budget", "1"};
     const auto run = runCliWithStdin(args, "quit\n");
 
     EXPECT_EQ(run.result, fil::cli::ExitCode::success);
