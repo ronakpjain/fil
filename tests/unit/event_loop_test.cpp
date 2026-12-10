@@ -6,6 +6,7 @@
 #include <gtest/gtest.h>
 
 #include <atomic>
+#include <chrono>
 #include <cstdint>
 #include <limits>
 #include <optional>
@@ -27,7 +28,16 @@ public:
 
 /** @brief Spins (yielding) until the predicate holds; used for thread handshakes. */
 template <typename Predicate>
-void spinUntil(Predicate&& predicate) { while (!predicate()) std::this_thread::yield(); }
+void spinUntil(Predicate&& predicate) {
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    while (!predicate()) {
+        if (std::chrono::steady_clock::now() >= deadline) {
+            ADD_FAILURE() << "spinUntil timed out waiting for a test thread handshake";
+            return;
+        }
+        std::this_thread::yield();
+    }
+}
 
 class EventLoopTest : public testing::TestWithParam<fil::sim::EventOwner> {};
 

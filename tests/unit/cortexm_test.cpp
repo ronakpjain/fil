@@ -409,4 +409,15 @@ TEST(CortexMTest, SysTickClockSourceZeroCountsHclkDividedByEight) {
     system.advanceCycles(2U);
     EXPECT_TRUE(system.nextPending(0U, 0U, 0U).has_value());
 }
+
+TEST(CortexMTest, SysTickDividedClockPreservesCycleRemainderAcrossAdvances) {
+    fil::cortexm::SystemControl system;
+    constexpr auto word = fil::mem::AccessSize::word;
+    ASSERT_TRUE(system.write(0xe014U, word, 1U, {})); // Period = 2 ticks.
+    ASSERT_TRUE(system.write(0xe010U, word, 3U, {})); // ENABLE|TICKINT, CLKSOURCE=0.
+    system.advanceCycles(10U); // One tick plus a 2-cycle remainder.
+    EXPECT_FALSE(system.nextPending(0U, 0U, 0U));
+    system.advanceCycles(6U); // Remainder completes the second tick: wrap.
+    EXPECT_EQ(system.nextPending(0U, 0U, 0U), 15U);
+}
 } // namespace
