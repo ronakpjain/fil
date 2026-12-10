@@ -250,6 +250,32 @@ TEST(FlashPeripheralTest, AcrMasksWritesAndClearsCacheResetPulses) {
     EXPECT_GT(flash.acrGeneration(), 1U); // effective ACR changes invalidate timing generations
 }
 
+TEST(FlashPeripheralTest, AcrGenerationTracksTimingFieldsOnly) {
+    const OperatingPointGuard operating_point_guard;
+    fil::stm32g4::FlashPeripheral flash;
+    ASSERT_TRUE(flash.write(0, word, 0U, write_context)); // zero baseline
+    const auto baseline = flash.acrGeneration();
+    // DBG_SWEN (bit 18) has no fetch-timing effect: toggling it alone must
+    // not invalidate compiled timing generations.
+    ASSERT_TRUE(flash.write(0, word, 1U << 18U, write_context));
+    EXPECT_EQ(flash.acrGeneration(), baseline);
+    ASSERT_TRUE(flash.write(0, word, 0U, write_context));
+    EXPECT_EQ(flash.acrGeneration(), baseline);
+    // Each timing field alone (LATENCY, PRFTEN, ICEN, DCEN) invalidates.
+    std::uint32_t current = 0U;
+    for (const std::uint32_t field : {0x0fU, 1U << 8U, 1U << 9U, 1U << 10U}) {
+        SCOPED_TRACE(field);
+        const auto before = flash.acrGeneration();
+        ASSERT_TRUE(flash.write(0, word, current | field, write_context));
+        EXPECT_NE(flash.acrGeneration(), before);
+        current |= field;
+    }
+    // Rewriting the identical value is a no-op for generations.
+    const auto settled = flash.acrGeneration();
+    ASSERT_TRUE(flash.write(0, word, current, write_context));
+    EXPECT_EQ(flash.acrGeneration(), settled);
+}
+
 // RM0440 §3.5.5, §3.7.3–3.7.4: key sequences unlock CR and option lock.
 // Spec: RM0440 §3.3.5 and §3.4.2: KEYR 0x45670123/0xCDEF89AB unlocks CR;
 // OPTKEYR 0x08192A3B/0x4C5D6E7F unlocks option bytes. CR.LOCK bit31 and

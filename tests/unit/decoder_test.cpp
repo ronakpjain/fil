@@ -89,8 +89,8 @@ TEST(DecoderTest, DecodesRepresentativeSixteenBitFamilies) {
     expectDecoded({
         {.raw = 0x227fU, .kind = mov, .rd = 2U, .imm = 0x7fU, .set_flags = true}, {.raw = 0x1888U, .kind = add, .rd = 0U, .rn = 1U, .rm = 2U},
         {.raw = 0x4903U, .kind = ldr, .form = OperandForm::literal, .imm = 12U}, {.raw = 0x60caU, .kind = str, .rd = 2U, .rn = 1U, .imm = 12U},
-        {.raw = 0xb510U, .register_list = 0x4010U}, // PUSH includes LR.
-        {.raw = 0xbd10U, .register_list = 0x8010U}, // POP includes PC.
+        {.raw = 0xb510U, .kind = push, .register_list = 0x4010U}, // PUSH includes LR.
+        {.raw = 0xbd10U, .kind = pop, .register_list = 0x8010U}, // POP includes PC.
         {.raw = 0xd1feU, .condition = Condition::ne, .branch_offset = -4}, {.raw = 0x4770U, .kind = bx, .rm = 14U},
         {.raw = 0x4780U, .kind = blx, .rm = 0U}, // BLX (register), A7.7.19
     });
