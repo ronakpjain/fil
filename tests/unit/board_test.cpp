@@ -320,7 +320,9 @@ TEST(BoardTest, LoopBatchingMatchesExactBoardExecution) {
     exact_options.max_instructions = 10'000U;
     exact_options.duration_ns = 0U;
     exact_options.detect_spin = false;
+    exact_options.enable_jit = false;
     auto batched_options = exact_options;
+    batched_options.enable_jit = true;
 
     const auto exact_result = exact.value()->run(exact_options);
     const auto batched_result = batched.value()->run(batched_options);
@@ -330,8 +332,7 @@ TEST(BoardTest, LoopBatchingMatchesExactBoardExecution) {
                 batched_result.reason == exact_result.reason && batched_result.instructions == exact_result.instructions &&
                 batched_result.cycles == exact_result.cycles && batched_result.time_ns == exact_result.time_ns)
         << "standalone batching preserves limits and logical time";
-    EXPECT_TRUE(batched_state.r == exact_state.r && batched_state.xpsr == exact_state.xpsr &&
-                batched_state.s == exact_state.s && batched_state.instruction_address == exact_state.instruction_address)
+    EXPECT_TRUE(fil::cpu::bitwiseEqual(batched_state, exact_state))
         << "standalone batching preserves final CPU state";
 }
 

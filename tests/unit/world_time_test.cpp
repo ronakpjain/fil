@@ -145,8 +145,12 @@ void expectSameTrace(const fil::sim::World& actual, const fil::sim::World& expec
 template <typename Names>
 void expectSameBoardStates(fil::sim::World& actual, fil::sim::World& expected, const Names& names) {
     for (const auto& name : names) {
-        EXPECT_TRUE(fil::cpu::bitwiseEqual(actual.board(name)->cpu().state(),
-                                           expected.board(name)->cpu().state()));
+        const auto* actual_board = actual.board(name);
+        const auto* expected_board = expected.board(name);
+        ASSERT_NE(actual_board, nullptr);
+        ASSERT_NE(expected_board, nullptr);
+        EXPECT_TRUE(fil::cpu::bitwiseEqual(actual_board->cpu().state(),
+                                           expected_board->cpu().state()));
     }
 }
 
@@ -364,16 +368,31 @@ TEST(WorldTimeTest, LockstepRequiresAProvenPureBlock) {
     auto lockstep = fil::sim::World::load(config);
     auto exact = fil::sim::World::load(config);
     ASSERT_TRUE(lockstep && exact);
+    // Pure-idle loops are the only blocks the exact fast path may prove and
+    // accelerate; both worlds install the same loops so the comparison below
+    // exercises the accelerated path against plain lockstep dispatch.
+    for (auto* world : {lockstep.value().get(), exact.value().get()}) {
+        ASSERT_TRUE(installIdleLoop(*world, "single-alpha", 2U));
+        ASSERT_TRUE(installIdleLoop(*world, "single-beta", 2U));
+    }
 
-    auto options = runOptions(0U);
-    options.max_instructions_per_board = 10U;
-    options.enable_jit = false;
-    const auto lockstep_result = lockstep.value()->run(options);
-    options.detect_spin = true; // Disables bursts; retains exact dispatch timing.
-    const auto exact_result = exact.value()->run(options);
+    auto lockstep_options = runOptions(0U);
+    lockstep_options.max_instructions_per_board = 1'000U;
+    lockstep_options.enable_jit = false;
+    auto exact_options = lockstep_options;
+    exact_options.enable_jit = true;
+    const auto lockstep_result = lockstep.value()->run(lockstep_options);
+    const auto exact_result = exact.value()->run(exact_options);
     ASSERT_TRUE(lockstep_result && exact_result);
+    // The accelerated side must actually use the fast path (fewer spans than
+    // instructions) rather than merely matching by falling back to lockstep.
+    if (fil::cpu::NativeJit::hostSupported()) {
+        EXPECT_LT(exact_result.value().dispatches, exact_result.value().instructions);
+    }
     expectSameRunCounters(lockstep_result.value(), exact_result.value());
     expectSameTrace(*lockstep.value(), *exact.value());
+    expectSameBoardStates(*lockstep.value(), *exact.value(),
+                          std::array{"single-alpha", "single-beta"});
 }
 
 TEST(WorldTimeTest, SharedEventsKeepTheirExactDeadlines) {
@@ -431,7 +450,9 @@ TEST(WorldTimeTest, AcceleratedPhaseMismatchedLoopsMatchExactExecution) {
 
     auto exact_options = runOptions(150U);
     exact_options.max_instructions_per_board = 1'000U;
+    exact_options.enable_jit = false;
     auto accelerated_options = exact_options;
+    accelerated_options.enable_jit = true;
     const auto exact_result = exact.value()->run(exact_options);
     const auto accelerated_result = accelerated.value()->run(accelerated_options);
     EXPECT_TRUE(exact_result.hasValue() && accelerated_result.hasValue()) << "runs exact and accelerated loop worlds";
@@ -440,13 +461,13 @@ TEST(WorldTimeTest, AcceleratedPhaseMismatchedLoopsMatchExactExecution) {
     EXPECT_TRUE(exact_result.value().reason == accelerated_result.value().reason &&
                 exact_result.value().end_time_ns == accelerated_result.value().end_time_ns &&
                 exact_result.value().instructions == accelerated_result.value().instructions &&
-                exact_result.value().cycles == accelerated_result.value().cycles) << "capsule execution preserves world stop boundary and logical counters";
+                exact_result.value().cycles == accelerated_result.value().cycles) << "accelerated execution preserves world stop boundary and logical counters";
     EXPECT_TRUE(fil::cpu::bitwiseEqual(exact.value()->board("alpha")->cpu().state(),
                     accelerated.value()->board("alpha")->cpu().state()) &&
                 fil::cpu::bitwiseEqual(exact.value()->board("beta")->cpu().state(), accelerated.value()->board("beta")->cpu().state()))
-        << "capsule execution preserves full CPU state across a scheduled wakeup";
+        << "accelerated execution preserves full CPU state across a scheduled wakeup";
     EXPECT_TRUE(exact.value()->trace().jsonLines() == accelerated.value()->trace().jsonLines())
-        << "capsule execution preserves observable callback and trace ordering";
+        << "accelerated execution preserves observable callback and trace ordering";
 }
 
 
@@ -480,10 +501,16 @@ TEST(WorldTimeTest, CompactFrontierMatchesGeneralSchedulerAcrossPaddingBoundary)
                 }));
             }));
         }
-        auto options = runOptions(10'000U);
-        options.max_instructions_per_board = 103U;
-        const auto result = compact.value()->run(options);
-        const auto reference = general.value()->run(options);
+        auto compact_options = runOptions(10'000U);
+        compact_options.max_instructions_per_board = 103U;
+        auto general_options = compact_options;
+        // Spin observation selects the original general scheduler, with an
+        // unreachable spin-stop threshold; the compact side stays eligible for
+        // the exact fast path.
+        general_options.detect_spin = true;
+        general_options.spin_threshold = std::numeric_limits<std::uint64_t>::max();
+        const auto result = compact.value()->run(compact_options);
+        const auto reference = general.value()->run(general_options);
         ASSERT_TRUE(result && reference);
         expectEquivalentRun(result.value(), reference.value(),
                             *compact.value(), *general.value(), names, true);
@@ -503,14 +530,20 @@ TEST(WorldTimeTest, CompactQuantumMatchesGeneralAtSaturatedClock) {
         static_cast<void>(world->eventLoop().runDueEvents(
             std::numeric_limits<fil::sim::SimTimeNs>::max()));
     }
-    auto options = runOptions(0U);
-    options.max_instructions_per_board = 11U;
-    options.instruction_quantum = 1U;
-    const auto result = compact.value()->run(options);
-    const auto reference = general.value()->run(options);
+    auto compact_options = runOptions(0U);
+    compact_options.max_instructions_per_board = 11U;
+    compact_options.instruction_quantum = 1U;
+    auto general_options = compact_options;
+    // Spin observation selects the original general scheduler, with an
+    // unreachable spin-stop threshold; the compact side stays eligible for
+    // the exact fast path.
+    general_options.detect_spin = true;
+    general_options.spin_threshold = std::numeric_limits<std::uint64_t>::max();
+    const auto result = compact.value()->run(compact_options);
+    const auto reference = general.value()->run(general_options);
     ASSERT_TRUE(result && reference);
     expectSameRunCounters(result.value(), reference.value(), true);
-    EXPECT_EQ(result.value().dispatches, result.value().instructions);
+    EXPECT_EQ(reference.value().dispatches, reference.value().instructions);
     expectSameBoardStates(*compact.value(), *general.value(),
                           std::array{"saturated-alpha", "saturated-beta"});
 }
