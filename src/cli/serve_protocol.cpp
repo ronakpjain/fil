@@ -73,8 +73,6 @@ public:
         bytes_.insert(bytes_.end(), value.begin(), value.end());
     }
 
-    void raw(const std::span<const std::uint8_t> value) { bytes_.insert(bytes_.end(), value.begin(), value.end()); }
-
     [[nodiscard]] bool valid() const noexcept { return valid_ && bytes_.size() <= network_protocol::maximum_payload_size; }
 
     [[nodiscard]] std::vector<std::uint8_t> take() && { return std::move(bytes_); }
