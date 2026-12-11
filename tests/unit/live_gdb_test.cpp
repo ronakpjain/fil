@@ -3,7 +3,7 @@
 #include "fil/debug/gdb_server.hpp"
 #include "fil/sim/board.hpp"
 
-#include "../fixture_support.hpp"
+#include "../board_fixture.hpp"
 
 #include <gtest/gtest.h>
 
@@ -74,11 +74,7 @@ std::vector<std::string> repliesOf(const std::string& output) {
     return replies;
 }
 
-std::unique_ptr<fil::sim::Board> loadFixture() {
-    auto board = fil::sim::Board::load(fil::test::fixtureBoardConfig());
-    if (!board) return nullptr;
-    return std::move(board.value());
-}
+using LiveGdbTest = fil::test::BoardFixture;
 
 /** @brief Runs every scripted packet through one live session. */
 std::vector<std::string> runLive(
@@ -89,9 +85,7 @@ std::vector<std::string> runLive(
 }
 } // namespace
 
-TEST(LiveGdbTest, ServesIdentificationAndTargetDescription) {
-    auto board = loadFixture();
-    ASSERT_NE(board, nullptr);
+TEST_F(LiveGdbTest, ServesIdentificationAndTargetDescription) {
     ScriptedTransport transport;
     transport.send("?");
     transport.send("qSupported:multiprocess+");
@@ -115,9 +109,7 @@ TEST(LiveGdbTest, ServesIdentificationAndTargetDescription) {
     EXPECT_EQ(replies[7], "");
 }
 
-TEST(LiveGdbTest, ReadsRegistersAndMemoryWhileRunning) {
-    auto board = loadFixture();
-    ASSERT_NE(board, nullptr);
+TEST_F(LiveGdbTest, ReadsRegistersAndMemoryWhileRunning) {
     board->cpu().state().r[0] = 0x12345678U;
     ASSERT_TRUE(board->memory().write32(0x20000000U, 0xa5a5a5a5U).hasValue());
     ScriptedTransport transport;
@@ -133,9 +125,7 @@ TEST(LiveGdbTest, ReadsRegistersAndMemoryWhileRunning) {
     EXPECT_EQ(replies[2], "a5a5a5a5");
 }
 
-TEST(LiveGdbTest, RefusesMmioReadsWhileRunning) {
-    auto board = loadFixture();
-    ASSERT_NE(board, nullptr);
+TEST_F(LiveGdbTest, RefusesMmioReadsWhileRunning) {
     ScriptedTransport transport;
     transport.send("m40021000,4");
     transport.send("m20000000,4");
@@ -146,9 +136,7 @@ TEST(LiveGdbTest, RefusesMmioReadsWhileRunning) {
     EXPECT_EQ(replies[1], "00000000") << "RAM stays readable while running";
 }
 
-TEST(LiveGdbTest, AllowsMmioReadsWhenStopped) {
-    auto board = loadFixture();
-    ASSERT_NE(board, nullptr);
+TEST_F(LiveGdbTest, AllowsMmioReadsWhenStopped) {
     ScriptedTransport transport;
     transport.send("m40021000,4");
 
@@ -158,9 +146,7 @@ TEST(LiveGdbTest, AllowsMmioReadsWhenStopped) {
     EXPECT_EQ(replies[0].size(), 8U) << "register block reads are served while stopped";
 }
 
-TEST(LiveGdbTest, RefusesEveryWriteAndControlRequest) {
-    auto board = loadFixture();
-    ASSERT_NE(board, nullptr);
+TEST_F(LiveGdbTest, RefusesEveryWriteAndControlRequest) {
     const auto before = board->cpu().state().r[0];
     const auto before_memory = board->memory().read32(0x20000000U).value();
     ScriptedTransport transport;
@@ -195,9 +181,7 @@ TEST(LiveGdbTest, RefusesEveryWriteAndControlRequest) {
     EXPECT_EQ(board->memory().read32(0x20000000U).value(), before_memory);
 }
 
-TEST(LiveGdbTest, DetachClosesOnlyTheLiveSession) {
-    auto board = loadFixture();
-    ASSERT_NE(board, nullptr);
+TEST_F(LiveGdbTest, DetachClosesOnlyTheLiveSession) {
     ScriptedTransport transport;
     transport.send("D");
 
@@ -209,9 +193,7 @@ TEST(LiveGdbTest, DetachClosesOnlyTheLiveSession) {
     EXPECT_TRUE(session.closed());
 }
 
-TEST(LiveGdbTest, EndOfInputClosesTheSession) {
-    auto board = loadFixture();
-    ASSERT_NE(board, nullptr);
+TEST_F(LiveGdbTest, EndOfInputClosesTheSession) {
     ScriptedTransport transport;
     transport.send("?");
     transport.send("m20000000,4");

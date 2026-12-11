@@ -5,7 +5,7 @@
 #include "fil/sim/board.hpp"
 #include "fil/sim/world.hpp"
 
-#include "../fixture_support.hpp"
+#include "../board_fixture.hpp"
 
 #include <gtest/gtest.h>
 
@@ -14,6 +14,7 @@
 #include <cstdint>
 #include <deque>
 #include <functional>
+#include <initializer_list>
 #include <memory>
 #include <optional>
 #include <string>
@@ -41,6 +42,10 @@ public:
         frame.push_back(digits[checksum >> 4U]);
         frame.push_back(digits[checksum & 0x0fU]);
         sendRaw(frame);
+    }
+
+    void sendAll(std::initializer_list<std::string_view> packets) {
+        for (const auto packet : packets) send(packet);
     }
 
     /** @brief Queues raw bytes, such as a corrupt frame or an interrupt. */
@@ -110,11 +115,8 @@ std::string hexWord(const std::uint32_t value) {
     return text;
 }
 
-std::unique_ptr<fil::sim::Board> loadFixture() {
-    auto board = fil::sim::Board::load(fil::test::fixtureBoardConfig());
-    if (!board) return nullptr;
-    return std::move(board.value());
-}
+
+using fil::test::loadFixture;
 
 GdbSessionEnd serve(
     fil::sim::Board& board, ScriptedTransport& transport,
@@ -197,17 +199,8 @@ TEST(GdbServerTest, ServesIdentificationQueries) {
     auto board = loadFixture();
     ASSERT_NE(board, nullptr);
     ScriptedTransport transport;
-    transport.send("?");
-    transport.send("qSupported:multiprocess+");
-    transport.send("qfThreadInfo");
-    transport.send("qsThreadInfo");
-    transport.send("qC");
-    transport.send("qAttached");
-    transport.send("qOffsets");
-    transport.send("vCont?");
-    transport.send("vMustReplyEmpty");
-    transport.send("!");
-    transport.send("D");
+    transport.sendAll({"?", "qSupported:multiprocess+", "qfThreadInfo", "qsThreadInfo", "qC", "qAttached",
+        "qOffsets", "vCont?", "vMustReplyEmpty", "!", "D"});
 
     const auto replies = serveAndReplies(*board, transport);
     ASSERT_GE(replies.size(), 11U);
@@ -229,11 +222,8 @@ TEST(GdbServerTest, ServesTargetDescriptionInChunks) {
     auto board = loadFixture();
     ASSERT_NE(board, nullptr);
     ScriptedTransport transport;
-    transport.send("qXfer:features:read:target.xml:0,10");
-    transport.send("qXfer:features:read:target.xml:0,100000");
-    transport.send("qXfer:features:read:target.xml:100000,10");
-    transport.send("qXfer:features:read:other.xml:0,10");
-    transport.send("D");
+    transport.sendAll({"qXfer:features:read:target.xml:0,10", "qXfer:features:read:target.xml:0,100000",
+        "qXfer:features:read:target.xml:100000,10", "qXfer:features:read:other.xml:0,10", "D"});
 
     const auto replies = serveAndReplies(*board, transport);
     ASSERT_GE(replies.size(), 5U);
@@ -250,14 +240,7 @@ TEST(GdbServerTest, ServesFullAndSingleRegisters) {
     ASSERT_NE(board, nullptr);
     board->cpu().state().r[0] = 0x12345678U;
     ScriptedTransport transport;
-    transport.send("g");
-    transport.send("p0");
-    transport.send("P1=efbeadde");
-    transport.send("p1");
-    transport.send("P27=10000000");
-    transport.send("p27");
-    transport.send("p100");
-    transport.send("D");
+    transport.sendAll({"g", "p0", "P1=efbeadde", "p1", "P27=10000000", "p27", "p100", "D"});
 
     const auto replies = serveAndReplies(*board, transport);
     ASSERT_GE(replies.size(), 8U);
@@ -277,9 +260,7 @@ TEST(GdbServerTest, WritesEveryRegister) {
     auto board = loadFixture();
     ASSERT_NE(board, nullptr);
     ScriptedTransport transport;
-    transport.send("G" + std::string(448U, '0'));
-    transport.send("p0");
-    transport.send("D");
+    transport.sendAll({"G" + std::string(448U, '0'), "p0", "D"});
 
     const auto replies = serveAndReplies(*board, transport);
     ASSERT_GE(replies.size(), 3U);
@@ -293,13 +274,8 @@ TEST(GdbServerTest, ReadsAndWritesMemory) {
     auto board = loadFixture();
     ASSERT_NE(board, nullptr);
     ScriptedTransport transport;
-    transport.send("M20000000,4:efbeadde");
-    transport.send("m20000000,4");
-    transport.send(std::string("X20000010,4:hi}]}\x03"));
-    transport.send("m20000010,4");
-    transport.send("mfffffff0,80");
-    transport.send("X20000020,2:0");
-    transport.send("D");
+    transport.sendAll({"M20000000,4:efbeadde", "m20000000,4", std::string("X20000010,4:hi}]}\x03"), "m20000010,4",
+        "mfffffff0,80", "X20000020,2:0", "D"});
 
     const auto replies = serveAndReplies(*board, transport);
     ASSERT_GE(replies.size(), 7U);
@@ -322,9 +298,7 @@ TEST(GdbServerTest, WritesLargeBinaryBlocks) {
     data.back() = 'Z';
     ScriptedTransport transport;
     transport.send("X20000000,4000:" + data); // 16 KiB, as GDB's load sends.
-    transport.send("m20000000,1");
-    transport.send("m20003fff,1");
-    transport.send("D");
+    transport.sendAll({"m20000000,1", "m20003fff,1", "D"});
 
     const auto replies = serveAndReplies(*board, transport);
     ASSERT_GE(replies.size(), 4U);
@@ -343,8 +317,7 @@ TEST(GdbServerTest, ServesMemoryMap) {
     auto board = loadFixture();
     ASSERT_NE(board, nullptr);
     ScriptedTransport transport;
-    transport.send("qXfer:memory-map:read::0,1000");
-    transport.send("D");
+    transport.sendAll({"qXfer:memory-map:read::0,1000", "D"});
 
     const auto replies = serveAndReplies(*board, transport);
     ASSERT_GE(replies.size(), 2U);
@@ -359,13 +332,8 @@ TEST(GdbServerTest, ErasesAndWritesFlash) {
     auto board = loadFixture();
     ASSERT_NE(board, nullptr);
     ScriptedTransport transport;
-    transport.send("vFlashErase:8000000,10");
-    transport.send("m8000000,4");
-    transport.send("vFlashWrite:8000000:ABCD");
-    transport.send("m8000000,4");
-    transport.send("m8000004,4");
-    transport.send("vFlashDone");
-    transport.send("D");
+    transport.sendAll({"vFlashErase:8000000,10", "m8000000,4", "vFlashWrite:8000000:ABCD", "m8000000,4",
+        "m8000004,4", "vFlashDone", "D"});
 
     const auto replies = serveAndReplies(*board, transport);
     ASSERT_GE(replies.size(), 7U);
@@ -386,9 +354,7 @@ TEST(GdbServerTest, SemihostingWritesThroughTheConsole) {
     ASSERT_TRUE(installSemihostingBreakpoint(*board));
 
     ScriptedTransport transport;
-    transport.send("qRcmd,61726d2073656d69686f7374696e6720656e61626c65");
-    transport.send("s");
-    transport.send("D");
+    transport.sendAll({"qRcmd,61726d2073656d69686f7374696e6720656e61626c65", "s", "D"});
 
     const auto replies = serveAndReplies(*board, transport);
     ASSERT_GE(replies.size(), 3U);
@@ -404,8 +370,7 @@ TEST(GdbServerTest, SemihostingRequiresOptIn) {
     ASSERT_TRUE(installSemihostingBreakpoint(*board));
 
     ScriptedTransport transport;
-    transport.send("s");
-    transport.send("D");
+    transport.sendAll({"s", "D"});
 
     const auto replies = serveAndReplies(*board, transport);
     ASSERT_GE(replies.size(), 2U);
@@ -419,8 +384,7 @@ TEST(GdbServerTest, MonitorSupportsOpenOcdCommands) {
     ScriptedTransport transport;
     transport.send("qRcmd,6764625f73796e63"); // gdb_sync
     transport.send("qRcmd,6d777720307832303030303030302030786465616462656566"); // mww ...
-    transport.send("m20000000,4");
-    transport.send("D");
+    transport.sendAll({"m20000000,4", "D"});
 
     const auto replies = serveAndReplies(*board, transport);
     ASSERT_GE(replies.size(), 5U);
@@ -444,12 +408,8 @@ TEST(GdbServerTest, StopsAtSoftwareAndHardwareBreakpoints) {
     auto board = loadFixture();
     ASSERT_NE(board, nullptr);
     ScriptedTransport transport;
-    transport.send("Z0," + hexWord(target) + ",2");
-    transport.send("c");
-    transport.send("z0," + hexWord(target) + ",2");
-    transport.send("Z1," + hexWord(target) + ",4");
-    transport.send("c");
-    transport.send("D");
+    transport.sendAll({"Z0," + hexWord(target) + ",2", "c", "z0," + hexWord(target) + ",2",
+        "Z1," + hexWord(target) + ",4", "c", "D"});
 
     const auto replies = serveAndReplies(*board, transport);
     ASSERT_GE(replies.size(), 6U);
@@ -471,9 +431,7 @@ TEST(GdbServerTest, MonitorReadsDoNotHaltRunningTarget) {
     ASSERT_TRUE(board->memory().write32(0x20000000U, 0x11223344U).hasValue());
     ScriptedTransport transport;
     FakeMonitorEndpoint monitor(*board, "mdw 0x20000000 1");
-    transport.send("Z0," + hexWord(target) + ",2");
-    transport.send("c");
-    transport.send("D");
+    transport.sendAll({"Z0," + hexWord(target) + ",2", "c", "D"});
 
     EXPECT_EQ(serve(*board, transport, {}, &monitor), GdbSessionEnd::detached);
     EXPECT_TRUE(monitor.executed()) << "monitor is serviced while the target runs";
@@ -488,9 +446,7 @@ TEST(GdbServerTest, ServicesLiveEndpointWhileRunning) {
     ASSERT_NE(board, nullptr);
     ScriptedTransport transport;
     FakeLiveEndpoint live;
-    transport.send("Z0," + hexWord(target) + ",2");
-    transport.send("c");
-    transport.send("D");
+    transport.sendAll({"Z0," + hexWord(target) + ",2", "c", "D"});
 
     EXPECT_EQ(serve(*board, transport, {}, nullptr, &live), GdbSessionEnd::detached);
     EXPECT_GT(live.running_services, 0) << "live sessions are serviced during continue";
@@ -503,8 +459,7 @@ TEST(GdbServerTest, StepsOneInstruction) {
     auto board = loadFixture();
     ASSERT_NE(board, nullptr);
     ScriptedTransport transport;
-    transport.send("s");
-    transport.send("D");
+    transport.sendAll({"s", "D"});
 
     const auto replies = serveAndReplies(*board, transport);
     ASSERT_GE(replies.size(), 2U);
@@ -539,11 +494,7 @@ TEST(GdbServerTest, NetworkSessionStepsBreaksAndInspectsWhilePeersRun) {
         options.world = world.value().get();
         options.cross_board_window_ns = window_ns;
         ScriptedTransport transport;
-        transport.send("s");
-        transport.send("Z1," + hexWord(start) + ",2");
-        transport.send("c");
-        transport.send("p0");
-        transport.send("D");
+        transport.sendAll({"s", "Z1," + hexWord(start) + ",2", "c", "p0", "D"});
         const auto replies = serveAndReplies(alpha, transport, options);
         ASSERT_EQ(replies.size(), 5U);
         EXPECT_EQ(replies[0], "T05");
@@ -569,8 +520,7 @@ TEST(GdbServerTest, InterruptStopsRunningTarget) {
     GdbServerOptions options;
     options.slice_instructions = 32U;
     options.slice_time_ns = 0U;
-    transport.send("c");
-    transport.send("D");
+    transport.sendAll({"c", "D"});
 
     const auto replies = serveAndReplies(*board, transport, options);
     ASSERT_GE(replies.size(), 2U);
@@ -584,8 +534,7 @@ TEST(GdbServerTest, RecoversFromCorruptChecksum) {
     ASSERT_NE(board, nullptr);
     ScriptedTransport transport;
     transport.sendRaw("$qC#00");
-    transport.send("qC");
-    transport.send("D");
+    transport.sendAll({"qC", "D"});
 
     const auto replies = serveAndReplies(*board, transport);
     ASSERT_GE(replies.size(), 2U);
@@ -600,9 +549,7 @@ TEST(GdbServerTest, ResetMonitorCommandRestoresResetState) {
     const std::uint32_t reset_pc = dirtyResetState(*board);
 
     ScriptedTransport transport;
-    transport.send("qRcmd,7265736574");
-    transport.send("qRcmd,6e6f7065");
-    transport.send("D");
+    transport.sendAll({"qRcmd,7265736574", "qRcmd,6e6f7065", "D"});
 
     const auto replies = serveAndReplies(*board, transport);
     ASSERT_GE(replies.size(), 5U);
@@ -622,9 +569,7 @@ TEST(GdbServerTest, ExtendedRunRestartsFromResetState) {
     const std::uint32_t reset_pc = dirtyResetState(*board);
 
     ScriptedTransport transport;
-    transport.send("vKill;1");
-    transport.send("vRun;");
-    transport.send("D");
+    transport.sendAll({"vKill;1", "vRun;", "D"});
 
     const auto replies = serveAndReplies(*board, transport);
     ASSERT_GE(replies.size(), 3U);
@@ -661,9 +606,7 @@ TEST(GdbServerTest, NoAckModeSuppressesAcknowledgements) {
     auto board = loadFixture();
     ASSERT_NE(board, nullptr);
     ScriptedTransport transport;
-    transport.send("QStartNoAckMode");
-    transport.send("p0");
-    transport.send("D");
+    transport.sendAll({"QStartNoAckMode", "p0", "D"});
 
     const auto replies = serveAndReplies(*board, transport);
     ASSERT_GE(replies.size(), 3U);

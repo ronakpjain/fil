@@ -1,7 +1,7 @@
 #include "fil/sim/board.hpp"
 #include "fil/debug/watchpoints.hpp"
 
-#include "../fixture_support.hpp"
+#include "../board_fixture.hpp"
 
 #include <gtest/gtest.h>
 
@@ -20,11 +20,8 @@ using fil::sim::BoardRunOptions;
 using fil::sim::BoardStopReason;
 using fil::sim::Watchpoint;
 
-std::unique_ptr<Board> loadFixture() {
-    auto board = Board::load(fil::test::fixtureBoardConfig());
-    if (!board) return nullptr;
-    return std::move(board.value());
-}
+using WatchpointTest = fil::test::BoardFixture;
+using fil::test::loadFixture;
 
 /// @brief Installs Thumb code at the reset vector and seeds the registers.
 bool install(Board& board, const std::vector<std::uint8_t>& code,
@@ -44,9 +41,7 @@ BoardRunOptions optionsFor(const std::span<const Watchpoint> watchpoints) {
 }
 } // namespace
 
-TEST(WatchpointTest, FiresOnStoreAfterTheAccessingInstruction) {
-    auto board = loadFixture();
-    ASSERT_NE(board, nullptr);
+TEST_F(WatchpointTest, FiresOnStoreAfterTheAccessingInstruction) {
     const std::uint32_t start = board->cpu().state().r[15];
     // str r0, [r1]; b .
     ASSERT_TRUE(install(*board, {0x08U, 0x60U, 0xfeU, 0xe7U}, 0xdeadbeefU, 0x20000000U));
@@ -63,9 +58,7 @@ TEST(WatchpointTest, FiresOnStoreAfterTheAccessingInstruction) {
     EXPECT_EQ(board->memory().read32(0x20000000U).value(), 0xdeadbeefU);
 }
 
-TEST(WatchpointTest, WriteWatchpointIgnoresLoads) {
-    auto board = loadFixture();
-    ASSERT_NE(board, nullptr);
+TEST_F(WatchpointTest, WriteWatchpointIgnoresLoads) {
     // ldr r2, [r1]; b .
     ASSERT_TRUE(install(*board, {0x0aU, 0x68U, 0xfeU, 0xe7U}, 0U, 0x20000000U));
     const Watchpoint watchpoints[]{Watchpoint{0x20000000U, 4U, Watchpoint::Access::write}};
@@ -77,9 +70,7 @@ TEST(WatchpointTest, WriteWatchpointIgnoresLoads) {
     EXPECT_EQ(result.instructions, 100U);
 }
 
-TEST(WatchpointTest, ReadWatchpointFiresOnLoadsOnly) {
-    auto board = loadFixture();
-    ASSERT_NE(board, nullptr);
+TEST_F(WatchpointTest, ReadWatchpointFiresOnLoadsOnly) {
     // ldr r2, [r1]; b .
     ASSERT_TRUE(install(*board, {0x0aU, 0x68U, 0xfeU, 0xe7U}, 0U, 0x20000000U));
     const Watchpoint watchpoints[]{Watchpoint{0x20000000U, 4U, Watchpoint::Access::read}};
@@ -92,9 +83,7 @@ TEST(WatchpointTest, ReadWatchpointFiresOnLoadsOnly) {
     EXPECT_EQ(result.instructions, 1U);
 }
 
-TEST(WatchpointTest, AccessWatchpointFiresOnStores) {
-    auto board = loadFixture();
-    ASSERT_NE(board, nullptr);
+TEST_F(WatchpointTest, AccessWatchpointFiresOnStores) {
     // str r0, [r1]; b .
     ASSERT_TRUE(install(*board, {0x08U, 0x60U, 0xfeU, 0xe7U}, 0x11223344U, 0x20000000U));
     const Watchpoint watchpoints[]{Watchpoint{0x20000000U, 4U, Watchpoint::Access::access}};
@@ -105,9 +94,7 @@ TEST(WatchpointTest, AccessWatchpointFiresOnStores) {
     EXPECT_TRUE(result.watchpoint->write);
 }
 
-TEST(WatchpointTest, FiresOnMmioStore) {
-    auto board = loadFixture();
-    ASSERT_NE(board, nullptr);
+TEST_F(WatchpointTest, FiresOnMmioStore) {
     // str r0, [r1]; b .
     ASSERT_TRUE(install(*board, {0x08U, 0x60U, 0xfeU, 0xe7U}, 0x1U, 0x48000000U));
     const Watchpoint watchpoints[]{Watchpoint{0x48000000U, 4U, Watchpoint::Access::write}};
@@ -119,9 +106,7 @@ TEST(WatchpointTest, FiresOnMmioStore) {
     EXPECT_EQ(result.instructions, 1U);
 }
 
-TEST(WatchpointTest, HonourRangeOverlap) {
-    auto board = loadFixture();
-    ASSERT_NE(board, nullptr);
+TEST_F(WatchpointTest, HonourRangeOverlap) {
     // str r0, [r1]; b .
     ASSERT_TRUE(install(*board, {0x08U, 0x60U, 0xfeU, 0xe7U}, 0xaabbccddU, 0x20000000U));
     const Watchpoint watchpoints[]{Watchpoint{0x20000002U, 2U, Watchpoint::Access::write}};
@@ -132,9 +117,7 @@ TEST(WatchpointTest, HonourRangeOverlap) {
     EXPECT_EQ(result.watchpoint->address, 0x20000002U);
 }
 
-TEST(WatchpointTest, DisabledWatchpointsDoNotStop) {
-    auto board = loadFixture();
-    ASSERT_NE(board, nullptr);
+TEST_F(WatchpointTest, DisabledWatchpointsDoNotStop) {
     // str r0, [r1]; b .
     ASSERT_TRUE(install(*board, {0x08U, 0x60U, 0xfeU, 0xe7U}, 0U, 0x20000000U));
 

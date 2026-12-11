@@ -2,7 +2,7 @@
 
 #include "fil/sim/board.hpp"
 
-#include "../fixture_support.hpp"
+#include "../board_fixture.hpp"
 
 #include <gtest/gtest.h>
 
@@ -12,11 +12,7 @@
 #include <utility>
 
 namespace {
-std::unique_ptr<fil::sim::Board> loadFixture() {
-    auto board = fil::sim::Board::load(fil::test::fixtureBoardConfig());
-    if (!board) return nullptr;
-    return std::move(board.value());
-}
+using MonitorTest = fil::test::BoardFixture;
 
 fil::debug::MonitorReply run(
     fil::sim::Board& board, const std::string_view command, const bool running = false ) {
@@ -24,9 +20,7 @@ fil::debug::MonitorReply run(
 }
 } // namespace
 
-TEST(MonitorTest, ReadsMemoryAtEveryWidth) {
-    auto board = loadFixture();
-    ASSERT_NE(board, nullptr);
+TEST_F(MonitorTest, ReadsMemoryAtEveryWidth) {
     ASSERT_TRUE(board->memory().write32(0x20000000U, 0xdeadbeefU).hasValue());
 
     const auto words = run(*board, "mdw 0x20000000 1");
@@ -41,9 +35,7 @@ TEST(MonitorTest, ReadsMemoryAtEveryWidth) {
     EXPECT_NE(bytes.output.find("...."), std::string::npos);
 }
 
-TEST(MonitorTest, RefusesSideEffectingMmioWhileRunning) {
-    auto board = loadFixture();
-    ASSERT_NE(board, nullptr);
+TEST_F(MonitorTest, RefusesSideEffectingMmioWhileRunning) {
 
     const auto stopped = run(*board, "mdw 0x40021000 1");
     EXPECT_EQ(stopped.output.find("error:"), std::string::npos);
@@ -57,9 +49,7 @@ TEST(MonitorTest, RefusesSideEffectingMmioWhileRunning) {
     EXPECT_NE(ram.output.find("0x20000000:"), std::string::npos);
 }
 
-TEST(MonitorTest, DumpsRegistersAndInformation) {
-    auto board = loadFixture();
-    ASSERT_NE(board, nullptr);
+TEST_F(MonitorTest, DumpsRegistersAndInformation) {
     board->cpu().state().r[3] = 0x1234U;
 
     const auto registers = run(*board, "regs");
@@ -76,9 +66,7 @@ TEST(MonitorTest, DumpsRegistersAndInformation) {
     EXPECT_NE(running.output.find("state = running"), std::string::npos);
 }
 
-TEST(MonitorTest, ReadsNamedRegisters) {
-    auto board = loadFixture();
-    ASSERT_NE(board, nullptr);
+TEST_F(MonitorTest, ReadsNamedRegisters) {
     board->cpu().state().r[3] = 0x1234U;
     board->cpu().state().s[0] = 1.5F;
 
@@ -91,9 +79,7 @@ TEST(MonitorTest, ReadsNamedRegisters) {
     EXPECT_NE(run(*board, "reg psr").output.find("unknown register"), std::string::npos);
 }
 
-TEST(MonitorTest, ResetsOnlyWhileStopped) {
-    auto board = loadFixture();
-    ASSERT_NE(board, nullptr);
+TEST_F(MonitorTest, ResetsOnlyWhileStopped) {
     const std::uint32_t reset_pc = board->cpu().state().r[15];
     board->cpu().state().r[0] = 0xfeedfaceU;
 
@@ -107,9 +93,7 @@ TEST(MonitorTest, ResetsOnlyWhileStopped) {
     EXPECT_EQ(board->cpu().state().r[15], reset_pc);
 }
 
-TEST(MonitorTest, AcceptsOpenOcdStyleResetAndHalt) {
-    auto board = loadFixture();
-    ASSERT_NE(board, nullptr);
+TEST_F(MonitorTest, AcceptsOpenOcdStyleResetAndHalt) {
     const std::uint32_t reset_pc = board->cpu().state().r[15];
     board->cpu().state().r[0] = 0xfeedfaceU;
 
@@ -129,9 +113,7 @@ TEST(MonitorTest, AcceptsOpenOcdStyleResetAndHalt) {
     EXPECT_EQ(board->cpu().state().r[15], reset_pc);
 }
 
-TEST(MonitorTest, WritesMemoryWithOpenOcdCommands) {
-    auto board = loadFixture();
-    ASSERT_NE(board, nullptr);
+TEST_F(MonitorTest, WritesMemoryWithOpenOcdCommands) {
 
     EXPECT_NE(run(*board, "mww 0x20000000 0xdeadbeef").output.find("complete"),
         std::string::npos);
@@ -149,9 +131,7 @@ TEST(MonitorTest, WritesMemoryWithOpenOcdCommands) {
     EXPECT_TRUE(run(*board, "gdb_sync").output.empty());
 }
 
-TEST(MonitorTest, ReportsUnknownAndMalformedCommands) {
-    auto board = loadFixture();
-    ASSERT_NE(board, nullptr);
+TEST_F(MonitorTest, ReportsUnknownAndMalformedCommands) {
 
     EXPECT_NE(run(*board, "bogus").output.find("unknown command"), std::string::npos);
     EXPECT_NE(run(*board, "mdw").output.find("requires an address"), std::string::npos);
@@ -165,9 +145,7 @@ TEST(MonitorTest, ReportsUnknownAndMalformedCommands) {
     EXPECT_FALSE(empty.close);
 }
 
-TEST(MonitorTest, QuitClosesTheConnection) {
-    auto board = loadFixture();
-    ASSERT_NE(board, nullptr);
+TEST_F(MonitorTest, QuitClosesTheConnection) {
     EXPECT_TRUE(run(*board, "quit").close);
     EXPECT_TRUE(run(*board, "exit").close);
     EXPECT_FALSE(run(*board, "info").close);
