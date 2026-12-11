@@ -5,7 +5,6 @@
 #include <cstdint>
 #include <limits>
 #include <stdexcept>
-#include <unordered_map>
 #include <utility>
 
 namespace fil::stm32g4 {
@@ -71,20 +70,6 @@ sim::SimTimeNs rescaleDeadline(const sim::SimTimeNs deadline, const sim::SimTime
     return checkedAddTime(now, std::max<sim::SimTimeNs>(delay, 1U), add_msg);
 }
 
-struct AdcModelState {
-    bool queue_active_valid{false};
-    bool queue_pending_valid{false};
-    std::uint32_t queue_pending{0U};
-    std::uint32_t awd1_consecutive{0U};
-    std::uint32_t awd1_last_channel{std::numeric_limits<std::uint32_t>::max()};
-    std::uint32_t triggered_oversample_sum{0U};
-    std::uint32_t triggered_oversample_count{0U};
-    bool triggered_oversample_sequence{false};
-    bool result_ready{false};
-};
-
-std::unordered_map<const AdcPeripheral*, AdcModelState> adc_model_states;
-AdcModelState& modelState(const AdcPeripheral* const adc) { return adc_model_states[adc]; }
 } // namespace
 
 AdcPeripheral::AdcPeripheral(std::string name, sim::EventLoop* const event_loop, sim::TraceRecorder* const trace)
@@ -97,8 +82,6 @@ AdcPeripheral::AdcPeripheral(std::string name, sim::EventLoop* const event_loop,
     setResetValue(cfgr, jqdis); // RM0440 §21.7.4: JQDIS resets to 1.
     reset();
 }
-
-AdcPeripheral::~AdcPeripheral() { adc_model_states.erase(this); }
 
 AdcCommonPeripheral::AdcCommonPeripheral(std::string name, std::vector<AdcPeripheral*> members,
                                          sim::EventLoop* const event_loop, sim::TraceRecorder* const trace)
@@ -258,7 +241,7 @@ void AdcPeripheral::notifyGroupTrigger(const bool injected, const std::uint8_t s
     const std::uint32_t pol = (seq >> 7U) & 0x3U;
     if (pol == 0U || ((seq >> 2U) & 0x1fU) != selection || !edgeMatches(pol, level) || (control & jadstart) == 0U || injected_active_) return;
     const std::uint32_t cfg = registerValue(cfgr);
-    if ((cfg & jqdis) == 0U && !modelState(this).queue_active_valid && (cfg & jm) != 0U) return;
+    if ((cfg & jqdis) == 0U && !model_.queue_active_valid && (cfg & jm) != 0U) return;
     startInjectedSequence(time_ns);
 }
 
@@ -379,18 +362,17 @@ void AdcPeripheral::storeRegister(const std::uint32_t word_offset, const std::ui
     case cfgr:
         if (((previous ^ value) & jqdis) != 0U) {
             setRegister(jsqr, 0U);
-            auto& st = modelState(this);
-            st.queue_active_valid = st.queue_pending_valid = false;
+            model_.queue_active_valid = model_.queue_pending_valid = false;
         }
         return;
     case jsqr:
         if ((registerValue(cfgr) & jqdis) != 0U) return;
-        if (auto& st = modelState(this); !st.queue_active_valid) {
-            st.queue_active_valid = true;
+        if (!model_.queue_active_valid) {
+            model_.queue_active_valid = true;
             setRegister(jsqr, value);
-        } else if (!st.queue_pending_valid) {
-            st.queue_pending = value;
-            st.queue_pending_valid = true;
+        } else if (!model_.queue_pending_valid) {
+            model_.queue_pending = value;
+            model_.queue_pending_valid = true;
             setRegister(jsqr, previous);
         } else { setRegister(jsqr, previous); setStatusFlag(jqovf); }
         return;
@@ -420,9 +402,8 @@ void AdcPeripheral::storeRegister(const std::uint32_t word_offset, const std::ui
     }
 
     const auto flushQueueForStop = [this]() {
-        auto& st = modelState(this);
-        st.queue_pending_valid = false;
-        if ((registerValue(cfgr) & jm) != 0U) { st.queue_active_valid = false; setRegister(jsqr, 0U); }
+        model_.queue_pending_valid = false;
+        if ((registerValue(cfgr) & jm) != 0U) { model_.queue_active_valid = false; setRegister(jsqr, 0U); }
     };
 
     if ((control & addis) != 0U) {
@@ -527,7 +508,7 @@ void AdcPeripheral::onReset() {
     scan_index_ = 0U;
     skip_scan_ = false;
     trigger_levels_.fill(0U);
-    adc_model_states.erase(this);
+    model_ = {};
 }
 
 std::uint32_t AdcPeripheral::sequenceLength() const noexcept { return std::min<std::uint32_t>((registerValue(sqr1) & 0x0fU) + 1U, 16U); }
@@ -603,14 +584,13 @@ void AdcPeripheral::beginRegularSequence(const sim::SimTimeNs start_time) {
     if (injected_active_) { pending_regular_trigger_ = true; return; }
     pending_regular_trigger_ = false;
     cancelConversion();
-    auto& st = modelState(this);
     if (triggeredRegularOversampling(registerValue(cfgr2))) {
-        if (!st.triggered_oversample_sequence) {
+        if (!model_.triggered_oversample_sequence) {
             sequence_rank_ = 0U;
             scan_index_ = 0U;
             skip_scan_ = false;
-            st.triggered_oversample_sequence = true;
-            st.triggered_oversample_sum = st.triggered_oversample_count = 0U;
+            model_.triggered_oversample_sequence = true;
+            model_.triggered_oversample_sum = model_.triggered_oversample_count = 0U;
         }
     } else { sequence_rank_ = 0U; scan_index_ = 0U; skip_scan_ = false; }
     if (input_clock_hz_ == 0U) {
@@ -728,12 +708,11 @@ void AdcPeripheral::completeInjectedConversion() {
     next_injected_ns_.reset();
     if ((executing_ctx & jexten_mask) == 0U) setRegister(cr, registerValue(cr) & ~jadstart);
     if ((registerValue(cfgr) & jqdis) == 0U) {
-        auto& st = modelState(this);
-        if (st.queue_pending_valid) {
-            setRegister(jsqr, st.queue_pending);
-            st.queue_pending_valid = false;
-            st.queue_active_valid = true;
-        } else if ((registerValue(cfgr) & jm) != 0U) { setRegister(jsqr, 0U); st.queue_active_valid = false; }
+        if (model_.queue_pending_valid) {
+            setRegister(jsqr, model_.queue_pending);
+            model_.queue_pending_valid = false;
+            model_.queue_active_valid = true;
+        } else if ((registerValue(cfgr) & jm) != 0U) { setRegister(jsqr, 0U); model_.queue_active_valid = false; }
     }
     if (regular_preempted_) {
         resumeRegular(now);
@@ -803,11 +782,10 @@ void AdcPeripheral::evaluateWatchdogs(const std::uint32_t ch, const std::uint32_
         const std::uint32_t tr = registerValue(tr1);
         const bool violation = cmp12 < (tr & 0xfffU) || cmp12 > ((tr >> 16U) & 0xfffU);
         const std::uint32_t required = ((tr >> 12U) & 0x7U) + 1U;
-        auto& st = modelState(this);
-        if (st.awd1_last_channel != ch) { st.awd1_last_channel = ch; st.awd1_consecutive = 0U; }
+        if (model_.awd1_last_channel != ch) { model_.awd1_last_channel = ch; model_.awd1_consecutive = 0U; }
         if (violation) {
-            if (++st.awd1_consecutive >= required) { setStatusFlag(awd1_flag); st.awd1_consecutive = 0U; }
-        } else { st.awd1_consecutive = 0U; }
+            if (++model_.awd1_consecutive >= required) { setStatusFlag(awd1_flag); model_.awd1_consecutive = 0U; }
+        } else { model_.awd1_consecutive = 0U; }
     }
     const std::uint32_t cmp8 = (value & 0xfffU) >> 4U;
     static constexpr std::array<std::array<std::uint32_t, 3>, 2> awd23{{
@@ -830,7 +808,6 @@ void AdcPeripheral::setStatusFlag(const std::uint32_t bit) {
 void AdcPeripheral::updateInterruptLevel() { setInterruptLevel(0U, (registerValue(ier) & registerValue(isr) & interrupt_mask) != 0U); }
 
 void AdcPeripheral::completeConversion() {
-    auto& st = modelState(this);
     const bool seq_done = sequence_rank_ + 1U >= sequenceLength();
     bool keep = true;
     if (continuousMode() && decimation_ > 1U) {
@@ -838,7 +815,7 @@ void AdcPeripheral::completeConversion() {
         keep = !skip_scan_;
     }
     if (keep) materializeConversion(currentTime(), true);
-    const bool result_ready = std::exchange(st.result_ready, false);
+    const bool result_ready = std::exchange(model_.result_ready, false);
     const auto stopForTrigger = [this]() {
         conversion_state_ = ConversionState::idle;
         if ((registerValue(cfgr) & exten_mask) == 0U) setRegister(cr, registerValue(cr) & ~adstart);
@@ -846,7 +823,7 @@ void AdcPeripheral::completeConversion() {
     if (keep && !result_ready) { stopForTrigger(); return; }
 
     sequence_rank_ = seq_done ? 0U : sequence_rank_ + 1U;
-    if (seq_done) { ++scan_index_; st.triggered_oversample_sequence = false; beginNextScan(); return; }
+    if (seq_done) { ++scan_index_; model_.triggered_oversample_sequence = false; beginNextScan(); return; }
     if (triggeredRegularOversampling(registerValue(cfgr2))) { stopForTrigger(); return; }
     if (input_clock_hz_ == 0U) return;
     if ((registerValue(cr) & adstart) != 0U) {
@@ -900,17 +877,16 @@ void AdcPeripheral::armSkippedScans(const std::uint32_t count) {
 
 void AdcPeripheral::materializeConversion(const sim::SimTimeNs completion_time, const bool observable) {
     const std::uint32_t ch = channelForRank(sequence_rank_);
-    auto& st = modelState(this);
     const std::uint32_t samples = oversamplingRatio(false);
     std::uint32_t prepared = 0U;
     if (triggeredRegularOversampling(registerValue(cfgr2))) {
-        st.triggered_oversample_sum += sampleOversampled(ch, completion_time, 1U);
-        ++st.triggered_oversample_count;
+        model_.triggered_oversample_sum += sampleOversampled(ch, completion_time, 1U);
+        ++model_.triggered_oversample_count;
         setRegister(isr, registerValue(isr) | eosmp);
         updateInterruptLevel();
-        if (st.triggered_oversample_count < samples) { st.result_ready = false; return; }
-        prepared = prepareSample(ch, st.triggered_oversample_sum, st.triggered_oversample_count, false);
-        st.triggered_oversample_sum = st.triggered_oversample_count = 0U;
+        if (model_.triggered_oversample_count < samples) { model_.result_ready = false; return; }
+        prepared = prepareSample(ch, model_.triggered_oversample_sum, model_.triggered_oversample_count, false);
+        model_.triggered_oversample_sum = model_.triggered_oversample_count = 0U;
     } else {
         prepared = prepareSample(ch, sampleOversampled(ch, completion_time, samples), samples, false);
         setRegister(isr, registerValue(isr) | eosmp);
@@ -924,7 +900,7 @@ void AdcPeripheral::materializeConversion(const sim::SimTimeNs completion_time, 
     if (!overrun || (cfg & ovrmod) != 0U) setRegister(dr, value);
     const bool seq_done = sequence_rank_ + 1U >= sequenceLength();
     setRegister(isr, registerValue(isr) | eoc | (overrun ? ovr : 0U) | (seq_done ? eos : 0U));
-    st.result_ready = true;
+    model_.result_ready = true;
     updateInterruptLevel();
     if (!observable) return;
     if (sample_history_enabled_) samples_.push_back(sample);

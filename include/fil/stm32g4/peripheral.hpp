@@ -16,6 +16,7 @@
 #include <deque>
 #include <functional>
 #include <map>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <span>
@@ -1188,7 +1189,7 @@ public:
 
     explicit TimerPeripheral(
         std::string name = "TIM", std::uint64_t input_clock_hz = 16000000, sim::EventLoop* event_loop = nullptr, sim::TraceRecorder* trace = nullptr );
-    ~TimerPeripheral() override;
+    ~TimerPeripheral() override = default;
 
     void setInputClockHz(std::uint64_t frequency_hz);
     [[nodiscard]] std::uint64_t inputClockHz() const noexcept { return input_clock_hz_; }
@@ -1294,7 +1295,21 @@ private:
     std::uint64_t prescaler_remainder_{0};   ///< tDTS ticks toward the next counter tick.
     std::array<TimerChannelState, channel_count> channels_{};
 
+    struct TimerChannelExtras {
+        bool break_dead_time_active{false}, idle_uses_off_state{false}, high_z{false};
+    };
+
+    struct TimerExtras {
+        std::array<TimerChannelExtras, channel_count> channels{};
+        bool break1_level{true}, break2_level{true};
+        bool break1_filtered{false}, break2_filtered{false};
+        bool break1_previous{false}, break2_previous{false};
+        bool bdtr_written{false};
+        std::uint32_t dtgf_ticks{0}, dm_index{0};
+        std::uint64_t break1_sequence{0};
+    } extra_{};
     sim::ScheduledEvent timer_event_;
+    sim::ScheduledEvent break1_event_;
     std::array<std::unique_ptr<sim::ScheduledEvent>, channel_count> dead_time_events_{};
     bool pending_update_{false};
     std::uint32_t pending_compare_mask_{0};
@@ -1377,7 +1392,7 @@ public:
 
     explicit AdcPeripheral(
         std::string name = "ADC", sim::EventLoop* event_loop = nullptr, sim::TraceRecorder* trace = nullptr );
-    ~AdcPeripheral() override;
+    ~AdcPeripheral() override = default;
 
     [[nodiscard]] mem::MemoryResult<std::uint64_t> read(
         std::uint32_t offset, mem::AccessSize size, const mem::AccessContext& context ) override;
@@ -1535,6 +1550,17 @@ private:
     std::uint32_t decimation_{1};
     std::uint64_t scan_index_{0};
     bool skip_scan_{false};
+    struct AdcModelState {
+        bool queue_active_valid{false};
+        bool queue_pending_valid{false};
+        std::uint32_t queue_pending{0U};
+        std::uint32_t awd1_consecutive{0U};
+        std::uint32_t awd1_last_channel{std::numeric_limits<std::uint32_t>::max()};
+        std::uint32_t triggered_oversample_sum{0U};
+        std::uint32_t triggered_oversample_count{0U};
+        bool triggered_oversample_sequence{false};
+        bool result_ready{false};
+    } model_{};
     sim::ScheduledEvent conversion_event_;
     std::optional<sim::SimTimeNs> next_conversion_ns_;
     std::uint64_t suspended_conversion_cycles_{0U};
