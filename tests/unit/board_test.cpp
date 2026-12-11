@@ -14,14 +14,19 @@
 namespace {
 fil::config::BoardConfig fixtureBoard() { return fil::test::fixtureBoardConfig(); }
 
+fil::sim::BoardRunOptions instructionBudget(std::uint64_t count, fil::sim::SimTimeNs duration = 0U) {
+    fil::sim::BoardRunOptions options;
+    options.max_instructions = count;
+    options.duration_ns = duration;
+    options.detect_spin = false;
+    return options;
+}
+
 TEST(BoardTest, RunsBoardToBreakpoint) {
     auto board = fil::sim::Board::load(fixtureBoard());
     EXPECT_TRUE(board.hasValue()) << "loads integrated fixture board";
     if (!board) return;
-    fil::sim::BoardRunOptions options;
-    options.max_instructions = 20;
-    options.duration_ns = 0;
-    options.detect_spin = false;
+    auto options = instructionBudget(20);
     const auto result = board.value()->run(options);
     EXPECT_TRUE(result.reason == fil::sim::BoardStopReason::breakpoint) << "runs fixture firmware to BKPT";
     EXPECT_TRUE(result.instructions == 3) << "counts fixture instructions deterministically";
@@ -41,9 +46,7 @@ TEST(BoardTest, FirmwareItmWriteEmitsTimestampedStimulusOnPort31) {
     ASSERT_TRUE(board.memory().write32(0xe0000e80U, 1U)); // ITM_TCR.ITMENA
     ASSERT_TRUE(board.memory().write32(0xe0000e00U, 1U << 31U)); // ITM_TER port 31
     ASSERT_TRUE(board.memory().write16(state.r[15], 0x8008U)); // STRH r0, [r1]
-    fil::sim::BoardRunOptions options;
-    options.max_instructions = 1;
-    options.duration_ns = 0;
+    auto options = instructionBudget(1);
     EXPECT_EQ(board.run(options).instructions, 1U);
 
     const auto runs = board.itm().takeItm();
@@ -88,10 +91,7 @@ TEST(BoardTest, StopsAtRequestedBreakpointInsidePreparedBlock) {
     const std::uint32_t stop = start + 4U; // Third instruction of the warmed block.
     const std::uint32_t base = board.value()->cpu().state().r[0];
 
-    fil::sim::BoardRunOptions options;
-    options.max_instructions = 1000U;
-    options.duration_ns = 0U;
-    options.detect_spin = false;
+    auto options = instructionBudget(1000U);
     const std::uint32_t breakpoints[]{stop};
     options.breakpoints = breakpoints;
     const auto result = board.value()->run(options);
@@ -182,6 +182,18 @@ TEST(BoardTest, OwnerNativeProgramsRebuildAfterExecutableWrites) {
 }
 
 
+void compareJitRun(fil::sim::Board& exact, fil::sim::Board& jit, fil::sim::BoardRunOptions options) {
+    options.enable_jit = false;
+    const auto reference = exact.run(options);
+    options.enable_jit = true;
+    const auto result = jit.run(options);
+    EXPECT_EQ(result.reason, reference.reason);
+    EXPECT_EQ(result.instructions, reference.instructions);
+    EXPECT_EQ(result.cycles, reference.cycles);
+    EXPECT_EQ(result.time_ns, reference.time_ns);
+    EXPECT_TRUE(fil::cpu::bitwiseEqual(jit.cpu().state(), exact.cpu().state()));
+}
+
 TEST(BoardTest, PureJitBlocksMatchExactAcrossFlashTimingChanges) {
     auto exact = fil::sim::Board::load(fixtureBoard());
     auto jit = fil::sim::Board::load(fixtureBoard());
@@ -189,24 +201,14 @@ TEST(BoardTest, PureJitBlocksMatchExactAcrossFlashTimingChanges) {
     ASSERT_TRUE(installAndWarmJitLoop(*exact.value()));
     ASSERT_TRUE(installAndWarmJitLoop(*jit.value()));
 
-    fil::sim::BoardRunOptions options;
-    options.max_instructions = 37U; // Includes branches and a partial final block.
-    options.duration_ns = 0U;
+    auto options = instructionBudget(37U); // Includes branches and a partial final block.
     // Rewrite ACR between spans to exercise generation invalidation, ART on
     // sequential fetches, taken branches, and the zero-latency fast path.
     for (const std::uint32_t acr : {4U, 4U | (1U << 8U), 2U | (1U << 9U), 0U, 3U}) {
         SCOPED_TRACE(acr);
         ASSERT_TRUE(exact.value()->memory().write32(0x40022000U, acr));
         ASSERT_TRUE(jit.value()->memory().write32(0x40022000U, acr));
-        options.enable_jit = false;
-        const auto reference = exact.value()->run(options);
-        options.enable_jit = true;
-        const auto accelerated = jit.value()->run(options);
-        EXPECT_EQ(accelerated.reason, reference.reason);
-        EXPECT_EQ(accelerated.instructions, reference.instructions);
-        EXPECT_EQ(accelerated.cycles, reference.cycles);
-        EXPECT_EQ(accelerated.time_ns, reference.time_ns);
-        EXPECT_TRUE(fil::cpu::bitwiseEqual(jit.value()->cpu().state(), exact.value()->cpu().state()));
+        compareJitRun(*exact.value(), *jit.value(), options);
     }
 }
 
@@ -220,20 +222,9 @@ TEST(BoardTest, SingleInstructionDispatchMatchesWithFlashWaits) {
     ASSERT_TRUE(installAndWarmJitLoop(*jit.value()));
     const std::uint32_t target = exact.value()->cpu().state().r[15] + 6U;
 
-    fil::sim::BoardRunOptions options;
-    options.max_instructions = 10U;
-    options.duration_ns = 0U;
+    auto options = instructionBudget(10U);
     options.stop_address = target; // Forces exact one-instruction dispatch.
-    options.enable_jit = false;
-    const auto reference = exact.value()->run(options);
-    options.enable_jit = true;
-    const auto accelerated = jit.value()->run(options);
-
-    EXPECT_EQ(accelerated.reason, reference.reason);
-    EXPECT_EQ(accelerated.instructions, reference.instructions);
-    EXPECT_EQ(accelerated.cycles, reference.cycles);
-    EXPECT_EQ(accelerated.time_ns, reference.time_ns);
-    EXPECT_TRUE(fil::cpu::bitwiseEqual(jit.value()->cpu().state(), exact.value()->cpu().state()));
+    compareJitRun(*exact.value(), *jit.value(), options);
 }
 
 TEST(BoardTest, JitPreservesScheduledEventAndDeadlineBoundaries) {
@@ -252,19 +243,9 @@ TEST(BoardTest, JitPreservesScheduledEventAndDeadlineBoundaries) {
         jit_observed = jit.value()->cpu().state().r[0];
         jit.value()->cpu().state().r[0] += 10U;
     }));
-    fil::sim::BoardRunOptions options;
-    options.max_instructions = 1'000U;
-    options.duration_ns = 1'001U;
-    options.enable_jit = false;
-    const auto reference = exact.value()->run(options);
-    options.enable_jit = true;
-    const auto result = jit.value()->run(options);
+    auto options = instructionBudget(1'000U, 1'001U);
+    compareJitRun(*exact.value(), *jit.value(), options);
     EXPECT_EQ(jit_observed, exact_observed);
-    EXPECT_EQ(result.reason, reference.reason);
-    EXPECT_EQ(result.instructions, reference.instructions);
-    EXPECT_EQ(result.cycles, reference.cycles);
-    EXPECT_EQ(result.time_ns, reference.time_ns);
-    EXPECT_TRUE(fil::cpu::bitwiseEqual(jit.value()->cpu().state(), exact.value()->cpu().state()));
 }
 
 TEST(BoardTest, JitStopsBeforeInteriorTargetAndHonorsSmallBudget) {
@@ -273,9 +254,7 @@ TEST(BoardTest, JitStopsBeforeInteriorTargetAndHonorsSmallBudget) {
         ASSERT_TRUE(board);
         ASSERT_TRUE(installAndWarmJitLoop(*board.value()));
         const auto start = board.value()->cpu().state().r[15];
-        fil::sim::BoardRunOptions options;
-        options.duration_ns = 0U;
-        options.max_instructions = stop_at_target ? 100U : 2U;
+        auto options = instructionBudget(stop_at_target ? 100U : 2U);
         options.enable_jit = true;
         if (stop_at_target) options.stop_address = start + 2U;
         const auto result = board.value()->run(options);
@@ -293,17 +272,8 @@ TEST(BoardTest, JitTimesMmioAfterCommittedAluPrefix) {
     ASSERT_TRUE(installAndWarmJitLoop(*jit.value(), true));
     ASSERT_TRUE(exact.value()->memory().write32(0xe0001000U, 1U));
     ASSERT_TRUE(jit.value()->memory().write32(0xe0001000U, 1U));
-    fil::sim::BoardRunOptions options;
-    options.max_instructions = 19U;
-    options.duration_ns = 0U;
-    options.enable_jit = false;
-    const auto reference = exact.value()->run(options);
-    options.enable_jit = true;
-    const auto result = jit.value()->run(options);
-    EXPECT_EQ(result.instructions, reference.instructions);
-    EXPECT_EQ(result.cycles, reference.cycles);
-    EXPECT_EQ(result.time_ns, reference.time_ns);
-    EXPECT_TRUE(fil::cpu::bitwiseEqual(jit.value()->cpu().state(), exact.value()->cpu().state()));
+    auto options = instructionBudget(19U);
+    compareJitRun(*exact.value(), *jit.value(), options);
     EXPECT_GT(jit.value()->cpu().state().r[2], 0U);
 }
 
@@ -316,10 +286,7 @@ TEST(BoardTest, LoopBatchingMatchesExactBoardExecution) {
     exact.value()->trace().setEnabled(false);
     batched.value()->trace().setEnabled(false);
 
-    fil::sim::BoardRunOptions exact_options;
-    exact_options.max_instructions = 10'000U;
-    exact_options.duration_ns = 0U;
-    exact_options.detect_spin = false;
+    auto exact_options = instructionBudget(10'000U);
     exact_options.enable_jit = false;
     auto batched_options = exact_options;
     batched_options.enable_jit = true;
@@ -342,9 +309,7 @@ TEST(BoardTest, SpinDetectionTakesPriorityOverBatching) {
     EXPECT_TRUE(installIdleLoop(*board.value())) << "installs idle loop for spin detection";
     board.value()->trace().setEnabled(false);
 
-    fil::sim::BoardRunOptions options;
-    options.max_instructions = 1'000U;
-    options.duration_ns = 0U;
+    auto options = instructionBudget(1'000U);
     options.detect_spin = true;
     options.spin_threshold = 20U;
     const auto result = board.value()->run(options);
@@ -356,9 +321,7 @@ TEST(BoardTest, SpinDetectionTakesPriorityOverBatching) {
 TEST(BoardTest, StopsAtRequestedAddress) {
     auto board = fil::sim::Board::load(fixtureBoard());
     if (!board) { EXPECT_TRUE(false) << "loads board for stop-address test"; return; }
-    fil::sim::BoardRunOptions options;
-    options.max_instructions = 20;
-    options.duration_ns = 0;
+    auto options = instructionBudget(20);
     options.stop_address = 0x0800000cU;
     const auto result = board.value()->run(options);
     EXPECT_TRUE(result.reason == fil::sim::BoardStopReason::target_reached) << "stops before requested PC";
@@ -369,10 +332,7 @@ TEST(BoardTest, ProducesByteIdenticalTraceForRepeatedRuns) {
     auto second = fil::sim::Board::load(fixtureBoard());
     EXPECT_TRUE(first.hasValue() && second.hasValue()) << "loads two deterministic trace boards";
     if (!first || !second) return;
-    fil::sim::BoardRunOptions options;
-    options.max_instructions = 20;
-    options.duration_ns = 0;
-    options.detect_spin = false;
+    auto options = instructionBudget(20);
     options.trace_instructions = true;
     const auto first_result = first.value()->run(options);
     const auto second_result = second.value()->run(options);
