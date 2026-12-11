@@ -37,6 +37,28 @@ auto createAdcMcu(fil::sim::EventLoop& events, fil::sim::TraceRecorder& trace,
     return mcu;
 }
 
+/** @brief Board-level fixture with one fully wired STM32G4 instance. */
+class Stm32G4Test : public ::testing::Test {
+protected:
+    void SetUp() override { recreate(); }
+
+    void recreate(const bool hse_present = true, const std::uint64_t hse_hz = 8'000'000U) {
+        auto created = fil::stm32g4::Stm32G4::create(
+            rig.events, rig.trace, rig.system, hse_present, hse_hz);
+        ASSERT_TRUE(created);
+        mcu = std::move(created).value();
+    }
+
+    void recreateAdc() {
+        auto created = createAdcMcu(rig.events, rig.trace, rig.system);
+        ASSERT_TRUE(created);
+        mcu = std::move(created).value();
+    }
+
+    fil::test::SimulationRig rig;
+    std::unique_ptr<fil::stm32g4::Stm32G4> mcu;
+};
+
 struct AdcDmaRig : fil::test::SimulationRig {
     static constexpr auto word = fil::mem::AccessSize::word;
     static constexpr std::uint32_t ram = 0x20000000U;
@@ -96,11 +118,8 @@ void expectRependsUntilCleared(fil::cortexm::SystemControl& system,
     EXPECT_FALSE(system.nextPending(0U, 0U, 0U));
 }
 
-TEST(Stm32G4Test, TimerPwmDrivesSelectedGpioAlternateFunction) {
-    fil::test::SimulationRig rig;
-    auto mcu = fil::stm32g4::Stm32G4::create(rig.events, rig.trace, rig.system);
-    ASSERT_TRUE(mcu);
-    auto& router = mcu.value()->router();
+TEST_F(Stm32G4Test, TimerPwmDrivesSelectedGpioAlternateFunction) {
+    auto& router = mcu->router();
     constexpr std::uint32_t gpioa = 0x08000000U;
     ASSERT_TRUE(router.write(0x2104cU, word, 1U, {})); // GPIOA clock
     ASSERT_TRUE(router.write(0x21058U, word, 1U, {})); // TIM2 clock
@@ -121,11 +140,8 @@ TEST(Stm32G4Test, TimerPwmDrivesSelectedGpioAlternateFunction) {
     EXPECT_EQ(router.read(gpioa + 0x10U, word, {}).value() & 1U, 0U);
 }
 
-TEST(Stm32G4Test, UsartTxWaveformAppearsOnTheSelectedAlternateFunction) {
-    fil::test::SimulationRig rig;
-    auto mcu = fil::stm32g4::Stm32G4::create(rig.events, rig.trace, rig.system);
-    ASSERT_TRUE(mcu);
-    auto& router = mcu.value()->router();
+TEST_F(Stm32G4Test, UsartTxWaveformAppearsOnTheSelectedAlternateFunction) {
+    auto& router = mcu->router();
     constexpr std::uint32_t gpioa = 0x08000000U;
     constexpr std::uint32_t usart1 = 0x13800U;
     const auto tx_high = [&] { return (router.read(gpioa + 0x10U, word, {}).value() & (1U << 9U)) != 0U; };
@@ -143,11 +159,8 @@ TEST(Stm32G4Test, UsartTxWaveformAppearsOnTheSelectedAlternateFunction) {
     EXPECT_FALSE(tx_high()); // AF0 releases the pin
 }
 
-TEST(Stm32G4Test, ApbClockDividerGateAndResetAffectOnlyWiredTimers) {
-    fil::test::SimulationRig rig;
-    auto mcu = fil::stm32g4::Stm32G4::create(rig.events, rig.trace, rig.system);
-    ASSERT_TRUE(mcu);
-    auto& router = mcu.value()->router();
+TEST_F(Stm32G4Test, ApbClockDividerGateAndResetAffectOnlyWiredTimers) {
+    auto& router = mcu->router();
     ASSERT_TRUE(router.write(0x21058U, word, 3U, {})); // TIM2EN, TIM3EN
     ASSERT_TRUE(router.write(0x0000U, word, 1U, {})); // TIM2 CEN
     ASSERT_TRUE(router.write(0x0400U, word, 1U, {})); // TIM3 CEN
@@ -169,12 +182,10 @@ TEST(Stm32G4Test, ApbClockDividerGateAndResetAffectOnlyWiredTimers) {
     EXPECT_EQ(router.read(0x0424U, word, {}).value(), 32U);
 }
 
-TEST(Stm32G4Test, QueuedTimerTriggerStartsArmedAdcAtTheUpdateTimestamp) {
-    fil::test::SimulationRig rig;
-    auto mcu = createAdcMcu(rig.events, rig.trace, rig.system);
-    ASSERT_TRUE(mcu);
-    auto& router = mcu.value()->router();
-    auto& adc = *mcu.value()->adc("ADC1");
+TEST_F(Stm32G4Test, QueuedTimerTriggerStartsArmedAdcAtTheUpdateTimestamp) {
+    recreateAdc();
+    auto& router = mcu->router();
+    auto& adc = *mcu->adc("ADC1");
     ASSERT_TRUE(router.write(0x21058U, word, 1U << 4U, {})); // TIM6 clock
     ASSERT_TRUE(router.write(0x1004U, word, 2U << 4U, {})); // MMS = update
     adc.setConversionDelay(100U);
@@ -194,16 +205,13 @@ TEST(Stm32G4Test, QueuedTimerTriggerStartsArmedAdcAtTheUpdateTimestamp) {
     EXPECT_EQ(adc.samples().front().time_ns, 10'100U);
 }
 
-TEST(Stm32G4Test, TimerUpdateQueuesTimedDmaAndResumesAfterItsGateOpens) {
-    fil::test::SimulationRig rig;
+TEST_F(Stm32G4Test, TimerUpdateQueuesTimedDmaAndResumesAfterItsGateOpens) {
     fil::mem::MemoryBus memory;
-    auto mcu = fil::stm32g4::Stm32G4::create(rig.events, rig.trace, rig.system);
-    ASSERT_TRUE(mcu);
     constexpr std::uint32_t ram = 0x20000000U;
-    auto& router = mcu.value()->router();
+    auto& router = mcu->router();
     ASSERT_TRUE(memory.mapRam(ram, 0x100U, "ram"));
     ASSERT_TRUE(memory.mapMmio(0x40000000U, 0x20000000U, router, "peripherals"));
-    mcu.value()->attachMemory(memory);
+    mcu->attachMemory(memory);
     ASSERT_TRUE(router.write(0x21048U, word, 1U, {})); // DMA1 clock
     ASSERT_TRUE(router.write(0x20800U, word, 60U, {})); // TIM2_UP request
     ASSERT_TRUE(router.write(0x2000cU, word, 1U, {})); // CNDTR
@@ -225,15 +233,12 @@ TEST(Stm32G4Test, TimerUpdateQueuesTimedDmaAndResumesAfterItsGateOpens) {
     EXPECT_EQ(router.read(0x2000cU, word, {}).value(), 0U);
 }
 
-TEST(Stm32G4Test, FlashProgramsMappedBackingOnlyAfterTheBusyInterval) {
-    fil::test::SimulationRig rig;
+TEST_F(Stm32G4Test, FlashProgramsMappedBackingOnlyAfterTheBusyInterval) {
     fil::mem::MemoryBus memory;
-    auto mcu = fil::stm32g4::Stm32G4::create(rig.events, rig.trace, rig.system);
-    ASSERT_TRUE(mcu);
     constexpr std::uint32_t flash_base = 0x08000000U;
     ASSERT_TRUE(memory.mapFlash(flash_base, 4096U, "flash"));
-    mcu.value()->attachMemory(memory);
-    auto& flash = mcu.value()->flash();
+    mcu->attachMemory(memory);
+    auto& flash = mcu->flash();
     flash.setOperationDuration(100U);
     constexpr fil::mem::AccessContext guest{fil::mem::AccessType::data_write, 0x08000100U, true};
     ASSERT_TRUE(flash.write(0x08U, word, 0x45670123U, guest));
@@ -248,7 +253,7 @@ TEST(Stm32G4Test, FlashProgramsMappedBackingOnlyAfterTheBusyInterval) {
     EXPECT_EQ(memory.read64(flash_base).value(), 0x1122334455667788ULL);
 }
 
-TEST(Stm32G4Test, AdcCommonCkmodeClocksSeparateGroupsAndHonorsPartialCcrWrites) {
+TEST_F(Stm32G4Test, AdcCommonCkmodeClocksSeparateGroupsAndHonorsPartialCcrWrites) {
     fil::sim::EventLoop events;
     fil::sim::TraceRecorder trace;
     fil::stm32g4::AdcPeripheral adc1("ADC1", &events, &trace);
@@ -339,32 +344,30 @@ TEST(Stm32G4Test, AdcCommonCkmodeClocksSeparateGroupsAndHonorsPartialCcrWrites) 
     EXPECT_EQ(gap_adc.samples().back().time_ns, 433U);
 }
 
-TEST(Stm32G4Test, AdcCommonClockTracksRccPllChanges) {
-    fil::test::SimulationRig rig;
-    auto mcu = fil::stm32g4::Stm32G4::create(rig.events, rig.trace, rig.system, true, 16'000'000U);
-    ASSERT_TRUE(mcu);
+TEST_F(Stm32G4Test, AdcCommonClockTracksRccPllChanges) {
+    recreate(true, 16'000'000U);
     constexpr auto half = fil::mem::AccessSize::halfword;
     // HSE=16 MHz, PLLM=3 (/4), PLLN=85 -> 340 MHz VCO, PLLR=00 (/2),
     // PLLREN=1 -> 170 MHz SYSCLK/HCLK (RM0440 §7.4.4; VCO must stay <=344 MHz).
     // 170 MHz needs Range-1 boost (R1MODE=0) per DS12288.
-    ASSERT_TRUE(mcu.value()->router().write(0x7080U, word, 0U, {}));
-    ASSERT_TRUE(mcu.value()->router().write(0x2100cU, word,
+    ASSERT_TRUE(mcu->router().write(0x7080U, word, 0U, {}));
+    ASSERT_TRUE(mcu->router().write(0x2100cU, word,
         3U | (3U << 4U) | (85U << 8U) | (1U << 24U) | (0U << 25U), {}));
-    ASSERT_TRUE(mcu.value()->router().write(0x21000U, word,
+    ASSERT_TRUE(mcu->router().write(0x21000U, word,
         (1U << 16U) | (1U << 24U), {}));
-    ASSERT_TRUE(mcu.value()->router().write(0x21008U, word, 3U, {}));
-    ASSERT_EQ(mcu.value()->rcc().systemClockHz(), 170'000'000U);
-    ASSERT_TRUE(mcu.value()->router().write(0x2104cU, word, 1U << 13U, {}));
-    auto* adc = mcu.value()->adc("ADC1");
+    ASSERT_TRUE(mcu->router().write(0x21008U, word, 3U, {}));
+    ASSERT_EQ(mcu->rcc().systemClockHz(), 170'000'000U);
+    ASSERT_TRUE(mcu->router().write(0x2104cU, word, 1U << 13U, {}));
+    auto* adc = mcu->adc("ADC1");
     ASSERT_NE(adc, nullptr);
-    ASSERT_TRUE(mcu.value()->router().write(0x1000030aU, half, 3U, {}));
+    ASSERT_TRUE(mcu->router().write(0x1000030aU, half, 3U, {}));
     ASSERT_TRUE(writeWords(*adc, {{0x08U, 1U}, {0x08U, 1U | (1U << 2U)}}, {}));
     ASSERT_EQ(rig.events.runDueEvents(400U).events_executed, 1U);
     ASSERT_EQ(adc->samples().size(), 1U);
     EXPECT_EQ(adc->samples().front().time_ns, 353U) << "RCC SYSCLK updates the ADC12 group, whose CKMODE=11 divides HCLK by four";
 }
 
-TEST(Stm32G4Test, Adc5RoutesItsDmaRequestAndDedicatedInterrupt) {
+TEST_F(Stm32G4Test, Adc5RoutesItsDmaRequestAndDedicatedInterrupt) {
     fil::sim::EventLoop events;
     fil::sim::TraceRecorder trace;
     trace.setEnabled(false);
@@ -398,7 +401,7 @@ TEST(Stm32G4Test, Adc5RoutesItsDmaRequestAndDedicatedInterrupt) {
     EXPECT_EQ(system.nextPending(0U, 0U, 0U), 78U) << "ADC5 asserts external IRQ62 (exception number 78), not ADC3's IRQ47";
 }
 
-TEST(Stm32G4Test, CertifiesOnlyTrustedAdcEventsAndRechecksPendingHooks) {
+TEST_F(Stm32G4Test, CertifiesOnlyTrustedAdcEventsAndRechecksPendingHooks) {
     AdcDmaRig rig;
     ASSERT_NO_FATAL_FAILURE(rig.configure());
     rig.adc->setChannelValue(0U, 321U);
@@ -442,7 +445,7 @@ INSTANTIATE_TEST_SUITE_P(Stm32G4Test, Stm32G4HookMutationTest, testing::Values(0
         return "mutation_" + std::to_string(info.param);
     });
 
-TEST(Stm32G4Test, ObservationBarrierRechecksAfterProviderReplacement) {
+TEST_F(Stm32G4Test, ObservationBarrierRechecksAfterProviderReplacement) {
     AdcDmaRig rig;
     ASSERT_NO_FATAL_FAILURE(rig.configure());
     static_cast<void>(rig.events.exchangeObservationBarrier(
@@ -461,7 +464,7 @@ TEST(Stm32G4Test, ObservationBarrierRechecksAfterProviderReplacement) {
     })) << "provider replacement during observation adds a downgrade barrier before callback";
 }
 
-TEST(Stm32G4Test, ReplacingAttachedMemoryBusInvalidatesAdcDmaLocality) {
+TEST_F(Stm32G4Test, ReplacingAttachedMemoryBusInvalidatesAdcDmaLocality) {
     fil::stm32g4::UnknownMmioDevice source_fake_peripherals("source-fake-peripherals", 0x40000000U);
     fil::mem::MemoryBus source_fake_bus;
     AdcDmaRig rig;
@@ -478,7 +481,7 @@ TEST(Stm32G4Test, ReplacingAttachedMemoryBusInvalidatesAdcDmaLocality) {
     EXPECT_EQ(rig.observations.front(), fil::sim::EventObservation::global) << "an equivalent source-fake mapping is not the trusted router MemoryBus";
 }
 
-TEST(Stm32G4Test, PartiallyConsumedAdcDmaRechecksNextDestinationRange) {
+TEST_F(Stm32G4Test, PartiallyConsumedAdcDmaRechecksNextDestinationRange) {
     AdcDmaRig rig;
     ASSERT_NO_FATAL_FAILURE(rig.configure(rig.ram + 0xffeU, 2U, 1U << 7U)); // Increment destination.
     rig.adc->setChannelValue(0U, 321U);
@@ -493,12 +496,9 @@ TEST(Stm32G4Test, PartiallyConsumedAdcDmaRechecksNextDestinationRange) {
     EXPECT_EQ(rig.observations.back(), fil::sim::EventObservation::global) << "the effective next halfword is outside RAM, despite a RAM starting address";
 }
 
-TEST(Stm32G4Test, FdcanInterruptRependsUntilSourceCleared) {
+TEST_F(Stm32G4Test, FdcanInterruptRependsUntilSourceCleared) {
     using Fdcan = fil::stm32g4::FdcanPeripheral;
-    fil::test::SimulationRig rig;
-    auto mcu = fil::stm32g4::Stm32G4::create(rig.events, rig.trace, rig.system, true);
-    ASSERT_TRUE(mcu);
-    auto* fdcan = mcu.value()->fdcan("FDCAN1");
+    auto* fdcan = mcu->fdcan("FDCAN1");
     ASSERT_NE(fdcan, nullptr);
     ASSERT_TRUE(rig.system.write(0xe100U, word, 1U << 21U, {}));
     ASSERT_TRUE(writeWords(*fdcan, {
@@ -519,11 +519,8 @@ TEST(Stm32G4Test, FdcanInterruptRependsUntilSourceCleared) {
     EXPECT_FALSE(rig.system.nextPending(0U, 0U, 0U));
 }
 
-TEST(Stm32G4Test, TimerInterruptRependsUntilSourceCleared) {
-    fil::test::SimulationRig rig;
-    auto mcu = fil::stm32g4::Stm32G4::create(rig.events, rig.trace, rig.system, true);
-    ASSERT_TRUE(mcu);
-    auto& timer = mcu.value()->router(); // TIM2 is at peripheral offset zero.
+TEST_F(Stm32G4Test, TimerInterruptRependsUntilSourceCleared) {
+    auto& timer = mcu->router(); // TIM2 is at peripheral offset zero.
     ASSERT_TRUE(rig.system.write(0xe100U, word, 1U << 28U, {}));
     ASSERT_TRUE(timer.write(0x0cU, word, 1U, {})); // DIER.UIE
     ASSERT_TRUE(timer.write(0x14U, word, 1U, {})); // EGR.UG
@@ -532,11 +529,8 @@ TEST(Stm32G4Test, TimerInterruptRependsUntilSourceCleared) {
     });
 }
 
-TEST(Stm32G4Test, UsartInterruptStopsRependingAfterReceiveConsumed) {
-    fil::test::SimulationRig rig;
-    auto mcu = fil::stm32g4::Stm32G4::create(rig.events, rig.trace, rig.system);
-    ASSERT_TRUE(mcu);
-    auto* usart = mcu.value()->usart("USART1");
+TEST_F(Stm32G4Test, UsartInterruptStopsRependingAfterReceiveConsumed) {
+    auto* usart = mcu->usart("USART1");
     ASSERT_NE(usart, nullptr);
     ASSERT_TRUE(rig.system.write(0xe104U, word, 1U << 5U, {}));
     ASSERT_TRUE(usart->write(0U, word, 1U | (1U << 5U), {}));
@@ -549,11 +543,8 @@ TEST(Stm32G4Test, UsartInterruptStopsRependingAfterReceiveConsumed) {
     });
 }
 
-TEST(Stm32G4Test, SharedTimerIrqRemainsAssertedUntilAllSourcesClear) {
-    fil::test::SimulationRig rig;
-    auto mcu = fil::stm32g4::Stm32G4::create(rig.events, rig.trace, rig.system);
-    ASSERT_TRUE(mcu);
-    auto& router = mcu.value()->router();
+TEST_F(Stm32G4Test, SharedTimerIrqRemainsAssertedUntilAllSourcesClear) {
+    auto& router = mcu->router();
     ASSERT_TRUE(rig.system.write(0xe100U, word, 1U << 25U, {}));
     // TIM1 update and TIM16 share IRQ25. Both have UIE/UIF set.
     for (const std::uint32_t base : {0x12c00U, 0x14400U}) {
@@ -571,17 +562,14 @@ TEST(Stm32G4Test, SharedTimerIrqRemainsAssertedUntilAllSourcesClear) {
     ASSERT_TRUE(router.write(0x1440cU, word, 1U, {})); // UIF still set: assert again.
     EXPECT_EQ(rig.system.nextPending(0U, 0U, 0U), 41U);
     rig.system.enter(41U);
-    mcu.value()->reset();
+    mcu->reset();
     rig.system.leave(41U);
     EXPECT_FALSE(rig.system.nextPending(0U, 0U, 0U));
 }
 
-TEST(Stm32G4Test, FdcanInterruptLineRoutingAndDisableUpdateNvicLevels) {
+TEST_F(Stm32G4Test, FdcanInterruptLineRoutingAndDisableUpdateNvicLevels) {
     using Fdcan = fil::stm32g4::FdcanPeripheral;
-    fil::test::SimulationRig rig;
-    auto mcu = fil::stm32g4::Stm32G4::create(rig.events, rig.trace, rig.system);
-    ASSERT_TRUE(mcu);
-    auto* fdcan = mcu.value()->fdcan("FDCAN1");
+    auto* fdcan = mcu->fdcan("FDCAN1");
     ASSERT_NE(fdcan, nullptr);
     ASSERT_TRUE(rig.system.write(0xe100U, word, (1U << 21U) | (1U << 22U), {}));
     ASSERT_TRUE(writeWords(*fdcan, {
@@ -604,54 +592,48 @@ TEST(Stm32G4Test, FdcanInterruptLineRoutingAndDisableUpdateNvicLevels) {
     EXPECT_FALSE(rig.system.nextPending(0U, 0U, 0U));
 }
 
-TEST(Stm32G4Test, ResetDoesNotRelatchStaleSharedInterruptSources) {
-    fil::test::SimulationRig rig;
-    auto mcu = fil::stm32g4::Stm32G4::create(rig.events, rig.trace, rig.system);
-    ASSERT_TRUE(mcu);
+TEST_F(Stm32G4Test, ResetDoesNotRelatchStaleSharedInterruptSources) {
     for (const std::uint32_t base : {0x12c00U, 0x14400U}) {
-        ASSERT_TRUE(mcu.value()->router().write(base + 0x0cU, word, 1U, {}));
-        ASSERT_TRUE(mcu.value()->router().write(base + 0x14U, word, 1U, {}));
+        ASSERT_TRUE(mcu->router().write(base + 0x0cU, word, 1U, {}));
+        ASSERT_TRUE(mcu->router().write(base + 0x14U, word, 1U, {}));
     }
     // Board::reset resets SystemControl before the peripherals.
     rig.system.reset(0x08000000U);
-    mcu.value()->reset();
+    mcu->reset();
     ASSERT_TRUE(rig.system.write(0xe100U, word, 1U << 25U, {}));
     EXPECT_FALSE(rig.system.hasEnabledPending());
     EXPECT_FALSE(rig.system.nextPending(0U, 0U, 0U));
 }
 
-TEST(Stm32G4Test, DestructionDeassertsPeripheralInterruptLines) {
-    fil::test::SimulationRig rig;
-    auto mcu = fil::stm32g4::Stm32G4::create(rig.events, rig.trace, rig.system);
-    ASSERT_TRUE(mcu);
+TEST_F(Stm32G4Test, DestructionDeassertsPeripheralInterruptLines) {
     ASSERT_TRUE(rig.system.write(0xe100U, word, 1U << 28U, {}));
-    ASSERT_TRUE(mcu.value()->router().write(0x0cU, word, 1U, {}));
-    ASSERT_TRUE(mcu.value()->router().write(0x14U, word, 1U, {}));
+    ASSERT_TRUE(mcu->router().write(0x0cU, word, 1U, {}));
+    ASSERT_TRUE(mcu->router().write(0x14U, word, 1U, {}));
     ASSERT_EQ(rig.system.nextPending(0U, 0U, 0U), 44U);
     rig.system.enter(44U);
-    mcu.value().reset();
+    mcu->reset();
     rig.system.leave(44U);
     EXPECT_FALSE(rig.system.hasEnabledPending());
     EXPECT_FALSE(rig.system.nextPending(0U, 0U, 0U));
 }
 
-TEST(Stm32G4Test, RoutesIntegratedPeripherals) {
-    fil::test::SimulationRig rig;
-    auto mcu = fil::stm32g4::Stm32G4::create(rig.events, rig.trace, rig.system, true, 16'000'000U);
-    EXPECT_TRUE(mcu.hasValue()) << "constructs integrated STM32G4 peripheral map";
+TEST_F(Stm32G4Test, RoutesIntegratedPeripherals) {
+    recreate(true, 16'000'000U);
+    EXPECT_TRUE(mcu) << "constructs integrated STM32G4 peripheral map";
     if (!mcu) return;
 
-    EXPECT_TRUE(mcu.value()->adc("ADC1")->sampleHistoryEnabled()) << "integrated ADC diagnostics default to enabled";
-    mcu.value()->setAdcDiagnosticsEnabled(false);
-    EXPECT_TRUE(!mcu.value()->adc("ADC1")->sampleHistoryEnabled() &&
-                !mcu.value()->adc("ADC4")->sampleHistoryEnabled()) << "integrated ADC diagnostics toggle applies to every ADC";
+    EXPECT_TRUE(mcu->adc("ADC1")->sampleHistoryEnabled()) << "integrated ADC diagnostics default to enabled";
+    mcu->setAdcDiagnosticsEnabled(false);
+    EXPECT_TRUE(!mcu->adc("ADC1")->sampleHistoryEnabled() &&
+                !mcu->adc("ADC4")->sampleHistoryEnabled()) << "integrated ADC diagnostics toggle applies to every ADC";
 
-    auto rcc_write = mcu.value()->router().write(0x00021000U, word, 1U << 8U, {});
-    auto rcc_read = mcu.value()->router().read(0x00021000U, word, {});
+    auto rcc_write = mcu->router().write(0x00021000U, word, 1U << 8U, {});
+    auto rcc_read = mcu->router().read(0x00021000U, word, {});
     EXPECT_TRUE(rcc_write && rcc_read && (rcc_read.value() & (1U << 10U)) != 0) << "routes RCC and asserts HSI ready";
-    auto hse_enable = mcu.value()->router().write(0x00021000U, word, 1U << 16U, {});
-    auto hse_select = mcu.value()->router().write(0x00021008U, word, 2U, {});
-    EXPECT_TRUE(hse_enable && hse_select && mcu.value()->rcc().systemClockHz() == 16'000'000U) << "uses the configured HSE frequency";
+    auto hse_enable = mcu->router().write(0x00021000U, word, 1U << 16U, {});
+    auto hse_select = mcu->router().write(0x00021008U, word, 2U, {});
+    EXPECT_TRUE(hse_enable && hse_select && mcu->rcc().systemClockHz() == 16'000'000U)
+        << "uses the configured HSE frequency";
 
     fil::config::BoardConfig board;
     board.gpio.push_back({"PB7", "output", false, true});
@@ -659,35 +641,32 @@ TEST(Stm32G4Test, RoutesIntegratedPeripherals) {
     const auto uart_log = directory.root() / "uart.bin";
     board.usart.push_back({"USART1", uart_log, {0x42U}});
     board.spi.push_back({"SPI1", "echo"});
-    EXPECT_TRUE(mcu.value()->configure(board).hasValue()) << "applies board device configuration";
-    auto gpio_write = mcu.value()->router().write(0x08000418U, word, 1U << 7U, {});
-    EXPECT_TRUE(gpio_write && mcu.value()->gpio("GPIOB")->output(7)) << "routes GPIO BSRR side effect";
-    auto uart_read = mcu.value()->router().read(0x00013824U, word, {});
+    EXPECT_TRUE(mcu->configure(board).hasValue()) << "applies board device configuration";
+    auto gpio_write = mcu->router().write(0x08000418U, word, 1U << 7U, {});
+    EXPECT_TRUE(gpio_write && mcu->gpio("GPIOB")->output(7)) << "routes GPIO BSRR side effect";
+    auto uart_read = mcu->router().read(0x00013824U, word, {});
     EXPECT_TRUE(uart_read && (uart_read.value() & 0xffU) == 0x42U) << "routes scripted USART RX byte";
-    auto uart_write = mcu.value()->router().write(0x00013828U, word, 0x5aU, {});
+    auto uart_write = mcu->router().write(0x00013828U, word, 0x5aU, {});
     std::ifstream uart_input(uart_log, std::ios::binary);
     const std::int32_t logged_byte = uart_input.get();
     EXPECT_TRUE(uart_write && logged_byte == 0x5a) << "writes configured USART TX byte log";
-    auto fdcan_read = mcu.value()->router().read(fil::stm32g4::FdcanPeripheral::baseAddresses[0] - 0x40000000U +
+    auto fdcan_read = mcu->router().read(fil::stm32g4::FdcanPeripheral::baseAddresses[0] - 0x40000000U +
                                                      fil::stm32g4::FdcanPeripheral::cccrOffset,
                                                  word, {});
-    EXPECT_TRUE(fdcan_read && mcu.value()->fdcan("FDCAN1") != nullptr) << "routes and exposes FDCAN controllers";
+    EXPECT_TRUE(fdcan_read && mcu->fdcan("FDCAN1") != nullptr) << "routes and exposes FDCAN controllers";
     auto ram_write =
-        mcu.value()->router().write(fil::stm32g4::FdcanMessageRam::baseAddress - 0x40000000U, word, 0x12345678U, {});
-    auto ram_read = mcu.value()->router().read(fil::stm32g4::FdcanMessageRam::baseAddress - 0x40000000U, word, {});
+        mcu->router().write(fil::stm32g4::FdcanMessageRam::baseAddress - 0x40000000U, word, 0x12345678U, {});
+    auto ram_read = mcu->router().read(fil::stm32g4::FdcanMessageRam::baseAddress - 0x40000000U, word, {});
     EXPECT_TRUE(ram_write && ram_read && ram_read.value() == 0x12345678U) << "routes shared FDCAN message RAM";
 }
 
-TEST(Stm32G4Test, ExtiRoutesGpioEdgeToNvic) {
-    fil::test::SimulationRig rig;
-    auto mcu = fil::stm32g4::Stm32G4::create(rig.events, rig.trace, rig.system);
-    ASSERT_TRUE(mcu);
+TEST_F(Stm32G4Test, ExtiRoutesGpioEdgeToNvic) {
     // Enable EXTI0 NVIC line and route EXTI0 to PB via SYSCFG EXTICR1.
     ASSERT_TRUE(rig.system.write(0xe100U, word, 1U << 6U, {}));
-    ASSERT_TRUE(mcu.value()->router().write(0x00010008U, word, 0x1U, {}));
-    ASSERT_TRUE(mcu.value()->router().write(0x00010400U, word, 1U << 0U, {})); // IMR1.IM0
-    ASSERT_TRUE(mcu.value()->router().write(0x00010408U, word, 1U << 0U, {})); // RTSR1.RT0
-    auto* gpiob = mcu.value()->gpio("GPIOB");
+    ASSERT_TRUE(mcu->router().write(0x00010008U, word, 0x1U, {}));
+    ASSERT_TRUE(mcu->router().write(0x00010400U, word, 1U << 0U, {})); // IMR1.IM0
+    ASSERT_TRUE(mcu->router().write(0x00010408U, word, 1U << 0U, {})); // RTSR1.RT0
+    auto* gpiob = mcu->gpio("GPIOB");
     ASSERT_NE(gpiob, nullptr);
     ASSERT_TRUE(gpiob->write(0x00U, word, 0U, {})); // PB0 digital input.
     gpiob->setInput(0, false);
@@ -696,48 +675,42 @@ TEST(Stm32G4Test, ExtiRoutesGpioEdgeToNvic) {
     EXPECT_EQ(rig.system.nextPending(0U, 0U, 0U), 22U); // 16+6
     rig.system.enter(22U);
     // Clear PR1.PIF0 like dashboard EXTI0_IRQHandler does.
-    ASSERT_TRUE(mcu.value()->router().write(0x00010414U, word, 1U << 0U, {}));
+    ASSERT_TRUE(mcu->router().write(0x00010414U, word, 1U << 0U, {}));
     rig.system.leave(22U);
     EXPECT_FALSE(rig.system.hasEnabledPending());
 }
 
-TEST(Stm32G4Test, ExtiIgnoresUnroutedPortAndFallingWithoutTrigger) {
-    fil::test::SimulationRig rig;
-    auto mcu = fil::stm32g4::Stm32G4::create(rig.events, rig.trace, rig.system);
-    ASSERT_TRUE(mcu);
+TEST_F(Stm32G4Test, ExtiIgnoresUnroutedPortAndFallingWithoutTrigger) {
     ASSERT_TRUE(rig.system.write(0xe100U, word, 1U << 6U, {}));
     // Default SYSCFG routes EXTI0 to PA; PB0 edge must not pend.
-    ASSERT_TRUE(mcu.value()->router().write(0x00010400U, word, 1U << 0U, {}));
-    ASSERT_TRUE(mcu.value()->router().write(0x00010408U, word, 1U << 0U, {}));
-    auto* gpiob = mcu.value()->gpio("GPIOB");
+    ASSERT_TRUE(mcu->router().write(0x00010400U, word, 1U << 0U, {}));
+    ASSERT_TRUE(mcu->router().write(0x00010408U, word, 1U << 0U, {}));
+    auto* gpiob = mcu->gpio("GPIOB");
     ASSERT_NE(gpiob, nullptr);
     ASSERT_TRUE(gpiob->write(0x00U, word, 0U, {})); // PB0 digital input.
     gpiob->setInput(0, false);
     gpiob->setInput(0, true);
     EXPECT_FALSE(rig.system.hasEnabledPending());
     // Route to PB but only rising armed; falling edge must not pend.
-    ASSERT_TRUE(mcu.value()->router().write(0x00010008U, word, 0x1U, {}));
+    ASSERT_TRUE(mcu->router().write(0x00010008U, word, 0x1U, {}));
     gpiob->setInput(0, true);
     gpiob->setInput(0, false); // Falling with only RTSR set.
     EXPECT_FALSE(rig.system.hasEnabledPending());
     // Arm falling too; now falling pends.
-    ASSERT_TRUE(mcu.value()->router().write(0x0001040cU, word, 1U << 0U, {}));
+    ASSERT_TRUE(mcu->router().write(0x0001040cU, word, 1U << 0U, {}));
     gpiob->setInput(0, true);
     gpiob->setInput(0, false);
     EXPECT_TRUE(rig.system.hasEnabledPending());
 }
 
-TEST(Stm32G4Test, ExtiSharedLinesOrIntoSingleIrq) {
-    fil::test::SimulationRig rig;
-    auto mcu = fil::stm32g4::Stm32G4::create(rig.events, rig.trace, rig.system);
-    ASSERT_TRUE(mcu);
+TEST_F(Stm32G4Test, ExtiSharedLinesOrIntoSingleIrq) {
     ASSERT_TRUE(rig.system.write(0xe100U, word, 1U << 23U, {})); // EXTI9_5.
     // Route EXTI5 to PA (default), EXTI6 to PC via EXTICR2.
-    ASSERT_TRUE(mcu.value()->router().write(0x0001000cU, word, 0x2U << 8U, {}));
-    ASSERT_TRUE(mcu.value()->router().write(0x00010400U, word, (1U << 5U) | (1U << 6U), {}));
-    ASSERT_TRUE(mcu.value()->router().write(0x00010408U, word, (1U << 5U) | (1U << 6U), {}));
-    auto* gpioa = mcu.value()->gpio("GPIOA");
-    auto* gpioc = mcu.value()->gpio("GPIOC");
+    ASSERT_TRUE(mcu->router().write(0x0001000cU, word, 0x2U << 8U, {}));
+    ASSERT_TRUE(mcu->router().write(0x00010400U, word, (1U << 5U) | (1U << 6U), {}));
+    ASSERT_TRUE(mcu->router().write(0x00010408U, word, (1U << 5U) | (1U << 6U), {}));
+    auto* gpioa = mcu->gpio("GPIOA");
+    auto* gpioc = mcu->gpio("GPIOC");
     ASSERT_NE(gpioa, nullptr);
     ASSERT_NE(gpioc, nullptr);
     ASSERT_TRUE(gpioa->write(0x00U, word, 0U, {})); // PA5 digital input.
@@ -748,12 +721,12 @@ TEST(Stm32G4Test, ExtiSharedLinesOrIntoSingleIrq) {
     EXPECT_EQ(rig.system.nextPending(0U, 0U, 0U), 39U); // 16+23
     gpioc->setInput(6, true);
     rig.system.enter(39U);
-    ASSERT_TRUE(mcu.value()->router().write(0x00010414U, word, 1U << 5U, {}));
+    ASSERT_TRUE(mcu->router().write(0x00010414U, word, 1U << 5U, {}));
     rig.system.leave(39U);
     // EXTI6 still pending, shared IRQ remains asserted.
     EXPECT_EQ(rig.system.nextPending(0U, 0U, 0U), 39U);
     rig.system.enter(39U);
-    ASSERT_TRUE(mcu.value()->router().write(0x00010414U, word, 1U << 6U, {}));
+    ASSERT_TRUE(mcu->router().write(0x00010414U, word, 1U << 6U, {}));
     rig.system.leave(39U);
     EXPECT_FALSE(rig.system.hasEnabledPending());
 }
@@ -832,7 +805,7 @@ INSTANTIATE_TEST_SUITE_P(Stm32G4Test, Stm32G4ExtiRouteTest, testing::ValuesIn(ex
         return "pin_" + std::to_string(info.param.first) + "_output_" + std::to_string(info.param.second);
     });
 
-TEST(Stm32G4Test, IntegratedUsartAndSpiTransfersReachDmaThroughDmamux) {
+TEST_F(Stm32G4Test, IntegratedUsartAndSpiTransfersReachDmaThroughDmamux) {
     fil::sim::EventLoop loop;
     fil::sim::TraceRecorder trace;
     trace.setEnabled(false);
@@ -881,7 +854,7 @@ TEST(Stm32G4Test, IntegratedUsartAndSpiTransfersReachDmaThroughDmamux) {
     EXPECT_EQ(received.value(), 0xa5U);
 }
 
-TEST(Stm32G4Test, ExtiSoftwareTriggerW1SAndSelectivePendingClear) {
+TEST_F(Stm32G4Test, ExtiSoftwareTriggerW1SAndSelectivePendingClear) {
     fil::stm32g4::ExtiPeripheral exti;
     std::vector<std::pair<std::uint32_t, bool>> levels;
     exti.setInterruptLevelCallback([&](std::uint32_t line, bool level) { levels.emplace_back(line, level); });
