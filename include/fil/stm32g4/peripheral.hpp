@@ -440,9 +440,6 @@ private:
     void updateAdcClocks(bool force_callback = false);
     void updateAdcResets();
     void recomputeClockGraph();
-    void updateClockGates(std::uint32_t word_offset, std::uint32_t value);
-    void updatePeripheralResets(std::uint32_t word_offset, std::uint32_t previous, std::uint32_t value);
-    void applyCsrWrite(std::uint32_t previous, std::uint32_t value, std::uint32_t write_mask);
     void updateOscillatorTransitions(std::uint32_t word_offset, std::uint32_t previous, std::uint32_t value);
     void setOscillatorEnabled(Oscillator& oscillator, bool enabled);
     void setOscillatorReady(Oscillator& oscillator, bool ready);
@@ -450,13 +447,6 @@ private:
     void diagnoseClock(std::uint32_t offset, std::uint32_t value, std::string reason);
     [[nodiscard]] std::uint64_t pllClockHz() const noexcept;
     [[nodiscard]] std::uint64_t pllQClockHz() const noexcept;
-    [[nodiscard]] std::uint64_t hclkClockHz() const noexcept;
-    [[nodiscard]] std::uint64_t apbClockHz(std::uint32_t ppre_field) const noexcept;
-    [[nodiscard]] std::uint64_t timerClockHz(std::uint32_t ppre_field) const noexcept;
-    [[nodiscard]] std::uint64_t usartClockHz(std::uint32_t instance) const noexcept;
-    [[nodiscard]] std::uint64_t fdcanClockHz() const noexcept;
-    [[nodiscard]] std::uint64_t usbClockHz() const noexcept;
-    [[nodiscard]] std::uint64_t rtcClockHz() const noexcept;
     [[nodiscard]] std::uint64_t adcKernelClockHz(std::uint32_t selector) const noexcept;
 
     bool hse_present_{true};
@@ -615,7 +605,6 @@ private:
     void startOperation(Operation operation, std::uint32_t control);
     /** @brief Applies the backing effect, updates SR and drops BSY. */
     void completeOperation();
-    void cancelOperation() noexcept;
     /** @brief Starts a data-backed program of one aligned doubleword. */
     void beginProgram(std::uint32_t address, std::uint64_t data);
     /** @brief Records a programming validation/sequence error and clears staging. */
@@ -977,7 +966,6 @@ private:
         bool is_break{false};
     };
 
-    void refillRx();
     void updateStatus();
     void updateRts();
     void signalInterruptIfEnabled();
@@ -985,8 +973,6 @@ private:
     void scheduleIdle();
 
     [[nodiscard]] std::uint32_t dataBits() const noexcept;
-    [[nodiscard]] std::uint32_t stopTenths() const noexcept;
-    [[nodiscard]] std::uint32_t frameTenths() const noexcept;
     [[nodiscard]] std::uint64_t durationForTenths(std::uint32_t tenths) const noexcept;
     [[nodiscard]] bool canTransmit() const noexcept;
     void beginTimedTx(std::uint8_t byte, sim::SimTimeNs now);
@@ -1008,7 +994,6 @@ private:
     void txLineEvent(sim::SimTimeNs now);
     void scheduleRxLineSample(std::uint64_t at_ns);
     void rxLineEvent(sim::SimTimeNs now);
-    void deliverLineRx(std::uint32_t data, std::uint32_t error_flags);
 
     std::deque<std::uint8_t> rx_queue_;
     std::deque<TimedRxByte> rx_scheduled_;
@@ -1654,19 +1639,14 @@ private:
     };
 
     void transferWord(std::uint32_t value, std::uint32_t write_mask);
-    void enqueueTimedWord(std::uint32_t value, std::uint32_t write_mask);
     void startNextFrame(sim::SimTimeNs now);
     void scheduleEdge(std::uint64_t at_ns);
     void edgeEvent(sim::SimTimeNs now);
     void completeFrame(sim::SimTimeNs now);
     void cancelFrame() noexcept;
-    void pauseFrameClock(sim::SimTimeNs now);
-    void resumeFrameClock(sim::SimTimeNs now);
     void updateStatus();
     void signalRequests();
     void updateNss(bool asserted);
-    [[nodiscard]] std::uint8_t crcUpdate(std::uint8_t crc, std::uint8_t byte) const noexcept;
-    [[nodiscard]] bool slaveSelected() const noexcept;
 
     std::deque<std::uint8_t> receive_bytes_;
     std::deque<QueuedFrame> tx_frames_;
@@ -1780,24 +1760,13 @@ private:
 
     void startTransaction(bool read, std::uint16_t address, bool ten_bit, bool autoend, bool reload);
     void scheduleEvent(std::uint64_t at_ns);
-    void pausePhaseClock(sim::SimTimeNs now);
-    void resumePhaseClock(sim::SimTimeNs now);
     void processDeadline(sim::SimTimeNs now);
-    void beginAddressPhase(sim::SimTimeNs now);
-    void completeAddressPhase(sim::SimTimeNs now);
-    void beginWritePhase(sim::SimTimeNs now);
-    void completeWritePhase(sim::SimTimeNs now);
-    void beginReadPhase(sim::SimTimeNs now);
-    void completeReadPhase(sim::SimTimeNs now);
     void scheduleStop(sim::SimTimeNs now);
     void finishTransaction(sim::SimTimeNs now, bool generate_stop);
-    void rememberReadData();
-    [[nodiscard]] sim::SimTimeNs takeStretch() noexcept;
     [[nodiscard]] sim::SimTimeNs phaseDurationNs() noexcept;
     void signalInterrupts();
     void signalDmaRequests();
     void updateStatus();
-    [[nodiscard]] bool targetMatches(std::uint16_t address, bool ten_bit) const noexcept;
 
     std::uint64_t input_clock_hz_{16'000'000U};
     bool clock_enabled_{true};
