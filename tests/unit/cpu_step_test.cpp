@@ -67,15 +67,13 @@ void prepare(fil::cpu::CortexM4& cpu, const std::uint32_t pc = flash_base) {
 /** @brief Basic executable-flash/RAM CPU fixture with a prepared core. */
 class CpuStepTest : public ::testing::Test {
 protected:
-    void SetUp() override {
-        EXPECT_TRUE(bus.mapRom(flash_base, 256U, "cpu-test-flash").hasValue()) << "maps executable test flash";
-        EXPECT_TRUE(bus.mapRam(ram_base, 256, "cpu-test-ram").hasValue()) << "maps CPU test RAM";
-        prepare(cpu);
+    void SetUp() override { prepare(cpu); }
+
+    bool load(std::initializer_list<std::uint16_t> code) {
+        return bus.loadBytes(flash_base, halfwords(code)).hasValue();
     }
 
-    void load(const std::initializer_list<std::uint16_t> code) { ASSERT_TRUE(bus.loadBytes(flash_base, halfwords(code)).hasValue()); }
-
-    fil::mem::MemoryBus bus;
+    fil::mem::MemoryBus bus = basicBus();
     fil::cpu::CortexM4 cpu{bus};
 };
 
@@ -153,7 +151,7 @@ TEST_F(CpuStepTest, StrdStoresRepeatedSourceRegisterTwice) {
 // Spec: DDI0403 A7.7.96 MOVT: writes imm16 to bits 31:16 and preserves
 // bits 15:0 of the destination register.
 TEST_F(CpuStepTest, ExecutesMovtAndPreservesLowHalfword) {
-    load({0xf2c1U, 0x2034U});
+    ASSERT_TRUE(load({0xf2c1U, 0x2034U}));
     cpu.state().r[0] = 0x00001c0cU;
     const auto result = cpu.stepFast();
     EXPECT_EQ(result.reason, fil::cpu::StopReason::step_complete);
@@ -226,7 +224,7 @@ TEST_F(CpuStepTest, RunsFromMaterializedElfResetVector) {
 // instruction is two halfwords and advances PC by 4. NOP is A7.7.99; MOVW is
 // A7.7.97.
 TEST_F(CpuStepTest, FetchesSixteenAndThirtyTwoBitInstructions) {
-    load({0xbf00U, 0xf241U, 0x2034U});
+    ASSERT_TRUE(load({0xbf00U, 0xf241U, 0x2034U}));
 
     const auto narrow = cpu.step();
     EXPECT_TRUE(narrow.reason == fil::cpu::StopReason::step_complete) << "steps a 16-bit NOP";
@@ -262,7 +260,7 @@ TEST_F(CpuStepTest, InvalidatesDecodedInstructionsAfterExecutableWrites) {
 TEST_F(CpuStepTest, YieldsAndRestartsBeforeSharedMmio) {
     SharedMmio device;
     EXPECT_TRUE(bus.mapMmio(0x40000000U, 0x100U, device, "shared").hasValue()) << "maps shared MMIO store fixture";
-    load({0x6008U});
+    ASSERT_TRUE(load({0x6008U}));
     cpu.state().r[0] = 0x12345678U;
     cpu.state().r[1] = 0x40000000U;
 
@@ -325,7 +323,7 @@ TEST_F(CpuStepTest, ReportsDecoderAndFetchFailuresWithoutLosingPc) {
 // BL, BX, BKPT); PUSH/POP use ascending register order (A7.7.104/A7.7.100).
 // MODEL CONTRACT: instruction-count accounting for the BKPT stop.
 TEST_F(CpuStepTest, RunsSyntheticStartupSliceToBreakpoint) {
-    load({
+    ASSERT_TRUE(load({
         0x2005U,             // movs r0, #5
         0x2103U,             // movs r1, #3
         0x1842U,             // adds r2, r0, r1
@@ -340,7 +338,7 @@ TEST_F(CpuStepTest, RunsSyntheticStartupSliceToBreakpoint) {
         0xbe00U,             // bkpt #0
         0x3701U,             // subroutine: adds r7, #1
         0x4770U,             // bx lr
-    });
+    }));
     const auto initial_sp = cpu.state().activeSp();
 
     const auto result = cpu.run(32);
@@ -357,12 +355,12 @@ TEST_F(CpuStepTest, RunsSyntheticStartupSliceToBreakpoint) {
 // MODEL CONTRACT (spec-undefined): suppress_loop_observation is a simulator
 // loop-proof hint; BL and BX behavior is DDI0403 A7.7.18/A7.7.20.
 TEST_F(CpuStepTest, MarksCallsAndReturnsAsLoopProofBarriers) {
-    load({
+    ASSERT_TRUE(load({
         0xf000U, 0xf801U, // bl subroutine (+2)
         0xbe00U,          // bkpt #0
         0x3001U,          // subroutine: adds r0, #1
         0x4770U,          // bx lr
-    });
+    }));
 
     const auto call = cpu.stepFast();
     const auto body = cpu.stepFast();
@@ -379,13 +377,13 @@ TEST_F(CpuStepTest, MarksCallsAndReturnsAsLoopProofBarriers) {
 // POP {pc}: loads PC from the stack, requires bit0=1 and clears it for the
 // branch target (A5.1.1).
 TEST_F(CpuStepTest, ExecutesLoadStoreWidthsAndPcPop) {
-    load({
+    ASSERT_TRUE(load({
         0x70caU, // strb r2, [r1, #3]
         0x78cbU, // ldrb r3, [r1, #3]
         0x808aU, // strh r2, [r1, #4]
         0x888cU, // ldrh r4, [r1, #4]
         0xbd00U, // pop {pc}
-    });
+    }));
     cpu.state().r[1] = ram_base;
     cpu.state().r[2] = 0x1234abcdU;
     const auto return_word = halfwords({0x0021U, 0x0800U});
@@ -453,12 +451,12 @@ TEST_F(CpuStepTest, BoundedRunAndDataFaultsAreStructured) {
 // ITSTATE; the following instruction is skipped when its condition is false,
 // and ITSTATE advances. VLDMEQ A7.7.242 does not access memory when skipped.
 TEST_F(CpuStepTest, ItAlwaysInstallsConditionBeforeConditionalVfpContextTransfer) {
-    load({
+    ASSERT_TRUE(load({
         0xf01eU, 0x0f10U, // tst.w lr, #16
         0xbf08U,          // it eq
         0xecb0U, 0x8a10U, // vldmiaeq r0!, {s16-s31}
         0xbf00U,
-    });
+    }));
     cpu.state().r[0] = ram_base + 0x40U;
     cpu.state().r[14] = 0xfffffffdU;
 
@@ -476,7 +474,7 @@ TEST_F(CpuStepTest, ItAlwaysInstallsConditionBeforeConditionalVfpContextTransfer
 // MOV.W shifted register, LSL.W register, UDIV, MLS, MUL, CLZ, BFC, UBFX,
 // MLA, UMULL, ADDW. Results follow the architectural pseudocode.
 TEST_F(CpuStepTest, ExecutesRealWideAluMultiplyAndBitfieldEncodings) {
-    load({
+    ASSERT_TRUE(load({
         0xf443U, 0x0370U, // orr.w r3, r3, #0x00f00000
         0xebb6U, 0x0fa5U, // cmp.w r6, r5, asr #2
         0xea4fU, 0x0c93U, // mov.w ip, r3, lsr #2
@@ -490,7 +488,7 @@ TEST_F(CpuStepTest, ExecutesRealWideAluMultiplyAndBitfieldEncodings) {
         0xfb01U, 0x3002U, // mla r0, r1, r2, r3
         0xfba1U, 0x1303U, // umull r1, r3, r1, r3
         0xf602U, 0x420cU, // addw r2, r2, #0xc0c
-    });
+    }));
 
     cpu.state().r[3] = 0x123U;
     EXPECT_TRUE(cpu.step().reason == fil::cpu::StopReason::step_complete) << "executes ORR.W modified immediate";
@@ -555,7 +553,7 @@ TEST_F(CpuStepTest, ExecutesRealWideAluMultiplyAndBitfieldEncodings) {
 // writeback; A7.7.53 LDRD; A7.7.243 VSTMDB / A7.7.240 VLDMIA with s16-s31
 // (D=16, 16 singles = 64 bytes).
 TEST_F(CpuStepTest, ExecutesExtendDoublewordAndVfpContextTransfers) {
-    load({
+    ASSERT_TRUE(load({
         0xb2f6U,             // uxtb r6, r6
         0xb264U,             // sxtb r4, r4
         0xfa1fU, 0xfc8cU,    // uxth.w ip, ip
@@ -563,7 +561,7 @@ TEST_F(CpuStepTest, ExecutesExtendDoublewordAndVfpContextTransfers) {
         0xe9ddU, 0x2302U,    // ldrd r2, r3, [sp, #8]
         0xed20U, 0x8a10U,    // vstmdb r0!, {s16-s31}
         0xecb0U, 0x8a10U,    // vldmia r0!, {s16-s31}
-    });
+    }));
     cpu.state().r[6] = 0x123456feU;
     cpu.state().r[4] = 0x80U;
     cpu.state().r[12] = 0x12345678U;
@@ -603,7 +601,7 @@ TEST_F(CpuStepTest, ExecutesExtendDoublewordAndVfpContextTransfers) {
 // A7.7.20 BX with EXC_RETURN (B1.5.8). Barriers order memory, not registers;
 // a functional model may treat them as no-ops.
 TEST_F(CpuStepTest, ExecutesSystemInstructionsAndRaisesConsumableMarkers) {
-    load({
+    ASSERT_TRUE(load({
         0xf3efU, 0x8305U, // mrs r3, IPSR
         0xf383U, 0x8811U, // msr BASEPRI, r3
         0xf380U, 0x8809U, // msr PSP, r0
@@ -616,7 +614,7 @@ TEST_F(CpuStepTest, ExecutesSystemInstructionsAndRaisesConsumableMarkers) {
         0xdf2aU,          // svc #42
         0x4770U,          // bx lr
         0xbd00U,          // pop {pc}
-    });
+    }));
     cpu.state().xpsr = (cpu.state().xpsr & ~fil::cpu::xpsr_ipsr_mask) | 11U;
 
     EXPECT_TRUE(cpu.step().reason == fil::cpu::StopReason::step_complete) << "executes MRS IPSR";
@@ -683,13 +681,10 @@ TEST_F(CpuStepTest, WordLoadToPcRecognizesExceptionReturnAndPreservesWriteback) 
 // Spec: DDI0403 A7.7.94/95 PLD/PLI are memory hints; they may be ignored,
 // must not fault and must not change registers or flags.
 TEST_F(CpuStepTest, PrefetchDataImmediateHintDoesNotReadMemoryOrModifyRegisters) {
-    auto bus = basicBus();
-    ASSERT_TRUE(bus.loadBytes(flash_base, halfwords({
+    ASSERT_TRUE(load({
         0xf890U, 0xf000U, // pld [r0]
         0xf891U, 0xf020U, // pld [r1, #32]
-    })).hasValue());
-    fil::cpu::CortexM4 cpu(bus);
-    prepare(cpu);
+    }));
     cpu.state().r[0] = 0xffff0000U; // Unmapped addresses must not cause a bus fault.
     cpu.state().r[1] = 0xffff0000U;
     const auto registers = cpu.state().r;
@@ -756,7 +751,7 @@ TEST_F(CpuStepTest, BasepriMaxOnlyRaisesImplementedExecutionPriority) {
 // Core<->single moves are bit exact; VCVT.S32.F32 without R rounds toward
 // zero; VCMPE sets FPSCR N/Z/C/V (A2.7.7).
 TEST_F(CpuStepTest, ExecutesRealScalarVfpPipeline) {
-    load({
+    ASSERT_TRUE(load({
         0xee07U, 0x6a90U, // vmov s15, r6
         0xeeb8U, 0x0a67U, // vcvt.f32.u32 s0, s15
         0xee10U, 0x3a10U, // vmov r3, s0
@@ -772,7 +767,7 @@ TEST_F(CpuStepTest, ExecutesRealScalarVfpPipeline) {
         0xeef8U, 0x7ae7U, // vcvt.f32.s32 s15, s15
         0xeefdU, 0x7ae7U, // vcvt.s32.f32 s15, s15
         0xee17U, 0x3a90U, // vmov r3, s15
-    });
+    }));
 
     cpu.state().r[6] = 42U;
     EXPECT_TRUE(cpu.step().reason == fil::cpu::StopReason::step_complete) << "executes core-to-S VMOV";
@@ -822,13 +817,13 @@ TEST_F(CpuStepTest, ExecutesRealScalarVfpPipeline) {
 // A7.7.149 SMULL, A7.7.191 UADD8 (per-byte wrap + APSR.GE), A7.7.128 SEL
 // (selects bytes using APSR.GE). Results follow the architectural pseudocode.
 TEST_F(CpuStepTest, ExecutesRemainingRealBoardIntegerEncodings) {
-    load({
+    ASSERT_TRUE(load({
         0xba5bU,             // rev16 r3, r3
         0xfb93U, 0xf1f2U,    // sdiv r1, r3, r2
         0xfb82U, 0x1203U,    // smull r1, r2, r2, r3
         0xfa85U, 0xf547U,    // uadd8 r5, r5, r7
         0xfaa3U, 0xf587U,    // sel r5, r3, r7
-    });
+    }));
 
     cpu.state().r[3] = 0x11223344U;
     EXPECT_TRUE(cpu.step().reason == fil::cpu::StopReason::step_complete) << "executes REV16";
@@ -861,7 +856,7 @@ TEST_F(CpuStepTest, ExecutesRemainingRealBoardIntegerEncodings) {
 // entry then reserves an extended frame.
 TEST_F(CpuStepTest, ClaimsFpOwnershipOnRegisterAccess) {
     // VADD.F32 (decoder-covered encoding).
-    load({0xee37U, 0x7a20U});
+    ASSERT_TRUE(load({0xee37U, 0x7a20U}));
     EXPECT_TRUE((cpu.state().control & 4U) == 0U) << "starts without FP ownership";
     EXPECT_TRUE(cpu.step().reason == fil::cpu::StopReason::step_complete) << "executes VADD";
     EXPECT_TRUE((cpu.state().control & 4U) != 0U) << "FP register access claims CONTROL.FPCA like ASPEN hardware";
@@ -871,7 +866,7 @@ TEST_F(CpuStepTest, ClaimsFpOwnershipOnRegisterAccess) {
 // ExecuteFPCheck(); with ASPEN=1 and CONTROL.FPCA=0 it claims the FP context.
 TEST_F(CpuStepTest, VmrsClaimsFpOwnershipThroughExecuteFpCheck) {
     // VMRS APSR_nzcv,FPSCR moves FPSCR without touching the register file.
-    load({0xeef1U, 0xfa10U});
+    ASSERT_TRUE(load({0xeef1U, 0xfa10U}));
     fil::cortexm::SystemControl system;
     cpu.setSystemControl(&system);
     EXPECT_EQ(system.fpccr(), 0xc0000000U) << "Cortex-M4F ASPEN reset default";
@@ -883,7 +878,7 @@ TEST_F(CpuStepTest, VmrsClaimsFpOwnershipThroughExecuteFpCheck) {
 // S0-S15 at the frame base and FPSCR at base+0x40 when the handler first
 // touches the FP register file. The basic frame sits below it.
 TEST_F(CpuStepTest, HandlerFpTouchMaterializesLazyFrame) {
-    load({0xee37U, 0x7a20U});
+    ASSERT_TRUE(load({0xee37U, 0x7a20U}));
     cpu.state().xpsr =
         (cpu.state().xpsr & ~fil::cpu::xpsr_ipsr_mask) | 15U;
     cpu.state().s[0] = 1.5F;
@@ -906,8 +901,7 @@ TEST_F(CpuStepTest, HandlerFpTouchMaterializesLazyFrame) {
 // store to the monitored address clears it. Exclusive accesses must be
 // naturally aligned; unaligned use is a UsageFault (A3.4.4).
 TEST_F(CpuStepTest, ExecutesExclusiveMonitorWidthsAndClearRules) {
-    auto bus = basicBus();
-    const auto code = halfwords({
+    ASSERT_TRUE(load({
         0xe851U, 0x0f00U, // ldrex r0, [r1]
         0xe841U, 0x0200U, // strex r2, r0, [r1]
         0xe841U, 0x0300U, // strex r3, r0, [r1] (monitor already consumed)
@@ -922,10 +916,7 @@ TEST_F(CpuStepTest, ExecutesExclusiveMonitorWidthsAndClearRules) {
         0xe8d8U, 0x7f5fU, // ldrexh r7, [r8]
         0xe8c8U, 0x7f59U, // strexh r9, r7, [r8]
         0xbf00U,
-    });
-    ASSERT_TRUE(bus.loadBytes(flash_base, code).hasValue());
-    fil::cpu::CortexM4 cpu(bus);
-    prepare(cpu);
+    }));
     const std::uint32_t word_address = ram_base + 0x20U;
     const std::uint32_t byte_address = ram_base + 0x31U;
     const std::uint32_t half_address = ram_base + 0x42U;
@@ -987,8 +978,7 @@ TEST_F(CpuStepTest, ExecutesExclusiveMonitorWidthsAndClearRules) {
 // USAT. SSAT/USAT apply the optional shift before signed/unsigned saturation
 // and set APSR.Q on saturation (A7.7.152/196).
 TEST_F(CpuStepTest, ExecutesLongMultiplyAndSaturationAdditions) {
-    auto bus = basicBus();
-    const auto code = halfwords({
+    ASSERT_TRUE(load({
         0xfbc2U, 0x0103U, // smlal r0, r1, r2, r3
         0xfbe6U, 0x4507U, // umlal r4, r5, r6, r7
         0xf301U, 0x000fU, // ssat r0, #16, r1
@@ -998,10 +988,7 @@ TEST_F(CpuStepTest, ExecutesLongMultiplyAndSaturationAdditions) {
         0xf321U, 0x0007U, // ssat16 r0, #8, r1
         0xf3a1U, 0x0008U, // usat16 r0, #8, r1
         0xbf00U,
-    });
-    ASSERT_TRUE(bus.loadBytes(flash_base, code).hasValue());
-    fil::cpu::CortexM4 cpu(bus);
-    prepare(cpu);
+    }));
     cpu.state().r[0] = 1U;
     cpu.state().r[1] = 0U;
     cpu.state().r[2] = 3U;
@@ -1061,8 +1048,7 @@ TEST_F(CpuStepTest, ExecutesLongMultiplyAndSaturationAdditions) {
 // BFI, A7.7.126 SBFX, A7.7.102 QADD, A7.7.109 QSUB. GE/SEL and saturation
 // follow the instruction pseudocode.
 TEST_F(CpuStepTest, ExecutesDspPackingParallelAndBitfieldAdditions) {
-    auto bus = basicBus();
-    const auto code = halfwords({
+    ASSERT_TRUE(load({
         0xfa81U, 0xf002U, // sadd8 r0, r1, r2
         0xfa94U, 0xf305U, // sadd16 r3, r4, r5
         0xeac7U, 0x1608U, // pkhbt r6, r7, r8, lsl #4
@@ -1077,10 +1063,7 @@ TEST_F(CpuStepTest, ExecutesDspPackingParallelAndBitfieldAdditions) {
         0xfa82U, 0xf081U, // qadd r0, r1, r2
         0xfa85U, 0xf3a4U, // qsub r3, r4, r5
         0xbf00U,
-    });
-    ASSERT_TRUE(bus.loadBytes(flash_base, code).hasValue());
-    fil::cpu::CortexM4 cpu(bus);
-    prepare(cpu);
+    }));
 
     cpu.state().r[1] = 0x7f017f80U;
     cpu.state().r[2] = 0x01010101U;
@@ -1161,19 +1144,15 @@ TEST_F(CpuStepTest, ExecutesDspPackingParallelAndBitfieldAdditions) {
 // hints, and A7.7.18 BL (immediate). BLX immediate is an A32-only
 // instruction: ARMv7-M Thumb provides only BLX (register), A7.7.19.
 TEST_F(CpuStepTest, ExecutesEventLatchPrefetchHintsAndImmediateBl) {
-    auto bus = basicBus();
-    const auto code = halfwords({
+    ASSERT_TRUE(load({
         0xbf40U,          // sev
         0xbf20U,          // wfe
         0xf890U, 0xf000U, // pld [r0]
         0xf992U, 0xf000U, // pli [r2]
         0xf000U, 0xf824U, // bl +0x48 -> 0x08000058 (BLX immediate is A32-only)
         0xbf00U,
-    });
-    ASSERT_TRUE(bus.loadBytes(flash_base, code).hasValue());
+    }));
     ASSERT_TRUE(bus.loadBytes(flash_base + 0x58U, halfwords({0xbf00U})).hasValue());
-    fil::cpu::CortexM4 cpu(bus);
-    prepare(cpu);
     cpu.state().r[0] = 0x40000000U; // Unmapped: PLD must not read it.
     cpu.state().r[2] = 0x40000100U;
 
@@ -1253,10 +1232,7 @@ TEST_F(CpuStepTest, HandlesUndefinedItSlotsAndPreservesItStateOnPreciseFaults) {
 // PRIMASK/active priority escalate to HardFault with HFSR.FORCED; a fault in
 // HardFault/NMI locks up (PC = 0xFFFFFFFE, no further exceptions).
 TEST_F(CpuStepTest, EscalatesMaskedFaultsAndEntersLockup) {
-    auto bus = basicBus();
-    ASSERT_TRUE(bus.loadBytes(flash_base, halfwords({0xde00U})).hasValue()) << "loads UDF #0";
-    fil::cpu::CortexM4 cpu(bus);
-    prepare(cpu);
+    ASSERT_TRUE(load({0xde00U})) << "loads UDF #0";
     fil::cortexm::SystemControl system;
     ASSERT_TRUE(system.write(0xed24U, fil::mem::AccessSize::word,
         fil::cortexm::SystemControl::shcsr_usgfaultena, {}).hasValue());
@@ -1384,17 +1360,14 @@ TEST_F(CpuStepTest, ExecutesLdrdLiteralAndExclusiveOffsets) {
 // operates on the low halfword with the other operand's high halfword.
 // ASX forms subtract low and add high; SAX forms add low and subtract high.
 TEST_F(CpuStepTest, ExecutesExchangeAddSubtractInArmOrder) {
-    auto bus = basicBus();
-    ASSERT_TRUE(bus.loadBytes(flash_base, halfwords({
+    ASSERT_TRUE(load({
         0xfaa1U, 0xf002U, // sasx r0, r1, r2
         0xfae4U, 0xf305U, // ssax r3, r4, r5
         0xfaa7U, 0xf648U, // uasx r6, r7, r8
         0xfaeaU, 0xf94bU, // usax r9, r10, r11
         0xfaa1U, 0xf012U, // qasx r0, r1, r2
         0xfae1U, 0xf012U, // qsax r0, r1, r2
-    })).hasValue());
-    fil::cpu::CortexM4 cpu(bus);
-    prepare(cpu);
+    }));
     const auto set_operands = [&] {
         cpu.state().r[1] = 0x00010002U;
         cpu.state().r[2] = 0x00030004U;
@@ -1429,15 +1402,11 @@ TEST_F(CpuStepTest, ExecutesExchangeAddSubtractInArmOrder) {
 }
 
 TEST_F(CpuStepTest, ExecutesVmrsAndVmsrFpscrMoves) {
-    auto bus = basicBus();
-    const auto code = halfwords({
+    ASSERT_TRUE(load({
         0xeee1U, 0x1a10U, // vmsr fpscr, r1
         0xeef1U, 0x0a10U, // vmrs r0, fpscr
         0xbf00U,
-    });
-    ASSERT_TRUE(bus.loadBytes(flash_base, code).hasValue());
-    fil::cpu::CortexM4 cpu(bus);
-    prepare(cpu);
+    }));
     cpu.state().r[1] = 0x00c00000U;
 
     ASSERT_EQ(cpu.step().reason, fil::cpu::StopReason::step_complete);
@@ -1451,8 +1420,7 @@ TEST_F(CpuStepTest, ExecutesVmrsAndVmsrFpscrMoves) {
 // APSR.Q on saturation, dual multiplies accumulate correctly, and TEQ updates
 // N/Z/C from EOR.
 TEST_F(CpuStepTest, ExecutesArmv7EmDspMultiplyAndSaturatingFamilies) {
-    auto bus = basicBus();
-    ASSERT_TRUE(bus.loadBytes(flash_base, halfwords({
+    ASSERT_TRUE(load({
         0xfa81U, 0xf012U, // qadd8  r0, r1, r2
         0xfa81U, 0xf022U, // shadd8 r0, r1, r2
         0xfa81U, 0xf052U, // uqadd8 r0, r1, r2
@@ -1466,9 +1434,7 @@ TEST_F(CpuStepTest, ExecutesArmv7EmDspMultiplyAndSaturatingFamilies) {
         0xea90U, 0x0f01U, // teq    r0, r1
         0xfb31U, 0x3002U, // smlawb r0, r1, r2, r3
         0xfb11U, 0x3002U, // smlabb r0, r1, r2, r3
-    })).hasValue());
-    fil::cpu::CortexM4 cpu(bus);
-    prepare(cpu);
+    }));
 
     cpu.state().r[1] = 0x7f7f7f7fU;
     cpu.state().r[2] = 0x01010101U;
@@ -1557,16 +1523,13 @@ TEST_F(CpuStepTest, ExecutesArmv7EmDspMultiplyAndSaturatingFamilies) {
 // and sets IXC for inexact results. VCMPE raises IOC for a quiet NaN while
 // VCMP does not (A7.7.225). VFNMA/VFNMS negate the accumulate operand.
 TEST_F(CpuStepTest, ConvertsVcvtSaturatesAndComparesNanExactly) {
-    auto bus = basicBus();
-    ASSERT_TRUE(bus.loadBytes(flash_base, halfwords({
+    ASSERT_TRUE(load({
         0xeeb8U, 0x0ae0U, // vcvt.f32.s32 s0, s1
         0xeebdU, 0x0ae0U, // vcvt.s32.f32 s0, s1
         0xeebcU, 0x0ae0U, // vcvt.u32.f32 s0, s1
         0xeeb4U, 0x0ae0U, // vcmpe.f32 s0, s1
         0xeeb4U, 0x0a60U, // vcmp.f32 s0, s1
-    })).hasValue());
-    fil::cpu::CortexM4 cpu(bus);
-    prepare(cpu);
+    }));
     const auto step_at = [&](const std::uint32_t offset) {
         cpu.state().r[15] = flash_base + offset;
         cpu.state().instruction_address = flash_base + offset;
@@ -1622,8 +1585,7 @@ TEST_F(CpuStepTest, ConvertsVcvtSaturatesAndComparesNanExactly) {
 // Spec: DDI0403 A7.7.225/234/227: VFNMA/VFNMS, VCVTB/VCVTT half conversions,
 // and the 64-bit VMOV between two core and two single-precision registers.
 TEST_F(CpuStepTest, ExecutesVfnmaHalfConversionsAndVmovPairs) {
-    auto bus = basicBus();
-    ASSERT_TRUE(bus.loadBytes(flash_base, halfwords({
+    ASSERT_TRUE(load({
         0xeea0U, 0x0a81U, // vfma.f32 s0, s1, s2
         0xeea0U, 0x0ac1U, // vfms.f32 s0, s1, s2
         0xee90U, 0x0ac1U, // vfnma.f32 s0, s1, s2
@@ -1632,9 +1594,7 @@ TEST_F(CpuStepTest, ExecutesVfnmaHalfConversionsAndVmovPairs) {
         0xeeb3U, 0x0ae0U, // vcvtt.f16.f32 s0, s1
         0xec41U, 0x0a11U, // vmov s2, s3, r0, r1
         0xec51U, 0x0a11U, // vmov r0, r1, s2, s3
-    })).hasValue());
-    fil::cpu::CortexM4 cpu(bus);
-    prepare(cpu);
+    }));
     const auto step_at = [&](const std::uint32_t offset) {
         cpu.state().r[15] = flash_base + offset;
         cpu.state().instruction_address = flash_base + offset;
@@ -1679,15 +1639,12 @@ TEST_F(CpuStepTest, ExecutesVfnmaHalfConversionsAndVmovPairs) {
 // Spec: DDI0403 A7.7.68: MRS APSR/IAPSR/EAPSR/XPSR/EPSR/IEPSR and masked MSR
 // APSR. Only the APSR flag bytes selected by the MSR mask are writable.
 TEST_F(CpuStepTest, MovesApsrAndXpsrThroughMrsAndMaskedMsr) {
-    auto bus = basicBus();
-    ASSERT_TRUE(bus.loadBytes(flash_base, halfwords({
+    ASSERT_TRUE(load({
         0xf3efU, 0x8000U, // mrs r0, APSR
         0xf3efU, 0x8103U, // mrs r1, XPSR
         0xf380U, 0x8800U, // msr APSR, r0 (mask=10 -> bits 31:24)
         0xf3efU, 0x8200U, // mrs r2, APSR
-    })).hasValue());
-    fil::cpu::CortexM4 cpu(bus);
-    prepare(cpu);
+    }));
     cpu.state().xpsr |= fil::cpu::xpsr_n | fil::cpu::xpsr_z | fil::cpu::xpsr_q
         | (1U << 16U);
     const std::uint32_t original = cpu.state().xpsr;
@@ -1712,17 +1669,13 @@ TEST_F(CpuStepTest, MovesApsrAndXpsrThroughMrsAndMaskedMsr) {
 // default NaN 0x7FC00000 and sets IOC bit0; DZC is bit1; RMode 23:22 selects
 // RN/RP/RM/RZ (A2.7.7). UNDEFINSTR is CFSR bit16, UsageFault exception 6.
 TEST_F(CpuStepTest, EnforcesCpacrAndModelsFpscrFlagsRoundingAndNan) {
-    auto bus = basicBus();
     // vadd s14, s14, s1 ; vdiv s15, s13, s14 ; vcvtr.s32.f32 s15, s15
     // VCVTR uses FPSCR.RMode; the non-R VCVT is always round-toward-zero
     // (ARMv7-M A7.7.228).
-    const auto code = halfwords({
+    ASSERT_TRUE(load({
         0xee37U, 0x7a20U, 0xeec6U, 0x7a87U, 0xeefdU, 0x7a67U, 0xbf00U,
         0xde00U, // reserved encoding for fault-escalation coverage (offset 14)
-    });
-    ASSERT_TRUE(bus.loadBytes(flash_base, code).hasValue());
-    fil::cpu::CortexM4 cpu(bus);
-    prepare(cpu);
+    }));
 
     fil::cortexm::SystemControl system;
     ASSERT_TRUE(system.write(0xed88U, fil::mem::AccessSize::word, 0U, {}).hasValue());
