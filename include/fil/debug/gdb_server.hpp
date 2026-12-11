@@ -28,6 +28,7 @@ struct GdbServerOptions {
     bool telnet_enabled{true};                     ///< Whether to serve the telnet monitor endpoint.
     std::uint16_t telnet_port{4444};               ///< Telnet port; zero selects an ephemeral port.
     bool once{false};                              ///< Exit after the first GDB session ends.
+    bool read_only{false};                         ///< Observe-only sessions refuse target writes and control requests.
     std::uint64_t slice_instructions{262'144};     ///< Instructions per interruptible run slice.
     std::uint64_t slice_time_ns{1'000'000};        ///< Simulated time per run slice; zero disables for standalone boards.
     sim::World* world{nullptr};                    ///< Borrowed network owning the selected board; must outlive the session.
@@ -101,6 +102,12 @@ public:
 
     /** @brief Serves packets until detach, kill, or end of input. */
     [[nodiscard]] Result<GdbSessionEnd> run();
+
+    /** @brief Answers every already-pending packet without blocking. */
+    void servicePending(bool running);
+
+    /** @brief Whether a detach, kill, transport failure, or end of input ended the session. */
+    [[nodiscard]] bool closed() const noexcept;
 
 private:
     struct Implementation;

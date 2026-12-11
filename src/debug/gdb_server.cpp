@@ -137,6 +137,7 @@ struct GdbSession::Implementation {
     std::vector<sim::Watchpoint> watchpoints;
     std::string last_stop{"S05"};
     bool semihosting{false};
+    bool observe_running{false};
     std::optional<GdbSessionEnd> end;
 
     /** @brief Services the telnet monitor and live read-only sessions. */
@@ -224,8 +225,8 @@ bool GdbSession::Implementation::handleRegisterWrite(const std::string_view text
 }
 
 bool GdbSession::Implementation::handleMemoryRead(const std::string_view packet) {
-    // The primary session may read MMIO, so unbacked bytes are not refused.
-    const auto text = detail::readMemoryHexPacket(board, packet, false);
+    // A running observe-only target may not perturb MMIO through a read.
+    const auto text = detail::readMemoryHexPacket(board, packet, options.read_only && observe_running);
     return text ? sendPacket(*text) : replyError();
 }
 
@@ -530,6 +531,10 @@ bool GdbSession::Implementation::handleMonitor(const std::string_view hex) {
 }
 
 bool GdbSession::Implementation::handleQuery(const std::string_view packet) {
+    if (options.read_only) {
+        const auto shared = detail::sharedQueryReply(board, packet, "");
+        return shared ? sendPacket(*shared) : replyUnsupported();
+    }
     const auto shared = detail::sharedQueryReply(
         board, packet, ";swbreak+;hwbreak+;vContSupported+");
     if (shared) return sendPacket(*shared);
@@ -600,6 +605,8 @@ bool GdbSession::Implementation::handleFlashWrite(const std::string_view packet)
 }
 
 bool GdbSession::Implementation::handleV(const std::string_view packet) {
+    // Observe-only sessions cannot resume, step, run, flash, or reset.
+    if (options.read_only) return packet.starts_with("vCont;") ? replyError() : replyUnsupported();
     if (packet == "vCont?") return sendPacket("vCont;c;C;s;S");
     if (packet.starts_with("vCont;")) return handleVCont(packet);
     if (packet.starts_with("vFlashErase:")) return handleFlashErase(packet);
@@ -619,36 +626,44 @@ bool GdbSession::Implementation::handleV(const std::string_view packet) {
 
 bool GdbSession::Implementation::dispatch(const std::string_view packet) {
     if (packet.empty()) return replyUnsupported();
+    const bool observe = options.read_only;
     switch (packet.front()) {
-    case '?': return sendPacket(last_stop);
+    case '?': return sendPacket(observe ? "S05" : last_stop);
     case 'g': return sendPacket(detail::readAllRegisters(board));
-    case 'G': return detail::writeAllRegisters(board, packet.substr(1U)) ? sendPacket("OK") : replyError();
+    case 'G':
+        if (observe) return replyError();
+        return detail::writeAllRegisters(board, packet.substr(1U)) ? sendPacket("OK") : replyError();
     case 'p': return handleRegisterRead(packet.substr(1U));
-    case 'P': return handleRegisterWrite(packet.substr(1U));
+    case 'P': return observe ? replyError() : handleRegisterWrite(packet.substr(1U));
     case 'm': return handleMemoryRead(packet);
-    case 'M': return handleMemoryWrite(packet, false);
-    case 'X': return handleMemoryWrite(packet, true);
+    case 'M': return observe ? replyError() : handleMemoryWrite(packet, false);
+    case 'X': return observe ? replyError() : handleMemoryWrite(packet, true);
     case 'c':
     case 'C':
     case 's':
-    case 'S': return resume(packet);
-    case 'Z': return handleBreakpoint(packet, true);
-    case 'z': return handleBreakpoint(packet, false);
+    case 'S': return observe ? replyError() : resume(packet);
+    case 'Z': return observe ? replyError() : handleBreakpoint(packet, true);
+    case 'z': return observe ? replyError() : handleBreakpoint(packet, false);
     case 'H':
     case 'T':
     case '!': return sendPacket("OK");
-    case 'R': { const auto result = board.reset(); return result ? sendPacket("OK") : replyError(); }
+    case 'R': {
+        if (observe) return replyError();
+        const auto result = board.reset();
+        return result ? sendPacket("OK") : replyError();
+    }
     case 'D':
         if (!sendPacket("OK")) return false;
         end = GdbSessionEnd::detached;
         return false;
     case 'k':
+        if (observe) return replyError();
         end = GdbSessionEnd::killed;
         return false;
     case 'v': return handleV(packet);
     case 'q': return handleQuery(packet);
     case 'Q': return handleSet(packet);
-    default: return replyUnsupported();
+    default: return observe ? replyError() : replyUnsupported();
     }
 }
 
@@ -676,6 +691,24 @@ Result<GdbSessionEnd> GdbSession::run() {
     }
     return self.end.value_or(GdbSessionEnd::disconnected);
 }
+
+void GdbSession::servicePending(const bool running) {
+    Implementation& self = *implementation_;
+    self.observe_running = running;
+    while (!self.end && self.transport.inputPending()) {
+        const auto packet = self.readPacket();
+        if (!packet) {
+            self.end = GdbSessionEnd::disconnected;
+            break;
+        }
+        if (!self.dispatch(*packet)) {
+            if (!self.end) self.end = GdbSessionEnd::disconnected;
+            break;
+        }
+    }
+}
+
+bool GdbSession::closed() const noexcept { return implementation_->end.has_value(); }
 
 namespace {
 /** @brief Waits briefly for one acceptable pending GDB connection. */

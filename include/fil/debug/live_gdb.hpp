@@ -5,6 +5,7 @@
  */
 
 #include "fil/debug/endpoint.hpp"
+#include "fil/debug/gdb_server.hpp"
 
 #include <cstdint>
 #include <memory>
@@ -14,8 +15,6 @@ class Board;
 }
 
 namespace fil::debug {
-class RspTransport;
-
 /**
  * @brief Read-only RSP session served alongside the primary debugger.
  *
@@ -44,8 +43,7 @@ public:
     [[nodiscard]] bool closed() const noexcept;
 
 private:
-    struct Implementation;
-    std::unique_ptr<Implementation> implementation_;
+    GdbSession session_;
 };
 
 /**
