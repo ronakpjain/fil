@@ -106,9 +106,7 @@ TEST(CanBusTest, CountsStuffedClassicFramesAndIncludesIntermission) {
 }
 
 TEST(CanBusTest, TimedBusArbitratesAndBoundsQueuedRequests) {
-    TimedBusRig rig("timed", 500'000U, 2U);
-    auto& loop = rig.loop;
-    auto& bus = rig.bus;
+    auto [loop, bus] = TimedBusRig("timed", 500'000U, 2U);
     std::vector<std::uint64_t> received;
     std::vector<fil::devices::CanTraceRecord> records;
     bus.setTraceCallback([&](const auto& record) { records.push_back(record); });
@@ -144,9 +142,7 @@ TEST(CanBusTest, TimedBusArbitratesAndBoundsQueuedRequests) {
 }
 
 TEST(CanBusTest, DetachingSenderCancelsItsInFlightFrame) {
-    TimedBusRig rig("timed", 500'000U, 2U);
-    auto& loop = rig.loop;
-    auto& bus = rig.bus;
+    auto [loop, bus] = TimedBusRig("timed", 500'000U, 2U);
     std::vector<std::uint64_t> received;
     const auto sender = bus.attach("sender", false, [](const auto&, const auto) {});
     ASSERT_TRUE(sender);
@@ -163,9 +159,7 @@ TEST(CanBusTest, DetachingSenderCancelsItsInFlightFrame) {
 TEST(CanBusTest, SofCancellationCannotCompleteReplacementAtStaleEof) {
     for (const bool detach : {false, true}) {
         SCOPED_TRACE(detach);
-        TimedBusRig rig("timed", 7U, 256U);
-        auto& loop = rig.loop;
-        auto& bus = rig.bus;
+        auto [loop, bus] = TimedBusRig("timed", 7U, 256U);
         const auto a = bus.attach("a", false, [](const auto&, auto) {});
         const auto b = bus.attach("b", false, [](const auto&, auto) {});
         ASSERT_TRUE(a && b);
@@ -233,9 +227,7 @@ TEST(CanBusTest, TimedArbitrationOrdersSenderHeadsBeforeNextFrames) {
     }};
     for (const auto& arb_case : cases) {
         SCOPED_TRACE(arb_case.label);
-        TimedBusRig rig("arb", 500'000U, 8U);
-        auto& loop = rig.loop;
-        auto& bus = rig.bus;
+        auto [loop, bus] = TimedBusRig("arb", 500'000U, 8U);
         std::vector<std::uint32_t> transmitted;
         bus.setTraceCallback([&](const auto& record) {
             if (record.direction == fil::devices::CanTraceRecord::Direction::transmit) transmitted.push_back(record.frame.id);
@@ -266,9 +258,7 @@ TEST(CanBusTest, TimedArbitrationOrdersSenderHeadsBeforeNextFrames) {
 }
 
 TEST(CanBusTest, TimedArbitrationPrefersStandardFormatOverExtended) {
-    TimedBusRig rig("format", 500'000U, 4U);
-    auto& loop = rig.loop;
-    auto& bus = rig.bus;
+    auto [loop, bus] = TimedBusRig("format", 500'000U, 4U);
     std::vector<std::string> format_winners;
     const auto standard = attachSilent(bus, "standard");
     const auto extended = attachSilent(bus, "extended");
@@ -287,9 +277,7 @@ TEST(CanBusTest, TimedArbitrationPrefersStandardFormatOverExtended) {
 }
 
 TEST(CanBusTest, TimedEqualIdTieUsesStableAdmissionOrder) {
-    TimedBusRig rig("tie", 500'000U, 4U);
-    auto& loop = rig.loop;
-    auto& bus = rig.bus;
+    auto [loop, bus] = TimedBusRig("tie", 500'000U, 4U);
     std::vector<std::string> winners;
     bus.setTraceCallback([&](const auto& record) {
         if (record.direction == fil::devices::CanTraceRecord::Direction::transmit) winners.push_back(record.node);
@@ -307,9 +295,7 @@ TEST(CanBusTest, TimedEqualIdTieUsesStableAdmissionOrder) {
 }
 
 TEST(CanBusTest, CancellingFutureHeadReschedulesSurvivingRequestAndZeroBitrateRejects) {
-    TimedBusRig rig("arb", 500'000U, 8U);
-    auto& loop = rig.loop;
-    auto& bus = rig.bus;
+    auto [loop, bus] = TimedBusRig("arb", 500'000U, 8U);
     const auto canceled = bus.attach("canceled", false, [](const auto&, auto) {});
     const auto survivor = bus.attach("survivor", false, [](const auto&, auto) {});
     ASSERT_TRUE(canceled && survivor);
@@ -345,9 +331,7 @@ TEST(CanBusTest, CancellingFutureHeadReschedulesSurvivingRequestAndZeroBitrateRe
 }
 
 TEST(CanBusTest, NewlyEligibleSenderAdvancesFutureArbitrationFrontier) {
-    TimedBusRig rig("future", 500'000U, 4U);
-    auto& loop = rig.loop;
-    auto& bus = rig.bus;
+    auto [loop, bus] = TimedBusRig("future", 500'000U, 4U);
     const auto future_sender = bus.attach("future", false, [](const auto&, auto) {});
     const auto ready_sender = bus.attach("ready", false, [](const auto&, auto) {});
     ASSERT_TRUE(future_sender && ready_sender);
@@ -365,9 +349,7 @@ TEST(CanBusTest, NewlyEligibleSenderAdvancesFutureArbitrationFrontier) {
 }
 
 TEST(CanBusTest, TimedQueueCarriesFractionalBitTimeRemainder) {
-    TimedBusRig rig("timed", 7U, 16U);
-    auto& loop = rig.loop;
-    auto& bus = rig.bus;
+    auto [loop, bus] = TimedBusRig("timed", 7U, 16U);
     std::vector<std::uint64_t> times;
     ASSERT_TRUE(bus.attach("receiver", false,
         [&](const auto&, const auto time) { times.push_back(time); }));
@@ -420,9 +402,7 @@ TEST(CanBusTest, DeferredCommandsStageOnWorkersAndReplayInDeterministicOrder) {
 }
 
 TEST(CanBusTest, DeferredCancellationIsOrderedAndDoesNotMutateBusUntilReplay) {
-  TimedBusRig rig("deferred-cancel", 500'000U, 4U);
-  auto& clock = rig.loop;
-  auto& bus = rig.bus;
+  auto [clock, bus] = TimedBusRig("deferred-cancel", 500'000U, 4U);
   const auto sender = bus.attach("sender", false, [](const auto &, auto) {});
   ASSERT_TRUE(sender);
   const auto frame = makeFrame(0x123U);
@@ -465,9 +445,7 @@ TEST(CanBusTest, DeferredCommandsKeepIssuingTimesRatherThanWindowStart) {
 }
 
 TEST(CanBusTest, DeferredQueueAdmissionFailureInvokesCompletion) {
-  TimedBusRig rig("deferred-full", 500'000U, 0U);
-  auto& clock = rig.loop;
-  auto& bus = rig.bus;
+  auto [clock, bus] = TimedBusRig("deferred-full", 500'000U, 0U);
   bool completed = false;
   fil::devices::DeferredCanOutbox outbox;
   const auto frame = makeFrame(1U);
@@ -515,9 +493,7 @@ TEST(CanBusTest, AccountsForRemoteAndFdWireTime) {
 }
 
 TEST(CanBusTest, MissingAckRetriesUntilSenderReportsBusOff) {
-  TimedBusRig rig("error", 500'000U, 4U);
-  auto& loop = rig.loop;
-  auto& bus = rig.bus;
+  auto [loop, bus] = TimedBusRig("error", 500'000U, 4U);
   std::uint32_t attempts = 0U;
   std::uint32_t completions = 0U;
   const auto sender = bus.attach("sender", false, [](const auto&, auto) {});
@@ -547,9 +523,7 @@ TEST(CanBusTest, MissingAckRetriesUntilSenderReportsBusOff) {
 }
 
 TEST(CanBusTest, ErrorPassiveNodesStillAcknowledgeFrames) {
-  TimedBusRig rig("passive-ack", 500'000U, 4U);
-  auto& loop = rig.loop;
-  auto& bus = rig.bus;
+  auto [loop, bus] = TimedBusRig("passive-ack", 500'000U, 4U);
   const auto sender = bus.attach("sender", false, [](const auto&, auto) {});
   const auto receiver = bus.attach("receiver", false, [](const auto&, auto) {});
   ASSERT_TRUE(sender && receiver);

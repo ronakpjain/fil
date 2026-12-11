@@ -202,10 +202,7 @@ TEST(FdcanTest, TransmitsAndReceivesThroughMessageRam) {
 // MODEL CONTRACT: timed delivery and reset cancellation semantics.
 TEST(FdcanTest, TimedTransmissionDefersCompletionAndResetCancels) {
     TimedLink link{"timed", 500'000U, 4U};
-    auto& loop = link.loop;
-    auto& ram = link.ram;
-    auto& sender = link.sender;
-    auto& receiver = link.receiver;
+    auto& [loop, ram, bus, sender, receiver] = link;
     link.attachBoth();
     link.startBoth();
     const auto offset = MessageRam::txFifoOffset;
@@ -244,9 +241,7 @@ TEST(FdcanTest, TimedTransmissionDefersCompletionAndResetCancels) {
 // request timestamp are simulator time-model guarantees, not CAN protocol.
 TEST(FdcanTest, TimedTransmitUsesAheadOwnerClockForSharedBusRequest) {
     TimedLink link{"timed", 500'000U, 4U};
-    auto& loop = link.loop;
-    auto& ram = link.ram;
-    auto& sender = link.sender;
+    auto& [loop, ram, bus, sender, receiver] = link;
     link.attachSender();
     startController(sender);
 
@@ -273,10 +268,7 @@ TEST(FdcanTest, TimedTransmitUsesAheadOwnerClockForSharedBusRequest) {
 // MODEL CONTRACT: queue admission and duration.
 TEST(FdcanTest, TimedTransmitFifoReservesSlotsAndIgnoresPendingRequests) {
     TimedLink link{"timed", 500'000U, 8U};
-    auto& loop = link.loop;
-    auto& ram = link.ram;
-    auto& bus = link.bus;
-    auto& sender = link.sender;
+    auto& [loop, ram, bus, sender, receiver] = link;
     link.attachSender();
     startController(sender);
     std::vector<std::uint8_t> received;
@@ -330,9 +322,7 @@ TEST(FdcanTest, TimedTransmitFifoReservesSlotsAndIgnoresPendingRequests) {
 // FIFO-only fields read zero and TFQF (bit21) reflects pending requests.
 TEST(FdcanTest, TimedTransmitQueueReportsOccupiedSlots) {
     TimedLink link{"timed", 500'000U, 8U};
-    auto& loop = link.loop;
-    auto& ram = link.ram;
-    auto& sender = link.sender;
+    auto& [loop, ram, bus, sender, receiver] = link;
     link.attachSender();
     startController(sender);
     writeWord(sender, 0x0c0U, 1U << 24U);
@@ -354,11 +344,7 @@ TEST(FdcanTest, TimedTransmitQueueReportsOccupiedSlots) {
 // bytes. A classic Tx element with DLC 15 is valid and must complete.
 TEST(FdcanTest, ClassicDlcAboveEightTransmitsEightDataBytes) {
     TimedLink link{"classic-dlc", 500'000U, 4U};
-    auto& loop = link.loop;
-    auto& ram = link.ram;
-    auto& bus = link.bus;
-    auto& sender = link.sender;
-    auto& receiver = link.receiver;
+    auto& [loop, ram, bus, sender, receiver] = link;
     link.attachBoth();
     link.startBoth();
 
@@ -392,9 +378,7 @@ TEST(FdcanTest, ClassicDlcAboveEightTransmitsEightDataBytes) {
 // timed bus is a simulator policy; TXBRP cleanup and IR.PEA are observable.
 TEST(FdcanTest, TimedAdmissionFailureClearsTransmitOwnership) {
     TimedLink link{"zero", 0U, 4U};
-    auto& ram = link.ram;
-    auto& bus = link.bus;
-    auto& sender = link.sender;
+    auto& [loop, ram, bus, sender, receiver] = link;
     link.attachSender();
     startController(sender);
     const auto offset = MessageRam::txFifoOffset;
@@ -412,9 +396,7 @@ TEST(FdcanTest, TimedAdmissionFailureClearsTransmitOwnership) {
 // a simulator constraint; TXBRP/TXBTO bookkeeping follows §44.4.28-31.
 TEST(FdcanTest, TimedQueueSaturationReleasesOnlyRejectedSlot) {
     TimedLink link{"timed", 500'000U, 1U};
-    auto& loop = link.loop;
-    auto& bus = link.bus;
-    auto& sender = link.sender;
+    auto& [loop, ram, bus, sender, receiver] = link;
     link.attachSender();
     startController(sender);
     writeWord(sender, Fdcan::txbarOffset, 0x3U);
@@ -700,10 +682,7 @@ TEST(FdcanTest, TimedArbitrationRetriesLoserAndKeepsPerSenderOrder) {
 // one element (RM0440 §44.3.7, §44.4.12 ECR, §44.4.22 RXF0S).
 TEST(FdcanTest, AcknowledgedFrameUpdatesCountersAndRxFifo) {
     TimedLink link{"ack", 500'000U, 8U};
-    auto& loop = link.loop;
-    auto& ram = link.ram;
-    auto& sender = link.sender;
-    auto& receiver = link.receiver;
+    auto& [loop, ram, bus, sender, receiver] = link;
     link.attachBoth();
     link.startBoth();
 
@@ -727,10 +706,7 @@ TEST(FdcanTest, AcknowledgedFrameUpdatesCountersAndRxFifo) {
 // RM0440 §44.4.13 PSR.BO bit7, §44.4.15 IR.BO bit19, §44.4.6 CCCR.INIT.
 TEST(FdcanTest, MissingAckGrowsTecEntersBusOffAndRecovers) {
     TimedLink link{"no-ack", 500'000U, 8U};
-    auto& loop = link.loop;
-    auto& ram = link.ram;
-    auto& sender = link.sender;
-    auto& silent = link.receiver;
+    auto& [loop, ram, bus, sender, silent] = link;
     link.attachBoth();
     startController(sender);
     std::vector<std::uint32_t> interrupts;
@@ -817,10 +793,7 @@ TEST(FdcanTest, ErrorCountersRaiseWarningAndPassiveStatus) {
 // ISO 11898-1 classic DLC 8 = 8 bytes.
 TEST(FdcanTest, ClassicAndFdPayloadsRoundTripThroughMessageRam) {
     TimedLink link{"payloads", 500'000U, 8U};
-    auto& loop = link.loop;
-    auto& ram = link.ram;
-    auto& sender = link.sender;
-    auto& receiver = link.receiver;
+    auto& [loop, ram, bus, sender, receiver] = link;
     link.attachBoth();
     startControllerWithFd(sender);
     startController(receiver);
@@ -941,10 +914,7 @@ TEST(FdcanTest, HighPriorityFilterActionReportsHpmsAndInterrupt) {
 // message ID; requests are scanned after each transmission.
 TEST(FdcanTest, TransmitBuffersLeaveInPriorityOrder) {
     TimedLink link{"priority", 500'000U, 4U};
-    auto& loop = link.loop;
-    auto& ram = link.ram;
-    auto& bus = link.bus;
-    auto& sender = link.sender;
+    auto& [loop, ram, bus, sender, receiver] = link;
     link.attachSender();
     startController(sender);
     std::vector<std::uint32_t> transmitted;
@@ -966,11 +936,7 @@ TEST(FdcanTest, TransmitBuffersLeaveInPriorityOrder) {
 // IR.TEFN/TEFF/TEFL are bits 10/11/12.
 TEST(FdcanTest, TxEventFifoPacksElementFieldsAndSofTimestamp) {
     TimedLink link{"tx-events", 500'000U, 8U};
-    auto& loop = link.loop;
-    auto& ram = link.ram;
-    auto& bus = link.bus;
-    auto& sender = link.sender;
-    auto& receiver = link.receiver;
+    auto& [loop, ram, bus, sender, receiver] = link;
     link.attachBoth();
     startControllerWithFd(sender);
     startController(receiver);
@@ -1234,11 +1200,7 @@ TEST(FdcanTest, FdoeAndBrseGateTransmittedFrameFormat) {
     for (const Case& entry : cases) {
         SCOPED_TRACE(entry.fdoe ? (entry.brse ? "FDOE+BRSE" : "FDOE") : "classic");
         TimedLink link{"format-gate", 500'000U, 4U};
-        auto& loop = link.loop;
-        auto& ram = link.ram;
-        auto& bus = link.bus;
-        auto& sender = link.sender;
-        auto& receiver = link.receiver;
+        auto& [loop, ram, bus, sender, receiver] = link;
         link.attachBoth();
         const std::uint32_t format = (entry.fdoe ? Fdcan::cccrFdoe : 0U) | (entry.brse ? Fdcan::cccrBrse : 0U);
         writeWord(sender, Fdcan::cccrOffset, Fdcan::cccrInit | Fdcan::cccrCce | format);
@@ -1271,10 +1233,7 @@ TEST(FdcanTest, FdoeAndBrseGateTransmittedFrameFormat) {
 // finished cancellation. Successful DAR transmissions use ET=10.
 TEST(FdcanTest, DisableAutomaticRetransmissionCancelsFailedFrame) {
     TimedLink link{"dar-fail", 500'000U, 8U};
-    auto& loop = link.loop;
-    auto& ram = link.ram;
-    auto& bus = link.bus;
-    auto& sender = link.sender;
+    auto& [loop, ram, bus, sender, receiver] = link;
     // The receiver stays in INIT, so it does not acknowledge the frame.
     link.attachBoth();
     writeWord(sender, Fdcan::cccrOffset, Fdcan::cccrInit | Fdcan::cccrCce | Fdcan::cccrDar);
@@ -1303,10 +1262,7 @@ TEST(FdcanTest, DisableAutomaticRetransmissionCancelsFailedFrame) {
 
 TEST(FdcanTest, SuccessfulDarTransmissionUsesEventTypeTen) {
     TimedLink link{"dar-ok", 500'000U, 4U};
-    auto& loop = link.loop;
-    auto& ram = link.ram;
-    auto& sender = link.sender;
-    auto& receiver = link.receiver;
+    auto& [loop, ram, bus, sender, receiver] = link;
     link.attachBoth();
     writeWord(sender, Fdcan::cccrOffset, Fdcan::cccrInit | Fdcan::cccrCce | Fdcan::cccrDar);
     writeWord(sender, Fdcan::cccrOffset, Fdcan::cccrDar);
@@ -1374,10 +1330,7 @@ TEST(FdcanTest, ProtocolStatusReportsFdReceiveFlagsAndReadClear) {
 // acknowledges and receives correctly formed frames.
 TEST(FdcanTest, ErrorPassiveReceiverAcknowledgesAndReceives) {
     TimedLink link{"passive-rx", 500'000U, 4U};
-    auto& loop = link.loop;
-    auto& ram = link.ram;
-    auto& sender = link.sender;
-    auto& receiver = link.receiver;
+    auto& [loop, ram, bus, sender, receiver] = link;
     link.attachBoth();
     link.startBoth();
 
