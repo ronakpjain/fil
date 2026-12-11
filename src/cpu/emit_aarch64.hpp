@@ -321,6 +321,11 @@ inline void emitAluOp(Assembler& a, const JitBlockOp& op, bool& host_flags_live)
         emitShiftedOperand(a, d, need_carry);
         return 16U;
     };
+    const auto updateLogicalFlags = [&](const std::uint32_t dst) {
+        if (imm && d.immediate_carry_valid) updateNZConstCarry(a, dst, d.immediate_carry);
+        else if (has_shift) updateNZ(a, dst, true, 1U);
+        else updateNZ(a, dst);
+    };
 
     switch (d.kind) {
     case InstrKind::nop:
@@ -330,16 +335,13 @@ inline void emitAluOp(Assembler& a, const JitBlockOp& op, bool& host_flags_live)
     case InstrKind::isb:
         return;
 
-    case InstrKind::mov: {
-        const bool need_carry = d.set_flags && has_shift;
-        const auto src = loadRhs(need_carry);
-        a.movW(rd, src);
+    case InstrKind::mov:
+    case InstrKind::mvn: {
+        const auto src = loadRhs(d.set_flags && has_shift);
+        if (d.kind == InstrKind::mov) a.movW(rd, src);
+        else a.logicReg32(1U, true, rd, 31U, src); // orn wd, wzr, src
         emitMarkSpDirty(a, d.rd);
-        if (d.set_flags) {
-            if (imm && d.immediate_carry_valid) updateNZConstCarry(a, rd, d.immediate_carry);
-            else if (need_carry) updateNZ(a, rd, true, 1U);
-            else updateNZ(a, rd);
-        }
+        if (d.set_flags) updateLogicalFlags(rd);
         return;
     }
     case InstrKind::movw:
@@ -350,18 +352,6 @@ inline void emitAluOp(Assembler& a, const JitBlockOp& op, bool& host_flags_live)
         a.emit(0x72A00000U | ((d.imm & 0xFFFFU) << 5U) | rd); // movk wd, #imm16, lsl #16
         emitMarkSpDirty(a, d.rd);
         return;
-    case InstrKind::mvn: {
-        const bool need_carry = d.set_flags && has_shift;
-        const auto src = loadRhs(need_carry);
-        a.logicReg32(1U, true, rd, 31U, src); // orn wd, wzr, src
-        emitMarkSpDirty(a, d.rd);
-        if (d.set_flags) {
-            if (imm && d.immediate_carry_valid) updateNZConstCarry(a, rd, d.immediate_carry);
-            else if (need_carry) updateNZ(a, rd, true, 1U);
-            else updateNZ(a, rd);
-        }
-        return;
-    }
     case InstrKind::add:
     case InstrKind::sub: {
         const bool is_sub = d.kind == InstrKind::sub;
@@ -420,11 +410,7 @@ inline void emitAluOp(Assembler& a, const JitBlockOp& op, bool& host_flags_live)
             a.logicReg32(opc, inv, dst, rn, rm, st, d.shift_amount);
         } else { const auto rhs = loadRhs(need_carry); a.logicReg32(opc, inv, dst, rn, rhs); }
         if (!is_test) emitMarkSpDirty(a, d.rd);
-        if (flags) {
-            if (imm && d.immediate_carry_valid) updateNZConstCarry(a, dst, d.immediate_carry);
-            else if (need_carry) updateNZ(a, dst, true, 1U);
-            else updateNZ(a, dst);
-        }
+        if (flags) updateLogicalFlags(dst);
         return;
     }
     case InstrKind::lsl:
