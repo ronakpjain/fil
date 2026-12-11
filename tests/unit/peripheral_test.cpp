@@ -17,6 +17,7 @@
 namespace fil::stm32g4::detail { void resetOperatingPoint() noexcept; }
 
 namespace {
+using fil::test::singleEventAt;
 using fil::test::writeWords;
 using fil::stm32g4::TimerPeripheral;
 using fil::stm32g4::DmaPeripheral;
@@ -1505,16 +1506,14 @@ TEST(PeripheralTest, TimerPwm1Pwm2DutyAndPolarity) {
         EXPECT_EQ(timer.channelOutput(0), entry.initial);
         ASSERT_EQ(loop.runDueEvents(3'000U).events_executed, 1U);
         EXPECT_EQ(timer.channelOutput(0), entry.after_compare) << "CCR match";
-        ASSERT_EQ(loop.runDueEvents(9'999U).events_executed, 0U);
-        ASSERT_EQ(loop.runDueEvents(10'000U).events_executed, 1U);
+        ASSERT_TRUE(singleEventAt(loop, 10'000U));
         EXPECT_EQ(timer.channelOutput(0), entry.after_update) << "update reloads the phase";
 
         if (!entry.check_polarity) continue;
         // CC1P flips the electrical level for the same active-high reference.
         ASSERT_TRUE(timer.write(0x20, word, 1U | (1U << 1U), write_context));
         EXPECT_FALSE(timer.channelOutput(0)) << "active-low polarity drives the active phase low";
-        ASSERT_EQ(loop.runDueEvents(12'999U).events_executed, 0U);
-        ASSERT_EQ(loop.runDueEvents(13'000U).events_executed, 1U);
+        ASSERT_TRUE(singleEventAt(loop, 13'000U));
         EXPECT_TRUE(timer.channelOutput(0)) << "active-low polarity drives the inactive phase high";
     }
 }
@@ -1534,8 +1533,7 @@ TEST(PeripheralTest, TimerComparePreloadTransfersOnlyOnUpdate) {
     EXPECT_FALSE(timer.channelOutput(0)) << "compare still uses the preloaded active CCR";
     ASSERT_EQ(loop.runDueEvents(10'000U).events_executed, 1U);
     EXPECT_TRUE(timer.channelOutput(0)) << "update transfers the CCR preload";
-    ASSERT_EQ(loop.runDueEvents(17'999U).events_executed, 0U);
-    ASSERT_EQ(loop.runDueEvents(18'000U).events_executed, 1U);
+    ASSERT_TRUE(singleEventAt(loop, 18'000U));
     EXPECT_FALSE(timer.channelOutput(0)) << "new duty takes effect in the next period";
 }
 
@@ -1551,17 +1549,14 @@ TEST(PeripheralTest, TimerComplementaryOutputsInsertDeadTime) {
     // The first rising edge is delayed by DTG even from the idle state.
     EXPECT_FALSE(timer.channelOutput(0));
     EXPECT_FALSE(timer.complementaryOutput(0));
-    ASSERT_EQ(loop.runDueEvents(3'999U).events_executed, 0U);
-    ASSERT_EQ(loop.runDueEvents(4'000U).events_executed, 1U);
+    ASSERT_TRUE(singleEventAt(loop, 4'000U));
     EXPECT_TRUE(timer.channelOutput(0));
     EXPECT_FALSE(timer.complementaryOutput(0));
 
-    ASSERT_EQ(loop.runDueEvents(49'999U).events_executed, 0U);
-    ASSERT_EQ(loop.runDueEvents(50'000U).events_executed, 1U);
+    ASSERT_TRUE(singleEventAt(loop, 50'000U));
     EXPECT_FALSE(timer.channelOutput(0)) << "main falls immediately at the reference falling edge";
     EXPECT_FALSE(timer.complementaryOutput(0)) << "complementary waits for the dead time before turning on";
-    ASSERT_EQ(loop.runDueEvents(53'999U).events_executed, 0U);
-    ASSERT_EQ(loop.runDueEvents(54'000U).events_executed, 1U);
+    ASSERT_TRUE(singleEventAt(loop, 54'000U));
     EXPECT_FALSE(timer.channelOutput(0));
     EXPECT_TRUE(timer.complementaryOutput(0)) << "complementary rises after DTG x tDTS = 4 us";
 
@@ -1571,8 +1566,7 @@ TEST(PeripheralTest, TimerComplementaryOutputsInsertDeadTime) {
     ASSERT_EQ(loop.runDueEvents(100'000U).events_executed, 1U);
     EXPECT_FALSE(timer.channelOutput(0)) << "main rising edge is delayed by the dead time";
     EXPECT_FALSE(timer.complementaryOutput(0)) << "complementary falls immediately at the reference rising edge";
-    ASSERT_EQ(loop.runDueEvents(103'999U).events_executed, 0U);
-    ASSERT_EQ(loop.runDueEvents(104'000U).events_executed, 1U);
+    ASSERT_TRUE(singleEventAt(loop, 104'000U));
     EXPECT_TRUE(timer.channelOutput(0)) << "main rises after DTG x tDTS";
     EXPECT_FALSE(timer.complementaryOutput(0));
 }
@@ -1696,8 +1690,7 @@ TEST(PeripheralTest, TimerRepetitionCounterDirectionDownAndArrPreload) {
     fil::sim::EventLoop loop;
     TimerPeripheral repeated("TIM1", 1'000'000U, &loop);
     ASSERT_TRUE(writeWords(repeated, {{0x2c, 9U}, {0x30, 1U}, {0x0c, 1U}, {0x00, 1U}}));
-    ASSERT_EQ(loop.runDueEvents(9'999U).events_executed, 0U);
-    ASSERT_EQ(loop.runDueEvents(10'000U).events_executed, 1U);
+    ASSERT_TRUE(singleEventAt(loop, 10'000U));
     EXPECT_EQ(repeated.read(0x10, word, read_context).value() & 1U, 0U) << "RCR=1 defers UIF to the second update";
     ASSERT_EQ(loop.runDueEvents(20'000U).events_executed, 1U);
     EXPECT_NE(repeated.read(0x10, word, read_context).value() & 1U, 0U);
@@ -1708,8 +1701,7 @@ TEST(PeripheralTest, TimerRepetitionCounterDirectionDownAndArrPreload) {
     ASSERT_TRUE(writeWords(down, {{0x2c, 9U}, {0x24, 9U}, {0x00, 1U | (1U << 4U)}}));
     ASSERT_EQ(down_loop.runDueEvents(5'000U).events_executed, 0U);
     EXPECT_EQ(down.read(0x24, word, read_context).value(), 4U) << "DIR=1 counts down from the rephased CNT";
-    ASSERT_EQ(down_loop.runDueEvents(9'999U).events_executed, 0U);
-    ASSERT_EQ(down_loop.runDueEvents(10'000U).events_executed, 1U);
+    ASSERT_TRUE(singleEventAt(down_loop, 10'000U));
     EXPECT_EQ(down.read(0x24, word, read_context).value(), 9U) << "down-count underflow reloads ARR";
 
     fil::sim::EventLoop arr_loop;
@@ -1741,8 +1733,7 @@ TEST(PeripheralTest, TimerCenterAlignedCounterDirectionAndUpdateCadence) {
     ASSERT_EQ(loop.runDueEvents(8'000U).events_executed, 1U);
     EXPECT_EQ(timer.read(0x24, word, read_context).value(), 0U);
     EXPECT_EQ(timer.read(0x00, word, read_context).value() & (1U << 4U), 0U) << "underflow update flips DIR up";
-    ASSERT_EQ(loop.runDueEvents(11'999U).events_executed, 0U);
-    ASSERT_EQ(loop.runDueEvents(12'000U).events_executed, 1U);
+    ASSERT_TRUE(singleEventAt(loop, 12'000U));
     EXPECT_EQ(updates, (std::vector<fil::sim::SimTimeNs>{4'000U, 8'000U, 12'000U}));
 }
 
@@ -1755,17 +1746,13 @@ TEST(PeripheralTest, TimerCenterAlignedPwmAndGeneralPurposeMoeIndependence) {
     EXPECT_TRUE(timer.isAdvancedTimer() == false);
     EXPECT_TRUE(timer.outputEnabled()) << "MOE is not required on TIM2";
     EXPECT_TRUE(timer.channelOutput(0));
-    ASSERT_EQ(loop.runDueEvents(3'999U).events_executed, 0U);
-    ASSERT_EQ(loop.runDueEvents(4'000U).events_executed, 1U);
+    ASSERT_TRUE(singleEventAt(loop, 4'000U));
     EXPECT_FALSE(timer.channelOutput(0)) << "up-slope compare match";
-    ASSERT_EQ(loop.runDueEvents(8'999U).events_executed, 0U);
-    ASSERT_EQ(loop.runDueEvents(9'000U).events_executed, 1U);
+    ASSERT_TRUE(singleEventAt(loop, 9'000U));
     EXPECT_FALSE(timer.channelOutput(0)) << "peak update keeps PWM1 inactive";
-    ASSERT_EQ(loop.runDueEvents(13'999U).events_executed, 0U);
-    ASSERT_EQ(loop.runDueEvents(14'000U).events_executed, 1U);
+    ASSERT_TRUE(singleEventAt(loop, 14'000U));
     EXPECT_FALSE(timer.channelOutput(0)) << "down-slope compare match";
-    ASSERT_EQ(loop.runDueEvents(17'999U).events_executed, 0U);
-    ASSERT_EQ(loop.runDueEvents(18'000U).events_executed, 1U);
+    ASSERT_TRUE(singleEventAt(loop, 18'000U));
     EXPECT_TRUE(timer.channelOutput(0)) << "underflow restarts the high phase";
 }
 
@@ -1924,8 +1911,7 @@ TEST(PeripheralTest, TimerClockGateFreezesAndResumesCount) {
 
     timer.setInputClockHz(1'000'000U);
     EXPECT_EQ(timer.read(0x24, word, read_context).value(), 2U);
-    ASSERT_EQ(loop.runDueEvents(107'999U).events_executed, 0U);
-    ASSERT_EQ(loop.runDueEvents(108'000U).events_executed, 1U);
+    ASSERT_TRUE(singleEventAt(loop, 108'000U));
     EXPECT_EQ(updates, 1U);
 }
 
@@ -2053,8 +2039,7 @@ TEST(PeripheralTest, DmaTimedBeatsFollowBusCostAndClockChanges) {
     ASSERT_TRUE(dma.request(1U));
     // Setup plus one AHB read and one AHB write: three cycles at 100 MHz.
     EXPECT_EQ(dma.nextDeadline(), std::optional<fil::sim::SimTimeNs>{30U});
-    ASSERT_EQ(loop.runDueEvents(29U).events_executed, 0U);
-    ASSERT_EQ(loop.runDueEvents(30U).events_executed, 1U);
+    ASSERT_TRUE(singleEventAt(loop, 30U));
     ASSERT_EQ(dma.transferLog().size(), 1U);
     EXPECT_EQ(dma.transferLog().front().time_ns, 30U);
 
@@ -2062,8 +2047,7 @@ TEST(PeripheralTest, DmaTimedBeatsFollowBusCostAndClockChanges) {
     dma.setClockHz(200'000'000U, 200'000'000U);
     ASSERT_TRUE(dma.request(1U));
     EXPECT_EQ(dma.nextDeadline(), std::optional<fil::sim::SimTimeNs>{45U}) << "clock changes rescale the same cycle cost";
-    ASSERT_EQ(loop.runDueEvents(44U).events_executed, 0U);
-    ASSERT_EQ(loop.runDueEvents(45U).events_executed, 1U);
+    ASSERT_TRUE(singleEventAt(loop, 45U));
     EXPECT_EQ(dma.transferLog().back().time_ns, 45U);
 
     DmaPeripheral apb("DMA1-APB", 1U, &bus, &loop);
@@ -2171,8 +2155,7 @@ TEST(PeripheralTest, PwrLowPowerRegulatorEntryAndWakeDelay) {
 
     ASSERT_TRUE(pwr.write(0x00, word, 1U << 9U, write_context));
     EXPECT_NE(pwr.read(0x14, word, read_context).value() & (1U << 9U), 0U) << "REGLPF remains set during wakeup";
-    ASSERT_EQ(loop.runDueEvents(199U).events_executed, 0U);
-    ASSERT_EQ(loop.runDueEvents(200U).events_executed, 1U);
+    ASSERT_TRUE(singleEventAt(loop, 200U));
     EXPECT_EQ(pwr.read(0x14, word, read_context).value() & (1U << 9U), 0U) << "REGLPF clears when the main regulator is ready";
 }
 
@@ -2272,8 +2255,7 @@ TEST(PeripheralTest, IwdgWindowRefreshOrdersResetAndReload) {
     EXPECT_TRUE(refreshed.running());
     EXPECT_EQ(refresh_resets, 0U);
     // Reloaded RLR=0x0f gives 16 ticks at 125 us from the refresh instant.
-    ASSERT_EQ(refresh_loop.runDueEvents(513'249'999U).events_executed, 0U);
-    ASSERT_EQ(refresh_loop.runDueEvents(513'250'000U).events_executed, 1U);
+    ASSERT_TRUE(singleEventAt(refresh_loop, 513'250'000U));
     EXPECT_EQ(refresh_resets, 1U);
     EXPECT_FALSE(refreshed.running());
 }

@@ -9,6 +9,7 @@
 #include <gtest/gtest.h>
 
 namespace {
+using fil::test::singleEventAt;
 using fil::test::writeWords;
 // Encodings are from RM0440 sections 7.4 and 21.8.2, not from the model.
 class AdcClockTest : public ::testing::Test {
@@ -461,8 +462,7 @@ TEST(AdcInjectedTest, SoftwareSequenceWritesJdrAndSetsJeocJeos) {
     ASSERT_TRUE(rig.adc.write(0x4cU, adc_word,
         2U | (5U << 9U) | (6U << 15U) | (7U << 21U), {}));
     ASSERT_TRUE(rig.adc.write(0x08U, adc_word, 1U | (1U << 3U), {}));
-    ASSERT_TRUE(rig.loop.runDueEvents(99U).events_executed == 0U);
-    ASSERT_TRUE(rig.loop.runDueEvents(100U).events_executed == 1U);
+    ASSERT_TRUE(singleEventAt(rig.loop, 100U));
     auto status = adcRead(rig.adc, 0x00U);
     EXPECT_NE(status & (1U << 5U), 0U) << "JEOC after each injected rank";
     EXPECT_EQ(status & (1U << 6U), 0U);
@@ -509,8 +509,7 @@ TEST(AdcInjectedTest, PreemptsRegularAndResumesTheInterruptedRank) {
 
     // Software JADSTART during the first regular rank resets that rank.
     ASSERT_TRUE(rig.adc.write(0x08U, adc_word, 1U | (1U << 2U) | (1U << 3U), {}));
-    ASSERT_TRUE(rig.loop.runDueEvents(149U).events_executed == 0U);
-    ASSERT_TRUE(rig.loop.runDueEvents(150U).events_executed == 1U);
+    ASSERT_TRUE(singleEventAt(rig.loop, 150U));
     ASSERT_EQ(injected, std::vector<std::uint32_t>{7U});
     EXPECT_TRUE(regular.empty()) << "the interrupted regular rank was discarded";
 
@@ -534,8 +533,7 @@ TEST(AdcTriggerTest, HardwareRegularEdgesHonorSelectionPolarityAndHeldLevel) {
     rig.adc.notifyTrigger(false, 8U, true, 0U);
     ASSERT_TRUE(rig.loop.runDueEvents(50U).events_executed == 0U) << "a different trigger selection is ignored";
     rig.adc.notifyTrigger(false, 9U, true, 50U);
-    ASSERT_TRUE(rig.loop.runDueEvents(149U).events_executed == 0U);
-    ASSERT_TRUE(rig.loop.runDueEvents(150U).events_executed == 1U);
+    ASSERT_TRUE(singleEventAt(rig.loop, 150U));
     EXPECT_EQ(adcRead(rig.adc, 0x40U), 321U);
     EXPECT_NE(adcRead(rig.adc, 0x08U) & (1U << 2U), 0U) << "ADSTART remains armed for the next hardware trigger";
 
@@ -544,8 +542,7 @@ TEST(AdcTriggerTest, HardwareRegularEdgesHonorSelectionPolarityAndHeldLevel) {
     rig.adc.notifyTrigger(false, 9U, false, 600U); // Falling edge is not selected.
     ASSERT_TRUE(rig.loop.runDueEvents(700U).events_executed == 0U);
     rig.adc.notifyTrigger(false, 9U, true, 800U);
-    ASSERT_TRUE(rig.loop.runDueEvents(899U).events_executed == 0U);
-    ASSERT_TRUE(rig.loop.runDueEvents(900U).events_executed == 1U);
+    ASSERT_TRUE(singleEventAt(rig.loop, 900U));
 
     // Reconfigure to both edges after the sequence stops.
     ASSERT_TRUE(rig.adc.write(0x08U, adc_word, 1U << 1U, {})); // ADDIS
@@ -568,8 +565,7 @@ TEST(AdcTriggerTest, InjectedHardwareTriggerRearmsWhileJadstartIsHeld) {
     EXPECT_TRUE(rig.loop.pending() == 0U);
 
     rig.adc.notifyTrigger(true, 2U, true, 50U);
-    ASSERT_TRUE(rig.loop.runDueEvents(149U).events_executed == 0U);
-    ASSERT_TRUE(rig.loop.runDueEvents(150U).events_executed == 1U);
+    ASSERT_TRUE(singleEventAt(rig.loop, 150U));
     EXPECT_EQ(adcRead(rig.adc, 0x80U), 555U);
     EXPECT_NE(adcRead(rig.adc, 0x08U) & (1U << 3U), 0U) << "JEXTEN != 0 keeps JADSTART armed after JEOS";
 
@@ -722,16 +718,14 @@ TEST(AdcReadyTest, CalibrationAndEnableDelaysGateReadinessAndSoftwareStart) {
     ASSERT_TRUE(rig.adc.write(0x08U, adc_word, 1U << 31U, {}));
     EXPECT_TRUE(rig.adc.calibrating());
     EXPECT_NE(adcRead(rig.adc, 0x08U) & (1U << 31U), 0U);
-    ASSERT_TRUE(rig.loop.runDueEvents(29U).events_executed == 0U);
-    ASSERT_TRUE(rig.loop.runDueEvents(30U).events_executed == 1U);
+    ASSERT_TRUE(singleEventAt(rig.loop, 30U));
     EXPECT_FALSE(rig.adc.calibrating());
     EXPECT_EQ(adcRead(rig.adc, 0x08U) & (1U << 31U), 0U);
     EXPECT_EQ(adcRead(rig.adc, 0x00U) & (1U << 0U), 0U) << "calibration alone does not enable the ADC";
 
     // ADSTART is captured before ADRDY and starts from the ready event.
     ASSERT_TRUE(rig.adc.write(0x08U, adc_word, 1U | (1U << 2U), {}));
-    ASSERT_TRUE(rig.loop.runDueEvents(79U).events_executed == 0U);
-    ASSERT_TRUE(rig.loop.runDueEvents(80U).events_executed == 1U);
+    ASSERT_TRUE(singleEventAt(rig.loop, 80U));
     EXPECT_NE(adcRead(rig.adc, 0x00U) & (1U << 0U), 0U);
     ASSERT_TRUE(rig.loop.runDueEvents(180U).events_executed == 1U);
     EXPECT_EQ(adcRead(rig.adc, 0x40U), 77U);
@@ -745,8 +739,7 @@ TEST(AdcInjectedTest, ClockRateChangeRescalesRemainingInjectedProgress) {
     ASSERT_TRUE(writeWords(adc, {{0x4cU, 5U << 9U}, {0x08U, 1U | (1U << 3U)}}, {}));
     ASSERT_TRUE(loop.advanceBy(400U).events_executed == 0U);
     adc.setInputClockHz(8'000'000U); // Remaining 538 ns doubles to 1076 ns.
-    ASSERT_TRUE(loop.runDueEvents(1'475U).events_executed == 0U);
-    ASSERT_TRUE(loop.runDueEvents(1'476U).events_executed == 1U);
+    ASSERT_TRUE(singleEventAt(loop, 1'476U));
     EXPECT_EQ(adcRead(adc, 0x80U), 555U);
 }
 
@@ -759,8 +752,7 @@ TEST(AdcInjectedTest, ClockStopResumesInjectedSequenceProgress) {
     ASSERT_TRUE(rig.loop.advanceBy(1'000U).events_executed == 0U);
     EXPECT_EQ(adcRead(rig.adc, 0x80U), 0U);
     rig.adc.setInputClockHz(16'000'000U);
-    ASSERT_TRUE(rig.loop.runDueEvents(1'099U).events_executed == 0U);
-    ASSERT_TRUE(rig.loop.runDueEvents(1'100U).events_executed == 1U);
+    ASSERT_TRUE(singleEventAt(rig.loop, 1'100U));
     EXPECT_EQ(adcRead(rig.adc, 0x80U), 555U);
 }
 

@@ -1,5 +1,7 @@
 #include "fil/stm32g4/hrtim.hpp"
 
+#include "../mmio_support.hpp"
+
 #include <gtest/gtest.h>
 
 #include <algorithm>
@@ -9,6 +11,7 @@
 #include <vector>
 
 namespace {
+using fil::test::singleEventAt;
 using fil::stm32g4::HrtimEventRecord;
 using fil::stm32g4::HrtimPeripheral;
 
@@ -283,8 +286,7 @@ TEST_F(HrtimTest, SetResetCrossbarAndAsymmetricDeadTimeShapeOutputs) {
     ASSERT_EQ(loop.runDueEvents(15'000U).events_executed, 1U);
     EXPECT_FALSE(hrtim.outputActive(0U, 0U)) << "main reset is immediate";
     EXPECT_FALSE(hrtim.outputActive(0U, 1U));
-    ASSERT_EQ(loop.runDueEvents(16'999U).events_executed, 0U);
-    ASSERT_EQ(loop.runDueEvents(17'000U).events_executed, 1U);
+    ASSERT_TRUE(singleEventAt(loop, 17'000U));
     EXPECT_TRUE(hrtim.outputActive(0U, 1U)) << "complementary waits DTF";
 }
 
@@ -517,8 +519,7 @@ TEST_F(HrtimTest, FaultPolarityFilterFault6AndLatching) {
     ASSERT_EQ(filter_loop.runDueEvents(100U).events_executed, 0U);
     EXPECT_EQ(readWord(filtered, commonIsr) & 1U, 0U) << "a pulse shorter than the filter is discarded";
     filtered.injectFault(1U, true);
-    ASSERT_EQ(filter_loop.runDueEvents(2'099U).events_executed, 0U);
-    ASSERT_EQ(filter_loop.runDueEvents(2'100U).events_executed, 1U);
+    ASSERT_TRUE(singleEventAt(filter_loop, 2'100U));
     EXPECT_NE(readWord(filtered, commonIsr) & 1U, 0U);
 }
 
