@@ -2089,6 +2089,9 @@ public:
 protected:
     FIL_REGISTER_STORE_HOOK;
     void onReset() override;
+
+private:
+    std::uint32_t key_stage_{0U}; ///< SKR two-write unlock stage: 0 locked, 1 after 0xCA, 2 unlocked.
 };
 
 /** @brief STM32G4 EXTI with rising/falling edge triggers and NVIC lines. */

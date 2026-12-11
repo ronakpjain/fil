@@ -2,7 +2,6 @@
 
 #include <bit>
 #include <cstdint>
-#include <unordered_map>
 
 namespace fil::stm32g4 {
 namespace {
@@ -24,8 +23,6 @@ bool configurableLine(const std::uint32_t line) noexcept {
            (line >= 29U && line <= 33U) || line == 40U || line == 41U;
 }
 
-// SKR two-write unlock stage per instance (0 locked, 1 after 0xCA, 2 unlocked).
-std::unordered_map<const SyscfgPeripheral*, std::uint32_t> syscfg_key_stages;
 } // namespace
 
 SyscfgPeripheral::SyscfgPeripheral(std::string name, sim::EventLoop* const event_loop,
@@ -59,7 +56,7 @@ void SyscfgPeripheral::storeRegister(const std::uint32_t word_offset, const std:
         return;
     }
     case scsr:
-        if ((value & 1U) != 0U && syscfg_key_stages[this] == 2U) {
+        if ((value & 1U) != 0U && key_stage_ == 2U) {
             setRegister(scsr, 1U);
             traceEvent("syscfg_ccm_erase");
             setRegister(scsr, 0U);
@@ -68,9 +65,8 @@ void SyscfgPeripheral::storeRegister(const std::uint32_t word_offset, const std:
     case swpr: setRegister(swpr, previous | (value & write_mask)); return;
     case reserved_swpr2: setRegister(reserved_swpr2, 0U); return;
     case skr: {
-        auto& stage = syscfg_key_stages[this];
         const std::uint32_t key = value & 0xffU;
-        stage = key == 0xcaU ? 1U : ((key == 0x53U && stage == 1U) ? 2U : 0U);
+        key_stage_ = key == 0xcaU ? 1U : ((key == 0x53U && key_stage_ == 1U) ? 2U : 0U);
         setRegister(skr, 0U);
         return;
     }
@@ -78,7 +74,7 @@ void SyscfgPeripheral::storeRegister(const std::uint32_t word_offset, const std:
     }
 }
 
-void SyscfgPeripheral::onReset() { syscfg_key_stages[this] = 0U; }
+void SyscfgPeripheral::onReset() { key_stage_ = 0U; }
 
 ExtiPeripheral::ExtiPeripheral(std::string name, sim::EventLoop* const event_loop,
                                sim::TraceRecorder* const trace) : RegisterPeripheral(std::move(name), 0x400U, event_loop, trace) {
