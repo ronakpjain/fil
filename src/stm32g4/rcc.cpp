@@ -135,9 +135,8 @@ std::uint64_t pllPDivider(const std::uint32_t cfg) noexcept {
 
 RccPeripheral::RccPeripheral(
     const bool hse_present, const std::uint64_t hse_hz, sim::EventLoop* const event_loop, sim::TraceRecorder* const trace
-) : RegisterPeripheral("RCC", 0xa0, event_loop, trace), hse_present_(hse_present), hse_hz_(hse_hz == 0U ? 8'000'000U : hse_hz),
-    hsi_ready_event_(event_loop), hse_ready_event_(event_loop), pll_ready_event_(event_loop),
-    lsi_ready_event_(event_loop), lse_ready_event_(event_loop), hsi48_ready_event_(event_loop) {
+) : RegisterPeripheral("RCC", 0xa0, event_loop, trace), hse_present_(hse_present),
+    hse_hz_(hse_hz == 0U ? 8'000'000U : hse_hz) {
     setResetValue(cr, hsion | hsirdy);
     setResetValue(cfgr, 0x5U);           // HSI selected and reflected in SWS.
     setResetValue(pllcfgr, 0x00001000U); // RM0440 §7.4.4: PLLN=16.
@@ -246,8 +245,8 @@ std::uint32_t RccPeripheral::resetCauseFlags() const noexcept { return registerV
 void RccPeripheral::setHsePresent(const bool present) {
     if (hse_present_ == present) return;
     hse_present_ = present;
-    if (!present) setOscillatorReady(Oscillator::hse, false);
-    else if ((registerValue(cr) & hseon) != 0U) setOscillatorEnabled(Oscillator::hse, true);
+    if (!present) setOscillatorReady(hse_, false);
+    else if ((registerValue(cr) & hseon) != 0U) setOscillatorEnabled(hse_, true);
 }
 
 void RccPeripheral::setClockDiagnosticCallback(ClockDiagnosticCallback cb) { clock_diagnostic_callback_ = std::move(cb); }
@@ -307,9 +306,9 @@ void RccPeripheral::storeRegister(
 }
 
 void RccPeripheral::onReset() {
-    for (const Oscillator osc : {
-             Oscillator::hsi, Oscillator::hse, Oscillator::pll, Oscillator::lsi, Oscillator::lse, Oscillator::hsi48}) {
-        oscillatorEvent(osc).cancel();
+    for (auto* osc : {&hsi_, &hse_, &pll_, &lsi_, &lse_, &hsi48_}) {
+        osc->event.cancel();
+        osc->ready = false;
     }
 
     const std::uint64_t previous_clock = system_clock_hz_;
@@ -317,8 +316,7 @@ void RccPeripheral::onReset() {
     detail::setOperatingSystemClock(hsi_hz);
     detail::setOperatingHclk(hsi_hz);
     adc12_clock_hz_ = adc345_clock_hz_ = 0U;
-    hsi_ready_ = (registerValue(cr) & hsion) != 0U;
-    hse_ready_ = pll_ready_ = lsi_ready_ = lse_ready_ = hsi48_ready_ = false;
+    hsi_.ready = (registerValue(cr) & hsion) != 0U;
 
     updateClockReadyBits();
     updateAdcClocks(true);
@@ -342,79 +340,54 @@ void RccPeripheral::updateOscillatorTransitions(
             const std::uint32_t sws = (registerValue(cfgr) >> 2U) & 0x3U;
             const bool in_use = sws == 1U || (sws == 3U && (registerValue(pllcfgr) & 0x3U) == 2U);
             if (!on(hsion) && in_use) setRegister(cr, registerValue(cr) | hsion);
-            else setOscillatorEnabled(Oscillator::hsi, on(hsion));
+            else setOscillatorEnabled(hsi_, on(hsion));
         }
-        if (toggled(hseon)) setOscillatorEnabled(Oscillator::hse, on(hseon) && hse_present_);
+        if (toggled(hseon)) setOscillatorEnabled(hse_, on(hseon) && hse_present_);
         if (toggled(pllon)) {
             if (!on(pllon)) {
-                setOscillatorEnabled(Oscillator::pll, false);
+                setOscillatorEnabled(pll_, false);
             } else {
                 std::string reason;
                 const bool valid = pllConfigurationValid(reason);
                 if (!valid) diagnoseClock(pllcfgr, registerValue(pllcfgr), std::move(reason));
-                setOscillatorEnabled(Oscillator::pll, valid);
+                setOscillatorEnabled(pll_, valid);
             }
         }
     } else if (word_offset == bdcr && toggled(1U)) {
-        setOscillatorEnabled(Oscillator::lse, on(1U));
+        setOscillatorEnabled(lse_, on(1U));
     } else if (word_offset == csr && toggled(1U)) {
-        setOscillatorEnabled(Oscillator::lsi, on(1U));
+        setOscillatorEnabled(lsi_, on(1U));
     } else if (word_offset == crrcr && toggled(1U)) {
-        setOscillatorEnabled(Oscillator::hsi48, on(1U));
+        setOscillatorEnabled(hsi48_, on(1U));
     } else if (word_offset == pllcfgr) {
         std::string reason;
         const bool valid = pllConfigurationValid(reason);
         if (!valid) diagnoseClock(pllcfgr, registerValue(pllcfgr), std::move(reason));
-        if ((registerValue(cr) & pllon) != 0U) setOscillatorEnabled(Oscillator::pll, valid);
+        if ((registerValue(cr) & pllon) != 0U) setOscillatorEnabled(pll_, valid);
     }
 }
 
-void RccPeripheral::setOscillatorEnabled(const Oscillator osc, const bool enabled) {
-    if (!enabled) { oscillatorEvent(osc).cancel(); setOscillatorReady(osc, false); return; }
-    static constexpr std::array<bool RccPeripheral::*, 6> ready_fields{
-        &RccPeripheral::hsi_ready_, &RccPeripheral::hse_ready_, &RccPeripheral::pll_ready_,
-        &RccPeripheral::lsi_ready_, &RccPeripheral::lse_ready_, &RccPeripheral::hsi48_ready_,
-    };
-    const auto idx = static_cast<std::size_t>(osc);
-    if (this->*ready_fields[idx]) return;
-
-    static constexpr std::array<sim::SimTimeNs OscillatorStartupDelays::*, 6> delay_fields{
-        &OscillatorStartupDelays::hsi, &OscillatorStartupDelays::hse,
-        &OscillatorStartupDelays::pll, &OscillatorStartupDelays::lsi,
-        &OscillatorStartupDelays::lse, &OscillatorStartupDelays::hsi48,
-    };
-    const sim::SimTimeNs delay = startup_delays_.*delay_fields[idx];
-    if (delay == 0U || eventLoop() == nullptr) { setOscillatorReady(osc, true); return; }
-    auto& ev = oscillatorEvent(osc);
-    ev.cancel();
-    static_cast<void>(ev.scheduleAfter(delay, [this, osc] { setOscillatorReady(osc, true); }));
+void RccPeripheral::setOscillatorEnabled(Oscillator& osc, bool enabled) {
+    if (!enabled) {
+        osc.event.cancel();
+        setOscillatorReady(osc, false);
+        return;
+    }
+    if (osc.ready) return;
+    if (osc.delay == 0U || !eventLoop()) return setOscillatorReady(osc, true);
+    osc.event.cancel();
+    static_cast<void>(osc.event.scheduleAfter(osc.delay, [this, &osc] { setOscillatorReady(osc, true); }));
     updateClockReadyBits();
 }
 
-void RccPeripheral::setOscillatorReady(const Oscillator osc, const bool ready) {
-    static constexpr std::array<bool RccPeripheral::*, 6> ready_fields{
-        &RccPeripheral::hsi_ready_, &RccPeripheral::hse_ready_, &RccPeripheral::pll_ready_,
-        &RccPeripheral::lsi_ready_, &RccPeripheral::lse_ready_, &RccPeripheral::hsi48_ready_,
-    };
-    static constexpr std::array<const char*, 6> names{"HSI", "HSE", "PLL", "LSI", "LSE", "HSI48"};
-    const auto idx = static_cast<std::size_t>(osc);
-    bool& target = this->*ready_fields[idx];
-    if (target == ready) return;
-    target = ready;
-    traceEvent("clock_ready", {{"oscillator", names[idx]}, {"ready", ready ? "1" : "0"}});
+void RccPeripheral::setOscillatorReady(Oscillator& osc, bool ready) {
+    if (osc.ready == ready) return;
+    osc.ready = ready;
+    traceEvent("clock_ready", {{"oscillator", osc.name}, {"ready", ready ? "1" : "0"}});
     updateClockReadyBits();
     updateSystemClock();
     updateAdcClocks();
     recomputeClockGraph();
-}
-
-sim::ScheduledEvent& RccPeripheral::oscillatorEvent(const Oscillator osc) noexcept {
-    static constexpr std::array<sim::ScheduledEvent RccPeripheral::*, 6> events{
-        &RccPeripheral::hsi_ready_event_, &RccPeripheral::hse_ready_event_,
-        &RccPeripheral::pll_ready_event_, &RccPeripheral::lsi_ready_event_,
-        &RccPeripheral::lse_ready_event_, &RccPeripheral::hsi48_ready_event_,
-    };
-    return this->*events[static_cast<std::size_t>(osc)];
 }
 
 bool RccPeripheral::pllConfigurationValid(std::string& reason) const {
@@ -465,18 +438,18 @@ void RccPeripheral::diagnoseClock(
 void RccPeripheral::updateClockReadyBits() {
     std::uint32_t v = registerValue(cr);
     v = setBitIf(v, msirdy, (v & msion) != 0U);
-    v = setBitIf(v, hsirdy, (v & hsion) != 0U && hsi_ready_);
-    v = setBitIf(v, hserdy, (v & hseon) != 0U && hse_present_ && hse_ready_);
-    v = setBitIf(v, pllrdy, (v & pllon) != 0U && pll_ready_);
+    v = setBitIf(v, hsirdy, (v & hsion) != 0U && hsi_.ready);
+    v = setBitIf(v, hserdy, (v & hseon) != 0U && hse_present_ && hse_.ready);
+    v = setBitIf(v, pllrdy, (v & pllon) != 0U && pll_.ready);
     setRegister(cr, v);
 
     const auto sync = [this](const std::uint32_t reg, const bool ready) {
         const std::uint32_t cur = registerValue(reg);
         setRegister(reg, setBitIf(cur, 1U << 1U, (cur & 1U) != 0U && ready));
     };
-    sync(bdcr, lse_ready_);
-    sync(csr, lsi_ready_);
-    sync(crrcr, hsi48_ready_);
+    sync(bdcr, lse_.ready);
+    sync(csr, lsi_.ready);
+    sync(crrcr, hsi48_.ready);
 }
 
 std::uint64_t RccPeripheral::pllClockHz() const noexcept {
@@ -564,9 +537,9 @@ void RccPeripheral::updateSystemClock() {
     };
 
     if (selected == 1U) {
-        if (hsi_ready_ || startup_delays_.hsi == 0U) { next_clock = hsi_hz; actual_source = 1U; }
+        if (hsi_.ready || hsi_.delay == 0U) { next_clock = hsi_hz; actual_source = 1U; }
     } else if (selected == 2U) {
-        if (hse_present_ && (hse_ready_ || startup_delays_.hse == 0U)) {
+        if (hse_present_ && (hse_.ready || hse_.delay == 0U)) {
             if (accept(hse_hz_, "HSE")) { next_clock = hse_hz_; actual_source = 2U; }
         } else if (!hse_present_) {
             if ((registerValue(cr) & csson) != 0U) {
@@ -581,7 +554,7 @@ void RccPeripheral::updateSystemClock() {
         const std::uint32_t pll_cfg = registerValue(pllcfgr);
         if ((pll_cfg & (1U << 24U)) == 0U) {
             diagnoseClock(pllcfgr, pll_cfg, "PLLREN is clear; PLLR cannot feed SYSCLK");
-        } else if (pllConfigurationValid(reason) && (pll_ready_ || startup_delays_.pll == 0U)) {
+        } else if (pllConfigurationValid(reason) && (pll_.ready || pll_.delay == 0U)) {
             const std::uint64_t pll_hz = pllClockHz();
             if (pll_hz != 0U && accept(pll_hz, "PLL")) { next_clock = pll_hz; actual_source = 3U; }
         } else if (!reason.empty()) { diagnoseClock(pllcfgr, pll_cfg, std::move(reason)); }
@@ -609,7 +582,7 @@ void RccPeripheral::recomputeClockGraph() {
     const auto usart_hz = [&](const std::uint32_t inst) noexcept -> std::uint64_t {
         const std::uint32_t sel = (ccipr_val >> ((inst - 1U) * 2U)) & 0x3U;
         if (sel <= 1U) return inst == 1U ? apb2_hz : apb1_hz;
-        return sel == 2U ? system_clock_hz_ : (hsi_ready_ ? hsi_hz : 0U);
+        return sel == 2U ? system_clock_hz_ : (hsi_.ready ? hsi_hz : 0U);
     };
     const std::uint64_t usart1_hz = usart_hz(1U);
     const std::uint64_t usart2_hz = usart_hz(2U);
@@ -617,11 +590,12 @@ void RccPeripheral::recomputeClockGraph() {
 
     const std::uint64_t fdcan_hz = [&]() noexcept -> std::uint64_t {
         switch ((ccipr_val >> 24U) & 0x3U) {
-        case 0U: return (hse_present_ && hse_ready_) ? hse_hz_ : 0U;
+        case 0U: return (hse_present_ && hse_.ready) ? hse_hz_ : 0U;
         case 1U: {
             const std::uint32_t cfg = registerValue(pllcfgr);
             const std::uint32_t src = cfg & 0x3U;
-            if (!pll_ready_ || (src != 2U && src != 3U) || (src == 3U && !hse_present_) || ((cfg >> 8U) & 0x7fU) < 8U) { return 0U; }
+            if (!pll_.ready || (src != 2U && src != 3U) || (src == 3U && !hse_present_)
+                || ((cfg >> 8U) & 0x7fU) < 8U) return 0U;
             return pllQClockHz();
         }
         case 2U: return apb1_hz;
@@ -629,20 +603,21 @@ void RccPeripheral::recomputeClockGraph() {
         }
     }();
     const std::uint32_t usb_sel = (ccipr_val >> 26U) & 0x3U;
-    const std::uint64_t usb_hz = usb_sel == 0U ? (hsi48_ready_ ? hsi48_hz : 0U) : (usb_sel == 1U && pll_ready_ ? pllQClockHz() : 0U);
+    const std::uint64_t usb_hz = usb_sel == 0U ? (hsi48_.ready ? hsi48_hz : 0U)
+        : (usb_sel == 1U && pll_.ready ? pllQClockHz() : 0U);
     const std::uint32_t rtc_sel = (registerValue(bdcr) >> 8U) & 0x3U;
-    const std::uint64_t rtc_hz = rtc_sel == 1U ? (lse_ready_ ? lse_hz : 0U) : rtc_sel == 2U ? (lsi_ready_ ? lsi_hz : 0U)
-        : (rtc_sel == 3U && hse_present_ && hse_ready_ ? hse_hz_ / 32U : 0U);
+    const std::uint64_t rtc_hz = rtc_sel == 1U ? (lse_.ready ? lse_hz : 0U) : rtc_sel == 2U ? (lsi_.ready ? lsi_hz : 0U)
+        : (rtc_sel == 3U && hse_present_ && hse_.ready ? hse_hz_ / 32U : 0U);
 
     std::string pll_reason;
     const bool pll_valid = pllConfigurationValid(pll_reason);
     const std::array<std::uint64_t, node_count> hz{
-        ((cr_val & hsion) != 0U && hsi_ready_) ? hsi_hz : 0U,
-        ((cr_val & hseon) != 0U && hse_present_ && hse_ready_) ? hse_hz_ : 0U,
-        ((registerValue(csr) & 1U) != 0U && lsi_ready_) ? lsi_hz : 0U,
-        ((registerValue(bdcr) & 1U) != 0U && lse_ready_) ? lse_hz : 0U,
-        ((registerValue(crrcr) & 1U) != 0U && hsi48_ready_) ? hsi48_hz : 0U,
-        ((cr_val & pllon) != 0U && pll_ready_ && pll_valid) ? pllClockHz() : 0U,
+        ((cr_val & hsion) != 0U && hsi_.ready) ? hsi_hz : 0U,
+        ((cr_val & hseon) != 0U && hse_present_ && hse_.ready) ? hse_hz_ : 0U,
+        ((registerValue(csr) & 1U) != 0U && lsi_.ready) ? lsi_hz : 0U,
+        ((registerValue(bdcr) & 1U) != 0U && lse_.ready) ? lse_hz : 0U,
+        ((registerValue(crrcr) & 1U) != 0U && hsi48_.ready) ? hsi48_hz : 0U,
+        ((cr_val & pllon) != 0U && pll_.ready && pll_valid) ? pllClockHz() : 0U,
         system_clock_hz_, hclk_hz_, apb1_hz, apb2_hz,
         adc12_clock_hz_, adc345_clock_hz_, fdcan_hz, usb_hz, rtc_hz,
     };

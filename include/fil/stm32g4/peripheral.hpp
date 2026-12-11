@@ -408,13 +408,11 @@ protected:
     void onReset() override;
 
 private:
-    enum class Oscillator : std::uint8_t {
-        hsi,
-        hse,
-        pll,
-        lsi,
-        lse,
-        hsi48,
+    struct Oscillator {
+        const char* name;
+        const sim::SimTimeNs& delay;
+        sim::ScheduledEvent event;
+        bool ready{false};
     };
 
     struct ClockSubscription {
@@ -446,12 +444,8 @@ private:
     void updatePeripheralResets(std::uint32_t word_offset, std::uint32_t previous, std::uint32_t value);
     void applyCsrWrite(std::uint32_t previous, std::uint32_t value, std::uint32_t write_mask);
     void updateOscillatorTransitions(std::uint32_t word_offset, std::uint32_t previous, std::uint32_t value);
-    void setOscillatorEnabled(Oscillator oscillator, bool enabled);
-    void setOscillatorReady(Oscillator oscillator, bool ready);
-    [[nodiscard]] bool oscillatorReady(Oscillator oscillator) const noexcept;
-    [[nodiscard]] sim::ScheduledEvent& oscillatorEvent(Oscillator oscillator) noexcept;
-    void cancelOscillatorEvent(Oscillator oscillator) noexcept;
-    [[nodiscard]] const char* oscillatorName(Oscillator oscillator) const noexcept;
+    void setOscillatorEnabled(Oscillator& oscillator, bool enabled);
+    void setOscillatorReady(Oscillator& oscillator, bool ready);
     [[nodiscard]] bool pllConfigurationValid(std::string& reason) const;
     void diagnoseClock(std::uint32_t offset, std::uint32_t value, std::string reason);
     [[nodiscard]] std::uint64_t pllClockHz() const noexcept;
@@ -474,19 +468,13 @@ private:
     bool adc12_enabled_{false};
     bool adc345_enabled_{false};
     bool hpre_div1_allowed_{true};
-    bool hsi_ready_{true};
-    bool hse_ready_{false};
-    bool pll_ready_{false};
-    bool lsi_ready_{false};
-    bool lse_ready_{false};
-    bool hsi48_ready_{false};
     OscillatorStartupDelays startup_delays_{};
-    sim::ScheduledEvent hsi_ready_event_;
-    sim::ScheduledEvent hse_ready_event_;
-    sim::ScheduledEvent pll_ready_event_;
-    sim::ScheduledEvent lsi_ready_event_;
-    sim::ScheduledEvent lse_ready_event_;
-    sim::ScheduledEvent hsi48_ready_event_;
+    Oscillator hsi_{"HSI", startup_delays_.hsi, sim::ScheduledEvent{eventLoop()}, true};
+    Oscillator hse_{"HSE", startup_delays_.hse, sim::ScheduledEvent{eventLoop()}};
+    Oscillator pll_{"PLL", startup_delays_.pll, sim::ScheduledEvent{eventLoop()}};
+    Oscillator lsi_{"LSI", startup_delays_.lsi, sim::ScheduledEvent{eventLoop()}};
+    Oscillator lse_{"LSE", startup_delays_.lse, sim::ScheduledEvent{eventLoop()}};
+    Oscillator hsi48_{"HSI48", startup_delays_.hsi48, sim::ScheduledEvent{eventLoop()}};
     std::array<ClockNode, 15> clock_nodes_{};
     std::vector<ClockDomain> clock_domains_;
     std::vector<ClockSubscription> clock_subscriptions_;
