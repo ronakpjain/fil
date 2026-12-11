@@ -442,106 +442,57 @@ void HrtimPeripheral::applyUnitControl(
     if ((previous & crPren) != 0U && (value & crPren) == 0U) { transferUnitPreloads(unit); }
 }
 
-void HrtimPeripheral::processMasterAt(const sim::SimTimeNs time_ns) {
-    auto& runtime = master_runtime_.counter;
-    const std::uint32_t value = masterLiveCounter(time_ns);
-    const std::uint32_t period_value = registerValue(regMper) & 0xffffU;
-    runtime.epoch_value = value;
-    runtime.epoch_ns = time_ns;
+void HrtimPeripheral::processCoreAt(std::optional<std::uint32_t> timer, sim::SimTimeNs time_ns) {
+    using Kind = HrtimEventRecord::Kind;
+    const bool master = !timer;
+    const auto unit = timer.value_or(0U);
+    const auto source = static_cast<std::uint8_t>(unit);
+    const auto base = master ? 0U : unitBase(unit);
+    TimerCoreState& core = master ? master_runtime_ : unit_runtime_[unit];
+    const auto value = master ? masterLiveCounter(time_ns) : unitLiveCounter(unit, time_ns);
+    const auto period = registerValue(base + relPer) & 0xffffU;
+    core.counter.epoch_value = value;
+    core.counter.epoch_ns = time_ns;
 
-    for (std::uint32_t index = 0U; index < 4U; ++index) {
-        const std::uint32_t compare =
-            registerValue(compareOffset(index)) & 0xffffU;
-        if (compare != value) continue;
-        setMasterIsrBit(misrMcmp1 << index);
-        recordEvent(
-            HrtimEventRecord::Kind::master_compare, 0U, index, time_ns );
-        const EventRef event = compareEvent(EventKind::master_compare1, index, 0U);
-        for (std::uint32_t unit = 0U; unit < unitCount; ++unit) { applyCrossbar(unit, event, time_ns); }
+    const auto emit = [&](EventRef event) {
+        if (master) {
+            for (std::uint32_t target = 0; target < unitCount; ++target) applyCrossbar(target, event, time_ns);
+        } else {
+            applyCrossbar(unit, event, time_ns);
+        }
         emitAdcTriggers(event, time_ns);
         maybeBurstTrigger(event, time_ns);
+    };
+    for (std::uint32_t index = 0; index < 4U; ++index) {
+        if ((registerValue(base + compareOffset(index)) & 0xffffU) != value) continue;
+        if (master) setMasterIsrBit(misrMcmp1 << index);
+        else setUnitIsrBit(unit, isrCmp1 << index);
+        recordEvent(master ? Kind::master_compare : Kind::compare, unit, index, time_ns);
+        emit(compareEvent(master ? EventKind::master_compare1 : EventKind::compare1, index, unit));
     }
+    if (value != period) return;
+    recordEvent(master ? Kind::master_period : Kind::period, unit, 0U, time_ns);
+    const EventRef event{master ? EventKind::master_period : EventKind::period, source};
+    emit(event);
 
-    if (value != period_value) return;
-
-    recordEvent(HrtimEventRecord::Kind::master_period, 0U, 0U, time_ns);
-    EventRef event;
-    event.kind = EventKind::master_period;
-    for (std::uint32_t unit = 0U; unit < unitCount; ++unit) { applyCrossbar(unit, event, time_ns); }
-    emitAdcTriggers(event, time_ns);
-    maybeBurstTrigger(event, time_ns);
-
-    const std::uint32_t repetition_value = registerValue(regMrep) & 0xffU;
-    const bool repetition_event = advanceRepetition(
-        repetition_value, master_runtime_.repetition );
+    // Units latch control before repetition callbacks; the master samples it afterwards.
+    const auto cr = master ? 0U : registerValue(base + relTimCr);
+    const bool repetition_event = advanceRepetition(registerValue(base + relRep) & 0xffU, core.repetition);
     if (repetition_event) {
-        setMasterIsrBit(misrMrep);
-        recordEvent(HrtimEventRecord::Kind::repetition, 0U, 0U, time_ns);
-        EventRef repetition_ref;
-        repetition_ref.kind = EventKind::master_repetition;
-        maybeBurstTrigger(repetition_ref, time_ns);
+        if (master) setMasterIsrBit(misrMrep);
+        else setUnitIsrBit(unit, isrRep);
+        recordEvent(Kind::repetition, unit, 0U, time_ns);
+        maybeBurstTrigger({master ? EventKind::master_repetition : EventKind::repetition, source}, time_ns);
     }
-
-    const std::uint32_t mcr = registerValue(regMcr);
-    const bool update_requested = (mcr & mcrMrepu) != 0U && repetition_event;
-    if (update_requested) { applyMasterUpdate(time_ns, 0U); }
-    processBurstClock(event, time_ns);
-
-    if ((mcr & mcrCont) == 0U) { stopCoreAtPeriod(master_runtime_, 0U, period_value); }
-}
-
-void HrtimPeripheral::processUnitAt(
-    const std::uint32_t unit, const sim::SimTimeNs time_ns ) {
-    if (unit >= unitCount) return;
-    auto& runtime = unit_runtime_[unit].counter;
-    const std::uint32_t value = unitLiveCounter(unit, time_ns);
-    const std::uint32_t period_value =
-        registerValue(unitBase(unit) + relPer) & 0xffffU;
-    runtime.epoch_value = value;
-    runtime.epoch_ns = time_ns;
-
-    for (std::uint32_t index = 0U; index < 4U; ++index) {
-        const std::uint32_t compare =
-            registerValue(unitBase(unit) + compareOffset(index)) & 0xffffU;
-        if (compare != value) continue;
-        setUnitIsrBit(unit, isrCmp1 << index);
-        recordEvent(HrtimEventRecord::Kind::compare, unit, index, time_ns);
-        const EventRef event = compareEvent(EventKind::compare1, index, unit);
-        applyCrossbar(unit, event, time_ns);
-        emitAdcTriggers(event, time_ns);
-        maybeBurstTrigger(event, time_ns);
-    }
-
-    if (value == period_value) {
-        recordEvent(HrtimEventRecord::Kind::period, unit, 0U, time_ns);
-        EventRef event;
-        event.kind = EventKind::period;
-        event.unit = static_cast<std::uint8_t>(unit);
-        applyCrossbar(unit, event, time_ns);
-        emitAdcTriggers(event, time_ns);
-        maybeBurstTrigger(event, time_ns);
-        finishUnitPeriod(unit, time_ns);
+    if (master) {
+        const auto mcr = registerValue(regMcr);
+        if ((mcr & mcrMrepu) != 0U && repetition_event) applyMasterUpdate(time_ns, 0U);
         processBurstClock(event, time_ns);
+        if ((mcr & mcrCont) == 0U) stopCoreAtPeriod(core, base, period);
+        return;
     }
-}
 
-void HrtimPeripheral::finishUnitPeriod(
-    const std::uint32_t unit, const sim::SimTimeNs time_ns ) {
     auto& runtime = unit_runtime_[unit];
-    const std::uint32_t base = unitBase(unit);
-    const std::uint32_t cr = registerValue(base + relTimCr);
-
-    const std::uint32_t repetition = registerValue(base + relRep) & 0xffU;
-    const bool repetition_event = advanceRepetition(repetition, runtime.repetition);
-    if (repetition_event) {
-        setUnitIsrBit(unit, isrRep);
-        recordEvent(HrtimEventRecord::Kind::repetition, unit, 0U, time_ns);
-        EventRef repetition_ref;
-        repetition_ref.kind = EventKind::repetition;
-        repetition_ref.unit = static_cast<std::uint8_t>(unit);
-        maybeBurstTrigger(repetition_ref, time_ns);
-    }
-
     const std::uint32_t updgat = (cr >> crUpdgatShift) & crUpdgatMask;
     const bool update_enable_pending =
         updgat >= 6U && updgat <= 8U && runtime.update_enable_pending != 0U;
@@ -555,6 +506,7 @@ void HrtimPeripheral::finishUnitPeriod(
         // preload, matching the pre-dedup ordering.
         stopCoreAtPeriod(runtime, base, registerValue(base + relPer) & 0xffffU);
     }
+    processBurstClock(event, time_ns);
 }
 
 void HrtimPeripheral::loadUnitPreloads(const std::uint32_t unit) {
@@ -904,49 +856,32 @@ void HrtimPeripheral::maybeBurstTrigger(
     const std::uint32_t bmcr = registerValue(regBmcr);
     if ((bmcr & bmcrBme) == 0U) return;
     const std::uint32_t triggers = registerValue(regBmtrgr);
-    bool hit = false;
+    // BMTRGR bits by unit A..F. Reset sources are non-contiguous; zero
+    // denotes an absent source (bit 0 is the software trigger).
+    static constexpr unsigned reset[] = {7, 11, 15, 19, 0, 18};
+    static constexpr unsigned repetition[] = {8, 12, 16, 20, 24, 21};
+    static constexpr unsigned compare1[] = {9, 13, 17, 0, 25, 23};
+    static constexpr unsigned compare2[] = {10, 14, 0, 22, 26, 0};
+    const auto unitBit = [&](const unsigned (&bits)[unitCount]) {
+        return event.unit < unitCount ? bits[event.unit] : 0U;
+    };
+    unsigned bit = 0;
     switch (event.kind) {
-    case EventKind::master_period: hit = (triggers & (1U << 1U)) != 0U; break;
-    case EventKind::master_repetition: hit = (triggers & (1U << 2U)) != 0U; break;
-    case EventKind::master_compare1: hit = (triggers & (1U << 3U)) != 0U; break;
-    case EventKind::master_compare2: hit = (triggers & (1U << 4U)) != 0U; break;
-    case EventKind::master_compare3: hit = (triggers & (1U << 5U)) != 0U; break;
-    case EventKind::master_compare4: hit = (triggers & (1U << 6U)) != 0U; break;
-    case EventKind::period:
-        // TARST/TBRST/TCRST/TDRST/TFRST bits are not contiguous.
-        if (event.unit == 0U) hit = (triggers & (1U << 7U)) != 0U;
-        else if (event.unit == 1U) hit = (triggers & (1U << 11U)) != 0U;
-        else if (event.unit == 2U) hit = (triggers & (1U << 15U)) != 0U;
-        else if (event.unit == 3U) hit = (triggers & (1U << 19U)) != 0U;
-        else if (event.unit == 5U) hit = (triggers & (1U << 18U)) != 0U;
-        break;
-    case EventKind::repetition:
-        if (event.unit == 0U) hit = (triggers & (1U << 8U)) != 0U;
-        else if (event.unit == 1U) hit = (triggers & (1U << 12U)) != 0U;
-        else if (event.unit == 2U) hit = (triggers & (1U << 16U)) != 0U;
-        else if (event.unit == 3U) hit = (triggers & (1U << 20U)) != 0U;
-        else if (event.unit == 4U) hit = (triggers & (1U << 24U)) != 0U;
-        else if (event.unit == 5U) hit = (triggers & (1U << 21U)) != 0U;
-        break;
-    case EventKind::compare1:
-        if (event.unit == 0U) hit = (triggers & (1U << 9U)) != 0U;
-        else if (event.unit == 1U) hit = (triggers & (1U << 13U)) != 0U;
-        else if (event.unit == 2U) hit = (triggers & (1U << 17U)) != 0U;
-        else if (event.unit == 4U) hit = (triggers & (1U << 25U)) != 0U;
-        else if (event.unit == 5U) hit = (triggers & (1U << 23U)) != 0U;
-        break;
-    case EventKind::compare2:
-        if (event.unit == 0U) hit = (triggers & (1U << 10U)) != 0U;
-        else if (event.unit == 1U) hit = (triggers & (1U << 14U)) != 0U;
-        else if (event.unit == 3U) hit = (triggers & (1U << 22U)) != 0U;
-        else if (event.unit == 4U) hit = (triggers & (1U << 26U)) != 0U;
-        break;
-    case EventKind::external7: hit = (triggers & (1U << 29U)) != 0U; break;
-    case EventKind::external8: hit = (triggers & (1U << 30U)) != 0U; break;
-    default:
-        break;
+    case EventKind::master_period: bit = 1; break;
+    case EventKind::master_repetition: bit = 2; break;
+    case EventKind::master_compare1: bit = 3; break;
+    case EventKind::master_compare2: bit = 4; break;
+    case EventKind::master_compare3: bit = 5; break;
+    case EventKind::master_compare4: bit = 6; break;
+    case EventKind::period: bit = unitBit(reset); break;
+    case EventKind::repetition: bit = unitBit(repetition); break;
+    case EventKind::compare1: bit = unitBit(compare1); break;
+    case EventKind::compare2: bit = unitBit(compare2); break;
+    case EventKind::external7: bit = 29; break;
+    case EventKind::external8: bit = 30; break;
+    default: return;
     }
-    if (hit) enterBurst(time_ns);
+    if (bit && (triggers & (1U << bit))) enterBurst(time_ns);
 }
 
 void HrtimPeripheral::processBurstClock(
@@ -1354,9 +1289,9 @@ void HrtimPeripheral::runDue(const Clock now) {
 
         const sim::SimTimeNs time_ns = *earliest;
         processDueOutputs(time_ns);
-        if (master && *master == time_ns) processMasterAt(time_ns);
+        if (master && *master == time_ns) processCoreAt(std::nullopt, time_ns);
         for (std::uint32_t unit = 0U; unit < unitCount; ++unit) {
-            if (units[unit] && *units[unit] == time_ns) { processUnitAt(unit, time_ns); }
+            if (units[unit] && *units[unit] == time_ns) { processCoreAt(unit, time_ns); }
         }
         if (dll && *dll == time_ns) { processDllEvent(time_ns); }
     }

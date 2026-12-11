@@ -305,8 +305,7 @@ private:
     void rephaseAll(sim::SimTimeNs now) noexcept;
     void applyMasterControl(std::uint32_t previous, std::uint32_t value);
     void applyUnitControl(std::uint32_t unit, std::uint32_t previous, std::uint32_t value);
-    void processMasterAt(sim::SimTimeNs time_ns);
-    void processUnitAt(std::uint32_t unit, sim::SimTimeNs time_ns);
+    void processCoreAt(std::optional<std::uint32_t> timer, sim::SimTimeNs time_ns);
     void processDueOutputs(sim::SimTimeNs time_ns);
     void completeDllCalibration(sim::SimTimeNs time_ns);
     void processDllEvent(sim::SimTimeNs time_ns);
@@ -336,7 +335,6 @@ private:
     void updateFaultState(std::uint32_t fault, bool active, sim::SimTimeNs time_ns);
     void applyFaultToUnit(std::uint32_t unit, sim::SimTimeNs time_ns);
     void refreshFaultsForUnit(std::uint32_t unit, sim::SimTimeNs time_ns);
-    void finishUnitPeriod(std::uint32_t unit, sim::SimTimeNs time_ns);
     void applyBurstOutputs(sim::SimTimeNs time_ns);
     void maybeBurstTrigger(const EventRef& event, sim::SimTimeNs time_ns);
     void processBurstClock(const EventRef& event, sim::SimTimeNs time_ns);
