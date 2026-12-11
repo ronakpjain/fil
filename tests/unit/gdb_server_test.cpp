@@ -22,6 +22,7 @@ namespace {
 using fil::debug::GdbServerOptions;
 using fil::debug::GdbSession;
 using fil::debug::GdbSessionEnd;
+using fil::test::expectReplies;
 using fil::test::repliesOf;
 
 class ScriptedTransport final : public fil::test::PacketTransport {
@@ -147,15 +148,7 @@ TEST(GdbServerTest, ServesIdentificationQueries) {
     EXPECT_EQ(replies[0], "S05");
     EXPECT_NE(replies[1].find("qXfer:features:read+"), std::string::npos);
     EXPECT_NE(replies[1].find("swbreak+"), std::string::npos);
-    EXPECT_EQ(replies[2], "m1");
-    EXPECT_EQ(replies[3], "l");
-    EXPECT_EQ(replies[4], "QC1");
-    EXPECT_EQ(replies[5], "1");
-    EXPECT_EQ(replies[6], "Text=0;Data=0;Bss=0");
-    EXPECT_EQ(replies[7], "vCont;c;C;s;S");
-    EXPECT_EQ(replies[8], "");
-    EXPECT_EQ(replies[9], "OK");
-    EXPECT_EQ(replies[10], "OK");
+    expectReplies(replies, 2U, {"m1", "l", "QC1", "1", "Text=0;Data=0;Bss=0", "vCont;c;C;s;S", "", "OK", "OK"});
 }
 
 TEST(GdbServerTest, ServesTargetDescriptionInChunks) {
@@ -171,8 +164,7 @@ TEST(GdbServerTest, ServesTargetDescriptionInChunks) {
     EXPECT_EQ(replies[1].front(), 'l');
     EXPECT_NE(replies[1].find("org.gnu.gdb.arm.m-profile"), std::string::npos);
     EXPECT_NE(replies[1].find("org.gnu.gdb.arm.vfp"), std::string::npos);
-    EXPECT_EQ(replies[2], "l");
-    EXPECT_EQ(replies[3], "");
+    expectReplies(replies, 2U, {"l", ""});
 }
 
 TEST(GdbServerTest, ServesFullAndSingleRegisters) {
@@ -186,14 +178,11 @@ TEST(GdbServerTest, ServesFullAndSingleRegisters) {
     ASSERT_GE(replies.size(), 8U);
     EXPECT_EQ(replies[0].size(), 448U);
     EXPECT_EQ(replies[0].substr(0U, 8U), "78563412"); // r0 bytes in target order.
-    EXPECT_EQ(replies[1], "78563412");
-    EXPECT_EQ(replies[2], "OK");
+    expectReplies(replies, 1U, {"78563412", "OK"});
     EXPECT_EQ(board->cpu().state().r[1], 0xdeadbeefU);
-    EXPECT_EQ(replies[3], "efbeadde");
-    EXPECT_EQ(replies[4], "OK");
+    expectReplies(replies, 3U, {"efbeadde", "OK"});
     EXPECT_EQ(board->cpu().state().fpscr, 0x10U);
-    EXPECT_EQ(replies[5], "10000000");
-    EXPECT_EQ(replies[6], "E01");
+    expectReplies(replies, 5U, {"10000000", "E01"});
 }
 
 TEST(GdbServerTest, WritesEveryRegister) {
@@ -219,15 +208,11 @@ TEST(GdbServerTest, ReadsAndWritesMemory) {
 
     const auto replies = serveAndReplies(*board, transport);
     ASSERT_GE(replies.size(), 7U);
-    EXPECT_EQ(replies[0], "OK");
-    EXPECT_EQ(replies[1], "efbeadde");
+    expectReplies(replies, 0U, {"OK", "efbeadde"});
     const auto written = board->memory().read32(0x20000000U);
     ASSERT_TRUE(written.hasValue());
     EXPECT_EQ(written.value(), 0xdeadbeefU);
-    EXPECT_EQ(replies[2], "OK");
-    EXPECT_EQ(replies[3], "68697d23");
-    EXPECT_EQ(replies[4], "E01");
-    EXPECT_EQ(replies[5], "E01");
+    expectReplies(replies, 2U, {"OK", "68697d23", "E01", "E01"});
 }
 
 TEST(GdbServerTest, WritesLargeBinaryBlocks) {
@@ -242,9 +227,7 @@ TEST(GdbServerTest, WritesLargeBinaryBlocks) {
 
     const auto replies = serveAndReplies(*board, transport);
     ASSERT_GE(replies.size(), 4U);
-    EXPECT_EQ(replies[0], "OK");
-    EXPECT_EQ(replies[1], "41");
-    EXPECT_EQ(replies[2], "5a");
+    expectReplies(replies, 0U, {"OK", "41", "5a"});
     const auto first = board->memory().read8(0x20000000U);
     const auto last = board->memory().read8(0x20003fffU);
     ASSERT_TRUE(first.hasValue());
@@ -279,10 +262,7 @@ TEST(GdbServerTest, ErasesAndWritesFlash) {
     ASSERT_GE(replies.size(), 7U);
     EXPECT_EQ(replies[0], "OK");
     EXPECT_EQ(replies[1], "ffffffff") << "erased flash reads as 0xff";
-    EXPECT_EQ(replies[2], "OK");
-    EXPECT_EQ(replies[3], "41424344");
-    EXPECT_EQ(replies[4], "ffffffff");
-    EXPECT_EQ(replies[5], "OK");
+    expectReplies(replies, 2U, {"OK", "41424344", "ffffffff", "OK"});
 }
 
 TEST(GdbServerTest, SemihostingWritesThroughTheConsole) {
@@ -330,8 +310,7 @@ TEST(GdbServerTest, MonitorSupportsOpenOcdCommands) {
     ASSERT_GE(replies.size(), 5U);
     EXPECT_EQ(replies[0], "OK") << "gdb_sync is a no-op";
     EXPECT_EQ(replies[1].front(), 'O');
-    EXPECT_EQ(replies[2], "OK");
-    EXPECT_EQ(replies[3], "efbeadde");
+    expectReplies(replies, 2U, {"OK", "efbeadde"});
 }
 
 TEST(GdbServerTest, StopsAtSoftwareAndHardwareBreakpoints) {
@@ -353,12 +332,7 @@ TEST(GdbServerTest, StopsAtSoftwareAndHardwareBreakpoints) {
 
     const auto replies = serveAndReplies(*board, transport);
     ASSERT_GE(replies.size(), 6U);
-    EXPECT_EQ(replies[0], "OK");
-    EXPECT_EQ(replies[1], "T05swbreak:;");
-    EXPECT_EQ(replies[2], "OK");
-    EXPECT_EQ(replies[3], "OK");
-    EXPECT_EQ(replies[4], "T05hwbreak:;");
-    EXPECT_EQ(replies[5], "OK");
+    expectReplies(replies, 0U, {"OK", "T05swbreak:;", "OK", "OK", "T05hwbreak:;", "OK"});
     EXPECT_EQ(board->cpu().state().r[15], target);
     EXPECT_TRUE(fil::cpu::bitwiseEqual(board->cpu().state(), probe->cpu().state()));
 }
@@ -437,10 +411,7 @@ TEST(GdbServerTest, NetworkSessionStepsBreaksAndInspectsWhilePeersRun) {
         transport.sendAll({"s", "Z1," + hexWord(start) + ",2", "c", "p0", "D"});
         const auto replies = serveAndReplies(alpha, transport, options);
         ASSERT_EQ(replies.size(), 5U);
-        EXPECT_EQ(replies[0], "T05");
-        EXPECT_EQ(replies[1], "OK");
-        EXPECT_EQ(replies[2], "T05hwbreak:;");
-        EXPECT_EQ(replies[3], "01000000");
+        expectReplies(replies, 0U, {"T05", "OK", "T05hwbreak:;", "01000000"});
         EXPECT_EQ(alpha.cpu().state().r[15], start);
         EXPECT_EQ(alpha.cpu().state().r[0], 1U);
         EXPECT_GT(beta.cpu().state().r[0], 1U);
@@ -464,8 +435,7 @@ TEST(GdbServerTest, InterruptStopsRunningTarget) {
 
     const auto replies = serveAndReplies(*board, transport, options);
     ASSERT_GE(replies.size(), 2U);
-    EXPECT_EQ(replies[0], "T02");
-    EXPECT_EQ(replies[1], "OK");
+    expectReplies(replies, 0U, {"T02", "OK"});
     EXPECT_GE(board->eventLoop().now(), 10'000U);
 }
 
@@ -478,8 +448,7 @@ TEST(GdbServerTest, RecoversFromCorruptChecksum) {
 
     const auto replies = serveAndReplies(*board, transport);
     ASSERT_GE(replies.size(), 2U);
-    EXPECT_EQ(replies[0], "QC1");
-    EXPECT_EQ(replies[1], "OK");
+    expectReplies(replies, 0U, {"QC1", "OK"});
     EXPECT_NE(transport.output().find('-'), std::string::npos);
 }
 
@@ -497,8 +466,7 @@ TEST(GdbServerTest, ResetMonitorCommandRestoresResetState) {
     EXPECT_EQ(replies[1], "OK");
     EXPECT_NE(decodeMonitorOutput(replies[2]).find("unknown command 'nope'"),
         std::string::npos);
-    EXPECT_EQ(replies[3], "OK");
-    EXPECT_EQ(replies[4], "OK");
+    expectReplies(replies, 3U, {"OK", "OK"});
     EXPECT_EQ(board->cpu().state().r[15], reset_pc);
     EXPECT_EQ(board->cpu().state().r[0], 0U);
 }
@@ -513,8 +481,7 @@ TEST(GdbServerTest, ExtendedRunRestartsFromResetState) {
 
     const auto replies = serveAndReplies(*board, transport);
     ASSERT_GE(replies.size(), 3U);
-    EXPECT_EQ(replies[0], "OK");
-    EXPECT_EQ(replies[1], "T05");
+    expectReplies(replies, 0U, {"OK", "T05"});
     EXPECT_EQ(board->cpu().state().r[15], reset_pc);
     EXPECT_EQ(board->cpu().state().r[0], 0U);
     EXPECT_EQ(replies[2], "OK");
@@ -538,8 +505,7 @@ TEST(GdbServerTest, MonitorCommandsShareTheTelnetLayer) {
     EXPECT_EQ(decodeMonitorOutput(replies[2]), "target halted\n");
     EXPECT_EQ(replies[3], "OK");
     EXPECT_NE(decodeMonitorOutput(replies[4]).find("0x20000000:"), std::string::npos);
-    EXPECT_EQ(replies[5], "OK");
-    EXPECT_EQ(replies[6], "OK");
+    expectReplies(replies, 5U, {"OK", "OK"});
 }
 
 TEST(GdbServerTest, NoAckModeSuppressesAcknowledgements) {
@@ -550,9 +516,7 @@ TEST(GdbServerTest, NoAckModeSuppressesAcknowledgements) {
 
     const auto replies = serveAndReplies(*board, transport);
     ASSERT_GE(replies.size(), 3U);
-    EXPECT_EQ(replies[0], "OK");
-    EXPECT_EQ(replies[1], "00000000");
-    EXPECT_EQ(replies[2], "OK");
+    expectReplies(replies, 0U, {"OK", "00000000", "OK"});
 }
 
 TEST(GdbServerTest, KillEndsSessionWithoutReply) {

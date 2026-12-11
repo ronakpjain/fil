@@ -2,6 +2,8 @@
 
 #include "fil/debug/gdb_server.hpp"
 
+#include <gtest/gtest.h>
+
 #include <chrono>
 #include <cstdint>
 #include <deque>
@@ -75,5 +77,13 @@ inline std::vector<std::string> repliesOf(const std::string& output) {
         position = hash + 3U;
     }
     return replies;
+}
+
+inline void expectReplies(const std::vector<std::string>& replies, std::size_t first,
+                          std::initializer_list<std::string_view> expected) {
+    for (auto payload : expected) {
+        EXPECT_EQ(replies.at(first), payload) << "reply " << first;
+        ++first;
+    }
 }
 } // namespace fil::test
