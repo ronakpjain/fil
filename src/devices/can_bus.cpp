@@ -40,21 +40,13 @@ std::uint8_t payloadLength(const CanFrame& frame) noexcept {
 }
 
 Result<void> validate(const CanFrame& frame) {
-    if (frame.dlc > 15U) { return Error{ErrorCategory::invalid_argument, "CAN DLC exceeds 15", std::nullopt}; }
+    if (frame.dlc > 15U) { return argumentError("CAN DLC exceeds 15"); }
     if (frame.extended ? frame.id > 0x1fffffffU : frame.id > 0x7ffU) {
-        return Error{ErrorCategory::invalid_argument, "CAN identifier exceeds selected format", std::nullopt};
+        return argumentError("CAN identifier exceeds selected format");
     }
-    if (frame.remote && frame.fd) {
-        return Error{ErrorCategory::invalid_argument,
-                     "CAN-FD does not support remote request frames", std::nullopt};
-    }
-    if (frame.remote && frame.brs) {
-        return Error{ErrorCategory::invalid_argument,
-                     "remote request cannot enable bit-rate switching", std::nullopt};
-    }
-    if (!frame.fd && frame.brs) {
-        return Error{ErrorCategory::invalid_argument, "classic CAN frame cannot enable bit-rate switching", std::nullopt};
-    }
+    if (frame.remote && frame.fd) { return argumentError("CAN-FD does not support remote request frames"); }
+    if (frame.remote && frame.brs) { return argumentError("remote request cannot enable bit-rate switching"); }
+    if (!frame.fd && frame.brs) { return argumentError("classic CAN frame cannot enable bit-rate switching"); }
     return {};
 }
 
@@ -70,10 +62,7 @@ void appendBits(std::vector<bool>& bits, const std::uint32_t value, const unsign
 Result<std::uint32_t> classicCanStuffedFrameBits(const CanFrame& frame) {
     auto valid = validate(frame);
     if (!valid) return valid.error();
-    if (frame.fd) {
-        return Error{ErrorCategory::invalid_argument,
-                     "classic CAN duration is undefined for CAN-FD frames", std::nullopt};
-    }
+    if (frame.fd) { return argumentError("classic CAN duration is undefined for CAN-FD frames"); }
 
     std::vector<bool> bits;
     bits.reserve(frame.extended ? 100U : 80U);
@@ -121,12 +110,12 @@ Result<std::uint32_t> classicCanStuffedFrameBits(const CanFrame& frame) {
 
 Result<std::uint64_t> classicCanDurationNs(const CanFrame& frame,
                                             const std::uint32_t bitrate) {
-    if (bitrate == 0U) { return Error{ErrorCategory::invalid_argument, "CAN bitrate must be nonzero", std::nullopt}; }
+    if (bitrate == 0U) { return argumentError("CAN bitrate must be nonzero"); }
     auto bits = classicCanStuffedFrameBits(frame);
     if (!bits) return bits.error();
     const std::uint64_t occupancy_bits = static_cast<std::uint64_t>(bits.value()) + 3U;
     if (occupancy_bits > std::numeric_limits<std::uint64_t>::max() / 1'000'000'000ULL) {
-        return Error{ErrorCategory::invalid_argument, "CAN frame duration overflows nanoseconds", std::nullopt};
+        return argumentError("CAN frame duration overflows nanoseconds");
     }
     const std::uint64_t numerator = occupancy_bits * 1'000'000'000ULL;
     return numerator / bitrate + (numerator % bitrate != 0U ? 1U : 0U);
@@ -155,10 +144,7 @@ struct FdBitCounts {
 Result<FdBitCounts> fdBitCounts(const CanFrame& frame) {
     auto valid = validate(frame);
     if (!valid) return valid.error();
-    if (!frame.fd) {
-        return Error{ErrorCategory::invalid_argument,
-                     "CAN-FD duration requires a CAN-FD frame", std::nullopt};
-    }
+    if (!frame.fd) { return argumentError("CAN-FD duration requires a CAN-FD frame"); }
 
     std::vector<bool> bits;
     bits.reserve(frame.extended ? 160U : 140U);
@@ -197,7 +183,7 @@ Result<std::uint32_t> canStuffedFrameBits(const CanFrame& frame) {
 
 Result<std::uint64_t> canDurationNs(const CanFrame& frame, const std::uint32_t bitrate,
                                     const std::uint32_t data_bitrate) {
-    if (bitrate == 0U) { return Error{ErrorCategory::invalid_argument, "CAN bitrate must be nonzero", std::nullopt}; }
+    if (bitrate == 0U) { return argumentError("CAN bitrate must be nonzero"); }
     if (!frame.fd) return classicCanDurationNs(frame, bitrate);
     auto counts = fdBitCounts(frame);
     if (!counts) return counts.error();
@@ -209,14 +195,12 @@ Result<std::uint64_t> canDurationNs(const CanFrame& frame, const std::uint32_t b
         static_cast<std::uint64_t>(counts.value().total - counts.value().before_data);
     constexpr std::uint64_t scale = 1'000'000'000ULL;
     if (nominal_bits > std::numeric_limits<std::uint64_t>::max() / scale || data_bits > std::numeric_limits<std::uint64_t>::max() / scale) {
-        return Error{ErrorCategory::invalid_argument,
-                     "CAN frame duration overflows nanoseconds", std::nullopt};
+        return argumentError("CAN frame duration overflows nanoseconds");
     }
     const std::uint64_t nominal_ns = (nominal_bits * scale + bitrate - 1U) / bitrate;
     const std::uint64_t data_ns = (data_bits * scale + data_rate - 1U) / data_rate;
     if (nominal_ns > std::numeric_limits<std::uint64_t>::max() - data_ns) {
-        return Error{ErrorCategory::invalid_argument,
-                     "CAN frame duration overflows nanoseconds", std::nullopt};
+        return argumentError("CAN frame duration overflows nanoseconds");
     }
     return nominal_ns + data_ns;
 }
@@ -273,14 +257,12 @@ Result<VirtualCanBus::NodeId> VirtualCanBus::attach(
     if (DeferredCanScope::active()) {
         return Error{ErrorCategory::runtime, "CAN attachment mutation is unsupported during deferred staging", std::nullopt};
     }
-    if (node.empty()) { return Error{ErrorCategory::invalid_argument, "CAN node name is empty", std::nullopt}; }
-    if (!callback) { return Error{ErrorCategory::invalid_argument, "CAN node receive callback is empty", std::nullopt}; }
+    if (node.empty()) { return argumentError("CAN node name is empty"); }
+    if (!callback) { return argumentError("CAN node receive callback is empty"); }
     const auto duplicate = std::find_if(nodes_.begin(), nodes_.end(), [&](const Node& existing) {
         return existing.name == node;
     });
-    if (duplicate != nodes_.end()) {
-        return Error{ErrorCategory::invalid_argument, "duplicate CAN node name '" + node + "'", std::nullopt};
-    }
+    if (duplicate != nodes_.end()) { return argumentError("duplicate CAN node name '" + node + "'"); }
     const NodeId id = next_node_id_++;
     nodes_.push_back(Node{id, std::move(node), loopback, std::move(callback), {}, {}});
     return id;
@@ -396,7 +378,7 @@ Result<void> VirtualCanBus::submit(Transmission transmission) {
     if (bitrate_ == 0U) {
         trace(CanTraceRecord::Direction::rejected, transmission.requested_ns,
               transmission.sender_name, transmission.frame);
-        return Error{ErrorCategory::invalid_argument, "CAN bitrate must be nonzero", std::nullopt};
+        return argumentError("CAN bitrate must be nonzero");
     }
     if (queue_capacity_ == 0U || queuedTransmissions() >= queue_capacity_) {
         trace(CanTraceRecord::Direction::rejected, transmission.requested_ns,
@@ -582,7 +564,7 @@ Result<void> VirtualCanBus::send(
     auto valid = validate(frame);
     if (!valid) return valid.error();
     Node* node = find(sender);
-    if (node == nullptr) { return Error{ErrorCategory::invalid_argument, "CAN sender is not attached", std::nullopt}; }
+    if (node == nullptr) { return argumentError("CAN sender is not attached"); }
     if (DeferredCanScope::active()) {
         const auto staged_time = time_ns;
         const std::string sender_name = node->name;
@@ -591,7 +573,7 @@ Result<void> VirtualCanBus::send(
             DeferredCanCommand::Operation::send, [this, sender, frame, staged_time, sender_name, completion = std::move(completion), start = std::move(start)]() mutable {
                 if (find(sender) == nullptr) {
                     if (completion) completion(staged_time, false);
-                    return Result<void>{Error{ErrorCategory::invalid_argument, "CAN sender detached before replay", std::nullopt}};
+                    return Result<void>{argumentError("CAN sender detached before replay")};
                 }
                 auto result = submit(Transmission{frame, sender, sender_name, staged_time, 0U, completion, start});
                 if (!result && completion) completion(staged_time, false);

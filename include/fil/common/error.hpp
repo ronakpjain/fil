@@ -8,6 +8,7 @@
 #include <filesystem>
 #include <optional>
 #include <string>
+#include <utility>
 
 namespace fil {
 /** @brief Broad failure category used for programmatic error handling. */
@@ -34,6 +35,10 @@ struct Error {
     std::string message;                             ///< Human-readable explanation.
     std::optional<SourceContext> source;             ///< Input location when known.
 };
+
+[[nodiscard]] inline Error argumentError(std::string message) {
+    return {ErrorCategory::invalid_argument, std::move(message), std::nullopt};
+}
 
 /**
  * @brief Formats an error with optional file, line, and column context.

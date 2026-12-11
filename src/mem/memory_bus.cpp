@@ -17,8 +17,6 @@ bool validRange(const std::uint32_t base, const std::uint32_t size) noexcept {
     return size != 0U && base <= std::numeric_limits<std::uint32_t>::max() - (size - 1U);
 }
 
-Error mapError(std::string message) { return Error{ErrorCategory::invalid_argument, std::move(message), std::nullopt}; }
-
 BusFault makeFault(
     const BusFaultReason reason, const std::uint32_t address, const AccessSize size, const AccessContext& context, std::string region, std::string message ) {
     return BusFault{reason, address, size, context, std::move(region), std::move(message)};
@@ -71,15 +69,15 @@ void MemoryBus::storeBackedBytes(
 
 Result<void> MemoryBus::addRegion(std::unique_ptr<Region> region) {
     if (!validRange(region->info.base, region->info.size)) {
-        return mapError("memory region '" + region->info.name + "' has an empty or wrapping range");
+        return argumentError("memory region '" + region->info.name + "' has an empty or wrapping range");
     }
     const std::uint64_t begin = region->info.base;
     const std::uint64_t end = region->end();
     for (const auto& existing : regions_) {
         if (std::max(begin, static_cast<std::uint64_t>(existing->info.base))
             < std::min(end, existing->end())) {
-            return mapError("memory region '" + region->info.name
-                + "' overlaps region '" + existing->info.name + "'");
+            return argumentError("memory region '" + region->info.name + "' overlaps region '" + existing->info.name +
+                                 "'");
         }
     }
     regions_.push_back(std::move(region));
@@ -116,10 +114,12 @@ Result<void> MemoryBus::mapFlash(
 
 Result<void> MemoryBus::mapAlias(
     const std::uint32_t alias_base, const std::uint32_t target_base, const std::uint32_t size, std::string name ) {
-    if (!validRange(target_base, size)) { return mapError("alias '" + name + "' has an empty or wrapping target range"); }
+    if (!validRange(target_base, size)) {
+        return argumentError("alias '" + name + "' has an empty or wrapping target range");
+    }
     const Region* target = find(target_base);
     if (target == nullptr || !target->containsRange(target_base, size)) {
-        return mapError("alias '" + name + "' target range is not contained in one mapped region");
+        return argumentError("alias '" + name + "' target range is not contained in one mapped region");
     }
     auto region = std::make_unique<Region>();
     region->info = MemoryRegionInfo{
@@ -152,15 +152,15 @@ Result<void> MemoryBus::loadBytes(
     const std::uint32_t address, const std::span<const std::uint8_t> bytes ) {
     if (bytes.empty()) return {};
     if (bytes.size() > std::numeric_limits<std::uint32_t>::max() || !validRange(address, static_cast<std::uint32_t>(bytes.size()))) {
-        return mapError("load byte range wraps target address space");
+        return argumentError("load byte range wraps target address space");
     }
     Region* region = find(address);
     if (region == nullptr || !region->containsRange(address, static_cast<std::uint32_t>(bytes.size()))) {
-        return mapError("load byte range is not contained in one mapped region");
+        return argumentError("load byte range is not contained in one mapped region");
     }
     if (!region->backed()) {
-        return mapError("load bytes require directly backed RAM, ROM, or flash, not region '"
-            + region->info.name + "'");
+        return argumentError("load bytes require directly backed RAM, ROM, or flash, not region '" + region->info.name +
+                             "'");
     }
     const std::size_t offset = address - region->info.base;
     if (std::memcmp(region->bytes.data() + offset, bytes.data(), bytes.size()) != 0) {
@@ -176,7 +176,7 @@ Result<void> MemoryBus::materialize(const elf::ElfImage& image) {
         if (segment.memory_size != 0U) {
             const Region* runtime = find(segment.virtual_address);
             if (runtime == nullptr || !runtime->containsRange(segment.virtual_address, segment.memory_size)) {
-                return mapError("ELF runtime segment is not contained in one mapped memory region");
+                return argumentError("ELF runtime segment is not contained in one mapped memory region");
             }
         }
         if (segment.file_size == 0U) continue;

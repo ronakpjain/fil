@@ -24,8 +24,6 @@ Error configError(std::string message, const std::filesystem::path& source = {})
     return Error{ErrorCategory::config, std::move(message), std::move(context)};
 }
 
-Error argumentError(std::string message) { return Error{ErrorCategory::invalid_argument, std::move(message), std::nullopt}; }
-
 void initializeSnapshot(
     WorldBoardRunResult& output, Board& board, const SimTimeNs now, const std::uint32_t adc_decimation ) {
     output.name = board.config().name;

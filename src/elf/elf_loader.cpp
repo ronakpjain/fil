@@ -516,9 +516,7 @@ Result<ElfImage> load(
 
 Result<std::vector<std::uint8_t>> ElfImage::readLoadImage(
     const std::uint32_t address, const std::uint32_t size ) const {
-    if (!addressRangeFits(address, size)) {
-        return Error{ErrorCategory::invalid_argument, "requested load-image range wraps 32-bit space", std::nullopt};
-    }
+    if (!addressRangeFits(address, size)) { return argumentError("requested load-image range wraps 32-bit space"); }
     for (const ElfLoadSegment& segment : segments_) {
         const std::uint64_t segment_end = static_cast<std::uint64_t>(segment.physical_address)
             + segment.file_size;
@@ -529,7 +527,7 @@ Result<std::vector<std::uint8_t>> ElfImage::readLoadImage(
         return std::vector<std::uint8_t>(
             file_bytes_.begin() + static_cast<std::ptrdiff_t>(offset), file_bytes_.begin() + static_cast<std::ptrdiff_t>(offset + size) );
     }
-    return Error{ErrorCategory::invalid_argument, "requested range is not file-backed load memory", std::nullopt};
+    return argumentError("requested range is not file-backed load memory");
 }
 
 const ElfSymbol* ElfImage::symbolAtOrBefore(const std::uint32_t address) const noexcept {

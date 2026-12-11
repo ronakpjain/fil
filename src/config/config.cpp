@@ -604,26 +604,31 @@ Result<std::vector<SpiConfig>> parseSpi(const JsonValue& value, const std::files
 }
 } // namespace
  using namespace detail;
- Result<std::uint64_t> parseUnsigned(const std::string_view text) {
-    if (text.empty()) { return Error{ErrorCategory::invalid_argument, "numeric value is empty", std::nullopt}; }
- std::uint64_t multiplier = 1;
+Result<std::uint64_t> parseUnsigned(const std::string_view text) {
+    if (text.empty()) { return argumentError("numeric value is empty"); }
+    std::uint64_t multiplier = 1;
     std::string_view digits = text;
     const char suffix = text.back();
     if (suffix == 'K' || suffix == 'k') {
         multiplier = 1024;
         digits.remove_suffix(1);
-    } else if (suffix == 'M' || suffix == 'm') { multiplier = 1024 * 1024; digits.remove_suffix(1); }
-    if (digits.empty()) { return Error{ErrorCategory::invalid_argument, "numeric value has no digits", std::nullopt}; }
- std::int32_t base = 10;
-    if (digits.size() >= 2 && digits[0] == '0' && (digits[1] == 'x' || digits[1] == 'X')) { base = 16; digits.remove_prefix(2); }
-    if (digits.empty()) { return Error{ErrorCategory::invalid_argument, "numeric value has no digits", std::nullopt}; }
- std::uint64_t value = 0;
+    } else if (suffix == 'M' || suffix == 'm') {
+        multiplier = 1024 * 1024;
+        digits.remove_suffix(1);
+    }
+    std::int32_t base = 10;
+    if (digits.size() >= 2 && digits[0] == '0' && (digits[1] == 'x' || digits[1] == 'X')) {
+        base = 16;
+        digits.remove_prefix(2);
+    }
+    if (digits.empty()) { return argumentError("numeric value has no digits"); }
+    std::uint64_t value = 0;
     const auto conversion = std::from_chars(digits.data(), digits.data() + digits.size(), value, base);
     if (conversion.ec != std::errc{} || conversion.ptr != digits.data() + digits.size()) {
-        return Error{ErrorCategory::invalid_argument, "invalid or out-of-range unsigned integer", std::nullopt};
+        return argumentError("invalid or out-of-range unsigned integer");
     }
     if (value > std::numeric_limits<std::uint64_t>::max() / multiplier) {
-        return Error{ErrorCategory::invalid_argument, "numeric value overflows after size suffix", std::nullopt};
+        return argumentError("numeric value overflows after size suffix");
     }
     return value * multiplier;
 }

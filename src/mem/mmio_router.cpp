@@ -7,9 +7,6 @@
 #include <utility>
 
 namespace fil::mem {
-namespace {
-Error routeError(std::string message) { return Error{ErrorCategory::invalid_argument, std::move(message), std::nullopt}; }
-} // namespace
 
 MmioRouter::MmioRouter(
     const std::uint32_t absolute_base, const std::uint32_t window_size, std::string name, const bool lenient,
@@ -19,13 +16,13 @@ MmioRouter::MmioRouter(
 Result<void> MmioRouter::map(
     const std::uint32_t offset, const std::uint32_t size, MmioDevice& device, std::string name ) {
     if (size == 0U || !rangeFits(offset, size, window_size_)) {
-        return routeError("MMIO route '" + name + "' has an empty or out-of-window range");
+        return argumentError("MMIO route '" + name + "' has an empty or out-of-window range");
     }
     const std::uint64_t end = static_cast<std::uint64_t>(offset) + size;
     for (const Route& route : routes_) {
         const std::uint64_t route_end = static_cast<std::uint64_t>(route.offset) + route.size;
         if (std::max<std::uint64_t>(offset, route.offset) < std::min(end, route_end)) {
-            return routeError("MMIO route '" + name + "' overlaps route '" + route.name + "'");
+            return argumentError("MMIO route '" + name + "' overlaps route '" + route.name + "'");
         }
     }
     routes_.push_back(Route{offset, size, &device, std::move(name)});

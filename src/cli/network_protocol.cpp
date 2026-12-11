@@ -93,8 +93,7 @@ Result<void> FrameDecoder::finish() const {
 
 Result<void> writeFrame(std::ostream& output, const Frame& frame) {
     if (frame.payload.size() > maximum_payload_size) {
-        return Error{ErrorCategory::invalid_argument,
-                     "stdio protocol payload exceeds the 64 KiB limit", std::nullopt};
+        return argumentError("stdio protocol payload exceeds the 64 KiB limit");
     }
 
     std::array<std::uint8_t, header_size> header{};

@@ -34,14 +34,13 @@ Result<std::string_view> requireOptionValue(const std::span<const std::string_vi
                                            std::size_t& index) {
     const std::string_view option = args[index];
     if (const auto value = nextOptionValue(args, index)) return *value;
-    return Error{ErrorCategory::invalid_argument, std::string(option) + " requires a value", std::nullopt};
+    return argumentError(std::string(option) + " requires a value");
 }
 
 Result<std::uint64_t> parseUnsignedOption(const std::string_view option, const std::string_view value) {
     auto parsed = config::parseUnsigned(value);
     if (parsed) return parsed.value();
-    return Error{ErrorCategory::invalid_argument,
-        "invalid value for " + std::string(option) + ": " + parsed.error().message, std::nullopt};
+    return argumentError("invalid value for " + std::string(option) + ": " + parsed.error().message);
 }
 
 Result<bool> RunArguments::consume(const std::span<const std::string_view> args,
@@ -66,8 +65,7 @@ Result<bool> RunArguments::consume(const std::span<const std::string_view> args,
         else if (option == "--quantum") world.instruction_quantum = number;
         else if (option == "--cross-board-window-ns") world.cross_board_window_ns = number;
         else {
-            if (number == 0U || number > 1024U) return Error{ErrorCategory::invalid_argument,
-                "--adc-decimation requires a factor in [1, 1024]", std::nullopt};
+            if (number == 0U || number > 1024U) return argumentError("--adc-decimation requires a factor in [1, 1024]");
             world.adc_decimation = static_cast<std::uint32_t>(number);
         }
     } else if (!live && option == "--trace") {
@@ -111,12 +109,10 @@ Result<std::uint64_t> parseDurationNs(
     } else if (text.size() >= 1U && text.ends_with('m')) { number = text.substr(0U, text.size() - 1U); multiplier = 60'000'000'000ULL; }
     const auto parsed = config::parseUnsigned(number);
     if (!parsed) {
-        return Error{ErrorCategory::invalid_argument,
-                     std::string(option) + " requires a number with an optional us, ms, s, or m suffix",
-                     std::nullopt};
+        return argumentError(std::string(option) + " requires a number with an optional us, ms, s, or m suffix");
     }
     if (parsed.value() != 0U && parsed.value() > std::numeric_limits<std::uint64_t>::max() / multiplier) {
-        return Error{ErrorCategory::invalid_argument, std::string(option) + " is too large", std::nullopt};
+        return argumentError(std::string(option) + " is too large");
     }
     return parsed.value() * multiplier;
 }
@@ -125,16 +121,13 @@ Result<PendingCanInjection> parseCanInjection(const std::string_view text) {
     const std::size_t first_colon = text.find(':');
     const std::size_t second_colon = first_colon == std::string_view::npos ? std::string_view::npos : text.find(':', first_colon + 1U);
     if (first_colon == 0U || first_colon == std::string_view::npos || second_colon == std::string_view::npos) {
-        return Error{ErrorCategory::invalid_argument,
-                     "CAN injection must be BUS[@TIME_MS]:ID:HEXDATA", std::nullopt};
+        return argumentError("CAN injection must be BUS[@TIME_MS]:ID:HEXDATA");
     }
     PendingCanInjection injection;
     std::string_view endpoint = text.substr(0U, first_colon);
     const std::size_t at = endpoint.find('@');
     if (at != std::string_view::npos) {
-        if (at == 0U || at + 1U == endpoint.size()) {
-            return Error{ErrorCategory::invalid_argument, "invalid CAN injection time", std::nullopt};
-        }
+        if (at == 0U || at + 1U == endpoint.size()) { return argumentError("invalid CAN injection time"); }
         auto parsed_time = config::parseUnsigned(endpoint.substr(at + 1U));
         if (!parsed_time) return parsed_time.error();
         injection.at_ms = parsed_time.value();
@@ -144,27 +137,23 @@ Result<PendingCanInjection> parseCanInjection(const std::string_view text) {
 
     auto parsed_id = config::parseUnsigned(
         text.substr(first_colon + 1U, second_colon - first_colon - 1U) );
-    if (!parsed_id || parsed_id.value() > 0x1fffffffU) {
-        return Error{ErrorCategory::invalid_argument, "invalid CAN injection identifier", std::nullopt};
-    }
+    if (!parsed_id || parsed_id.value() > 0x1fffffffU) { return argumentError("invalid CAN injection identifier"); }
     injection.frame.id = static_cast<std::uint32_t>(parsed_id.value());
     injection.frame.extended = injection.frame.id > 0x7ffU;
 
     const std::string_view payload = text.substr(second_colon + 1U);
     if ((payload.size() & 1U) != 0U || payload.size() > injection.frame.data.size() * 2U) {
-        return Error{ErrorCategory::invalid_argument,
-                     "CAN injection payload must contain 0..64 complete hex bytes", std::nullopt};
+        return argumentError("CAN injection payload must contain 0..64 complete hex bytes");
     }
     const std::size_t byte_count = payload.size() / 2U;
     const auto dlc = devices::lengthToDlc(byte_count);
     if (!dlc || devices::dlcToLength(*dlc) != byte_count) {
-        return Error{ErrorCategory::invalid_argument,
-                     "CAN-FD payload length must be 0..8, 12, 16, 20, 24, 32, 48, or 64", std::nullopt};
+        return argumentError("CAN-FD payload length must be 0..8, 12, 16, 20, 24, 32, 48, or 64");
     }
     for (std::size_t index = 0; index < byte_count; ++index) {
         const auto high = hexNibble(payload[index * 2U]);
         const auto low = hexNibble(payload[index * 2U + 1U]);
-        if (!high || !low) { return Error{ErrorCategory::invalid_argument, "CAN injection payload is not hexadecimal", std::nullopt}; }
+        if (!high || !low) { return argumentError("CAN injection payload is not hexadecimal"); }
         injection.frame.data[index] = static_cast<std::uint8_t>((*high << 4U) | *low);
     }
     injection.frame.dlc = *dlc;
@@ -174,22 +163,17 @@ Result<PendingCanInjection> parseCanInjection(const std::string_view text) {
 
 Result<PendingAdcInjection> parseAdcInjection(const std::string_view text) {
     const auto tokens = splitTokens(text);
-    if (tokens.size() != 5U) {
-        return Error{ErrorCategory::invalid_argument,
-                     "ADC injection must be adc BOARD INSTANCE CHANNEL VALUE", std::nullopt};
-    }
+    if (tokens.size() != 5U) { return argumentError("ADC injection must be adc BOARD INSTANCE CHANNEL VALUE"); }
     PendingAdcInjection injection;
     injection.board = tokens[1];
     injection.instance = tokens[2];
     const auto channel = config::parseUnsigned(tokens[3]);
     if (!channel || channel.value() > 19U) {
-        return Error{ErrorCategory::invalid_argument,
-                     "ADC injection channel must be an integer from 0 through 19", std::nullopt};
+        return argumentError("ADC injection channel must be an integer from 0 through 19");
     }
     const auto value = config::parseUnsigned(tokens[4]);
     if (!value || value.value() > 0x0fffU) {
-        return Error{ErrorCategory::invalid_argument,
-                     "ADC injection value must be an integer from 0 through 4095", std::nullopt};
+        return argumentError("ADC injection value must be an integer from 0 through 4095");
     }
     injection.channel = static_cast<std::uint8_t>(channel.value());
     injection.value = static_cast<std::uint16_t>(value.value());
@@ -198,18 +182,12 @@ Result<PendingAdcInjection> parseAdcInjection(const std::string_view text) {
 
 Result<PendingGpioInjection> parseGpioInjection(const std::string_view text) {
     const auto tokens = splitTokens(text);
-    if (tokens.size() != 5U) {
-        return Error{ErrorCategory::invalid_argument,
-                     "GPIO injection must be gpio BOARD PORT PIN VALUE", std::nullopt};
-    }
+    if (tokens.size() != 5U) { return argumentError("GPIO injection must be gpio BOARD PORT PIN VALUE"); }
     PendingGpioInjection injection;
     injection.board = tokens[1];
     injection.port = tokens[2];
     const auto pin = config::parseUnsigned(tokens[3]);
-    if (!pin || pin.value() > 15U) {
-        return Error{ErrorCategory::invalid_argument,
-                     "GPIO injection pin must be an integer from 0 through 15", std::nullopt};
-    }
+    if (!pin || pin.value() > 15U) { return argumentError("GPIO injection pin must be an integer from 0 through 15"); }
     if (tokens[4] == "release") {
         injection.level = std::nullopt;
     } else if (tokens[4] == "0") {
@@ -217,8 +195,7 @@ Result<PendingGpioInjection> parseGpioInjection(const std::string_view text) {
     } else if (tokens[4] == "1") {
         injection.level = true;
     } else {
-        return Error{ErrorCategory::invalid_argument,
-                     "GPIO injection value must be 0, 1, or release", std::nullopt};
+        return argumentError("GPIO injection value must be 0, 1, or release");
     }
     injection.pin = static_cast<std::uint8_t>(pin.value());
     return injection;
