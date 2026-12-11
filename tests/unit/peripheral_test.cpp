@@ -16,14 +16,17 @@
 namespace fil::stm32g4::detail { void resetOperatingPoint() noexcept; }
 
 namespace {
+using fil::stm32g4::TimerPeripheral;
+using fil::stm32g4::DmaPeripheral;
+using fil::stm32g4::AdcPeripheral;
+
 constexpr fil::mem::AccessContext read_context{fil::mem::AccessType::data_read, 0};
 constexpr fil::mem::AccessContext write_context{fil::mem::AccessType::data_write, 0};
 constexpr auto word = fil::mem::AccessSize::word;
 
 /** @brief Configures one DMA channel with its count, addresses and CCR. */
-void configureDmaChannel(
-    fil::stm32g4::DmaPeripheral& dma, const std::uint32_t count, const std::uint32_t peripheral, const std::uint32_t memory,
-    const std::uint32_t control, const std::uint32_t channel = 1U ) {
+void configureDmaChannel(DmaPeripheral& dma, const std::uint32_t count, const std::uint32_t peripheral,
+                         const std::uint32_t memory, const std::uint32_t control, const std::uint32_t channel = 1U) {
     const std::uint32_t base = 0x08U + (channel - 1U) * 0x14U;
     ASSERT_TRUE(dma.write(base + 4U, word, count, write_context));
     ASSERT_TRUE(dma.write(base + 8U, word, peripheral, write_context));
@@ -71,8 +74,8 @@ TEST(PeripheralTest, EveryReadWidthLoadsEachTouchedSideEffectfulWordOnce) {
     };
     for (const auto block_size : {12U,264U}) {
         ReadClear device(block_size); // inline storage and overflow storage
-        for (const auto size : {fil::mem::AccessSize::byte,fil::mem::AccessSize::halfword,
-                                fil::mem::AccessSize::word,fil::mem::AccessSize::doubleword}) {
+        for (const auto size :
+             {fil::mem::AccessSize::byte, fil::mem::AccessSize::halfword, word, fil::mem::AccessSize::doubleword}) {
             const auto width = fil::mem::byteCount(size);
             for (std::uint32_t offset = 0U; offset + width <= block_size; ++offset) {
                 device.reset();
@@ -131,12 +134,12 @@ TEST(PeripheralTest, UnalignedStoresMergeAgainstEarlierRegisterSideEffectsInWord
 
 TEST(PeripheralTest, StoresRegistersAndUnknownMmio) {
     fil::stm32g4::PwrPeripheral pwr;
-    EXPECT_TRUE(pwr.write(0, fil::mem::AccessSize::word, 0x11223344U, write_context).hasValue()) << "writes a register word";
+    EXPECT_TRUE(pwr.write(0, word, 0x11223344U, write_context).hasValue()) << "writes a register word";
     EXPECT_TRUE(pwr.write(1, fil::mem::AccessSize::byte, 0xaaU, write_context).hasValue()) << "merges a partial register write";
-    const auto merged = pwr.read(0, fil::mem::AccessSize::word, read_context);
+    const auto merged = pwr.read(0, word, read_context);
     EXPECT_TRUE(merged && merged.value() == 0x1122aa44U) << "register storage merges little-endian byte writes";
     pwr.reset();
-    const auto reset = pwr.read(0, fil::mem::AccessSize::word, read_context);
+    const auto reset = pwr.read(0, word, read_context);
     EXPECT_TRUE(reset && reset.value() == (1U << 9U)) << "register reset restores STM32G4 voltage-scaling range 1";
 
     fil::stm32g4::UnknownMmioDevice unknown("fallback", 0x40000000U);
@@ -144,27 +147,26 @@ TEST(PeripheralTest, StoresRegistersAndUnknownMmio) {
     const auto unknown_read = unknown.read(3, fil::mem::AccessSize::halfword, read_context);
     EXPECT_TRUE(unknown_read && unknown_read.value() == 0xabcdU) << "unknown MMIO preserves sparse written bytes";
     unknown.setStrict(true);
-    const auto strict = unknown.read(0, fil::mem::AccessSize::word, read_context);
+    const auto strict = unknown.read(0, word, read_context);
     EXPECT_TRUE(!strict && strict.fault().address == 0x40000000U) << "strict unknown MMIO returns an absolute device fault";
 }
 
 TEST(PeripheralTest, ModelsRangeOneBoostControl) {
     fil::stm32g4::PwrPeripheral pwr;
-    const auto normal = pwr.read(0x80U, fil::mem::AccessSize::word, read_context);
+    const auto normal = pwr.read(0x80U, word, read_context);
     ASSERT_TRUE(normal);
     EXPECT_EQ(normal.value(), 1U << 8U);
-    ASSERT_TRUE(pwr.write(0x80U, fil::mem::AccessSize::word,
-                          normal.value() & ~(1U << 8U), write_context));
-    const auto boost = pwr.read(0x80U, fil::mem::AccessSize::word, read_context);
+    ASSERT_TRUE(pwr.write(0x80U, word, normal.value() & ~(1U << 8U), write_context));
+    const auto boost = pwr.read(0x80U, word, read_context);
     ASSERT_TRUE(boost);
     EXPECT_EQ(boost.value(), 0U);
     pwr.reset();
-    const auto reset = pwr.read(0x80U, fil::mem::AccessSize::word, read_context);
+    const auto reset = pwr.read(0x80U, word, read_context);
     ASSERT_TRUE(reset);
     // RM0440 §6.4.22: CR5 is reset by power-on reset only, so a system
     // reset preserves the cleared R1MODE (boost) selection.
     EXPECT_EQ(reset.value(), 0U);
-    EXPECT_FALSE(pwr.read(0x84U, fil::mem::AccessSize::word, read_context));
+    EXPECT_FALSE(pwr.read(0x84U, word, read_context));
     fil::stm32g4::detail::resetOperatingPoint();
 }
 
@@ -172,24 +174,21 @@ TEST(PeripheralTest, ModelsClockFlashAndGpioStartup) {
     fil::stm32g4::RccPeripheral rcc;
     // PLLSRC=10 (HSI16), PLLN=16, PLLREN=1, PLLR=00 (/2): 16 MHz*16/2 = 128 MHz.
     // A PLL with PLLSRC=00 cannot lock, so configure it before PLLON (§7.4.4).
-    EXPECT_TRUE(rcc.write(0x0c, fil::mem::AccessSize::word,
-                          2U | (16U << 8U) | (1U << 24U), write_context).hasValue());
-    EXPECT_TRUE(rcc.write(0, fil::mem::AccessSize::word, (1U << 16U) | (1U << 24U), write_context) .hasValue()) << "writes RCC CR";
-    const auto clock_ready = rcc.read(0, fil::mem::AccessSize::word, read_context);
+    EXPECT_TRUE(rcc.write(0x0c, word, 2U | (16U << 8U) | (1U << 24U), write_context).hasValue());
+    EXPECT_TRUE(rcc.write(0, word, (1U << 16U) | (1U << 24U), write_context).hasValue()) << "writes RCC CR";
+    const auto clock_ready = rcc.read(0, word, read_context);
     EXPECT_TRUE(clock_ready &&
                 (clock_ready.value() & ((1U << 17U) | (1U << 25U))) == ((1U << 17U) | (1U << 25U))) << "RCC reflects HSE and PLL ready bits";
-    EXPECT_TRUE(rcc.write(8, fil::mem::AccessSize::word, 3U, write_context).hasValue()) << "selects PLL system clock";
-    const auto selected = rcc.read(8, fil::mem::AccessSize::word, read_context);
+    EXPECT_TRUE(rcc.write(8, word, 3U, write_context).hasValue()) << "selects PLL system clock";
+    const auto selected = rcc.read(8, word, read_context);
     EXPECT_TRUE(selected && (selected.value() & 0x0fU) == 0x0fU) << "RCC reflects SW in SWS";
 
     fil::stm32g4::FlashPeripheral flash;
-    const auto locked = flash.read(0x14, fil::mem::AccessSize::word, read_context);
+    const auto locked = flash.read(0x14, word, read_context);
     EXPECT_TRUE(locked && (locked.value() & (1U << 31U)) != 0U) << "FLASH control starts locked";
-    EXPECT_TRUE(
-        flash.write(0x08, fil::mem::AccessSize::word, 0x45670123U, write_context).hasValue()) << "accepts first FLASH key";
-    EXPECT_TRUE(
-        flash.write(0x08, fil::mem::AccessSize::word, 0xcdef89abU, write_context).hasValue()) << "accepts second FLASH key";
-    const auto unlocked = flash.read(0x14, fil::mem::AccessSize::word, read_context);
+    EXPECT_TRUE(flash.write(0x08, word, 0x45670123U, write_context).hasValue()) << "accepts first FLASH key";
+    EXPECT_TRUE(flash.write(0x08, word, 0xcdef89abU, write_context).hasValue()) << "accepts second FLASH key";
+    const auto unlocked = flash.read(0x14, word, read_context);
     EXPECT_TRUE(unlocked && (unlocked.value() & (1U << 31U)) == 0U) << "FLASH key sequence clears LOCK";
 
     fil::sim::EventLoop loop;
@@ -198,15 +197,14 @@ TEST(PeripheralTest, ModelsClockFlashAndGpioStartup) {
     gpio.setOutputCallback([&](const std::uint32_t pin, const bool high, const fil::sim::SimTimeNs time) {
         callbacks.push_back({time, pin, high});
     });
-    EXPECT_TRUE(
-        gpio.write(0, fil::mem::AccessSize::word, 1U << (13U * 2U), write_context).hasValue()) << "configures GPIO output mode";
-    EXPECT_TRUE(gpio.write(0x18, fil::mem::AccessSize::word, 1U << 13U, write_context).hasValue()) << "GPIO BSRR sets an output";
-    const auto output = gpio.read(0x14, fil::mem::AccessSize::word, read_context);
-    const auto mirrored = gpio.read(0x10, fil::mem::AccessSize::word, read_context);
+    EXPECT_TRUE(gpio.write(0, word, 1U << (13U * 2U), write_context).hasValue()) << "configures GPIO output mode";
+    EXPECT_TRUE(gpio.write(0x18, word, 1U << 13U, write_context).hasValue()) << "GPIO BSRR sets an output";
+    const auto output = gpio.read(0x14, word, read_context);
+    const auto mirrored = gpio.read(0x10, word, read_context);
     EXPECT_TRUE(output && (output.value() & (1U << 13U)) != 0U) << "GPIO stores ODR state";
     EXPECT_TRUE(mirrored && (mirrored.value() & (1U << 13U)) != 0U) << "GPIO IDR mirrors an undriven output";
     gpio.setInput(13, false);
-    const auto driven = gpio.read(0x10, fil::mem::AccessSize::word, read_context);
+    const auto driven = gpio.read(0x10, word, read_context);
     EXPECT_TRUE(driven && (driven.value() & (1U << 13U)) == 0U) << "external GPIO input overrides output mirroring";
     EXPECT_TRUE(callbacks.size() == 1 && callbacks.front().pin == 13U) << "GPIO reports output transitions once";
 }
@@ -217,10 +215,10 @@ TEST(PeripheralTest, ModelsUsartAndSpiDataPaths) {
     fil::stm32g4::UsartPeripheral usart("USART1", &loop, &trace);
     std::int32_t usart_interrupts = 0;
     usart.setInterruptCallback([&]() { ++usart_interrupts; });
-    EXPECT_TRUE(usart .write(0, fil::mem::AccessSize::word, 1U | (1U << 2U) | (1U << 3U) | (1U << 5U),
-                write_context) .hasValue()) << "enables USART RX interrupt";
+    EXPECT_TRUE(usart.write(0, word, 1U | (1U << 2U) | (1U << 3U) | (1U << 5U), write_context).hasValue())
+        << "enables USART RX interrupt";
     usart.injectRx(0x42);
-    const auto status = usart.read(0x1c, fil::mem::AccessSize::word, read_context);
+    const auto status = usart.read(0x1c, word, read_context);
     const auto received = usart.read(0x24, fil::mem::AccessSize::byte, read_context);
     EXPECT_TRUE(status && (status.value() & (1U << 5U)) != 0U) << "USART sets RXNE for queued input";
     EXPECT_TRUE(received && received.value() == 0x42U) << "USART RDR pops scripted input";
@@ -231,10 +229,10 @@ TEST(PeripheralTest, ModelsUsartAndSpiDataPaths) {
     fil::stm32g4::SpiPeripheral spi("SPI1", &loop, &trace);
     spi.setEcho(true);
     // 16-bit frames via CR2.DS=1111 with software NSS held high: RM0440 §42.9.1.
-    EXPECT_TRUE(spi.write(0x00, fil::mem::AccessSize::word,
-                          (1U << 6U) | (1U << 2U) | (1U << 11U) | (1U << 9U) | (1U << 8U), write_context).hasValue())
+    EXPECT_TRUE(spi.write(0x00, word, (1U << 6U) | (1U << 2U) | (1U << 11U) | (1U << 9U) | (1U << 8U), write_context)
+                    .hasValue())
         << "configures an SPI master for 16-bit frames";
-    EXPECT_TRUE(spi.write(0x04, fil::mem::AccessSize::word, 0xfU << 8U, write_context).hasValue()) << "CR2.DS=1111 selects 16-bit frames";
+    EXPECT_TRUE(spi.write(0x04, word, 0xfU << 8U, write_context).hasValue()) << "CR2.DS=1111 selects 16-bit frames";
     EXPECT_TRUE(spi.write(0x0c, fil::mem::AccessSize::halfword, 0x1234U, write_context).hasValue()) << "SPI accepts a frame";
     // SPE selects the timed engine: advance one full 16-bit frame before reading.
     static_cast<void>(loop.runDueEvents(loop.now() + spi.sckPeriodNs() * 32U));
@@ -260,7 +258,7 @@ TEST(PeripheralTest, SignalsUsartDmaRequestsForTxAndRx) {
     EXPECT_EQ(rx_requests, 0);
     // Enable DMAR (CR3.6): existing RXNE should request once, and RDR pop
     // with remaining data should request again.
-    EXPECT_TRUE(usart.write(0x08, fil::mem::AccessSize::word, 1U << 6U, write_context).hasValue()) << "enables USART RX DMA";
+    EXPECT_TRUE(usart.write(0x08, word, 1U << 6U, write_context).hasValue()) << "enables USART RX DMA";
     EXPECT_EQ(rx_requests, 1) << "RX DMA requested for queued input";
     EXPECT_EQ(tx_requests, 0);
     usart.injectRx(0x43);
@@ -270,7 +268,7 @@ TEST(PeripheralTest, SignalsUsartDmaRequestsForTxAndRx) {
     EXPECT_EQ(rx_requests, 3) << "RX DMA requested after RDR pop with data remaining";
     // Enable DMAT (CR3.7): TXE ready should request TX DMA once. RX also
     // re-requests once because one byte (0x43) still remains queued.
-    EXPECT_TRUE(usart.write(0x08, fil::mem::AccessSize::word, (1U << 6U) | (1U << 7U), write_context).hasValue()) << "enables USART TX DMA";
+    EXPECT_TRUE(usart.write(0x08, word, (1U << 6U) | (1U << 7U), write_context).hasValue()) << "enables USART TX DMA";
     EXPECT_EQ(tx_requests, 1) << "TX DMA requested when DMAT enabled with TXE ready";
     EXPECT_EQ(rx_requests, 4) << "RX DMA re-requested for remaining queued byte on CR3 update";
     // Suppress during burst: no callbacks while suppressed.
@@ -282,52 +280,50 @@ TEST(PeripheralTest, SignalsUsartDmaRequestsForTxAndRx) {
 
 TEST(PeripheralTest, DrivesTimerAndAdcFromSimulatedTime) {
     fil::sim::EventLoop loop;
-    fil::stm32g4::TimerPeripheral timer("TIM1", 1000000, &loop);
+    TimerPeripheral timer("TIM1", 1000000, &loop);
     std::int32_t timer_interrupts = 0;
     timer.setInterruptCallback([&]() { ++timer_interrupts; });
-    EXPECT_TRUE(timer.write(0x2c, fil::mem::AccessSize::word, 9, write_context).hasValue()) << "sets timer auto-reload";
-    EXPECT_TRUE(timer.write(0x0c, fil::mem::AccessSize::word, 1, write_context).hasValue()) << "enables timer update interrupt";
-    EXPECT_TRUE(timer.write(0x00, fil::mem::AccessSize::word, 1, write_context).hasValue()) << "starts timer";
+    EXPECT_TRUE(timer.write(0x2c, word, 9, write_context).hasValue()) << "sets timer auto-reload";
+    EXPECT_TRUE(timer.write(0x0c, word, 1, write_context).hasValue()) << "enables timer update interrupt";
+    EXPECT_TRUE(timer.write(0x00, word, 1, write_context).hasValue()) << "starts timer";
     EXPECT_TRUE(loop.runDueEvents(9999).events_executed == 0) << "timer does not update before its period";
     EXPECT_TRUE(loop.runDueEvents(10000).events_executed == 1) << "timer schedules an update at its exact period";
-    const auto timer_status = timer.read(0x10, fil::mem::AccessSize::word, read_context);
+    const auto timer_status = timer.read(0x10, word, read_context);
     EXPECT_TRUE(timer_status && (timer_status.value() & 1U) != 0U && timer_interrupts == 1) << "timer sets UIF and signals UIE";
 
-    fil::stm32g4::AdcPeripheral adc("ADC1", &loop);
+    AdcPeripheral adc("ADC1", &loop);
     adc.setConversionDelay(5'000);
     adc.setChannelValue(2, 2048);
-    EXPECT_TRUE(adc.write(0x30, fil::mem::AccessSize::word, 2U << 6U, write_context).hasValue()) << "selects ADC channel";
-    EXPECT_TRUE(
-        adc.write(0x08, fil::mem::AccessSize::word, 1U | (1U << 2U), write_context).hasValue()) << "enables and starts ADC";
+    EXPECT_TRUE(adc.write(0x30, word, 2U << 6U, write_context).hasValue()) << "selects ADC channel";
+    EXPECT_TRUE(adc.write(0x08, word, 1U | (1U << 2U), write_context).hasValue()) << "enables and starts ADC";
     EXPECT_TRUE(loop.runDueEvents(14999).events_executed == 0) << "ADC conversion waits for configured delay";
     EXPECT_TRUE(loop.runDueEvents(15000).events_executed == 1) << "ADC completes conversion deterministically";
-    const auto adc_status = adc.read(0, fil::mem::AccessSize::word, read_context);
-    const auto adc_data = adc.read(0x40, fil::mem::AccessSize::word, read_context);
+    const auto adc_status = adc.read(0, word, read_context);
+    const auto adc_data = adc.read(0x40, word, read_context);
     EXPECT_TRUE(adc_status && (adc_status.value() & ((1U << 2U) | (1U << 3U))) != 0U) << "ADC sets EOC/EOS";
     EXPECT_TRUE(adc_data && adc_data.value() == 2048) << "ADC DR returns configured channel value";
 }
 
 TEST(PeripheralTest, SequencesAdcChannelsWithRegisterDerivedTiming) {
     fil::sim::EventLoop loop;
-    fil::stm32g4::AdcPeripheral adc("ADC1", &loop);
+    AdcPeripheral adc("ADC1", &loop);
     adc.setInputClockHz(16'000'000U);
     adc.setChannelValue(2, 2002U);
     adc.setChannelValue(3, 3003U);
     const std::uint32_t sequence = 1U | (2U << 6U) | (3U << 12U);
-    EXPECT_TRUE(adc.write(0x14, fil::mem::AccessSize::word, (7U << 6U) | (7U << 9U), write_context) .hasValue() &&
-                adc.write(0x30, fil::mem::AccessSize::word, sequence, write_context).hasValue())
+    EXPECT_TRUE(adc.write(0x14, word, (7U << 6U) | (7U << 9U), write_context).hasValue() &&
+                adc.write(0x30, word, sequence, write_context).hasValue())
         << "configures a two-rank ADC sequence with 640.5-cycle sampling";
     // OVRMOD lets the second rank overwrite the first in DR (no DR read between ranks).
-    EXPECT_TRUE(adc.write(0x0c, fil::mem::AccessSize::word,
-                          (1U << 12U) | (1U << 31U), write_context).hasValue()) << "overrun overwrites DR";
-    EXPECT_TRUE(
-        adc.write(0x08, fil::mem::AccessSize::word, 1U | (1U << 2U), write_context).hasValue()) << "starts a register-timed ADC sequence";
+    EXPECT_TRUE(adc.write(0x0c, word, (1U << 12U) | (1U << 31U), write_context).hasValue()) << "overrun overwrites DR";
+    EXPECT_TRUE(adc.write(0x08, word, 1U | (1U << 2U), write_context).hasValue())
+        << "starts a register-timed ADC sequence";
     EXPECT_TRUE(loop.runDueEvents(40'812U).events_executed == 0U) << "first ADC rank waits for sample and conversion cycles";
     EXPECT_TRUE(loop.runDueEvents(40'813U).events_executed == 1U && adc.samples().size() == 1U &&
                 adc.samples()[0].channel == 2U) << "first ADC rank completes at its clock-derived deadline";
     EXPECT_TRUE(loop.runDueEvents(81'626U).events_executed == 1U && adc.samples().size() == 2U &&
                 adc.samples()[1].channel == 3U) << "ADC advances through the configured channel sequence";
-    const auto data = adc.read(0x40, fil::mem::AccessSize::word, read_context);
+    const auto data = adc.read(0x40, word, read_context);
     EXPECT_TRUE(data && data.value() == 3003U) << "ADC data register contains the final sequence rank";
 }
 
@@ -335,7 +331,7 @@ TEST(PeripheralTest, LazilySynchronizesUnobservedContinuousAdc) {
     fil::sim::EventLoop loop;
     fil::sim::TraceRecorder trace;
     trace.setEnabled(false);
-    fil::stm32g4::AdcPeripheral adc("ADC1", &loop, &trace);
+    AdcPeripheral adc("ADC1", &loop, &trace);
     adc.setSampleHistoryEnabled(false);
     adc.setConversionDelay(5'000);
     std::vector<fil::sim::SimTimeNs> provider_times;
@@ -344,15 +340,16 @@ TEST(PeripheralTest, LazilySynchronizesUnobservedContinuousAdc) {
         return static_cast<std::uint16_t>(now / 5'000U);
     });
 
-    EXPECT_TRUE(adc.write(0x0c, fil::mem::AccessSize::word, 1U << 13U, write_context).hasValue()) << "enables ADC continuous mode for lazy conversion test";
-    EXPECT_TRUE(
-        adc.write(0x08, fil::mem::AccessSize::word, 1U | (1U << 2U), write_context).hasValue()) << "starts unobserved continuous ADC conversion";
+    EXPECT_TRUE(adc.write(0x0c, word, 1U << 13U, write_context).hasValue())
+        << "enables ADC continuous mode for lazy conversion test";
+    EXPECT_TRUE(adc.write(0x08, word, 1U | (1U << 2U), write_context).hasValue())
+        << "starts unobserved continuous ADC conversion";
     EXPECT_TRUE(loop.pending() == 0) << "unobserved continuous ADC does not enqueue conversion callbacks";
     EXPECT_TRUE(loop.runDueEvents(25'000).events_executed == 0) << "virtual time crosses lazy ADC conversions without callbacks";
     EXPECT_TRUE(provider_times.empty()) << "lazy ADC defers provider sampling until firmware observes registers";
 
-    const auto status = adc.read(0x00, fil::mem::AccessSize::word, read_context);
-    const auto data = adc.read(0x40, fil::mem::AccessSize::word, read_context);
+    const auto status = adc.read(0x00, word, read_context);
+    const auto data = adc.read(0x40, word, read_context);
     EXPECT_TRUE(status && (status.value() & ((1U << 2U) | (1U << 3U))) != 0U) << "lazy ADC synchronizes EOC and EOS on MMIO access";
     EXPECT_TRUE(
         data && data.value() == 5U && provider_times == std::vector<fil::sim::SimTimeNs>{25'000})
@@ -370,31 +367,31 @@ TEST(PeripheralTest, PreservesObservableAndSingleShotAdcEvents) {
     fil::sim::EventLoop interrupt_loop;
     fil::sim::TraceRecorder interrupt_trace;
     interrupt_trace.setEnabled(false);
-    fil::stm32g4::AdcPeripheral interrupt_adc("ADC1", &interrupt_loop, &interrupt_trace);
+    AdcPeripheral interrupt_adc("ADC1", &interrupt_loop, &interrupt_trace);
     interrupt_adc.setConversionDelay(5'000);
     interrupt_adc.setSampleHistoryEnabled(false);
     std::int32_t interrupts = 0;
     interrupt_adc.setInterruptCallback([&]() { ++interrupts; });
-    EXPECT_TRUE(
-        interrupt_adc.write(0x04, fil::mem::AccessSize::word, 1U << 2U, write_context).hasValue()) << "enables ADC EOC interrupt";
-    EXPECT_TRUE(
-        interrupt_adc.write(0x0c, fil::mem::AccessSize::word, 1U << 13U, write_context).hasValue()) << "enables interrupt-observed continuous ADC mode";
-    EXPECT_TRUE(
-        interrupt_adc.write(0x08, fil::mem::AccessSize::word, 1U | (1U << 2U), write_context) .hasValue()) << "starts interrupt-observed continuous ADC";
+    EXPECT_TRUE(interrupt_adc.write(0x04, word, 1U << 2U, write_context).hasValue()) << "enables ADC EOC interrupt";
+    EXPECT_TRUE(interrupt_adc.write(0x0c, word, 1U << 13U, write_context).hasValue())
+        << "enables interrupt-observed continuous ADC mode";
+    EXPECT_TRUE(interrupt_adc.write(0x08, word, 1U | (1U << 2U), write_context).hasValue())
+        << "starts interrupt-observed continuous ADC";
     EXPECT_TRUE(interrupt_loop.pending() == 1 &&
                 interrupt_loop.runDueEvents(5'000).events_executed == 1 && interrupts == 1) << "enabled EOC interrupt retains per-conversion scheduling";
 
     fil::sim::EventLoop single_loop;
     fil::sim::TraceRecorder single_trace;
     single_trace.setEnabled(false);
-    fil::stm32g4::AdcPeripheral single_adc("ADC2", &single_loop, &single_trace);
+    AdcPeripheral single_adc("ADC2", &single_loop, &single_trace);
     single_adc.setConversionDelay(5'000);
     single_adc.setSampleHistoryEnabled(false);
     single_adc.setChannelValue(0, 1234);
-    EXPECT_TRUE(single_adc.write(0x08, fil::mem::AccessSize::word, 1U | (1U << 2U), write_context) .hasValue()) << "starts unobserved single-shot ADC";
+    EXPECT_TRUE(single_adc.write(0x08, word, 1U | (1U << 2U), write_context).hasValue())
+        << "starts unobserved single-shot ADC";
     EXPECT_TRUE(single_loop.pending() == 1 && single_loop.runDueEvents(5'000).events_executed == 1)
         << "single-shot ADC always retains its exact completion event";
-    const auto single_data = single_adc.read(0x40, fil::mem::AccessSize::word, read_context);
+    const auto single_data = single_adc.read(0x40, word, read_context);
     EXPECT_TRUE(single_data && single_data.value() == 1234U) << "unobserved single-shot ADC still materializes DR";
 }
 
@@ -415,7 +412,7 @@ TEST(PeripheralTest, ReportsPeripheralInterruptLevelsAndRependsOnEnable) {
         EXPECT_TRUE(levels.back() == std::make_pair(0U, false));
     };
 
-    fil::stm32g4::TimerPeripheral timer("TIM1");
+    TimerPeripheral timer("TIM1");
     check("timer", timer, [&] {
         EXPECT_TRUE(timer.write(0x14, word, 1U, write_context).hasValue());
         EXPECT_TRUE(timer.write(0x0c, word, 1U, write_context).hasValue());
@@ -430,7 +427,7 @@ TEST(PeripheralTest, ReportsPeripheralInterruptLevelsAndRependsOnEnable) {
         EXPECT_TRUE(spi.write(0x04, word, 0U, write_context).hasValue());
     });
 
-    fil::stm32g4::AdcPeripheral adc;
+    AdcPeripheral adc;
     check("adc", adc, [&] {
         EXPECT_TRUE(adc.write(0x08, word, 1U | (1U << 2U), write_context).hasValue());
         EXPECT_TRUE(adc.write(0x04, word, 1U << 2U, write_context).hasValue());
@@ -438,7 +435,7 @@ TEST(PeripheralTest, ReportsPeripheralInterruptLevelsAndRependsOnEnable) {
         EXPECT_TRUE(adc.write(0x04, word, 0U, write_context).hasValue());
     });
 
-    fil::stm32g4::DmaPeripheral dma("DMA1", 1);
+    DmaPeripheral dma("DMA1", 1);
     check("dma", dma, [&] {
         EXPECT_TRUE(dma.write(0x0c, word, 1U, write_context).hasValue());
         EXPECT_TRUE(dma.write(0x08, word, 1U | (1U << 3U), write_context).hasValue());
@@ -450,7 +447,7 @@ TEST(PeripheralTest, ReportsPeripheralInterruptLevelsAndRependsOnEnable) {
 
 TEST(PeripheralTest, AdcInterruptLevelMatchesEnabledStatusBits) {
     fil::sim::EventLoop events;
-    fil::stm32g4::AdcPeripheral adc("ADC1", &events);
+    AdcPeripheral adc("ADC1", &events);
     adc.setConversionDelay(100U);
     std::vector<bool> levels;
     adc.setInterruptLevelCallback([&](const std::uint32_t line, const bool asserted) {
@@ -478,7 +475,7 @@ TEST(PeripheralTest, DmaOwnerLocalAdcTransferRejectsPublicObserversAndSubstituti
     fil::mem::MemoryBus memory;
     ASSERT_TRUE(memory.mapRam(0x20000000U, 0x100U, "dma-local-ram"));
     fil::sim::TraceRecorder trace;
-    fil::stm32g4::DmaPeripheral dma("DMA1", 7U, &memory, nullptr, &trace);
+    DmaPeripheral dma("DMA1", 7U, &memory, nullptr, &trace);
     constexpr std::uint32_t source = 0x50000040U;
     const auto trusted_generation = dma.interruptLevelCallbackGeneration();
     ASSERT_TRUE(dma.write(0x0cU, word, 2U, {}));
@@ -518,7 +515,7 @@ TEST(PeripheralTest, DmaOwnerLocalAdcTransferRejectsPublicObserversAndSubstituti
 }
 
 TEST(PeripheralTest, DmaGlobalFlagClearDeassertsOnlySelectedChannel) {
-    fil::stm32g4::DmaPeripheral dma("DMA1", 8U);
+    DmaPeripheral dma("DMA1", 8U);
     std::uint32_t levels = 0U;
     dma.setInterruptLevelCallback([&](const std::uint32_t line, const bool asserted) {
         if (asserted) levels |= 1U << line;
@@ -564,7 +561,7 @@ TEST(PeripheralTest, CompletesDmaAndWatchdogSideEffects) {
     fil::mem::MemoryBus memory;
     EXPECT_TRUE(memory.mapRam(0x20000000U, 64, "dma-ram").hasValue()) << "maps DMA test RAM";
     EXPECT_TRUE(memory.write32(0x20000000U, 0x11223344U).hasValue()) << "initializes DMA source";
-    fil::stm32g4::DmaPeripheral dma("DMA1", 7, &memory);
+    DmaPeripheral dma("DMA1", 7, &memory);
     std::int32_t dma_interrupts = 0;
     dma.setInterruptCallback([&](const std::uint32_t channel) {
         if (channel == 1U) ++dma_interrupts;
@@ -573,27 +570,28 @@ TEST(PeripheralTest, CompletesDmaAndWatchdogSideEffects) {
     configureDmaChannel(dma, 1U, 0x20000020U, 0x20000000U, control);
     EXPECT_TRUE(dma.request(1)) << "peripheral request services the DMA channel";
     const auto copied = memory.read32(0x20000020U);
-    const auto dma_status = dma.read(0, fil::mem::AccessSize::word, read_context);
+    const auto dma_status = dma.read(0, word, read_context);
     EXPECT_TRUE(copied && copied.value() == 0x11223344U) << "DMA copies configured data through MemoryBus";
     EXPECT_TRUE(dma_status && (dma_status.value() & (1U << 1U)) != 0U) << "DMA sets channel transfer-complete flag";
     EXPECT_TRUE(dma_interrupts == 1 && dma.transferLog().front().success) << "DMA signals completion callback";
     dma.setTransferHistoryEnabled(false);
-    EXPECT_TRUE(dma.write(0x0c, fil::mem::AccessSize::word, 1, write_context).hasValue() &&
-                dma.write(0x08, fil::mem::AccessSize::word, control, write_context).hasValue() &&
-                dma.request(1) && dma.transferLog().size() == 1U) << "DMA can service requests without retaining diagnostic history";
+    EXPECT_TRUE(dma.write(0x0c, word, 1, write_context).hasValue() &&
+                dma.write(0x08, word, control, write_context).hasValue() && dma.request(1) &&
+                dma.transferLog().size() == 1U)
+        << "DMA can service requests without retaining diagnostic history";
 
     fil::stm32g4::DmamuxPeripheral dmamux;
     const std::uint64_t initial_routing = dmamux.routingGeneration();
-    EXPECT_TRUE(dmamux.write(0, fil::mem::AccessSize::word, 36, write_context).hasValue()) << "stores DMAMUX request selection";
+    EXPECT_TRUE(dmamux.write(0, word, 36, write_context).hasValue()) << "stores DMAMUX request selection";
     EXPECT_TRUE(dmamux.requestForChannel(0) == 36 && dmamux.routingGeneration() > initial_routing) << "DMAMUX exposes and versions the selected request";
 
     fil::sim::EventLoop loop;
     fil::stm32g4::IwdgPeripheral watchdog(true, &loop);
     std::int32_t resets = 0;
     watchdog.setResetCallback([&]() { ++resets; });
-    EXPECT_TRUE(watchdog.write(0, fil::mem::AccessSize::word, 0x5555U, write_context).hasValue()) << "unlocks watchdog registers";
-    EXPECT_TRUE(watchdog.write(8, fil::mem::AccessSize::word, 0, write_context).hasValue()) << "sets watchdog reload counter";
-    EXPECT_TRUE(watchdog.write(0, fil::mem::AccessSize::word, 0xccccU, write_context).hasValue()) << "starts watchdog";
+    EXPECT_TRUE(watchdog.write(0, word, 0x5555U, write_context).hasValue()) << "unlocks watchdog registers";
+    EXPECT_TRUE(watchdog.write(8, word, 0, write_context).hasValue()) << "sets watchdog reload counter";
+    EXPECT_TRUE(watchdog.write(0, word, 0xccccU, write_context).hasValue()) << "starts watchdog";
     EXPECT_TRUE(loop.runDueEvents(124999).events_executed == 0) << "watchdog remains armed before timeout";
     // RM0440 §35.3.1: 0xCCCC starts counting from 0xFFF (0x1000 ticks at /4).
     EXPECT_TRUE(loop.runDueEvents(512'000'000U).events_executed == 1 && resets == 1) << "watchdog requests reset at deterministic timeout";
@@ -603,7 +601,7 @@ TEST(PeripheralTest, DecimatesContinuousAdcScansWithoutDriftingSchedule) {
     fil::sim::EventLoop loop;
     fil::sim::TraceRecorder trace;
     trace.setEnabled(false);
-    fil::stm32g4::AdcPeripheral adc("ADC1", &loop, &trace);
+    AdcPeripheral adc("ADC1", &loop, &trace);
     adc.setConversionDelay(5'000);
     adc.setDecimation(4);
     EXPECT_TRUE(adc.decimation() == 4U) << "decimation factor is retained";
@@ -612,24 +610,22 @@ TEST(PeripheralTest, DecimatesContinuousAdcScansWithoutDriftingSchedule) {
     });
     std::int32_t interrupts = 0;
     adc.setInterruptCallback([&]() { ++interrupts; });
-    EXPECT_TRUE(
-        adc.write(0x04, fil::mem::AccessSize::word, (1U << 2U) | (1U << 3U), write_context) .hasValue() &&
-            adc.write(0x0c, fil::mem::AccessSize::word, (1U << 13U) | (1U << 12U) | (1U << 31U), write_context).hasValue())
+    EXPECT_TRUE(adc.write(0x04, word, (1U << 2U) | (1U << 3U), write_context).hasValue() &&
+                adc.write(0x0c, word, (1U << 13U) | (1U << 12U) | (1U << 31U), write_context).hasValue())
         << "enables EOC/EOS interrupts and continuous mode";
-    EXPECT_TRUE(
-        adc.write(0x08, fil::mem::AccessSize::word, 1U | (1U << 2U), write_context).hasValue()) << "starts decimated continuous ADC";
+    EXPECT_TRUE(adc.write(0x08, word, 1U | (1U << 2U), write_context).hasValue()) << "starts decimated continuous ADC";
 
     EXPECT_TRUE(loop.runDueEvents(5'000).events_executed == 1 && interrupts == 1) << "kept scan zero materializes on schedule";
-    const auto first = adc.read(0x40, fil::mem::AccessSize::word, read_context);
+    const auto first = adc.read(0x40, word, read_context);
     EXPECT_TRUE(first && first.value() == 1U) << "DR holds scan zero value";
     // DR acknowledges EOC only; EOS requires its explicit W1C acknowledgement.
-    ASSERT_TRUE(adc.write(0U, fil::mem::AccessSize::word, 1U << 3U, write_context));
+    ASSERT_TRUE(adc.write(0U, word, 1U << 3U, write_context));
     EXPECT_TRUE(loop.runDueEvents(19'999).events_executed == 0) << "skipped scans enqueue no per-conversion events";
     EXPECT_TRUE(loop.runDueEvents(20'000).events_executed == 1 && interrupts == 1) << "decimation gap lands without side effects";
-    const auto flags = adc.read(0, fil::mem::AccessSize::word, read_context);
+    const auto flags = adc.read(0, word, read_context);
     EXPECT_TRUE(flags && (flags.value() & ((1U << 2U) | (1U << 3U))) == 0U) << "skipped scans raise no EOC/EOS flags";
     EXPECT_TRUE(loop.runDueEvents(25'000).events_executed == 1 && interrupts == 2) << "kept scan four materializes without phase drift";
-    const auto kept = adc.read(0x40, fil::mem::AccessSize::word, read_context);
+    const auto kept = adc.read(0x40, word, read_context);
     EXPECT_TRUE(kept && kept.value() == 5U) << "kept scans observe exact scheduled timestamps";
     EXPECT_TRUE(adc.samples().size() == 2U && adc.samples()[1].time_ns == 25'000) << "sample history records kept scans only";
 }
@@ -638,7 +634,7 @@ TEST(PeripheralTest, DecimationSkipsMultiRankScansAsWholeScans) {
     fil::sim::EventLoop loop;
     fil::sim::TraceRecorder trace;
     trace.setEnabled(false);
-    fil::stm32g4::AdcPeripheral adc("ADC1", &loop, &trace);
+    AdcPeripheral adc("ADC1", &loop, &trace);
     adc.setConversionDelay(5'000);
     adc.setDecimation(2);
     adc.setChannelValue(2, 2002U);
@@ -648,18 +644,17 @@ TEST(PeripheralTest, DecimationSkipsMultiRankScansAsWholeScans) {
         converted.push_back(sample.channel);
     });
     const std::uint32_t sequence = 1U | (2U << 6U) | (3U << 12U);
-    EXPECT_TRUE(
-        adc.write(0x0c, fil::mem::AccessSize::word, (1U << 13U) | (1U << 12U) | (1U << 31U), write_context).hasValue() &&
-        adc.write(0x30, fil::mem::AccessSize::word, sequence, write_context).hasValue()) << "configures continuous two-rank ADC sequence";
-    EXPECT_TRUE(
-        adc.write(0x08, fil::mem::AccessSize::word, 1U | (1U << 2U), write_context).hasValue()) << "starts decimated ADC sequence";
+    EXPECT_TRUE(adc.write(0x0c, word, (1U << 13U) | (1U << 12U) | (1U << 31U), write_context).hasValue() &&
+                adc.write(0x30, word, sequence, write_context).hasValue())
+        << "configures continuous two-rank ADC sequence";
+    EXPECT_TRUE(adc.write(0x08, word, 1U | (1U << 2U), write_context).hasValue()) << "starts decimated ADC sequence";
 
     EXPECT_TRUE(loop.runDueEvents(10'000).events_executed == 2 && converted.size() == 2U) << "kept scan converts every rank in order";
     EXPECT_TRUE((converted == std::vector<std::uint32_t>{2U, 3U})) << "rank order matches the configured sequence";
     EXPECT_TRUE(loop.runDueEvents(20'000).events_executed == 1 && converted.size() == 2U) << "skipped scan jumps in one event without DMA requests";
     EXPECT_TRUE(loop.runDueEvents(30'000).events_executed == 2 && converted.size() == 4U) << "next kept scan resumes on schedule";
     EXPECT_TRUE((converted == std::vector<std::uint32_t>{2U, 3U, 2U, 3U})) << "decimation preserves multi-rank DMA alignment";
-    const auto data = adc.read(0x40, fil::mem::AccessSize::word, read_context);
+    const auto data = adc.read(0x40, word, read_context);
     EXPECT_TRUE(data && data.value() == 3003U) << "DR holds the last kept rank value";
 }
 
@@ -667,26 +662,24 @@ TEST(PeripheralTest, DecimationNeverSkipsSingleShotAdc) {
     fil::sim::EventLoop loop;
     fil::sim::TraceRecorder trace;
     trace.setEnabled(false);
-    fil::stm32g4::AdcPeripheral adc("ADC1", &loop, &trace);
+    AdcPeripheral adc("ADC1", &loop, &trace);
     adc.setConversionDelay(5'000);
     adc.setDecimation(4);
     adc.setChannelValue(0, 1234);
     std::int32_t interrupts = 0;
     adc.setInterruptCallback([&]() { ++interrupts; });
-    EXPECT_TRUE(
-        adc.write(0x04, fil::mem::AccessSize::word, 1U << 2U, write_context).hasValue()) << "enables single-shot EOC interrupt";
+    EXPECT_TRUE(adc.write(0x04, word, 1U << 2U, write_context).hasValue()) << "enables single-shot EOC interrupt";
     for (std::int32_t shot = 0; shot < 3; ++shot) {
-        EXPECT_TRUE(
-            adc.write(0x08, fil::mem::AccessSize::word, 1U | (1U << 2U), write_context) .hasValue()) << "starts single-shot ADC";
+        EXPECT_TRUE(adc.write(0x08, word, 1U | (1U << 2U), write_context).hasValue()) << "starts single-shot ADC";
         EXPECT_TRUE(loop.runDueEvents(loop.now() + 5'000).events_executed == 1) << "single-shot conversion keeps its exact event";
     }
     EXPECT_TRUE(interrupts == 3) << "decimation never skips single-shot conversions";
-    const auto data = adc.read(0x40, fil::mem::AccessSize::word, read_context);
+    const auto data = adc.read(0x40, word, read_context);
     EXPECT_TRUE(data && data.value() == 1234U) << "single-shot DR is unaffected";
 }
 
 TEST(PeripheralTest, DecimationFactorZeroMeansOne) {
-    fil::stm32g4::AdcPeripheral adc;
+    AdcPeripheral adc;
     adc.setDecimation(0);
     EXPECT_TRUE(adc.decimation() == 1U) << "zero decimation clamps to exact mode";
 }
@@ -836,34 +829,37 @@ TEST(PeripheralTest, GpioResetRestoresPortSpecificDebugPinModes) {
 
 TEST(PeripheralTest, AdcControlFlagsAndStatusClearing) {
     fil::sim::EventLoop loop;
-    fil::stm32g4::AdcPeripheral adc("ADC1", &loop);
+    AdcPeripheral adc("ADC1", &loop);
     adc.setConversionDelay(10U);
-    EXPECT_TRUE(adc.write(0x08, fil::mem::AccessSize::word, (1U << 31U), write_context));
-    EXPECT_EQ(adc.read(0x08, fil::mem::AccessSize::word, read_context).value() & (1U << 31U), 0U) << "ADCAL is modeled as immediate calibration completion";
-    EXPECT_TRUE(adc.write(0x08, fil::mem::AccessSize::word, 1U, write_context));
-    EXPECT_NE(adc.read(0x00, fil::mem::AccessSize::word, read_context).value() & 1U, 0U) << "ADEN immediately reports ADRDY in this model";
+    EXPECT_TRUE(adc.write(0x08, word, (1U << 31U), write_context));
+    EXPECT_EQ(adc.read(0x08, word, read_context).value() & (1U << 31U), 0U)
+        << "ADCAL is modeled as immediate calibration completion";
+    EXPECT_TRUE(adc.write(0x08, word, 1U, write_context));
+    EXPECT_NE(adc.read(0x00, word, read_context).value() & 1U, 0U) << "ADEN immediately reports ADRDY in this model";
 
-    EXPECT_TRUE(adc.write(0x04, fil::mem::AccessSize::word, (1U << 2U) | (1U << 3U), write_context));
-    EXPECT_TRUE(adc.write(0x08, fil::mem::AccessSize::word, 1U | (1U << 2U), write_context));
+    EXPECT_TRUE(adc.write(0x04, word, (1U << 2U) | (1U << 3U), write_context));
+    EXPECT_TRUE(adc.write(0x08, word, 1U | (1U << 2U), write_context));
     ASSERT_EQ(loop.runDueEvents(10U).events_executed, 1U);
-    EXPECT_NE(adc.read(0x00, fil::mem::AccessSize::word, read_context).value() & 0x0cU, 0U);
-    EXPECT_TRUE(adc.write(0x00, fil::mem::AccessSize::word, 1U << 3U, write_context));
-    EXPECT_EQ(adc.read(0x00, fil::mem::AccessSize::word, read_context).value() & 0x0cU, 1U << 2U) << "clearing EOS leaves EOC asserted";
-    EXPECT_TRUE(adc.write(0x00, fil::mem::AccessSize::word, 1U << 2U, write_context));
-    EXPECT_EQ(adc.read(0x00, fil::mem::AccessSize::word, read_context).value() & 0x0cU, 0U) << "clearing EOC leaves EOS clear";
+    EXPECT_NE(adc.read(0x00, word, read_context).value() & 0x0cU, 0U);
+    EXPECT_TRUE(adc.write(0x00, word, 1U << 3U, write_context));
+    EXPECT_EQ(adc.read(0x00, word, read_context).value() & 0x0cU, 1U << 2U) << "clearing EOS leaves EOC asserted";
+    EXPECT_TRUE(adc.write(0x00, word, 1U << 2U, write_context));
+    EXPECT_EQ(adc.read(0x00, word, read_context).value() & 0x0cU, 0U) << "clearing EOC leaves EOS clear";
 
-    EXPECT_TRUE(adc.write(0x08, fil::mem::AccessSize::word, 1U | (1U << 2U), write_context));
+    EXPECT_TRUE(adc.write(0x08, word, 1U | (1U << 2U), write_context));
     ASSERT_EQ(loop.runDueEvents(20U).events_executed, 1U);
-    EXPECT_NE(adc.read(0x00, fil::mem::AccessSize::word, read_context).value() & 0x0cU, 0U);
-    EXPECT_EQ(adc.read(0x40, fil::mem::AccessSize::word, read_context).value(), 0U);
-    EXPECT_EQ(adc.read(0x00, fil::mem::AccessSize::word, read_context).value() & 0x0cU, 1U << 3U) << "a DR read clears EOC but not EOS; EOS requires ISR W1C";
-    EXPECT_TRUE(adc.write(0x00, fil::mem::AccessSize::word, 1U << 3U, write_context));
-    EXPECT_EQ(adc.read(0x00, fil::mem::AccessSize::word, read_context).value() & 0x0cU, 0U);
+    EXPECT_NE(adc.read(0x00, word, read_context).value() & 0x0cU, 0U);
+    EXPECT_EQ(adc.read(0x40, word, read_context).value(), 0U);
+    EXPECT_EQ(adc.read(0x00, word, read_context).value() & 0x0cU, 1U << 3U)
+        << "a DR read clears EOC but not EOS; EOS requires ISR W1C";
+    EXPECT_TRUE(adc.write(0x00, word, 1U << 3U, write_context));
+    EXPECT_EQ(adc.read(0x00, word, read_context).value() & 0x0cU, 0U);
 
-    EXPECT_TRUE(adc.write(0x08, fil::mem::AccessSize::word, 1U | (1U << 2U), write_context));
-    EXPECT_TRUE(adc.write(0x08, fil::mem::AccessSize::word, 1U | (1U << 1U), write_context));
-    EXPECT_EQ(adc.read(0x08, fil::mem::AccessSize::word, read_context).value() & 7U, 0U);
-    EXPECT_EQ(adc.read(0x00, fil::mem::AccessSize::word, read_context).value() & 1U, 0U) << "ADDIS clears ADEN/ADSTART and ADRDY, and cancels conversion";
+    EXPECT_TRUE(adc.write(0x08, word, 1U | (1U << 2U), write_context));
+    EXPECT_TRUE(adc.write(0x08, word, 1U | (1U << 1U), write_context));
+    EXPECT_EQ(adc.read(0x08, word, read_context).value() & 7U, 0U);
+    EXPECT_EQ(adc.read(0x00, word, read_context).value() & 1U, 0U)
+        << "ADDIS clears ADEN/ADSTART and ADRDY, and cancels conversion";
     EXPECT_EQ(loop.pending(), 0U);
 }
 
@@ -873,18 +869,17 @@ TEST(PeripheralTest, AdcSamplingSelectorsAndResolutionTimingCoverSmprBoundary) {
     for (std::uint32_t resolution = 0; resolution < 4U; ++resolution) {
         for (std::uint32_t selector = 0; selector < 8U; ++selector) {
             fil::sim::EventLoop loop;
-            fil::stm32g4::AdcPeripheral adc("ADC1", &loop);
+            AdcPeripheral adc("ADC1", &loop);
             adc.setInputClockHz(16'000'000U);
             std::vector<fil::stm32g4::AdcSample> samples;
             adc.setSampleCallback([&](const fil::stm32g4::AdcSample& sample) { samples.push_back(sample); });
             const std::uint32_t exact_half_cycles = sample_half_cycles[selector] + conversion_half_cycles[resolution];
             const std::uint32_t delay_ns = (exact_half_cycles * 500U + 15U) / 16U;
-            ASSERT_TRUE(adc.write(0x0c, fil::mem::AccessSize::word, resolution << 3U, write_context));
-            ASSERT_TRUE(adc.write(0x14, fil::mem::AccessSize::word,
-                selector << 27U, write_context)); // CH9
-            ASSERT_TRUE(adc.write(0x18, fil::mem::AccessSize::word, selector, write_context)); // CH10
-            ASSERT_TRUE(adc.write(0x30, fil::mem::AccessSize::word, 1U | (9U << 6U) | (10U << 12U), write_context));
-            ASSERT_TRUE(adc.write(0x08, fil::mem::AccessSize::word, 1U | (1U << 2U), write_context));
+            ASSERT_TRUE(adc.write(0x0c, word, resolution << 3U, write_context));
+            ASSERT_TRUE(adc.write(0x14, word, selector << 27U, write_context)); // CH9
+            ASSERT_TRUE(adc.write(0x18, word, selector, write_context)); // CH10
+            ASSERT_TRUE(adc.write(0x30, word, 1U | (9U << 6U) | (10U << 12U), write_context));
+            ASSERT_TRUE(adc.write(0x08, word, 1U | (1U << 2U), write_context));
             ASSERT_EQ(loop.runDueEvents(delay_ns - 1U).events_executed, 0U) << "selector=" << selector << " RES=" << resolution;
             ASSERT_EQ(loop.runDueEvents(delay_ns).events_executed, 1U) << "selector=" << selector << " RES=" << resolution;
             ASSERT_EQ(samples.size(), 1U);
@@ -903,11 +898,11 @@ TEST(PeripheralTest, AdcSamplePlusAddsOneCycleToShortestSample) {
     // Channels 0-9 use SMPR1, 10-18 use SMPR2; channel 19 does not exist.
     for (const std::uint32_t channel : {0U, 9U, 10U, 18U}) {
         fil::sim::EventLoop loop;
-        fil::stm32g4::AdcPeripheral adc("ADC1", &loop);
+        AdcPeripheral adc("ADC1", &loop);
         adc.setInputClockHz(16'000'000U);
-        ASSERT_TRUE(adc.write(0x30U, fil::mem::AccessSize::word, channel << 6U, write_context));
-        ASSERT_TRUE(adc.write(0x14U, fil::mem::AccessSize::word, 1U << 31U, write_context));
-        ASSERT_TRUE(adc.write(0x08U, fil::mem::AccessSize::word, 5U, write_context));
+        ASSERT_TRUE(adc.write(0x30U, word, channel << 6U, write_context));
+        ASSERT_TRUE(adc.write(0x14U, word, 1U << 31U, write_context));
+        ASSERT_TRUE(adc.write(0x08U, word, 5U, write_context));
         EXPECT_EQ(loop.runDueEvents(999U).events_executed, 0U);
         EXPECT_EQ(loop.runDueEvents(1'000U).events_executed, 1U) << "SMPPLUS adds one sample cycle for channel " << channel;
     }
@@ -915,13 +910,13 @@ TEST(PeripheralTest, AdcSamplePlusAddsOneCycleToShortestSample) {
 
 TEST(PeripheralTest, AdcRegularSequenceCoversAllSixteenRanks) {
     fil::sim::EventLoop loop;
-    fil::stm32g4::AdcPeripheral adc("ADC1", &loop);
+    AdcPeripheral adc("ADC1", &loop);
     adc.setConversionDelay(1U);
     std::vector<std::uint32_t> seen;
     std::vector<std::uint32_t> flags;
     adc.setSampleCallback([&](const fil::stm32g4::AdcSample& sample) {
         seen.push_back(sample.channel);
-        flags.push_back(static_cast<std::uint32_t>(adc.read(0x00, fil::mem::AccessSize::word, read_context).value()) & 0x0cU);
+        flags.push_back(static_cast<std::uint32_t>(adc.read(0x00, word, read_context).value()) & 0x0cU);
     });
     std::array<std::uint32_t, 4> sqr{};
     sqr[0] = 15U; // L = 15 means sixteen ranks.
@@ -932,12 +927,10 @@ TEST(PeripheralTest, AdcRegularSequenceCoversAllSixteenRanks) {
         sqr[reg] |= channel << shift;
         adc.setChannelValue(channel, static_cast<std::uint16_t>(0x100U + channel));
     }
-    for (std::uint32_t i = 0; i < 4U; ++i)
-        ASSERT_TRUE(adc.write(0x30U + i * 4U, fil::mem::AccessSize::word, sqr[i], write_context));
+    for (std::uint32_t i = 0; i < 4U; ++i) ASSERT_TRUE(adc.write(0x30U + i * 4U, word, sqr[i], write_context));
     // OVRMOD keeps every rank visible in DR; JQDIS preserves the reset default.
-    ASSERT_TRUE(adc.write(0x0c, fil::mem::AccessSize::word,
-                          (1U << 12U) | (1U << 31U), write_context));
-    ASSERT_TRUE(adc.write(0x08, fil::mem::AccessSize::word, 1U | (1U << 2U), write_context));
+    ASSERT_TRUE(adc.write(0x0c, word, (1U << 12U) | (1U << 31U), write_context));
+    ASSERT_TRUE(adc.write(0x08, word, 1U | (1U << 2U), write_context));
     ASSERT_EQ(loop.runDueEvents(16U).events_executed, 16U);
     ASSERT_EQ(seen.size(), 16U);
     ASSERT_EQ(flags.size(), 16U);
@@ -945,30 +938,30 @@ TEST(PeripheralTest, AdcRegularSequenceCoversAllSixteenRanks) {
         EXPECT_EQ(seen[i], i);
         EXPECT_EQ(flags[i], i == 15U ? 0x0cU : 0x04U) << "EOC marks each rank; EOS only marks the end of sequence";
     }
-    EXPECT_NE(adc.read(0x00, fil::mem::AccessSize::word, read_context).value() & (1U << 3U), 0U) << "EOS occurs at final rank";
-    EXPECT_EQ(adc.read(0x40, fil::mem::AccessSize::word, read_context).value(), 0x10fU);
+    EXPECT_NE(adc.read(0x00, word, read_context).value() & (1U << 3U), 0U) << "EOS occurs at final rank";
+    EXPECT_EQ(adc.read(0x40, word, read_context).value(), 0x10fU);
 }
 
 TEST(PeripheralTest, TimerForcedUpdateStatusAndOnePulseRestart) {
     fil::sim::EventLoop loop;
-    fil::stm32g4::TimerPeripheral timer("TIM2", 1'000'000U, &loop);
+    TimerPeripheral timer("TIM2", 1'000'000U, &loop);
     std::uint32_t callbacks = 0;
     timer.setUpdateCallback([&](fil::sim::SimTimeNs) { ++callbacks; });
-    ASSERT_TRUE(timer.write(0x2c, fil::mem::AccessSize::word, 9U, write_context));
-    ASSERT_TRUE(timer.write(0x28, fil::mem::AccessSize::word, 1U, write_context));
-    ASSERT_TRUE(timer.write(0x0c, fil::mem::AccessSize::word, 1U, write_context));
-    ASSERT_TRUE(timer.write(0x00, fil::mem::AccessSize::word, 1U | (1U << 3U), write_context));
+    ASSERT_TRUE(timer.write(0x2c, word, 9U, write_context));
+    ASSERT_TRUE(timer.write(0x28, word, 1U, write_context));
+    ASSERT_TRUE(timer.write(0x0c, word, 1U, write_context));
+    ASSERT_TRUE(timer.write(0x00, word, 1U | (1U << 3U), write_context));
     ASSERT_EQ(loop.runDueEvents(19'999U).events_executed, 0U);
-    ASSERT_EQ(timer.read(0x24, fil::mem::AccessSize::word, read_context).value(), 9U);
+    ASSERT_EQ(timer.read(0x24, word, read_context).value(), 9U);
     ASSERT_EQ(loop.runDueEvents(20'000U).events_executed, 1U);
     EXPECT_EQ(callbacks, 1U);
-    EXPECT_EQ(timer.read(0x24, fil::mem::AccessSize::word, read_context).value(), 0U);
-    EXPECT_EQ(timer.read(0x00, fil::mem::AccessSize::word, read_context).value() & 1U, 0U) << "OPM clears CEN on update";
-    ASSERT_TRUE(timer.write(0x10, fil::mem::AccessSize::word, 0U, write_context));
-    EXPECT_EQ(timer.read(0x10, fil::mem::AccessSize::word, read_context).value() & 1U, 0U) << "UIF uses write-zero-to-clear semantics";
-    ASSERT_TRUE(timer.write(0x14, fil::mem::AccessSize::word, 1U, write_context));
+    EXPECT_EQ(timer.read(0x24, word, read_context).value(), 0U);
+    EXPECT_EQ(timer.read(0x00, word, read_context).value() & 1U, 0U) << "OPM clears CEN on update";
+    ASSERT_TRUE(timer.write(0x10, word, 0U, write_context));
+    EXPECT_EQ(timer.read(0x10, word, read_context).value() & 1U, 0U) << "UIF uses write-zero-to-clear semantics";
+    ASSERT_TRUE(timer.write(0x14, word, 1U, write_context));
     EXPECT_EQ(callbacks, 2U);
-    EXPECT_NE(timer.read(0x10, fil::mem::AccessSize::word, read_context).value() & 1U, 0U) << "EGR.UG generates an update while stopped";
+    EXPECT_NE(timer.read(0x10, word, read_context).value() & 1U, 0U) << "EGR.UG generates an update while stopped";
 }
 
 TEST(PeripheralTest, IwdgLockedWritesAndExactReloadDeadline) {
@@ -976,16 +969,16 @@ TEST(PeripheralTest, IwdgLockedWritesAndExactReloadDeadline) {
     fil::stm32g4::IwdgPeripheral watchdog(true, &loop);
     std::uint32_t resets = 0;
     watchdog.setResetCallback([&]() { ++resets; });
-    ASSERT_TRUE(watchdog.write(0x04, fil::mem::AccessSize::word, 0U, write_context));
-    ASSERT_TRUE(watchdog.write(0x08, fil::mem::AccessSize::word, 1U, write_context));
-    EXPECT_EQ(watchdog.read(0x08, fil::mem::AccessSize::word, read_context).value(), 0x0fffU) << "PR/RLR writes are ignored until key 0x5555";
-    ASSERT_TRUE(watchdog.write(0x00, fil::mem::AccessSize::word, 0x5555U, write_context));
-    ASSERT_TRUE(watchdog.write(0x04, fil::mem::AccessSize::word, 0U, write_context));
-    ASSERT_TRUE(watchdog.write(0x08, fil::mem::AccessSize::word, 1U, write_context));
-    ASSERT_TRUE(watchdog.write(0x00, fil::mem::AccessSize::word, 0xccccU, write_context));
+    ASSERT_TRUE(watchdog.write(0x04, word, 0U, write_context));
+    ASSERT_TRUE(watchdog.write(0x08, word, 1U, write_context));
+    EXPECT_EQ(watchdog.read(0x08, word, read_context).value(), 0x0fffU) << "PR/RLR writes are ignored until key 0x5555";
+    ASSERT_TRUE(watchdog.write(0x00, word, 0x5555U, write_context));
+    ASSERT_TRUE(watchdog.write(0x04, word, 0U, write_context));
+    ASSERT_TRUE(watchdog.write(0x08, word, 1U, write_context));
+    ASSERT_TRUE(watchdog.write(0x00, word, 0xccccU, write_context));
     EXPECT_TRUE(watchdog.running());
     ASSERT_EQ(loop.runDueEvents(249'999U).events_executed, 0U);
-    ASSERT_TRUE(watchdog.write(0x00, fil::mem::AccessSize::word, 0xaaaaU, write_context));
+    ASSERT_TRUE(watchdog.write(0x00, word, 0xaaaaU, write_context));
     ASSERT_EQ(loop.runDueEvents(499'998U).events_executed, 0U);
     EXPECT_EQ(loop.runDueEvents(499'999U).events_executed, 1U);
     EXPECT_EQ(resets, 1U);
@@ -993,32 +986,32 @@ TEST(PeripheralTest, IwdgLockedWritesAndExactReloadDeadline) {
 
 TEST(PeripheralTest, TimerPrescalerClockChangeCntWriteAndStopRestartRephase) {
     fil::sim::EventLoop loop;
-    fil::stm32g4::TimerPeripheral timer("TIM2", 1'000'000U, &loop);
-    ASSERT_TRUE(timer.write(0x2c, fil::mem::AccessSize::word, 99U, write_context));
-    ASSERT_TRUE(timer.write(0x00, fil::mem::AccessSize::word, 1U, write_context));
+    TimerPeripheral timer("TIM2", 1'000'000U, &loop);
+    ASSERT_TRUE(timer.write(0x2c, word, 99U, write_context));
+    ASSERT_TRUE(timer.write(0x00, word, 1U, write_context));
     ASSERT_EQ(loop.runDueEvents(20'000U).events_executed, 0U);
-    ASSERT_EQ(timer.read(0x24, fil::mem::AccessSize::word, read_context).value(), 20U);
+    ASSERT_EQ(timer.read(0x24, word, read_context).value(), 20U);
 
-    ASSERT_TRUE(timer.write(0x28, fil::mem::AccessSize::word, 1U, write_context));
+    ASSERT_TRUE(timer.write(0x28, word, 1U, write_context));
     // RM0440 §30.4.3: PSC is buffered; the new /2 ratio is loaded at the next
     // update (t=100 us), not immediately.
-    ASSERT_EQ(timer.read(0x24, fil::mem::AccessSize::word, read_context).value(), 20U) << "PSC write does not disturb the running count";
+    ASSERT_EQ(timer.read(0x24, word, read_context).value(), 20U) << "PSC write does not disturb the running count";
     ASSERT_EQ(loop.runDueEvents(99'999U).events_executed, 0U);
-    ASSERT_EQ(timer.read(0x24, fil::mem::AccessSize::word, read_context).value(), 99U);
+    ASSERT_EQ(timer.read(0x24, word, read_context).value(), 99U);
     ASSERT_EQ(loop.runDueEvents(100'000U).events_executed, 1U);
-    EXPECT_EQ(timer.read(0x24, fil::mem::AccessSize::word, read_context).value(), 0U) << "update reloads CNT and activates the /2 prescaler";
+    EXPECT_EQ(timer.read(0x24, word, read_context).value(), 0U) << "update reloads CNT and activates the /2 prescaler";
 
     timer.setInputClockHz(2'000'000U); // /2 prescaler -> 1 MHz tick
-    ASSERT_EQ(timer.read(0x24, fil::mem::AccessSize::word, read_context).value(), 0U) << "clock change preserves current count";
+    ASSERT_EQ(timer.read(0x24, word, read_context).value(), 0U) << "clock change preserves current count";
     ASSERT_EQ(loop.runDueEvents(110'000U).events_executed, 0U);
-    EXPECT_EQ(timer.read(0x24, fil::mem::AccessSize::word, read_context).value(), 10U);
-    ASSERT_TRUE(timer.write(0x24, fil::mem::AccessSize::word, 10U, write_context));
-    ASSERT_EQ(timer.read(0x24, fil::mem::AccessSize::word, read_context).value(), 10U) << "software CNT write is visible immediately";
+    EXPECT_EQ(timer.read(0x24, word, read_context).value(), 10U);
+    ASSERT_TRUE(timer.write(0x24, word, 10U, write_context));
+    ASSERT_EQ(timer.read(0x24, word, read_context).value(), 10U) << "software CNT write is visible immediately";
 
-    ASSERT_TRUE(timer.write(0x00, fil::mem::AccessSize::word, 0U, write_context));
+    ASSERT_TRUE(timer.write(0x00, word, 0U, write_context));
     ASSERT_EQ(loop.runDueEvents(130'000U).events_executed, 0U);
-    EXPECT_EQ(timer.read(0x24, fil::mem::AccessSize::word, read_context).value(), 10U) << "stopped counter holds CNT";
-    ASSERT_TRUE(timer.write(0x00, fil::mem::AccessSize::word, 1U, write_context));
+    EXPECT_EQ(timer.read(0x24, word, read_context).value(), 10U) << "stopped counter holds CNT";
+    ASSERT_TRUE(timer.write(0x00, word, 1U, write_context));
     // 89 remaining ticks at the 1 MHz post-prescaler rate -> update at 219 us.
     ASSERT_EQ(loop.runDueEvents(218'999U).events_executed, 0U);
     EXPECT_EQ(loop.runDueEvents(219'000U).events_executed, 1U) << "restart schedules the remaining ARR ticks at the new PSC/clock";
@@ -1030,11 +1023,11 @@ TEST(PeripheralTest, IwdgPrescalerCodesProduceNominalTimeoutDeadlines) {
         fil::stm32g4::IwdgPeripheral watchdog(true, &loop);
         std::uint32_t resets = 0;
         watchdog.setResetCallback([&]() { ++resets; });
-        ASSERT_TRUE(watchdog.write(0x00, fil::mem::AccessSize::word, 0x5555U, write_context));
-        ASSERT_TRUE(watchdog.write(0x04, fil::mem::AccessSize::word, code, write_context));
-        ASSERT_TRUE(watchdog.write(0x08, fil::mem::AccessSize::word, 0U, write_context));
-        ASSERT_TRUE(watchdog.write(0x00, fil::mem::AccessSize::word, 0xccccU, write_context));
-        EXPECT_EQ(watchdog.read(0x0c, fil::mem::AccessSize::word, read_context).value(), 0U)
+        ASSERT_TRUE(watchdog.write(0x00, word, 0x5555U, write_context));
+        ASSERT_TRUE(watchdog.write(0x04, word, code, write_context));
+        ASSERT_TRUE(watchdog.write(0x08, word, 0U, write_context));
+        ASSERT_TRUE(watchdog.write(0x00, word, 0xccccU, write_context));
+        EXPECT_EQ(watchdog.read(0x0c, word, read_context).value(), 0U)
             << "the modeled IWDG status register reports no synchronization flags";
         // RM0440 §35.3.1: starting the watchdog counts down from the reset
         // value 0xFFF (0x1000 ticks), not RLR; RLR applies to 0xAAAA reloads.
@@ -1053,8 +1046,8 @@ TEST(PeripheralTest, WwdgCounterAndCfrPrescalerSetTimeoutDeadline) {
     std::uint32_t resets = 0;
     watchdog.setResetCallback([&]() { ++resets; });
     // T[6:0]=0x41: RM0440 timeout is (T[5:0]+1) = 2 ticks at 4096/16 MHz.
-    ASSERT_TRUE(watchdog.write(0x04, fil::mem::AccessSize::word, 1U << 7U, write_context));
-    ASSERT_TRUE(watchdog.write(0x00, fil::mem::AccessSize::word, (1U << 7U) | 0x41U, write_context));
+    ASSERT_TRUE(watchdog.write(0x04, word, 1U << 7U, write_context));
+    ASSERT_TRUE(watchdog.write(0x00, word, (1U << 7U) | 0x41U, write_context));
     ASSERT_EQ(loop.runDueEvents(511'999U).events_executed, 0U);
     EXPECT_EQ(loop.runDueEvents(512'000U).events_executed, 1U);
     EXPECT_EQ(resets, 1U);
@@ -1063,9 +1056,9 @@ TEST(PeripheralTest, WwdgCounterAndCfrPrescalerSetTimeoutDeadline) {
     fil::stm32g4::WwdgPeripheral refreshed(true, 16'000'000U, &refresh_loop);
     std::uint32_t refresh_resets = 0;
     refreshed.setResetCallback([&]() { ++refresh_resets; });
-    ASSERT_TRUE(refreshed.write(0x00, fil::mem::AccessSize::word, (1U << 7U) | 0x41U, write_context));
+    ASSERT_TRUE(refreshed.write(0x00, word, (1U << 7U) | 0x41U, write_context));
     ASSERT_EQ(refresh_loop.runDueEvents(100'000U).events_executed, 0U);
-    ASSERT_TRUE(refreshed.write(0x00, fil::mem::AccessSize::word, (1U << 7U) | 0x41U, write_context));
+    ASSERT_TRUE(refreshed.write(0x00, word, (1U << 7U) | 0x41U, write_context));
     EXPECT_EQ(refresh_loop.runDueEvents(511'999U).events_executed, 0U) << "a WDGA CR write refreshes the model timeout deadline";
     EXPECT_EQ(refresh_loop.runDueEvents(612'000U).events_executed, 1U);
     EXPECT_EQ(refresh_resets, 1U);
@@ -1074,10 +1067,10 @@ TEST(PeripheralTest, WwdgCounterAndCfrPrescalerSetTimeoutDeadline) {
     fil::stm32g4::WwdgPeripheral stopped(true, 16'000'000U, &stop_loop);
     std::uint32_t stopped_resets = 0;
     stopped.setResetCallback([&]() { ++stopped_resets; });
-    ASSERT_TRUE(stopped.write(0x00, fil::mem::AccessSize::word, (1U << 7U) | 0x41U, write_context));
+    ASSERT_TRUE(stopped.write(0x00, word, (1U << 7U) | 0x41U, write_context));
     // RM0440 §36.4.1: WDGA is set by software and cleared only by hardware,
     // so rewriting CR without WDGA refreshes T but does not stop the watchdog.
-    ASSERT_TRUE(stopped.write(0x00, fil::mem::AccessSize::word, 0x41U, write_context));
+    ASSERT_TRUE(stopped.write(0x00, word, 0x41U, write_context));
     EXPECT_TRUE(stopped.running());
     EXPECT_EQ(stop_loop.runDueEvents(511'999U).events_executed, 0U);
     EXPECT_EQ(stop_loop.runDueEvents(512'000U).events_executed, 1U);
@@ -1086,7 +1079,7 @@ TEST(PeripheralTest, WwdgCounterAndCfrPrescalerSetTimeoutDeadline) {
     fil::sim::EventLoop disabled_loop;
     fil::stm32g4::WwdgPeripheral no_reset(false, 16'000'000U, &disabled_loop);
     no_reset.setResetCallback([&]() { ++resets; });
-    ASSERT_TRUE(no_reset.write(0x00, fil::mem::AccessSize::word, (1U << 7U) | 0x40U, write_context));
+    ASSERT_TRUE(no_reset.write(0x00, word, (1U << 7U) | 0x40U, write_context));
     EXPECT_EQ(disabled_loop.runDueEvents(256'000U).events_executed, 1U);
     EXPECT_EQ(resets, 1U) << "timeout requests no reset when reset option is disabled";
 }
@@ -1095,8 +1088,8 @@ TEST(PeripheralTest, WwdgCounterAndCfrPrescalerSetTimeoutDeadline) {
 TEST(PeripheralTest, UsartAcknowledgementsIdleRefillAndInterruptGates) {
     fil::sim::EventLoop loop;
     fil::stm32g4::UsartPeripheral uart("USART1", &loop);
-    ASSERT_TRUE(uart.write(0, fil::mem::AccessSize::word, 1U | (1U << 2U) | (1U << 3U), write_context)); // UE, RE, TE
-    auto status = uart.read(0x1c, fil::mem::AccessSize::word, read_context);
+    ASSERT_TRUE(uart.write(0, word, 1U | (1U << 2U) | (1U << 3U), write_context)); // UE, RE, TE
+    auto status = uart.read(0x1c, word, read_context);
     ASSERT_TRUE(status);
     EXPECT_NE(status.value() & ((1U << 21U) | (1U << 22U)), 0U);
     EXPECT_EQ(status.value() & ((1U << 21U) | (1U << 22U)), (1U << 21U) | (1U << 22U));
@@ -1104,12 +1097,12 @@ TEST(PeripheralTest, UsartAcknowledgementsIdleRefillAndInterruptGates) {
     uart.setIdleGap(10U);
     uart.injectRx(0x31U);
     ASSERT_EQ(loop.runDueEvents(10U).events_executed, 1U);
-    status = uart.read(0x1c, fil::mem::AccessSize::word, read_context);
+    status = uart.read(0x1c, word, read_context);
     ASSERT_TRUE(status);
     EXPECT_NE(status.value() & (1U << 4U), 0U); // IDLE
-    ASSERT_TRUE(uart.write(0x20, fil::mem::AccessSize::word, 1U << 4U, write_context)); // IDLECF
+    ASSERT_TRUE(uart.write(0x20, word, 1U << 4U, write_context)); // IDLECF
     EXPECT_EQ(uart.peekRegister(0x1c) & (1U << 4U), 0U);
-    ASSERT_TRUE(uart.write(0x18, fil::mem::AccessSize::word, 1U << 3U, write_context)); // RXFRQ
+    ASSERT_TRUE(uart.write(0x18, word, 1U << 3U, write_context)); // RXFRQ
     EXPECT_FALSE(uart.hasRxData());
     EXPECT_EQ(uart.peekRegister(0x1c) & (1U << 5U), 0U);
 
@@ -1117,7 +1110,7 @@ TEST(PeripheralTest, UsartAcknowledgementsIdleRefillAndInterruptGates) {
     uart.setRxProvider([&](std::uint64_t) -> std::optional<std::uint8_t> {
         return provider_calls++ == 0U ? std::optional<std::uint8_t>{0x5aU} : std::nullopt;
     });
-    status = uart.read(0x1c, fil::mem::AccessSize::word, read_context); // status observation refills an empty RDR
+    status = uart.read(0x1c, word, read_context); // status observation refills an empty RDR
     ASSERT_TRUE(status);
     EXPECT_NE(status.value() & (1U << 5U), 0U);
     auto received = uart.read(0x24, fil::mem::AccessSize::byte, read_context);
@@ -1138,9 +1131,9 @@ TEST(PeripheralTest, UsartInterruptEnablesIndependentlyAssertAndDeassert) {
             if (line == 0U) levels.push_back(asserted);
         });
         levels.clear();
-        ASSERT_TRUE(uart.write(0U, fil::mem::AccessSize::word, 1U, write_context)); // UE, no source enable
-        ASSERT_TRUE(uart.write(0x20U, fil::mem::AccessSize::word, 0xffffffffU, write_context)); // clear TC/IDLE/etc.
-        ASSERT_TRUE(uart.write(0U, fil::mem::AccessSize::word, 1U | enable, write_context));
+        ASSERT_TRUE(uart.write(0U, word, 1U, write_context)); // UE, no source enable
+        ASSERT_TRUE(uart.write(0x20U, word, 0xffffffffU, write_context)); // clear TC/IDLE/etc.
+        ASSERT_TRUE(uart.write(0U, word, 1U | enable, write_context));
         if (flag == (1U << 4U)) {
             uart.setIdleGap(10U);
             uart.injectRx(0x11U);
@@ -1149,7 +1142,7 @@ TEST(PeripheralTest, UsartInterruptEnablesIndependentlyAssertAndDeassert) {
             uart.injectRx(0x11U);
         } else if (flag == (1U << 6U)) { ASSERT_TRUE(uart.write(0x28U, fil::mem::AccessSize::byte, 0x55U, write_context)); }
         ASSERT_EQ(levels, (std::vector<bool>{true})) << "CR1 enable " << enable << " asserts only its pending source";
-        ASSERT_TRUE(uart.write(0U, fil::mem::AccessSize::word, 1U, write_context)); // disable only interrupt gate; status remains
+        ASSERT_TRUE(uart.write(0U, word, 1U, write_context)); // disable only interrupt gate; status remains
         EXPECT_EQ(levels, (std::vector<bool>{true, false}));
         EXPECT_NE(uart.peekRegister(0x1cU) & flag, 0U) << "status survives interrupt masking";
     }
@@ -1166,13 +1159,12 @@ TEST(PeripheralTest, SpiConsumesFramesAndSignalsReceiveDma) {
     });
     // 16-bit frames via CR2.DS=1111 so the halfword DR access in this test
     // matches the configured data frame size; software NSS held high (RM0440 §42.9.1).
-    ASSERT_TRUE(spi.write(0x00, fil::mem::AccessSize::word,
-                          (1U << 6U) | (1U << 2U) | (1U << 11U) | (1U << 9U) | (1U << 8U), write_context));
-    ASSERT_TRUE(spi.write(0x04, fil::mem::AccessSize::word, (0xfU << 8U) | 1U, write_context)); // DS + RXDMAEN
+    ASSERT_TRUE(spi.write(0x00, word, (1U << 6U) | (1U << 2U) | (1U << 11U) | (1U << 9U) | (1U << 8U), write_context));
+    ASSERT_TRUE(spi.write(0x04, word, (0xfU << 8U) | 1U, write_context)); // DS + RXDMAEN
     ASSERT_TRUE(spi.write(0x0c, fil::mem::AccessSize::halfword, 0x1234U, write_context));
     // The callback receives the frame buffer in model byte order (low byte first).
     EXPECT_EQ(seen, (std::vector<std::uint8_t>{0x34U, 0x12U}));
-    ASSERT_TRUE(spi.read(0x08, fil::mem::AccessSize::word, read_context));
+    ASSERT_TRUE(spi.read(0x08, word, read_context));
     EXPECT_NE(spi.peekRegister(0x08) & 1U, 0U);
     auto rx = spi.read(0x0c, fil::mem::AccessSize::halfword, read_context);
     ASSERT_TRUE(rx);
@@ -1187,7 +1179,7 @@ TEST(PeripheralTest, DmaWidthsIncrementsCircularAndFailureFlags) {
     ASSERT_TRUE(bus.mapRam(0x20000000U, 0x100U, "dma-contract"));
     ASSERT_TRUE(bus.write16(0x20000000U, 0x1234U));
     ASSERT_TRUE(bus.write16(0x20000002U, 0x5678U));
-    fil::stm32g4::DmaPeripheral dma("DMA1", 2U, &bus);
+    DmaPeripheral dma("DMA1", 2U, &bus);
     // Channel 1: memory-to-peripheral, halfword widths, both address increments.
     const std::uint32_t ccr = 1U | (1U << 4U) | (1U << 5U) | (1U << 6U) | (1U << 7U) |
                               (1U << 8U) | (1U << 10U);
@@ -1201,7 +1193,7 @@ TEST(PeripheralTest, DmaWidthsIncrementsCircularAndFailureFlags) {
     EXPECT_NE(dma.peekRegister(0x08) & 1U, 0U);
     EXPECT_NE(dma.peekRegister(0) & (1U << 1U), 0U);
 
-    fil::stm32g4::DmaPeripheral circular("DMA1-CIRC", 1U, &bus);
+    DmaPeripheral circular("DMA1-CIRC", 1U, &bus);
     // CIRC, byte widths.
     configureDmaChannel(circular, 1U, 0x20000030U, 0x20000000U, 1U | (1U << 5U));
     ASSERT_TRUE(circular.request(1U));
@@ -1210,14 +1202,14 @@ TEST(PeripheralTest, DmaWidthsIncrementsCircularAndFailureFlags) {
     EXPECT_TRUE(circular.request(1U)); // next circular cycle
 
     // No attached memory is a modeled transfer error: TEIF, disable, TEIE IRQ.
-    fil::stm32g4::DmaPeripheral failing("DMA2", 1U);
+    DmaPeripheral failing("DMA2", 1U);
     std::vector<bool> irq;
     failing.setInterruptLevelCallback([&](std::uint32_t, bool value) { irq.push_back(value); });
     configureDmaChannel(failing, 1U, 0x50000000U, 0x20000000U, 1U | (1U << 3U));
     ASSERT_TRUE(failing.request(1U));
     EXPECT_NE(failing.peekRegister(0) & (1U << 3U), 0U);
     EXPECT_EQ(failing.peekRegister(0x08) & 1U, 0U);
-    ASSERT_TRUE(failing.write(0x04, fil::mem::AccessSize::word, 1U << 3U, write_context)); // CTEIF1
+    ASSERT_TRUE(failing.write(0x04, word, 1U << 3U, write_context)); // CTEIF1
     EXPECT_EQ(failing.peekRegister(0), 0U);
     EXPECT_FALSE(irq.empty());
     EXPECT_FALSE(irq.back());
@@ -1235,7 +1227,7 @@ TEST(PeripheralTest, DmaByteHalfwordWordAndBothDirectionsHonorIncrementBits) {
             for (const auto& [pinc, minc] : increment_modes) {
                 fil::mem::MemoryBus bus;
                 ASSERT_TRUE(bus.mapRam(0x20000000U, 0x100U, "dma-width-matrix"));
-                fil::stm32g4::DmaPeripheral dma("DMA", 1U, &bus);
+                DmaPeripheral dma("DMA", 1U, &bus);
                 const std::uint32_t peripheral = 0x20000040U;
                 const std::uint32_t memory = 0x20000000U;
                 const std::array<std::uint32_t, 2> values{0x12345678U, 0x9abcdef0U};
@@ -1277,13 +1269,13 @@ TEST(PeripheralTest, DmaByteHalfwordWordAndBothDirectionsHonorIncrementBits) {
 
 TEST(PeripheralTest, DmamuxRequestSelectorAndReadOnlyClearStatus) {
     fil::stm32g4::DmamuxPeripheral mux("DMAMUX", 2U);
-    ASSERT_TRUE(mux.write(0x00, fil::mem::AccessSize::word, 0x55U, write_context));
+    ASSERT_TRUE(mux.write(0x00, word, 0x55U, write_context));
     EXPECT_EQ(mux.requestForChannel(0U), 0x55U);
     const auto generation = mux.routingGeneration();
-    ASSERT_TRUE(mux.write(0x00, fil::mem::AccessSize::word, 0x55U, write_context));
+    ASSERT_TRUE(mux.write(0x00, word, 0x55U, write_context));
     EXPECT_EQ(mux.routingGeneration(), generation);
     // CSR is read-only, with no modeled source that can raise SOFx.
-    ASSERT_TRUE(mux.write(0x80, fil::mem::AccessSize::word, 1U, write_context));
+    ASSERT_TRUE(mux.write(0x80, word, 1U, write_context));
     EXPECT_EQ(mux.peekRegister(0x80), 0U);
 }
 
@@ -1316,19 +1308,17 @@ TEST(PeripheralTest, RegisterLayerMasksPreserveUnwrittenLanes) {
     EXPECT_EQ(device.peekRegister(0x04U), 0x00000ff0U);
 
     device.setReadOnlyMask(0x08U, 0xffffffffU);
-    ASSERT_TRUE(device.write(0x08U, fil::mem::AccessSize::word, 0xffffffffU, write_context));
+    ASSERT_TRUE(device.write(0x08U, word, 0xffffffffU, write_context));
     EXPECT_EQ(device.peekRegister(0x08U), 0x12345678U);
-    EXPECT_EQ(device.read(0x08U, fil::mem::AccessSize::word, read_context).value(),
-              0x12345678U);
+    EXPECT_EQ(device.read(0x08U, word, read_context).value(), 0x12345678U);
 
     device.setReadAsZeroMask(0x0cU, 0xffff0000U);
-    ASSERT_TRUE(device.write(0x0cU, fil::mem::AccessSize::word, 0xffffffffU, write_context));
+    ASSERT_TRUE(device.write(0x0cU, word, 0xffffffffU, write_context));
     EXPECT_EQ(device.peekRegister(0x0cU), 0x1234ffffU) << "read-as-zero bits ignore writes while ordinary bits still update";
-    EXPECT_EQ(device.read(0x0cU, fil::mem::AccessSize::word, read_context).value(),
-              0x0000ffffU);
+    EXPECT_EQ(device.read(0x0cU, word, read_context).value(), 0x0000ffffU);
 
     device.setWritableMask(0x10U, 0x000000ffU);
-    ASSERT_TRUE(device.write(0x10U, fil::mem::AccessSize::word, 0U, write_context));
+    ASSERT_TRUE(device.write(0x10U, word, 0U, write_context));
     EXPECT_EQ(device.peekRegister(0x10U), 0xaaaa5500U);
 }
 
@@ -1369,15 +1359,12 @@ TEST(PeripheralTest, RegisterLayerHooksObserveFinalStateAndSupportClearOnRead) {
             return value | 0x80000000U;
         }
     );
-    EXPECT_EQ(device.read(0x00U, fil::mem::AccessSize::word, read_context).value(),
-              0x1122abcdU | 0x80000000U);
+    EXPECT_EQ(device.read(0x00U, word, read_context).value(), 0x1122abcdU | 0x80000000U);
     EXPECT_EQ(device.peekRegister(0x00U), 0U);
-    EXPECT_EQ(device.read(0x00U, fil::mem::AccessSize::word, read_context).value(),
-              0x80000000U);
+    EXPECT_EQ(device.read(0x00U, word, read_context).value(), 0x80000000U);
     device.clearRegisterReadHook(0x00U);
-    ASSERT_TRUE(device.write(0x00U, fil::mem::AccessSize::word, 0x01020304U, write_context));
-    EXPECT_EQ(device.read(0x00U, fil::mem::AccessSize::word, read_context).value(),
-              0x01020304U);
+    ASSERT_TRUE(device.write(0x00U, word, 0x01020304U, write_context));
+    EXPECT_EQ(device.read(0x00U, word, read_context).value(), 0x01020304U);
 }
 
 TEST(PeripheralTest, RegisterLayerDiagnosesReservedBitWrites) {
@@ -1386,7 +1373,7 @@ TEST(PeripheralTest, RegisterLayerDiagnosesReservedBitWrites) {
     device.setReservedMask(0x00U, 0x0000f0f0U);
 
     fil::mem::AccessContext context{fil::mem::AccessType::data_write, 0x08000400U};
-    ASSERT_TRUE(device.write(0x00U, fil::mem::AccessSize::word, 0x00005010U, context));
+    ASSERT_TRUE(device.write(0x00U, word, 0x00005010U, context));
     ASSERT_EQ(device.reservedWriteCount(), 1U);
     ASSERT_TRUE(device.lastReservedWrite().has_value());
     const auto& diagnostic = *device.lastReservedWrite();
@@ -1419,7 +1406,7 @@ TEST(PeripheralTest, RegisterLayerDeterministicWidthOffsetFuzz) {
     constexpr std::array<fil::mem::AccessSize, 4> sizes{
         fil::mem::AccessSize::byte,
         fil::mem::AccessSize::halfword,
-        fil::mem::AccessSize::word,
+        word,
         fil::mem::AccessSize::doubleword,
     };
 
@@ -1524,15 +1511,14 @@ TEST(PeripheralTest, TimerPwm1Pwm2DutyAndPolarity) {
     for (const Case& entry : cases) {
         SCOPED_TRACE(entry.name);
         fil::sim::EventLoop loop;
-        fil::stm32g4::TimerPeripheral timer(entry.name, 1'000'000U, &loop);
+        TimerPeripheral timer(entry.name, 1'000'000U, &loop);
         // ARR=9 (10us), CCR1=3, PWM mode, CC1E, MOE.
-        ASSERT_TRUE(timer.write(0x2c, fil::mem::AccessSize::word, 9U, write_context));
-        ASSERT_TRUE(timer.write(0x18, fil::mem::AccessSize::word, entry.mode << 4U,
-                               write_context));
-        ASSERT_TRUE(timer.write(0x20, fil::mem::AccessSize::word, 1U, write_context));
-        ASSERT_TRUE(timer.write(0x34, fil::mem::AccessSize::word, 3U, write_context));
-        ASSERT_TRUE(timer.write(0x44, fil::mem::AccessSize::word, 1U << 15U, write_context));
-        ASSERT_TRUE(timer.write(0x00, fil::mem::AccessSize::word, 1U, write_context));
+        ASSERT_TRUE(timer.write(0x2c, word, 9U, write_context));
+        ASSERT_TRUE(timer.write(0x18, word, entry.mode << 4U, write_context));
+        ASSERT_TRUE(timer.write(0x20, word, 1U, write_context));
+        ASSERT_TRUE(timer.write(0x34, word, 3U, write_context));
+        ASSERT_TRUE(timer.write(0x44, word, 1U << 15U, write_context));
+        ASSERT_TRUE(timer.write(0x00, word, 1U, write_context));
         EXPECT_EQ(timer.channelOutput(0), entry.initial) << "initial phase";
         ASSERT_EQ(loop.runDueEvents(2'999U).events_executed, 0U);
         EXPECT_EQ(timer.channelOutput(0), entry.initial);
@@ -1544,8 +1530,7 @@ TEST(PeripheralTest, TimerPwm1Pwm2DutyAndPolarity) {
 
         if (!entry.check_polarity) continue;
         // CC1P flips the electrical level for the same active-high reference.
-        ASSERT_TRUE(timer.write(0x20, fil::mem::AccessSize::word, 1U | (1U << 1U),
-                                write_context));
+        ASSERT_TRUE(timer.write(0x20, word, 1U | (1U << 1U), write_context));
         EXPECT_FALSE(timer.channelOutput(0)) << "active-low polarity drives the active phase low";
         ASSERT_EQ(loop.runDueEvents(12'999U).events_executed, 0U);
         ASSERT_EQ(loop.runDueEvents(13'000U).events_executed, 1U);
@@ -1555,18 +1540,17 @@ TEST(PeripheralTest, TimerPwm1Pwm2DutyAndPolarity) {
 
 TEST(PeripheralTest, TimerComparePreloadTransfersOnlyOnUpdate) {
     fil::sim::EventLoop loop;
-    fil::stm32g4::TimerPeripheral timer("TIM1", 1'000'000U, &loop);
-    ASSERT_TRUE(timer.write(0x2c, fil::mem::AccessSize::word, 9U, write_context));
-    ASSERT_TRUE(timer.write(0x18, fil::mem::AccessSize::word, 6U << 4U, write_context));
-    ASSERT_TRUE(timer.write(0x20, fil::mem::AccessSize::word, 1U, write_context));
-    ASSERT_TRUE(timer.write(0x34, fil::mem::AccessSize::word, 2U, write_context));
+    TimerPeripheral timer("TIM1", 1'000'000U, &loop);
+    ASSERT_TRUE(timer.write(0x2c, word, 9U, write_context));
+    ASSERT_TRUE(timer.write(0x18, word, 6U << 4U, write_context));
+    ASSERT_TRUE(timer.write(0x20, word, 1U, write_context));
+    ASSERT_TRUE(timer.write(0x34, word, 2U, write_context));
     // PWM1 plus OC1PE preload; the active CCR keeps the value written above.
-    ASSERT_TRUE(timer.write(0x18, fil::mem::AccessSize::word, (6U << 4U) | (1U << 3U),
-                            write_context));
-    ASSERT_TRUE(timer.write(0x44, fil::mem::AccessSize::word, 1U << 15U, write_context));
-    ASSERT_TRUE(timer.write(0x00, fil::mem::AccessSize::word, 1U, write_context));
+    ASSERT_TRUE(timer.write(0x18, word, (6U << 4U) | (1U << 3U), write_context));
+    ASSERT_TRUE(timer.write(0x44, word, 1U << 15U, write_context));
+    ASSERT_TRUE(timer.write(0x00, word, 1U, write_context));
     ASSERT_EQ(loop.runDueEvents(1'000U).events_executed, 0U);
-    ASSERT_TRUE(timer.write(0x34, fil::mem::AccessSize::word, 8U, write_context));
+    ASSERT_TRUE(timer.write(0x34, word, 8U, write_context));
     ASSERT_EQ(timer.channelState(0).ccr, 2U) << "preload write leaves the active CCR untouched";
     ASSERT_EQ(loop.runDueEvents(2'000U).events_executed, 1U);
     EXPECT_FALSE(timer.channelOutput(0)) << "compare still uses the preloaded active CCR";
@@ -1579,15 +1563,15 @@ TEST(PeripheralTest, TimerComparePreloadTransfersOnlyOnUpdate) {
 
 TEST(PeripheralTest, TimerComplementaryOutputsInsertDeadTime) {
     fil::sim::EventLoop loop;
-    fil::stm32g4::TimerPeripheral timer("TIM1", 1'000'000U, &loop);
-    ASSERT_TRUE(timer.write(0x2c, fil::mem::AccessSize::word, 99U, write_context));
-    ASSERT_TRUE(timer.write(0x18, fil::mem::AccessSize::word, 6U << 4U, write_context));
+    TimerPeripheral timer("TIM1", 1'000'000U, &loop);
+    ASSERT_TRUE(timer.write(0x2c, word, 99U, write_context));
+    ASSERT_TRUE(timer.write(0x18, word, 6U << 4U, write_context));
     // CC1E and CC1NE.
-    ASSERT_TRUE(timer.write(0x20, fil::mem::AccessSize::word, 1U | (1U << 2U), write_context));
-    ASSERT_TRUE(timer.write(0x34, fil::mem::AccessSize::word, 50U, write_context));
+    ASSERT_TRUE(timer.write(0x20, word, 1U | (1U << 2U), write_context));
+    ASSERT_TRUE(timer.write(0x34, word, 50U, write_context));
     // MOE with DTG=4 tDTS.
-    ASSERT_TRUE(timer.write(0x44, fil::mem::AccessSize::word, (1U << 15U) | 4U, write_context));
-    ASSERT_TRUE(timer.write(0x00, fil::mem::AccessSize::word, 1U, write_context));
+    ASSERT_TRUE(timer.write(0x44, word, (1U << 15U) | 4U, write_context));
+    ASSERT_TRUE(timer.write(0x00, word, 1U, write_context));
     // The first rising edge is delayed by DTG even from the idle state.
     EXPECT_FALSE(timer.channelOutput(0));
     EXPECT_FALSE(timer.complementaryOutput(0));
@@ -1619,15 +1603,14 @@ TEST(PeripheralTest, TimerComplementaryOutputsInsertDeadTime) {
 
 TEST(PeripheralTest, TimerBreakForcesIdleAndAoeRestoresAtUpdate) {
     fil::sim::EventLoop loop;
-    fil::stm32g4::TimerPeripheral timer("TIM1", 1'000'000U, &loop);
-    ASSERT_TRUE(timer.write(0x2c, fil::mem::AccessSize::word, 99U, write_context));
-    ASSERT_TRUE(timer.write(0x18, fil::mem::AccessSize::word, 6U << 4U, write_context));
-    ASSERT_TRUE(timer.write(0x20, fil::mem::AccessSize::word, 1U, write_context));
-    ASSERT_TRUE(timer.write(0x34, fil::mem::AccessSize::word, 50U, write_context));
+    TimerPeripheral timer("TIM1", 1'000'000U, &loop);
+    ASSERT_TRUE(timer.write(0x2c, word, 99U, write_context));
+    ASSERT_TRUE(timer.write(0x18, word, 6U << 4U, write_context));
+    ASSERT_TRUE(timer.write(0x20, word, 1U, write_context));
+    ASSERT_TRUE(timer.write(0x34, word, 50U, write_context));
     // BKE | AOE | MOE with active-low break input.
-    ASSERT_TRUE(timer.write(0x44, fil::mem::AccessSize::word,
-                            (1U << 12U) | (1U << 14U) | (1U << 15U), write_context));
-    ASSERT_TRUE(timer.write(0x00, fil::mem::AccessSize::word, 1U, write_context));
+    ASSERT_TRUE(timer.write(0x44, word, (1U << 12U) | (1U << 14U) | (1U << 15U), write_context));
+    ASSERT_TRUE(timer.write(0x00, word, 1U, write_context));
     EXPECT_TRUE(timer.channelOutput(0));
     EXPECT_TRUE(timer.outputEnabled());
 
@@ -1635,8 +1618,7 @@ TEST(PeripheralTest, TimerBreakForcesIdleAndAoeRestoresAtUpdate) {
     EXPECT_TRUE(timer.breakActive());
     EXPECT_FALSE(timer.outputEnabled());
     EXPECT_FALSE(timer.channelOutput(0));
-    EXPECT_NE(timer.read(0x10, fil::mem::AccessSize::word, read_context).value()
-                  & (1U << 7U), 0U) << "BIF records the break event";
+    EXPECT_NE(timer.read(0x10, word, read_context).value() & (1U << 7U), 0U) << "BIF records the break event";
 
     timer.setBreakInput(true);
     EXPECT_FALSE(timer.breakActive());
@@ -1647,26 +1629,23 @@ TEST(PeripheralTest, TimerBreakForcesIdleAndAoeRestoresAtUpdate) {
     EXPECT_TRUE(timer.outputEnabled()) << "AOE restores MOE at update";
     EXPECT_TRUE(timer.channelOutput(0));
 
-    ASSERT_TRUE(timer.write(0x10, fil::mem::AccessSize::word, 0U, write_context));
-    EXPECT_EQ(timer.read(0x10, fil::mem::AccessSize::word, read_context).value()
-                  & (1U << 7U), 0U) << "BIF is write-zero-to-clear";
+    ASSERT_TRUE(timer.write(0x10, word, 0U, write_context));
+    EXPECT_EQ(timer.read(0x10, word, read_context).value() & (1U << 7U), 0U) << "BIF is write-zero-to-clear";
 }
 
 TEST(PeripheralTest, TimerCapturePrescalerFilterAndOvercapture) {
     fil::sim::EventLoop loop;
-    fil::stm32g4::TimerPeripheral timer("TIM1", 1'000'000U, &loop);
+    TimerPeripheral timer("TIM1", 1'000'000U, &loop);
     // CC1S=01 selects input capture on TI1.
-    ASSERT_TRUE(timer.write(0x18, fil::mem::AccessSize::word, 1U, write_context));
-    ASSERT_TRUE(timer.write(0x00, fil::mem::AccessSize::word, 1U, write_context));
+    ASSERT_TRUE(timer.write(0x18, word, 1U, write_context));
+    ASSERT_TRUE(timer.write(0x00, word, 1U, write_context));
     ASSERT_EQ(loop.runDueEvents(1'000U).events_executed, 0U);
 
     timer.setCaptureInput(0U, true);
     EXPECT_EQ(timer.channelState(0).captured, 1U);
-    EXPECT_NE(timer.read(0x10, fil::mem::AccessSize::word, read_context).value() & (1U << 1U),
-              0U);
-    EXPECT_EQ(timer.read(0x34, fil::mem::AccessSize::word, read_context).value(), 1U);
-    EXPECT_EQ(timer.read(0x10, fil::mem::AccessSize::word, read_context).value() & (1U << 1U),
-              0U) << "reading CCR1 clears CC1IF";
+    EXPECT_NE(timer.read(0x10, word, read_context).value() & (1U << 1U), 0U);
+    EXPECT_EQ(timer.read(0x34, word, read_context).value(), 1U);
+    EXPECT_EQ(timer.read(0x10, word, read_context).value() & (1U << 1U), 0U) << "reading CCR1 clears CC1IF";
 
     ASSERT_EQ(loop.runDueEvents(2'000U).events_executed, 0U);
     timer.setCaptureInput(0U, false);
@@ -1676,19 +1655,16 @@ TEST(PeripheralTest, TimerCapturePrescalerFilterAndOvercapture) {
     timer.setCaptureInput(0U, false);
     timer.setCaptureInput(0U, true);
     EXPECT_TRUE(timer.channelState(0).overcapture);
-    EXPECT_NE(timer.read(0x10, fil::mem::AccessSize::word, read_context).value()
-                  & (1U << 9U), 0U) << "unread capture sets CC1OF";
+    EXPECT_NE(timer.read(0x10, word, read_context).value() & (1U << 9U), 0U) << "unread capture sets CC1OF";
 
     fil::sim::EventLoop prescale_loop;
-    fil::stm32g4::TimerPeripheral prescaled("TIM2", 1'000'000U, &prescale_loop);
+    TimerPeripheral prescaled("TIM2", 1'000'000U, &prescale_loop);
     // CC1S=01 with IC1PSC=01 (capture every second edge).
-    ASSERT_TRUE(prescaled.write(0x18, fil::mem::AccessSize::word, 1U | (1U << 2U),
-                                write_context));
-    ASSERT_TRUE(prescaled.write(0x00, fil::mem::AccessSize::word, 1U, write_context));
+    ASSERT_TRUE(prescaled.write(0x18, word, 1U | (1U << 2U), write_context));
+    ASSERT_TRUE(prescaled.write(0x00, word, 1U, write_context));
     ASSERT_EQ(prescale_loop.runDueEvents(1'000U).events_executed, 0U);
     prescaled.setCaptureInput(0U, true);
-    EXPECT_EQ(prescaled.read(0x10, fil::mem::AccessSize::word, read_context).value()
-                  & (1U << 1U), 0U);
+    EXPECT_EQ(prescaled.read(0x10, word, read_context).value() & (1U << 1U), 0U);
     ASSERT_EQ(prescale_loop.runDueEvents(2'000U).events_executed, 0U);
     prescaled.setCaptureInput(0U, false);
     ASSERT_EQ(prescale_loop.runDueEvents(3'000U).events_executed, 0U);
@@ -1696,15 +1672,13 @@ TEST(PeripheralTest, TimerCapturePrescalerFilterAndOvercapture) {
     EXPECT_EQ(prescaled.channelState(0).captured, 3U) << "second active edge captures";
 
     fil::sim::EventLoop filter_loop;
-    fil::stm32g4::TimerPeripheral filtered("TIM3", 1'000'000U, &filter_loop);
+    TimerPeripheral filtered("TIM3", 1'000'000U, &filter_loop);
     // CC1S=01 with IC1F=0010; the approximation needs the level to persist.
-    ASSERT_TRUE(filtered.write(0x18, fil::mem::AccessSize::word, 1U | (2U << 4U),
-                               write_context));
-    ASSERT_TRUE(filtered.write(0x00, fil::mem::AccessSize::word, 1U, write_context));
+    ASSERT_TRUE(filtered.write(0x18, word, 1U | (2U << 4U), write_context));
+    ASSERT_TRUE(filtered.write(0x00, word, 1U, write_context));
     ASSERT_EQ(filter_loop.runDueEvents(1'000U).events_executed, 0U);
     filtered.setCaptureInput(0U, true);
-    EXPECT_EQ(filtered.read(0x10, fil::mem::AccessSize::word, read_context).value()
-                  & (1U << 1U), 0U) << "short pulse is filtered";
+    EXPECT_EQ(filtered.read(0x10, word, read_context).value() & (1U << 1U), 0U) << "short pulse is filtered";
     filtered.setCaptureInput(0U, true);
     filtered.setCaptureInput(0U, true);
     filtered.setCaptureInput(0U, true);
@@ -1713,7 +1687,7 @@ TEST(PeripheralTest, TimerCapturePrescalerFilterAndOvercapture) {
 
 TEST(PeripheralTest, TimerTriggerOutputAndSameTimeCompareUpdateOrdering) {
     fil::sim::EventLoop loop;
-    fil::stm32g4::TimerPeripheral timer("TIM1", 1'000'000U, &loop);
+    TimerPeripheral timer("TIM1", 1'000'000U, &loop);
     std::vector<std::string> order;
     std::vector<std::pair<std::uint32_t, fil::sim::SimTimeNs>> triggers;
     timer.setCompareCallback([&](const fil::stm32g4::TimerCompareMatch&) {
@@ -1724,14 +1698,14 @@ TEST(PeripheralTest, TimerTriggerOutputAndSameTimeCompareUpdateOrdering) {
         triggers.emplace_back(source, now);
     });
 
-    ASSERT_TRUE(timer.write(0x2c, fil::mem::AccessSize::word, 4U, write_context));
-    ASSERT_TRUE(timer.write(0x18, fil::mem::AccessSize::word, 6U << 4U, write_context));
-    ASSERT_TRUE(timer.write(0x20, fil::mem::AccessSize::word, 1U, write_context));
-    ASSERT_TRUE(timer.write(0x34, fil::mem::AccessSize::word, 0U, write_context));
-    ASSERT_TRUE(timer.write(0x44, fil::mem::AccessSize::word, 1U << 15U, write_context));
+    ASSERT_TRUE(timer.write(0x2c, word, 4U, write_context));
+    ASSERT_TRUE(timer.write(0x18, word, 6U << 4U, write_context));
+    ASSERT_TRUE(timer.write(0x20, word, 1U, write_context));
+    ASSERT_TRUE(timer.write(0x34, word, 0U, write_context));
+    ASSERT_TRUE(timer.write(0x44, word, 1U << 15U, write_context));
     // TRGO update.
-    ASSERT_TRUE(timer.write(0x04, fil::mem::AccessSize::word, 2U << 4U, write_context));
-    ASSERT_TRUE(timer.write(0x00, fil::mem::AccessSize::word, 1U, write_context));
+    ASSERT_TRUE(timer.write(0x04, word, 2U << 4U, write_context));
+    ASSERT_TRUE(timer.write(0x00, word, 1U, write_context));
     ASSERT_EQ(loop.runDueEvents(5'000U).events_executed, 1U);
     ASSERT_EQ(order.size(), 2U);
     EXPECT_EQ(order[0], "compare") << "compare precedes update at the same deadline";
@@ -1741,18 +1715,18 @@ TEST(PeripheralTest, TimerTriggerOutputAndSameTimeCompareUpdateOrdering) {
     EXPECT_EQ(triggers[0].second, 5'000U);
 
     fil::sim::EventLoop pulse_loop;
-    fil::stm32g4::TimerPeripheral pulse("TIM2", 1'000'000U, &pulse_loop);
+    TimerPeripheral pulse("TIM2", 1'000'000U, &pulse_loop);
     std::vector<std::uint32_t> pulse_sources;
     pulse.setTriggerCallback([&](const std::uint32_t source, fil::sim::SimTimeNs) {
         pulse_sources.push_back(source);
     });
-    ASSERT_TRUE(pulse.write(0x2c, fil::mem::AccessSize::word, 9U, write_context));
-    ASSERT_TRUE(pulse.write(0x18, fil::mem::AccessSize::word, 6U << 4U, write_context));
-    ASSERT_TRUE(pulse.write(0x20, fil::mem::AccessSize::word, 1U, write_context));
-    ASSERT_TRUE(pulse.write(0x34, fil::mem::AccessSize::word, 3U, write_context));
-    ASSERT_TRUE(pulse.write(0x44, fil::mem::AccessSize::word, 1U << 15U, write_context));
-    ASSERT_TRUE(pulse.write(0x04, fil::mem::AccessSize::word, 3U << 4U, write_context));
-    ASSERT_TRUE(pulse.write(0x00, fil::mem::AccessSize::word, 1U, write_context));
+    ASSERT_TRUE(pulse.write(0x2c, word, 9U, write_context));
+    ASSERT_TRUE(pulse.write(0x18, word, 6U << 4U, write_context));
+    ASSERT_TRUE(pulse.write(0x20, word, 1U, write_context));
+    ASSERT_TRUE(pulse.write(0x34, word, 3U, write_context));
+    ASSERT_TRUE(pulse.write(0x44, word, 1U << 15U, write_context));
+    ASSERT_TRUE(pulse.write(0x04, word, 3U << 4U, write_context));
+    ASSERT_TRUE(pulse.write(0x00, word, 1U, write_context));
     ASSERT_EQ(pulse_loop.runDueEvents(3'000U).events_executed, 1U);
     ASSERT_EQ(pulse_sources.size(), 1U);
     EXPECT_EQ(pulse_sources[0], 3U) << "MMS=compare pulse emits on CC1 match";
@@ -1760,36 +1734,35 @@ TEST(PeripheralTest, TimerTriggerOutputAndSameTimeCompareUpdateOrdering) {
 
 TEST(PeripheralTest, TimerRepetitionCounterDirectionDownAndArrPreload) {
     fil::sim::EventLoop loop;
-    fil::stm32g4::TimerPeripheral repeated("TIM1", 1'000'000U, &loop);
-    ASSERT_TRUE(repeated.write(0x2c, fil::mem::AccessSize::word, 9U, write_context));
-    ASSERT_TRUE(repeated.write(0x30, fil::mem::AccessSize::word, 1U, write_context));
-    ASSERT_TRUE(repeated.write(0x0c, fil::mem::AccessSize::word, 1U, write_context));
-    ASSERT_TRUE(repeated.write(0x00, fil::mem::AccessSize::word, 1U, write_context));
+    TimerPeripheral repeated("TIM1", 1'000'000U, &loop);
+    ASSERT_TRUE(repeated.write(0x2c, word, 9U, write_context));
+    ASSERT_TRUE(repeated.write(0x30, word, 1U, write_context));
+    ASSERT_TRUE(repeated.write(0x0c, word, 1U, write_context));
+    ASSERT_TRUE(repeated.write(0x00, word, 1U, write_context));
     ASSERT_EQ(loop.runDueEvents(9'999U).events_executed, 0U);
     ASSERT_EQ(loop.runDueEvents(10'000U).events_executed, 1U);
-    EXPECT_EQ(repeated.read(0x10, fil::mem::AccessSize::word, read_context).value() & 1U, 0U) << "RCR=1 defers UIF to the second update";
+    EXPECT_EQ(repeated.read(0x10, word, read_context).value() & 1U, 0U) << "RCR=1 defers UIF to the second update";
     ASSERT_EQ(loop.runDueEvents(20'000U).events_executed, 1U);
-    EXPECT_NE(repeated.read(0x10, fil::mem::AccessSize::word, read_context).value() & 1U, 0U);
+    EXPECT_NE(repeated.read(0x10, word, read_context).value() & 1U, 0U);
     EXPECT_EQ(repeated.updates().size(), 2U) << "both period boundaries run update logic";
 
     fil::sim::EventLoop down_loop;
-    fil::stm32g4::TimerPeripheral down("TIM2", 1'000'000U, &down_loop);
-    ASSERT_TRUE(down.write(0x2c, fil::mem::AccessSize::word, 9U, write_context));
-    ASSERT_TRUE(down.write(0x24, fil::mem::AccessSize::word, 9U, write_context));
-    ASSERT_TRUE(down.write(0x00, fil::mem::AccessSize::word, 1U | (1U << 4U), write_context));
+    TimerPeripheral down("TIM2", 1'000'000U, &down_loop);
+    ASSERT_TRUE(down.write(0x2c, word, 9U, write_context));
+    ASSERT_TRUE(down.write(0x24, word, 9U, write_context));
+    ASSERT_TRUE(down.write(0x00, word, 1U | (1U << 4U), write_context));
     ASSERT_EQ(down_loop.runDueEvents(5'000U).events_executed, 0U);
-    EXPECT_EQ(down.read(0x24, fil::mem::AccessSize::word, read_context).value(), 4U) << "DIR=1 counts down from the rephased CNT";
+    EXPECT_EQ(down.read(0x24, word, read_context).value(), 4U) << "DIR=1 counts down from the rephased CNT";
     ASSERT_EQ(down_loop.runDueEvents(9'999U).events_executed, 0U);
     ASSERT_EQ(down_loop.runDueEvents(10'000U).events_executed, 1U);
-    EXPECT_EQ(down.read(0x24, fil::mem::AccessSize::word, read_context).value(), 9U) << "down-count underflow reloads ARR";
+    EXPECT_EQ(down.read(0x24, word, read_context).value(), 9U) << "down-count underflow reloads ARR";
 
     fil::sim::EventLoop arr_loop;
-    fil::stm32g4::TimerPeripheral preloaded("TIM3", 1'000'000U, &arr_loop);
-    ASSERT_TRUE(preloaded.write(0x2c, fil::mem::AccessSize::word, 9U, write_context));
-    ASSERT_TRUE(preloaded.write(0x00, fil::mem::AccessSize::word, 1U | (1U << 7U),
-                                write_context));
+    TimerPeripheral preloaded("TIM3", 1'000'000U, &arr_loop);
+    ASSERT_TRUE(preloaded.write(0x2c, word, 9U, write_context));
+    ASSERT_TRUE(preloaded.write(0x00, word, 1U | (1U << 7U), write_context));
     ASSERT_EQ(arr_loop.runDueEvents(1'000U).events_executed, 0U);
-    ASSERT_TRUE(preloaded.write(0x2c, fil::mem::AccessSize::word, 19U, write_context));
+    ASSERT_TRUE(preloaded.write(0x2c, word, 19U, write_context));
     ASSERT_EQ(arr_loop.runDueEvents(9'999U).events_executed, 0U);
     ASSERT_EQ(arr_loop.runDueEvents(10'000U).events_executed, 1U) << "ARPE keeps the old period until update";
     ASSERT_EQ(arr_loop.runDueEvents(29'999U).events_executed, 0U);
@@ -1798,25 +1771,22 @@ TEST(PeripheralTest, TimerRepetitionCounterDirectionDownAndArrPreload) {
 
 TEST(PeripheralTest, TimerCenterAlignedCounterDirectionAndUpdateCadence) {
     fil::sim::EventLoop loop;
-    fil::stm32g4::TimerPeripheral timer("TIM2", 1'000'000U, &loop);
+    TimerPeripheral timer("TIM2", 1'000'000U, &loop);
     std::vector<fil::sim::SimTimeNs> updates;
     timer.setUpdateCallback([&](fil::sim::SimTimeNs now) { updates.push_back(now); });
-    ASSERT_TRUE(timer.write(0x2c, fil::mem::AccessSize::word, 4U, write_context));
+    ASSERT_TRUE(timer.write(0x2c, word, 4U, write_context));
     // CMS=01 center-aligned.
-    ASSERT_TRUE(timer.write(0x00, fil::mem::AccessSize::word, 1U | (1U << 5U),
-                            write_context));
+    ASSERT_TRUE(timer.write(0x00, word, 1U | (1U << 5U), write_context));
     ASSERT_EQ(loop.runDueEvents(3'999U).events_executed, 0U);
-    EXPECT_EQ(timer.read(0x24, fil::mem::AccessSize::word, read_context).value(), 3U);
+    EXPECT_EQ(timer.read(0x24, word, read_context).value(), 3U);
     ASSERT_EQ(loop.runDueEvents(4'000U).events_executed, 1U);
-    EXPECT_EQ(timer.read(0x24, fil::mem::AccessSize::word, read_context).value(), 4U);
-    EXPECT_NE(timer.read(0x00, fil::mem::AccessSize::word, read_context).value()
-                  & (1U << 4U), 0U) << "peak update flips DIR down";
+    EXPECT_EQ(timer.read(0x24, word, read_context).value(), 4U);
+    EXPECT_NE(timer.read(0x00, word, read_context).value() & (1U << 4U), 0U) << "peak update flips DIR down";
     ASSERT_EQ(loop.runDueEvents(7'999U).events_executed, 0U);
-    EXPECT_EQ(timer.read(0x24, fil::mem::AccessSize::word, read_context).value(), 1U);
+    EXPECT_EQ(timer.read(0x24, word, read_context).value(), 1U);
     ASSERT_EQ(loop.runDueEvents(8'000U).events_executed, 1U);
-    EXPECT_EQ(timer.read(0x24, fil::mem::AccessSize::word, read_context).value(), 0U);
-    EXPECT_EQ(timer.read(0x00, fil::mem::AccessSize::word, read_context).value()
-                  & (1U << 4U), 0U) << "underflow update flips DIR up";
+    EXPECT_EQ(timer.read(0x24, word, read_context).value(), 0U);
+    EXPECT_EQ(timer.read(0x00, word, read_context).value() & (1U << 4U), 0U) << "underflow update flips DIR up";
     ASSERT_EQ(loop.runDueEvents(11'999U).events_executed, 0U);
     ASSERT_EQ(loop.runDueEvents(12'000U).events_executed, 1U);
     EXPECT_EQ(updates, (std::vector<fil::sim::SimTimeNs>{4'000U, 8'000U, 12'000U}));
@@ -1824,14 +1794,13 @@ TEST(PeripheralTest, TimerCenterAlignedCounterDirectionAndUpdateCadence) {
 
 TEST(PeripheralTest, TimerCenterAlignedPwmAndGeneralPurposeMoeIndependence) {
     fil::sim::EventLoop loop;
-    fil::stm32g4::TimerPeripheral timer("TIM2", 1'000'000U, &loop);
-    ASSERT_TRUE(timer.write(0x2c, fil::mem::AccessSize::word, 9U, write_context));
-    ASSERT_TRUE(timer.write(0x18, fil::mem::AccessSize::word, 6U << 4U, write_context));
-    ASSERT_TRUE(timer.write(0x20, fil::mem::AccessSize::word, 1U, write_context));
-    ASSERT_TRUE(timer.write(0x34, fil::mem::AccessSize::word, 4U, write_context));
+    TimerPeripheral timer("TIM2", 1'000'000U, &loop);
+    ASSERT_TRUE(timer.write(0x2c, word, 9U, write_context));
+    ASSERT_TRUE(timer.write(0x18, word, 6U << 4U, write_context));
+    ASSERT_TRUE(timer.write(0x20, word, 1U, write_context));
+    ASSERT_TRUE(timer.write(0x34, word, 4U, write_context));
     // CMS=01, no BDTR.MOE: general-purpose TIM2 must still drive.
-    ASSERT_TRUE(timer.write(0x00, fil::mem::AccessSize::word, 1U | (1U << 5U),
-                            write_context));
+    ASSERT_TRUE(timer.write(0x00, word, 1U | (1U << 5U), write_context));
     EXPECT_TRUE(timer.isAdvancedTimer() == false);
     EXPECT_TRUE(timer.outputEnabled()) << "MOE is not required on TIM2";
     EXPECT_TRUE(timer.channelOutput(0));
@@ -1851,63 +1820,60 @@ TEST(PeripheralTest, TimerCenterAlignedPwmAndGeneralPurposeMoeIndependence) {
 
 TEST(PeripheralTest, TimerEncoderQuadratureCountsAndDirection) {
     fil::sim::EventLoop loop;
-    fil::stm32g4::TimerPeripheral timer("TIM3", 1'000'000U, &loop);
-    ASSERT_TRUE(timer.write(0x2c, fil::mem::AccessSize::word, 99U, write_context));
+    TimerPeripheral timer("TIM3", 1'000'000U, &loop);
+    ASSERT_TRUE(timer.write(0x2c, word, 99U, write_context));
     // CC1S=01, CC2S=01 (both in CCMR1), SMS=011 (encoder mode 3).
-    ASSERT_TRUE(timer.write(0x18, fil::mem::AccessSize::word, 1U | (1U << 8U), write_context));
-    ASSERT_TRUE(timer.write(0x08, fil::mem::AccessSize::word, 3U, write_context));
-    ASSERT_TRUE(timer.write(0x00, fil::mem::AccessSize::word, 1U, write_context));
+    ASSERT_TRUE(timer.write(0x18, word, 1U | (1U << 8U), write_context));
+    ASSERT_TRUE(timer.write(0x08, word, 3U, write_context));
+    ASSERT_TRUE(timer.write(0x00, word, 1U, write_context));
 
     // Forward 00 -> 10 -> 11 -> 01 -> 00.
     timer.setCaptureInput(0U, true);
     timer.setCaptureInput(1U, true);
     timer.setCaptureInput(0U, false);
     timer.setCaptureInput(1U, false);
-    EXPECT_EQ(timer.read(0x24, fil::mem::AccessSize::word, read_context).value(), 4U);
-    EXPECT_EQ(timer.read(0x00, fil::mem::AccessSize::word, read_context).value()
-                  & (1U << 4U), 0U);
+    EXPECT_EQ(timer.read(0x24, word, read_context).value(), 4U);
+    EXPECT_EQ(timer.read(0x00, word, read_context).value() & (1U << 4U), 0U);
 
     // Reverse 00 -> 01 -> 11 -> 10 -> 00.
     timer.setCaptureInput(1U, true);
     timer.setCaptureInput(0U, true);
     timer.setCaptureInput(1U, false);
     timer.setCaptureInput(0U, false);
-    EXPECT_EQ(timer.read(0x24, fil::mem::AccessSize::word, read_context).value(), 0U);
-    EXPECT_NE(timer.read(0x00, fil::mem::AccessSize::word, read_context).value()
-                  & (1U << 4U), 0U) << "encoder direction is exposed in DIR";
+    EXPECT_EQ(timer.read(0x24, word, read_context).value(), 0U);
+    EXPECT_NE(timer.read(0x00, word, read_context).value() & (1U << 4U), 0U) << "encoder direction is exposed in DIR";
 
     // No internal clock may advance an encoder counter.
     ASSERT_EQ(loop.runDueEvents(10'000U).events_executed, 0U);
-    EXPECT_EQ(timer.read(0x24, fil::mem::AccessSize::word, read_context).value(), 0U);
+    EXPECT_EQ(timer.read(0x24, word, read_context).value(), 0U);
 
     // Encoder mode 1 (SMS=001) counts TI1 edges; TI2 only selects direction.
-    ASSERT_TRUE(timer.write(0x08, fil::mem::AccessSize::word, 1U, write_context));
+    ASSERT_TRUE(timer.write(0x08, word, 1U, write_context));
     timer.setCaptureInput(1U, true);  // TI2 only: ignored
-    EXPECT_EQ(timer.read(0x24, fil::mem::AccessSize::word, read_context).value(), 0U);
+    EXPECT_EQ(timer.read(0x24, word, read_context).value(), 0U);
     timer.setCaptureInput(1U, false);
-    EXPECT_EQ(timer.read(0x24, fil::mem::AccessSize::word, read_context).value(), 0U);
+    EXPECT_EQ(timer.read(0x24, word, read_context).value(), 0U);
     timer.setCaptureInput(0U, true);  // TI1 rising: +1
-    EXPECT_EQ(timer.read(0x24, fil::mem::AccessSize::word, read_context).value(), 1U);
+    EXPECT_EQ(timer.read(0x24, word, read_context).value(), 1U);
     timer.setCaptureInput(0U, false); // TI1 falling: -1
-    EXPECT_EQ(timer.read(0x24, fil::mem::AccessSize::word, read_context).value(), 0U);
+    EXPECT_EQ(timer.read(0x24, word, read_context).value(), 0U);
 }
 
 TEST(PeripheralTest, TimerDmaRequestsFollowDierEnables) {
     fil::sim::EventLoop loop;
-    fil::stm32g4::TimerPeripheral timer("TIM2", 1'000'000U, &loop);
+    TimerPeripheral timer("TIM2", 1'000'000U, &loop);
     std::vector<std::pair<fil::stm32g4::TimerDmaRequest, fil::sim::SimTimeNs>> requests;
     timer.setDmaRequestCallback([&](fil::stm32g4::TimerDmaRequest request,
                                     fil::sim::SimTimeNs now) {
         requests.emplace_back(request, now);
     });
-    ASSERT_TRUE(timer.write(0x2c, fil::mem::AccessSize::word, 9U, write_context));
-    ASSERT_TRUE(timer.write(0x18, fil::mem::AccessSize::word, 6U << 4U, write_context));
-    ASSERT_TRUE(timer.write(0x20, fil::mem::AccessSize::word, 1U, write_context));
-    ASSERT_TRUE(timer.write(0x34, fil::mem::AccessSize::word, 3U, write_context));
+    ASSERT_TRUE(timer.write(0x2c, word, 9U, write_context));
+    ASSERT_TRUE(timer.write(0x18, word, 6U << 4U, write_context));
+    ASSERT_TRUE(timer.write(0x20, word, 1U, write_context));
+    ASSERT_TRUE(timer.write(0x34, word, 3U, write_context));
     // UDE | CC1DE.
-    ASSERT_TRUE(timer.write(0x0c, fil::mem::AccessSize::word, (1U << 8U) | (1U << 9U),
-                            write_context));
-    ASSERT_TRUE(timer.write(0x00, fil::mem::AccessSize::word, 1U, write_context));
+    ASSERT_TRUE(timer.write(0x0c, word, (1U << 8U) | (1U << 9U), write_context));
+    ASSERT_TRUE(timer.write(0x00, word, 1U, write_context));
 
     ASSERT_EQ(loop.runDueEvents(3'000U).events_executed, 1U);
     ASSERT_EQ(requests.size(), 1U);
@@ -1919,10 +1885,8 @@ TEST(PeripheralTest, TimerDmaRequestsFollowDierEnables) {
     EXPECT_EQ(requests[1].second, 10'000U);
 
     // COMDE | TDE.
-    ASSERT_TRUE(timer.write(0x0c, fil::mem::AccessSize::word,
-                            (1U << 8U) | (1U << 9U) | (1U << 13U) | (1U << 14U), write_context));
-    ASSERT_TRUE(timer.write(0x14, fil::mem::AccessSize::word, (1U << 5U) | (1U << 6U),
-                            write_context));
+    ASSERT_TRUE(timer.write(0x0c, word, (1U << 8U) | (1U << 9U) | (1U << 13U) | (1U << 14U), write_context));
+    ASSERT_TRUE(timer.write(0x14, word, (1U << 5U) | (1U << 6U), write_context));
     ASSERT_EQ(requests.size(), 4U);
     EXPECT_EQ(requests[2].first, fil::stm32g4::TimerDmaRequest::Commutation);
     EXPECT_EQ(requests[3].first, fil::stm32g4::TimerDmaRequest::Trigger);
@@ -1932,55 +1896,53 @@ TEST(PeripheralTest, TimerDmaRequestsFollowDierEnables) {
 
 TEST(PeripheralTest, TimerInternalTriggerSourcesAndGatedMode) {
     fil::sim::EventLoop loop;
-    fil::stm32g4::TimerPeripheral reset_mode("TIM2", 1'000'000U, &loop);
-    ASSERT_TRUE(reset_mode.write(0x2c, fil::mem::AccessSize::word, 9U, write_context));
+    TimerPeripheral reset_mode("TIM2", 1'000'000U, &loop);
+    ASSERT_TRUE(reset_mode.write(0x2c, word, 9U, write_context));
     // SMS=100 reset mode, TS=ITR0 (0).
-    ASSERT_TRUE(reset_mode.write(0x08, fil::mem::AccessSize::word, 4U, write_context));
-    ASSERT_TRUE(reset_mode.write(0x24, fil::mem::AccessSize::word, 5U, write_context));
-    ASSERT_TRUE(reset_mode.write(0x00, fil::mem::AccessSize::word, 1U, write_context));    ASSERT_EQ(loop.runDueEvents(2'000U).events_executed, 0U);
-    ASSERT_EQ(reset_mode.read(0x24, fil::mem::AccessSize::word, read_context).value(), 7U);
+    ASSERT_TRUE(reset_mode.write(0x08, word, 4U, write_context));
+    ASSERT_TRUE(reset_mode.write(0x24, word, 5U, write_context));
+    ASSERT_TRUE(reset_mode.write(0x00, word, 1U, write_context));
+    ASSERT_EQ(loop.runDueEvents(2'000U).events_executed, 0U);
+    ASSERT_EQ(reset_mode.read(0x24, word, read_context).value(), 7U);
     reset_mode.setInternalTriggerInput(0U, true);
-    EXPECT_EQ(reset_mode.read(0x24, fil::mem::AccessSize::word, read_context).value(), 0U);
-    EXPECT_NE(reset_mode.read(0x10, fil::mem::AccessSize::word, read_context).value() & 1U, 0U) << "reset slave mode generates an update";
+    EXPECT_EQ(reset_mode.read(0x24, word, read_context).value(), 0U);
+    EXPECT_NE(reset_mode.read(0x10, word, read_context).value() & 1U, 0U) << "reset slave mode generates an update";
 
     fil::sim::EventLoop gated_loop;
-    fil::stm32g4::TimerPeripheral gated("TIM3", 1'000'000U, &gated_loop);
-    ASSERT_TRUE(gated.write(0x2c, fil::mem::AccessSize::word, 9U, write_context));
+    TimerPeripheral gated("TIM3", 1'000'000U, &gated_loop);
+    ASSERT_TRUE(gated.write(0x2c, word, 9U, write_context));
     // SMS=101 gated, TS=ITR1 (1), so ITR0 must not start it.
-    ASSERT_TRUE(gated.write(0x08, fil::mem::AccessSize::word, 5U | (1U << 4U),
-                            write_context));
+    ASSERT_TRUE(gated.write(0x08, word, 5U | (1U << 4U), write_context));
     // Gated mode requires CEN armed by software; the trigger only gates.
-    ASSERT_TRUE(gated.write(0x00, fil::mem::AccessSize::word, 1U, write_context));
+    ASSERT_TRUE(gated.write(0x00, word, 1U, write_context));
     gated.setInternalTriggerInput(0U, true);
     ASSERT_EQ(gated_loop.runDueEvents(1'000U).events_executed, 0U);
-    EXPECT_EQ(gated.read(0x24, fil::mem::AccessSize::word, read_context).value(), 0U) << "ITR1 is not selected";
+    EXPECT_EQ(gated.read(0x24, word, read_context).value(), 0U) << "ITR1 is not selected";
     gated.setInternalTriggerInput(1U, true);
     ASSERT_EQ(gated_loop.runDueEvents(3'000U).events_executed, 0U);
-    EXPECT_EQ(gated.read(0x24, fil::mem::AccessSize::word, read_context).value(), 2U) << "gated ITR1 level enables counting";
+    EXPECT_EQ(gated.read(0x24, word, read_context).value(), 2U) << "gated ITR1 level enables counting";
     gated.setInternalTriggerInput(1U, false);
-    const auto held = gated.read(0x24, fil::mem::AccessSize::word, read_context).value();
+    const auto held = gated.read(0x24, word, read_context).value();
     ASSERT_EQ(gated_loop.runDueEvents(5'000U).events_executed, 0U);
-    EXPECT_EQ(gated.read(0x24, fil::mem::AccessSize::word, read_context).value(), held) << "gated low freezes the count";
+    EXPECT_EQ(gated.read(0x24, word, read_context).value(), held) << "gated low freezes the count";
 }
 
 TEST(PeripheralTest, TimerCaptureFilterUsesEncodedSampleCount) {
     fil::sim::EventLoop loop;
-    fil::stm32g4::TimerPeripheral timer("TIM2", 1'000'000U, &loop);
+    TimerPeripheral timer("TIM2", 1'000'000U, &loop);
     // CC1S=01, IC1F=0001 (2 samples).
-    ASSERT_TRUE(timer.write(0x18, fil::mem::AccessSize::word, 1U | (1U << 4U),
-                            write_context));
-    ASSERT_TRUE(timer.write(0x00, fil::mem::AccessSize::word, 1U, write_context));
+    ASSERT_TRUE(timer.write(0x18, word, 1U | (1U << 4U), write_context));
+    ASSERT_TRUE(timer.write(0x00, word, 1U, write_context));
     ASSERT_EQ(loop.runDueEvents(1'000U).events_executed, 0U);
     timer.setCaptureInput(0U, true);
-    EXPECT_EQ(timer.read(0x10, fil::mem::AccessSize::word, read_context).value()
-                  & (1U << 1U), 0U);
+    EXPECT_EQ(timer.read(0x10, word, read_context).value() & (1U << 1U), 0U);
     timer.setCaptureInput(0U, true);
     EXPECT_EQ(timer.channelState(0).captured, 1U) << "IC1F=0001 captures on the second sample";
 }
 
 TEST(PeripheralTest, TimerSplitAdvancedInterruptLines) {
     fil::sim::EventLoop loop;
-    fil::stm32g4::TimerPeripheral timer("TIM1", 1'000'000U, &loop);
+    TimerPeripheral timer("TIM1", 1'000'000U, &loop);
     bool line0 = false;
     bool line1 = false;
     timer.setInterruptLevelCallback([&](const std::uint32_t line, const bool asserted) {
@@ -1988,20 +1950,19 @@ TEST(PeripheralTest, TimerSplitAdvancedInterruptLines) {
         else if (line == 1U) line1 = asserted;
     });
     timer.setIrqLayout(fil::stm32g4::TimerIrqLayout::SplitAdvanced);
-    ASSERT_TRUE(timer.write(0x2c, fil::mem::AccessSize::word, 9U, write_context));
-    ASSERT_TRUE(timer.write(0x18, fil::mem::AccessSize::word, 6U << 4U, write_context));
-    ASSERT_TRUE(timer.write(0x20, fil::mem::AccessSize::word, 1U, write_context));
-    ASSERT_TRUE(timer.write(0x34, fil::mem::AccessSize::word, 3U, write_context));
-    ASSERT_TRUE(timer.write(0x44, fil::mem::AccessSize::word, 1U << 15U, write_context));
+    ASSERT_TRUE(timer.write(0x2c, word, 9U, write_context));
+    ASSERT_TRUE(timer.write(0x18, word, 6U << 4U, write_context));
+    ASSERT_TRUE(timer.write(0x20, word, 1U, write_context));
+    ASSERT_TRUE(timer.write(0x34, word, 3U, write_context));
+    ASSERT_TRUE(timer.write(0x44, word, 1U << 15U, write_context));
     // UIE | CC1IE.
-    ASSERT_TRUE(timer.write(0x0c, fil::mem::AccessSize::word, 1U | (1U << 1U),
-                            write_context));
-    ASSERT_TRUE(timer.write(0x00, fil::mem::AccessSize::word, 1U, write_context));
+    ASSERT_TRUE(timer.write(0x0c, word, 1U | (1U << 1U), write_context));
+    ASSERT_TRUE(timer.write(0x00, word, 1U, write_context));
 
     ASSERT_EQ(loop.runDueEvents(3'000U).events_executed, 1U);
     EXPECT_FALSE(line0);
     EXPECT_TRUE(line1) << "capture/compare uses the CC IRQ line";
-    ASSERT_TRUE(timer.write(0x10, fil::mem::AccessSize::word, 0U, write_context));
+    ASSERT_TRUE(timer.write(0x10, word, 0U, write_context));
     EXPECT_FALSE(line1);
     ASSERT_EQ(loop.runDueEvents(10'000U).events_executed, 1U);
     EXPECT_TRUE(line0) << "update uses the BRK/UP/TRG/COM IRQ line";
@@ -2010,23 +1971,23 @@ TEST(PeripheralTest, TimerSplitAdvancedInterruptLines) {
 
 TEST(PeripheralTest, TimerClockGateFreezesAndResumesCount) {
     fil::sim::EventLoop loop;
-    fil::stm32g4::TimerPeripheral timer("TIM2", 1'000'000U, &loop);
+    TimerPeripheral timer("TIM2", 1'000'000U, &loop);
     std::uint32_t updates = 0;
     timer.setUpdateCallback([&](fil::sim::SimTimeNs) { ++updates; });
-    ASSERT_TRUE(timer.write(0x2c, fil::mem::AccessSize::word, 9U, write_context));
-    ASSERT_TRUE(timer.write(0x0c, fil::mem::AccessSize::word, 1U, write_context));
-    ASSERT_TRUE(timer.write(0x00, fil::mem::AccessSize::word, 1U, write_context));
+    ASSERT_TRUE(timer.write(0x2c, word, 9U, write_context));
+    ASSERT_TRUE(timer.write(0x0c, word, 1U, write_context));
+    ASSERT_TRUE(timer.write(0x00, word, 1U, write_context));
     ASSERT_EQ(loop.runDueEvents(2'000U).events_executed, 0U);
-    ASSERT_EQ(timer.read(0x24, fil::mem::AccessSize::word, read_context).value(), 2U);
+    ASSERT_EQ(timer.read(0x24, word, read_context).value(), 2U);
 
     timer.setInputClockHz(0U); // RCC gate: freeze, do not throw.
-    EXPECT_EQ(timer.read(0x24, fil::mem::AccessSize::word, read_context).value(), 2U);
+    EXPECT_EQ(timer.read(0x24, word, read_context).value(), 2U);
     ASSERT_EQ(loop.runDueEvents(100'000U).events_executed, 0U);
-    EXPECT_EQ(timer.read(0x24, fil::mem::AccessSize::word, read_context).value(), 2U);
+    EXPECT_EQ(timer.read(0x24, word, read_context).value(), 2U);
     EXPECT_EQ(updates, 0U);
 
     timer.setInputClockHz(1'000'000U);
-    EXPECT_EQ(timer.read(0x24, fil::mem::AccessSize::word, read_context).value(), 2U);
+    EXPECT_EQ(timer.read(0x24, word, read_context).value(), 2U);
     ASSERT_EQ(loop.runDueEvents(107'999U).events_executed, 0U);
     ASSERT_EQ(loop.runDueEvents(108'000U).events_executed, 1U);
     EXPECT_EQ(updates, 1U);
@@ -2038,7 +1999,7 @@ TEST(PeripheralTest, DmaHalfAndFullFlagsFollowExactTransferBoundaries) {
     for (std::uint32_t index = 0; index < 4U; ++index) {
         ASSERT_TRUE(bus.write8(0x20000000U + index, static_cast<std::uint8_t>(0x10U + index)));
     }
-    fil::stm32g4::DmaPeripheral dma("DMA1", 1U, &bus);
+    DmaPeripheral dma("DMA1", 1U, &bus);
     std::vector<std::uint32_t> interrupts;
     dma.setInterruptCallback([&](const std::uint32_t channel) { interrupts.push_back(channel); });
     std::vector<bool> levels;
@@ -2072,7 +2033,7 @@ TEST(PeripheralTest, DmaHalfAndFullFlagsFollowExactTransferBoundaries) {
     EXPECT_EQ(levels, (std::vector<bool>{false, true, false}));
 
     // An odd count reaches half at ceil(total/2), matching CNDTR == total/2.
-    fil::stm32g4::DmaPeripheral odd("DMA1-ODD", 1U, &bus);
+    DmaPeripheral odd("DMA1-ODD", 1U, &bus);
     ASSERT_TRUE(odd.write(0x0cU, word, 3U, write_context));
     ASSERT_TRUE(odd.write(0x10U, word, 0x20000050U, write_context));
     ASSERT_TRUE(odd.write(0x14U, word, 0x20000000U, write_context));
@@ -2090,7 +2051,7 @@ TEST(PeripheralTest, DmaQueuedRequestsArbitrateByPriorityThenChannelIndex) {
     fil::sim::EventLoop loop;
     fil::mem::MemoryBus bus;
     ASSERT_TRUE(bus.mapRam(0x20000000U, 0x100U, "dma-arbitration"));
-    fil::stm32g4::DmaPeripheral dma("DMA1", 4U, &bus, &loop);
+    DmaPeripheral dma("DMA1", 4U, &bus, &loop);
     fil::stm32g4::DmaTiming timing;
     timing.hclk_hz = 1'000'000'000U; // one cycle per simulated nanosecond
     timing.setup_cycles = 0U;
@@ -2122,7 +2083,7 @@ TEST(PeripheralTest, DmaQueuedRequestsArbitrateByPriorityThenChannelIndex) {
 
     // Optional rotating arbitration changes only equal-priority tie breaking.
     fil::sim::EventLoop round_loop;
-    fil::stm32g4::DmaPeripheral round("DMA1-RR", 4U, &bus, &round_loop);
+    DmaPeripheral round("DMA1-RR", 4U, &bus, &round_loop);
     round.setTiming(timing);
     round.setRoundRobinArbitration(true);
     bool rearmed = false;
@@ -2148,7 +2109,7 @@ TEST(PeripheralTest, DmaTimedBeatsFollowBusCostAndClockChanges) {
     fil::sim::EventLoop loop;
     fil::mem::MemoryBus bus;
     ASSERT_TRUE(bus.mapRam(0x20000000U, 0x100U, "dma-timing"));
-    fil::stm32g4::DmaPeripheral dma("DMA1", 1U, &bus, &loop);
+    DmaPeripheral dma("DMA1", 1U, &bus, &loop);
     fil::stm32g4::DmaTiming timing;
     timing.hclk_hz = 100'000'000U; // ten simulated nanoseconds per cycle
     timing.pclk_hz = 100'000'000U;
@@ -2172,7 +2133,7 @@ TEST(PeripheralTest, DmaTimedBeatsFollowBusCostAndClockChanges) {
     ASSERT_EQ(loop.runDueEvents(45U).events_executed, 1U);
     EXPECT_EQ(dma.transferLog().back().time_ns, 45U);
 
-    fil::stm32g4::DmaPeripheral apb("DMA1-APB", 1U, &bus, &loop);
+    DmaPeripheral apb("DMA1-APB", 1U, &bus, &loop);
     apb.setTiming(timing);
     fil::stm32g4::UnknownMmioDevice peripheral("apb-target", 0x40000000U);
     ASSERT_TRUE(bus.mapMmio(0x40000000U, 0x100U, peripheral, "apb-target"));
@@ -2198,7 +2159,7 @@ TEST(PeripheralTest, DmaTimedBusFaultSetsTransferErrorAndStopsTheBurst) {
     fil::sim::EventLoop loop;
     fil::mem::MemoryBus bus;
     ASSERT_TRUE(bus.mapRam(0x20000000U, 0x100U, "dma-fault"));
-    fil::stm32g4::DmaPeripheral dma("DMA1", 1U, &bus, &loop);
+    DmaPeripheral dma("DMA1", 1U, &bus, &loop);
     fil::stm32g4::DmaTiming timing;
     timing.hclk_hz = 100'000'000U;
     timing.setup_cycles = 1U;

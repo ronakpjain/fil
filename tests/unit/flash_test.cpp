@@ -45,8 +45,9 @@ constexpr std::uint32_t sr_bsy = 1U << 16U;
 constexpr std::uint32_t opt_dbank = 1U << 22U;
 
 /** @brief Restores default voltage range and clocks leaked by operating-point tests. */
-struct OperatingPointGuard {
-    OperatingPointGuard() { fil::stm32g4::detail::resetOperatingPoint(); }
+class FlashPeripheralTest : public ::testing::Test {
+protected:
+    void SetUp() override { fil::stm32g4::detail::resetOperatingPoint(); }
 };
 
 std::vector<std::uint8_t> erasedPage(const std::uint32_t size) { return std::vector<std::uint8_t>(size, 0xffU); }
@@ -64,8 +65,8 @@ void attachEraseToMemory(
 }
 
 void unlockFlash(fil::stm32g4::FlashPeripheral& flash) {
-    ASSERT_TRUE(flash.write(flash_keyr, fil::mem::AccessSize::word, 0x45670123U, write_context) .hasValue());
-    ASSERT_TRUE(flash.write(flash_keyr, fil::mem::AccessSize::word, 0xcdef89abU, write_context) .hasValue());
+    ASSERT_TRUE(flash.write(flash_keyr, word, 0x45670123U, write_context).hasValue());
+    ASSERT_TRUE(flash.write(flash_keyr, word, 0xcdef89abU, write_context).hasValue());
 }
 
 /** @brief A flash peripheral wired to an erased-initialized mapped backing store. */
@@ -85,7 +86,7 @@ struct FlashMemory {
 // executable; erased flash reads 0xFFFFFFFF. Writable test backing and the
 // region metadata are simulator policy.
 TEST(FlashRegionTest, MappedFlashIsWritableAndExecutable) {
-    const OperatingPointGuard operating_point_guard;
+    fil::stm32g4::detail::resetOperatingPoint();
     fil::mem::MemoryBus memory;
     ASSERT_TRUE(memory.mapFlash(0x08000000U, 16U * 1024U, "flash", true).hasValue()) << "maps writable flash";
 
@@ -111,8 +112,7 @@ TEST(FlashRegionTest, MappedFlashIsWritableAndExecutable) {
 // Spec: RM0440 §3.3.6 page erase: unlock KEYR, set PER, PNB[6:0] bits 9:3,
 // STRT bit16, wait BSY; BKER must be 0 in single-bank mode. SR.EOP bit0.
 // 4-Kbyte page geometry is an STM32G474 property.
-TEST(FlashPeripheralTest, ErasesSelectedPageThroughMappedBacking) {
-    const OperatingPointGuard operating_point_guard;
+TEST_F(FlashPeripheralTest, ErasesSelectedPageThroughMappedBacking) {
     FlashMemory fixture{16U * 1024U};
     auto& memory = fixture.memory;
     auto& flash = fixture.flash;
@@ -124,11 +124,10 @@ TEST(FlashPeripheralTest, ErasesSelectedPageThroughMappedBacking) {
     unlockFlash(flash);
 
     // Erase page 2 (PNB = 2): CR = PER | (2 << 3) | STRT | EOPIE.
-    EXPECT_TRUE(
-        flash.write(flash_cr, fil::mem::AccessSize::word, cr_per | (2U << 3U) | cr_strt | cr_eopie, write_context)
-            .hasValue()) << "starts a page erase through FLASH_CR";
+    EXPECT_TRUE(flash.write(flash_cr, word, cr_per | (2U << 3U) | cr_strt | cr_eopie, write_context).hasValue())
+        << "starts a page erase through FLASH_CR";
 
-    const auto status = flash.read(flash_sr, fil::mem::AccessSize::word, read_context);
+    const auto status = flash.read(flash_sr, word, read_context);
     ASSERT_TRUE(status.hasValue());
     EXPECT_TRUE((status.value() & sr_eop) != 0U) << "FLASH_SR reports EOP after the erase";
     EXPECT_TRUE((status.value() & sr_bsy) == 0U) << "FLASH_SR reports BSY clear so PHAL_FLASH_erase returns success";
@@ -144,16 +143,14 @@ TEST(FlashPeripheralTest, ErasesSelectedPageThroughMappedBacking) {
 /** @brief Verifies erased flash can be reprogrammed after an erase. */
 // Spec: RM0440 §3.3.7: after page erase (all 0xFF) the page can be
 // programmed again; programming only clears bits.
-TEST(FlashPeripheralTest, ReprogramsErasedPages) {
-    const OperatingPointGuard operating_point_guard;
+TEST_F(FlashPeripheralTest, ReprogramsErasedPages) {
     FlashMemory fixture;
     auto& memory = fixture.memory;
     auto& flash = fixture.flash;
     unlockFlash(flash);
 
     ASSERT_TRUE(memory.write32(0x08000000U, 0xcafebabeU).hasValue());
-    EXPECT_TRUE(
-        flash.write(flash_cr, fil::mem::AccessSize::word, cr_per | cr_strt, write_context) .hasValue()) << "erases page 0";
+    EXPECT_TRUE(flash.write(flash_cr, word, cr_per | cr_strt, write_context).hasValue()) << "erases page 0";
     const auto after_erase = memory.read32(0x08000000U);
     ASSERT_TRUE(after_erase && after_erase.value() == 0xffffffffU);
 
@@ -165,16 +162,14 @@ TEST(FlashPeripheralTest, ReprogramsErasedPages) {
 /** @brief Verifies the erase sequence is ignored while FLASH_CR stays locked. */
 // Spec: RM0440 §3.3.5: CR writes are ignored until the exact
 // KEY1=0x45670123 / KEY2=0xCDEF89AB sequence; LOCK bit31 reads 1.
-TEST(FlashPeripheralTest, IgnoresEraseWhileLocked) {
-    const OperatingPointGuard operating_point_guard;
+TEST_F(FlashPeripheralTest, IgnoresEraseWhileLocked) {
     FlashMemory fixture;
     auto& memory = fixture.memory;
     auto& flash = fixture.flash;
     ASSERT_TRUE(memory.write32(0x08000000U, 0x12345678U).hasValue());
 
-    EXPECT_TRUE(
-        flash.write(flash_cr, fil::mem::AccessSize::word, cr_per | cr_strt, write_context) .hasValue());
-    const auto control = flash.read(flash_cr, fil::mem::AccessSize::word, read_context);
+    EXPECT_TRUE(flash.write(flash_cr, word, cr_per | cr_strt, write_context).hasValue());
+    const auto control = flash.read(flash_cr, word, read_context);
     ASSERT_TRUE(control.hasValue());
     EXPECT_TRUE((control.value() & cr_lock) != 0U) << "locked CR rejects erase control writes";
     const auto preserved = memory.read32(0x08000000U);
@@ -186,7 +181,7 @@ TEST(FlashPeripheralTest, IgnoresEraseWhileLocked) {
 // sequence. BSY/EOP are SR bits 16/0. MODEL CONTRACT: operationDuration and
 // the shared event-loop deadline.
 TEST(FlashIntegrationTest, RoutesEraseThroughStm32G4) {
-    const OperatingPointGuard operating_point_guard;
+    fil::stm32g4::detail::resetOperatingPoint();
     fil::sim::EventLoop events;
     fil::sim::TraceRecorder trace;
     fil::cortexm::SystemControl system;
@@ -197,22 +192,17 @@ TEST(FlashIntegrationTest, RoutesEraseThroughStm32G4) {
     ASSERT_TRUE(memory.mapFlash(0x08000000U, 512U * 1024U, "flash", true).hasValue()) << "maps a full-size STM32G474 flash";
     mcu.value()->attachMemory(memory);
 
-    EXPECT_TRUE(
-        mcu.value()->router() .write(0x00022008U, fil::mem::AccessSize::word, 0x45670123U, write_context) .hasValue());
-    EXPECT_TRUE(
-        mcu.value()->router() .write(0x00022008U, fil::mem::AccessSize::word, 0xcdef89abU, write_context) .hasValue());
+    EXPECT_TRUE(mcu.value()->router().write(0x00022008U, word, 0x45670123U, write_context).hasValue());
+    EXPECT_TRUE(mcu.value()->router().write(0x00022008U, word, 0xcdef89abU, write_context).hasValue());
 
     ASSERT_TRUE(memory.write32(0x08000000U, 0x5a5a5a5aU).hasValue());
-    EXPECT_TRUE(
-        mcu.value()->router() .write(0x00022014U, fil::mem::AccessSize::word, cr_per | cr_strt | cr_eopie, write_context) .hasValue())
+    EXPECT_TRUE(mcu.value()->router().write(0x00022014U, word, cr_per | cr_strt | cr_eopie, write_context).hasValue())
         << "routes a page-erase start";
-    const auto busy =
-        mcu.value()->router().read(0x00022010U, fil::mem::AccessSize::word, read_context);
+    const auto busy = mcu.value()->router().read(0x00022010U, word, read_context);
     EXPECT_TRUE(busy && (busy.value() & sr_bsy) != 0U) << "integrated FLASH_SR reports BSY while the erase interval runs";
     ASSERT_EQ(events.runDueEvents(mcu.value()->flash().operationDuration()).events_executed, 1U)
         << "the erase completion deadline runs on the shared event loop";
-    const auto status =
-        mcu.value()->router().read(0x00022010U, fil::mem::AccessSize::word, read_context);
+    const auto status = mcu.value()->router().read(0x00022010U, word, read_context);
     EXPECT_TRUE(status && (status.value() & sr_eop) != 0U) << "integrated FLASH_SR reports EOP";
     const auto page = memory.read32(0x08000000U);
     EXPECT_TRUE(page && page.value() == 0xffffffffU) << "integrated erase clears the mapped flash page";
@@ -224,8 +214,7 @@ TEST(FlashIntegrationTest, RoutesEraseThroughStm32G4) {
 // SLEEP_PD bit14 (PDKEYR), DBG_SWEN bit18 (rw, reset 1). ICRST/DCRST only
 // writable with the corresponding cache disabled.
 // (Historical conflicts, now resolved: see CONFLICTS.md.)
-TEST(FlashPeripheralTest, AcrMasksWritesAndClearsCacheResetPulses) {
-    const OperatingPointGuard operating_point_guard;
+TEST_F(FlashPeripheralTest, AcrMasksWritesAndClearsCacheResetPulses) {
     fil::stm32g4::FlashPeripheral flash;
     constexpr auto byte = fil::mem::AccessSize::byte;
     EXPECT_EQ(flash.read(0, word, read_context).value(), 0x00040601U);
@@ -250,8 +239,7 @@ TEST(FlashPeripheralTest, AcrMasksWritesAndClearsCacheResetPulses) {
     EXPECT_GT(flash.acrGeneration(), 1U); // effective ACR changes invalidate timing generations
 }
 
-TEST(FlashPeripheralTest, AcrGenerationTracksTimingFieldsOnly) {
-    const OperatingPointGuard operating_point_guard;
+TEST_F(FlashPeripheralTest, AcrGenerationTracksTimingFieldsOnly) {
     fil::stm32g4::FlashPeripheral flash;
     ASSERT_TRUE(flash.write(0, word, 0U, write_context)); // zero baseline
     const auto baseline = flash.acrGeneration();
@@ -280,8 +268,7 @@ TEST(FlashPeripheralTest, AcrGenerationTracksTimingFieldsOnly) {
 // Spec: RM0440 §3.3.5 and §3.4.2: KEYR 0x45670123/0xCDEF89AB unlocks CR;
 // OPTKEYR 0x08192A3B/0x4C5D6E7F unlocks option bytes. CR.LOCK bit31 and
 // CR.OPTLOCK bit30 reflect the state; writing LOCK relocks.
-TEST(FlashPeripheralTest, KeySequencesUnlockAndRelockControlAndOptionLock) {
-    const OperatingPointGuard operating_point_guard;
+TEST_F(FlashPeripheralTest, KeySequencesUnlockAndRelockControlAndOptionLock) {
     fil::stm32g4::FlashPeripheral flash;
     constexpr std::uint32_t lock_bits = (1U << 31U) | (1U << 30U);
     ASSERT_EQ(flash.read(0x14, word, read_context).value() & lock_bits, lock_bits);
@@ -305,8 +292,7 @@ TEST(FlashPeripheralTest, KeySequencesUnlockAndRelockControlAndOptionLock) {
 // bank in dual-bank mode; SR.EOP bit0 is rc_w1. MODEL CONTRACT: applying BKER
 // without first setting the DBANK option bit is a model shortcut (RM requires
 // DBANK=1 for BKER).
-TEST(FlashPeripheralTest, StatusW1cAndPageEraseMapsBankAndPage) {
-    const OperatingPointGuard operating_point_guard;
+TEST_F(FlashPeripheralTest, StatusW1cAndPageEraseMapsBankAndPage) {
     fil::stm32g4::FlashPeripheral flash;
     std::vector<std::pair<std::uint32_t, std::uint32_t>> erased;
     flash.setEraseGeometry(0x08000000U, 2048U, 128U * 1024U);
@@ -330,8 +316,7 @@ TEST(FlashPeripheralTest, StatusW1cAndPageEraseMapsBankAndPage) {
 // LOCK prevents CR writes, including byte-lane writes.
 // Spec: RM0440 §3.7.5 FLASH_SR: OPERR bit1 reports a failed operation; EOP is
 // not set on failure. §3.3.5: LOCK blocks all CR writes, including byte lanes.
-TEST(FlashPeripheralTest, EraseFailureClearsBusyWithoutReportingEopAndLockedPartialCrWriteIsIgnored) {
-    const OperatingPointGuard operating_point_guard;
+TEST_F(FlashPeripheralTest, EraseFailureClearsBusyWithoutReportingEopAndLockedPartialCrWriteIsIgnored) {
     fil::stm32g4::FlashPeripheral flash;
     constexpr auto byte = fil::mem::AccessSize::byte;
     flash.setPageEraseCallback([](std::uint32_t, std::uint32_t) {
@@ -352,8 +337,7 @@ TEST(FlashPeripheralTest, EraseFailureClearsBusyWithoutReportingEopAndLockedPart
 // Spec: RM0440 §3.3.6/§3.7.5: BSY bit16 is set for the erase interval, then
 // EOP bit0; EOPIE bit24 gates the FLASH interrupt. MODEL CONTRACT: the exact
 // operationDuration.
-TEST(FlashPeripheralTest, TimedEraseReportsBusyEopAndInterrupt) {
-    const OperatingPointGuard operating_point_guard;
+TEST_F(FlashPeripheralTest, TimedEraseReportsBusyEopAndInterrupt) {
     fil::sim::EventLoop loop;
     fil::sim::TraceRecorder trace;
     FlashMemory fixture{8U * 1024U, &loop, &trace};
@@ -373,10 +357,9 @@ TEST(FlashPeripheralTest, TimedEraseReportsBusyEopAndInterrupt) {
 
     const auto duration = flash.operationDuration();
     ASSERT_GT(duration, 0U);
-    ASSERT_TRUE(flash.write(
-        flash_cr, fil::mem::AccessSize::word, cr_per | cr_strt | cr_eopie, write_context ).hasValue());
+    ASSERT_TRUE(flash.write(flash_cr, word, cr_per | cr_strt | cr_eopie, write_context).hasValue());
 
-    auto status = flash.read(flash_sr, fil::mem::AccessSize::word, read_context);
+    auto status = flash.read(flash_sr, word, read_context);
     ASSERT_TRUE(status);
     EXPECT_NE(status.value() & sr_bsy, 0U) << "BSY is observable while erasing";
     EXPECT_EQ(status.value() & sr_eop, 0U) << "EOP is not set before the interval ends";
@@ -387,7 +370,7 @@ TEST(FlashPeripheralTest, TimedEraseReportsBusyEopAndInterrupt) {
     ASSERT_EQ(loop.runDueEvents(duration).events_executed, 1U);
     EXPECT_FALSE(flash.busy());
 
-    status = flash.read(flash_sr, fil::mem::AccessSize::word, read_context);
+    status = flash.read(flash_sr, word, read_context);
     ASSERT_TRUE(status);
     EXPECT_NE(status.value() & sr_eop, 0U) << "completion sets EOP";
     EXPECT_EQ(status.value() & sr_bsy, 0U) << "completion clears BSY";
@@ -397,7 +380,7 @@ TEST(FlashPeripheralTest, TimedEraseReportsBusyEopAndInterrupt) {
     const auto neighbor = memory.read32(0x08001000U);
     EXPECT_TRUE(neighbor && neighbor.value() == 0x5a5a5a5aU) << "neighbor page is preserved";
 
-    ASSERT_TRUE(flash.write(flash_sr, fil::mem::AccessSize::word, 1U, write_context));
+    ASSERT_TRUE(flash.write(flash_sr, word, 1U, write_context));
     EXPECT_FALSE(asserted) << "clearing EOP deasserts the level-derived interrupt";
 }
 
@@ -405,8 +388,7 @@ TEST(FlashPeripheralTest, TimedEraseReportsBusyEopAndInterrupt) {
 // raises the error interrupt instead of pretending EOP succeeded.
 // Spec: RM0440 §3.7.5: OPERR bit1 and ERRIE bit25 route a failed erase to
 // the FLASH interrupt; EOP stays clear. MODEL CONTRACT: failure timing.
-TEST(FlashPeripheralTest, TimedEraseFailureSetsOperrAndErrorInterrupt) {
-    const OperatingPointGuard operating_point_guard;
+TEST_F(FlashPeripheralTest, TimedEraseFailureSetsOperrAndErrorInterrupt) {
     fil::sim::EventLoop loop;
     fil::stm32g4::FlashPeripheral flash(&loop);
     flash.setPageEraseCallback([](std::uint32_t, std::uint32_t) {
@@ -418,19 +400,18 @@ TEST(FlashPeripheralTest, TimedEraseFailureSetsOperrAndErrorInterrupt) {
     });
     unlockFlash(flash);
 
-    ASSERT_TRUE(flash.write(
-        flash_cr, fil::mem::AccessSize::word, cr_per | cr_strt | cr_errie, write_context ).hasValue());
+    ASSERT_TRUE(flash.write(flash_cr, word, cr_per | cr_strt | cr_errie, write_context).hasValue());
     ASSERT_TRUE(flash.busy());
     ASSERT_EQ(loop.runDueEvents(flash.operationDuration()).events_executed, 1U);
     EXPECT_FALSE(flash.busy());
 
-    const auto status = flash.read(flash_sr, fil::mem::AccessSize::word, read_context);
+    const auto status = flash.read(flash_sr, word, read_context);
     ASSERT_TRUE(status);
     EXPECT_EQ(status.value() & sr_eop, 0U) << "failure must not report EOP";
     EXPECT_NE(status.value() & sr_operr, 0U) << "failure sets OPERR";
     EXPECT_TRUE(asserted) << "ERRIE raises the FLASH interrupt";
 
-    ASSERT_TRUE(flash.write(flash_sr, fil::mem::AccessSize::word, sr_operr, write_context));
+    ASSERT_TRUE(flash.write(flash_sr, word, sr_operr, write_context));
     EXPECT_FALSE(asserted) << "clearing OPERR deasserts the error interrupt";
 }
 
@@ -438,8 +419,7 @@ TEST(FlashPeripheralTest, TimedEraseFailureSetsOperrAndErrorInterrupt) {
 // Spec: RM0440 §3.4.1/§3.7.8: OPTR DBANK bit22 selects dual-bank geometry;
 // CR.OBL_LAUNCH bit27 forces option-byte reload. MODEL CONTRACT: halving the
 // configured bank size and the reload callback.
-TEST(FlashPeripheralTest, OptionByteReloadAppliesBootAndBankBits) {
-    const OperatingPointGuard operating_point_guard;
+TEST_F(FlashPeripheralTest, OptionByteReloadAppliesBootAndBankBits) {
     fil::stm32g4::FlashPeripheral flash;
     flash.setEraseGeometry(0x08000000U, 4096U, 128U * 1024U);
     ASSERT_EQ(flash.bankSize(), 128U * 1024U);
@@ -470,8 +450,7 @@ TEST(FlashPeripheralTest, OptionByteReloadAppliesBootAndBankBits) {
 // through ECCIE; writing one clears the corresponding flag.
 // Spec: RM0440 §3.7.7 FLASH_ECCR: ECCC bit30 / ECCD bit31, ECCCIE bit24;
 // ECC error address in EADDR. Writing one clears the flag.
-TEST(FlashPeripheralTest, EccInjectionSetsStatusAndGatesInterrupt) {
-    const OperatingPointGuard operating_point_guard;
+TEST_F(FlashPeripheralTest, EccInjectionSetsStatusAndGatesInterrupt) {
     fil::stm32g4::FlashPeripheral flash;
     bool asserted = false;
     flash.setInterruptLevelCallback([&](std::uint32_t, const bool level) {
@@ -501,8 +480,7 @@ TEST(FlashPeripheralTest, EccInjectionSetsStatusAndGatesInterrupt) {
 // Spec: RM0440 §3.3.7: 64-bit programming is performed as two 32-bit writes,
 // low word first then high word; PG bit0 enables programming; BSY during the
 // operation and EOP on completion. MODEL CONTRACT: the scheduled completion.
-TEST(FlashPeripheralTest, ProgramsWordPairAtScheduledCompletion) {
-    const OperatingPointGuard operating_point_guard;
+TEST_F(FlashPeripheralTest, ProgramsWordPairAtScheduledCompletion) {
     fil::sim::EventLoop loop;
     fil::stm32g4::FlashPeripheral flash(&loop);
     struct Program { std::uint32_t address; std::uint64_t data; };
@@ -529,7 +507,7 @@ TEST(FlashPeripheralTest, ProgramsWordPairAtScheduledCompletion) {
     EXPECT_EQ(programs.front().address, 0x08000010U);
     EXPECT_EQ(programs.front().data, 0xa0000002c0000001ULL) << "staged words assemble little-endian";
 
-    const auto status = flash.read(flash_sr, fil::mem::AccessSize::word, read_context);
+    const auto status = flash.read(flash_sr, word, read_context);
     ASSERT_TRUE(status);
     EXPECT_NE(status.value() & 1U, 0U);
     EXPECT_EQ(status.value() & (1U << 16U), 0U);
@@ -538,8 +516,7 @@ TEST(FlashPeripheralTest, ProgramsWordPairAtScheduledCompletion) {
 // A naturally aligned doubleword access is accepted as one programming op.
 // Spec: RM0440 §3.3.7: a naturally aligned 64-bit write can be accepted as a
 // single doubleword programming operation; the callback is model plumbing.
-TEST(FlashPeripheralTest, ProgramsAlignedDoublewordDirectly) {
-    const OperatingPointGuard operating_point_guard;
+TEST_F(FlashPeripheralTest, ProgramsAlignedDoublewordDirectly) {
     fil::sim::EventLoop loop;
     fil::stm32g4::FlashPeripheral flash(&loop);
     constexpr auto doubleword = fil::mem::AccessSize::doubleword;
@@ -565,8 +542,7 @@ TEST(FlashPeripheralTest, ProgramsAlignedDoublewordDirectly) {
 // Spec: RM0440 §3.7.5 FLASH_SR: WRPERR bit4, PGAERR bit5, SIZERR bit6,
 // PGSERR bit7; §3.3.5 lock, §3.3.7 size/order/alignment rules. Errors must
 // not start a busy operation or set EOP.
-TEST(FlashPeripheralTest, ProgramValidationSetsSequenceAlignmentAndSizeFlags) {
-    const OperatingPointGuard operating_point_guard;
+TEST_F(FlashPeripheralTest, ProgramValidationSetsSequenceAlignmentAndSizeFlags) {
     constexpr auto half = fil::mem::AccessSize::halfword;
     constexpr auto doubleword = fil::mem::AccessSize::doubleword;
     auto callback_count = 0U;
@@ -621,8 +597,7 @@ TEST(FlashPeripheralTest, ProgramValidationSetsSequenceAlignmentAndSizeFlags) {
 // Spec: RM0440 §3.7.5 FLASH_SR: PROGERR bit3 reports a programming failure;
 // model callback failure maps to it without EOP. MODEL CONTRACT: mapping a
 // host callback error to the architectural flag.
-TEST(FlashPeripheralTest, ProgramCallbackFailureReportsOperr) {
-    const OperatingPointGuard operating_point_guard;
+TEST_F(FlashPeripheralTest, ProgramCallbackFailureReportsOperr) {
     fil::sim::EventLoop loop;
     fil::stm32g4::FlashPeripheral flash(&loop);
     constexpr auto doubleword = fil::mem::AccessSize::doubleword;
@@ -641,7 +616,7 @@ TEST(FlashPeripheralTest, ProgramCallbackFailureReportsOperr) {
     ASSERT_EQ(loop.runDueEvents(flash.operationDuration()).events_executed, 1U);
     EXPECT_FALSE(flash.busy());
 
-    const auto status = flash.read(flash_sr, fil::mem::AccessSize::word, read_context);
+    const auto status = flash.read(flash_sr, word, read_context);
     ASSERT_TRUE(status);
     EXPECT_EQ(status.value() & sr_eop, 0U) << "failure does not report EOP";
     EXPECT_NE(status.value() & sr_operr, 0U) << "a generic backing-program failure sets OPERR";
@@ -651,8 +626,7 @@ TEST(FlashPeripheralTest, ProgramCallbackFailureReportsOperr) {
 }
 
 // RM0440 §3.7.5: EOP requires EOPIE and OPERR requires ERRIE.
-TEST(FlashPeripheralTest, CompletionAndErrorFlagsAreInterruptGated) {
-    const OperatingPointGuard operating_point_guard;
+TEST_F(FlashPeripheralTest, CompletionAndErrorFlagsAreInterruptGated) {
     fil::stm32g4::FlashPeripheral flash;
     unlockFlash(flash);
     // No EOPIE: the operation succeeds but EOP stays clear.
@@ -675,8 +649,7 @@ TEST(FlashPeripheralTest, CompletionAndErrorFlagsAreInterruptGated) {
 
 // RM0440 §3.3.6/§3.3.7: previous errors block new operations, PG cannot be
 // combined with an erase selection, and single-bank BKER/MER rules apply.
-TEST(FlashPeripheralTest, SequenceChecksRejectIllegalCommands) {
-    const OperatingPointGuard operating_point_guard;
+TEST_F(FlashPeripheralTest, SequenceChecksRejectIllegalCommands) {
     fil::stm32g4::FlashPeripheral flash;
     std::uint32_t erases = 0U;
     flash.setEraseGeometry(0x08000000U, 2048U, 8U * 1024U);
@@ -711,8 +684,7 @@ TEST(FlashPeripheralTest, SequenceChecksRejectIllegalCommands) {
 
 // RM0440 §3.3.6: MER1/MER2 mass-erase the selected bank(s) and both banks
 // together erase the whole device.
-TEST(FlashPeripheralTest, MassEraseSelectsBanks) {
-    const OperatingPointGuard operating_point_guard;
+TEST_F(FlashPeripheralTest, MassEraseSelectsBanks) {
     fil::stm32g4::FlashPeripheral flash;
     std::vector<std::uint32_t> pages;
     flash.setEraseGeometry(0x08000000U, 2048U, 8U * 1024U);
@@ -733,12 +705,11 @@ TEST(FlashPeripheralTest, MassEraseSelectsBanks) {
 }
 
 // RM0440 §3.3.2: erase/program are not possible in voltage Range 2.
-TEST(FlashPeripheralTest, ProgramAndEraseRejectRange2) {
-    const OperatingPointGuard operating_point_guard;
+TEST_F(FlashPeripheralTest, ProgramAndEraseRejectRange2) {
     fil::sim::EventLoop loop;
     fil::sim::TraceRecorder trace;
     fil::stm32g4::PwrPeripheral pwr(&loop, &trace);
-    ASSERT_TRUE(pwr.write(0x00U, fil::mem::AccessSize::word, 2U << 9U, write_context));
+    ASSERT_TRUE(pwr.write(0x00U, word, 2U << 9U, write_context));
     fil::stm32g4::FlashPeripheral flash(&loop, &trace);
     std::uint32_t erases = 0U;
     flash.setPageEraseCallback([&](std::uint32_t, std::uint32_t) {
@@ -752,23 +723,20 @@ TEST(FlashPeripheralTest, ProgramAndEraseRejectRange2) {
 }
 
 // RM0440 §3.3.3 Table 9: LATENCY below the HCLK requirement is diagnosed.
-TEST(FlashPeripheralTest, LatencyBelowClockRequirementIsDiagnosed) {
-    const OperatingPointGuard operating_point_guard;
+TEST_F(FlashPeripheralTest, LatencyBelowClockRequirementIsDiagnosed) {
     fil::sim::EventLoop loop;
     fil::sim::TraceRecorder trace;
     fil::stm32g4::RccPeripheral rcc(true, 16'000'000U, &loop, &trace);
     fil::stm32g4::PwrPeripheral pwr(&loop, &trace);
-    ASSERT_TRUE(pwr.write(0x80U, fil::mem::AccessSize::word, 0U, write_context)); // boost
+    ASSERT_TRUE(pwr.write(0x80U, word, 0U, write_context)); // boost
     // HSE 16 MHz /4 * 85 /2 = 170 MHz.
-    ASSERT_TRUE(rcc.write(0x0cU, fil::mem::AccessSize::word,
-        3U | (3U << 4U) | (85U << 8U) | (1U << 24U), write_context));
-    ASSERT_TRUE(rcc.write(0x00U, fil::mem::AccessSize::word,
-        (1U << 16U) | (1U << 24U), write_context));
-    ASSERT_TRUE(rcc.write(0x08U, fil::mem::AccessSize::word, 3U, write_context));
+    ASSERT_TRUE(rcc.write(0x0cU, word, 3U | (3U << 4U) | (85U << 8U) | (1U << 24U), write_context));
+    ASSERT_TRUE(rcc.write(0x00U, word, (1U << 16U) | (1U << 24U), write_context));
+    ASSERT_TRUE(rcc.write(0x08U, word, 3U, write_context));
     ASSERT_EQ(rcc.systemClockHz(), 170'000'000U);
 
     fil::stm32g4::FlashPeripheral flash(&loop, &trace);
-    ASSERT_TRUE(flash.write(0x00U, fil::mem::AccessSize::word, 0U, write_context));
+    ASSERT_TRUE(flash.write(0x00U, word, 0U, write_context));
     bool diagnosed = false;
     for (const auto& record : trace.records()) {
         if (record.source != "FLASH" || record.type != "clock_diagnostic") continue;
