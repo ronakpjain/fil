@@ -1039,67 +1039,42 @@ void HrtimPeripheral::applyOutputEvent(
     }
 
     const std::uint32_t dt = unit_state.dt_active;
-    const bool rising = set;
-    const bool negative = (dt & (rising ? dtSdtr : dtSdtf)) != 0U;
-    const sim::SimTimeNs magnitude = deadTimeNs(unit, rising);
-    auto& main = unit_state.outputs[0];
-    auto& complementary = unit_state.outputs[1];
+    const bool negative = (dt & (set ? dtSdtr : dtSdtf)) != 0U;
+    const sim::SimTimeNs magnitude = deadTimeNs(unit, set);
+    const std::uint32_t on = set ? 0U : 1U;
+    const std::uint32_t off = set ? 1U : 0U;
+    auto& incoming = unit_state.outputs[on];
+    auto& outgoing = unit_state.outputs[off];
+    const auto turnOn = [&] {
+        incoming.pending = false;
+        incoming.active = true;
+        recordEvent(HrtimEventRecord::Kind::output_set, unit, on, time_ns);
+        emitOutputPin(unit, on, time_ns);
+    };
 
     unit_state.reference = set;
-    if (set) {
-        if (negative) {
-            // Negative rising dead time creates overlap: main turns on now and
-            // the complementary turn-off is delayed by |DTR|.
-            main.pending = false;
-            main.active = true;
-            recordEvent(HrtimEventRecord::Kind::output_set, unit, 0U, time_ns);
-            emitOutputPin(unit, 0U, time_ns);
-            if (complementary.active || complementary.pending) {
-                complementary.pending = true;
-                complementary.pending_level = false;
-                complementary.apply_ns = saturatingAdd(time_ns, magnitude);
-            }
-        } else {
-            if (complementary.active || complementary.pending) {
-                complementary.pending = false;
-                if (complementary.active) { complementary.active = false; emitOutputPin(unit, 1U, time_ns); }
-            }
-            if (main.pending && !main.pending_level) main.pending = false;
-            if (magnitude == 0U) {
-                main.pending = false;
-                main.active = true;
-                recordEvent(HrtimEventRecord::Kind::output_set, unit, 0U, time_ns);
-                emitOutputPin(unit, 0U, time_ns);
-            } else { main.pending = true; main.pending_level = true; main.apply_ns = saturatingAdd(time_ns, magnitude); }
+    if (negative) {
+        // Negative dead time creates overlap: turn on now and delay the other
+        // output's turn-off by |DTR| on a rising edge or |DTF| on a falling edge.
+        turnOn();
+        if (outgoing.active || outgoing.pending) {
+            outgoing.pending = true;
+            outgoing.pending_level = false;
+            outgoing.apply_ns = saturatingAdd(time_ns, magnitude);
         }
-    } else {
-        if (negative) {
-            complementary.pending = false;
-            complementary.active = true;
-            recordEvent(HrtimEventRecord::Kind::output_set, unit, 1U, time_ns);
-            emitOutputPin(unit, 1U, time_ns);
-            if (main.active || main.pending) {
-                main.pending = true;
-                main.pending_level = false;
-                main.apply_ns = saturatingAdd(time_ns, magnitude);
-            }
-        } else {
-            if (main.active || main.pending) {
-                main.pending = false;
-                if (main.active) { main.active = false; emitOutputPin(unit, 0U, time_ns); }
-            }
-            if (complementary.pending && !complementary.pending_level) { complementary.pending = false; }
-            if (magnitude == 0U) {
-                complementary.pending = false;
-                complementary.active = true;
-                recordEvent(HrtimEventRecord::Kind::output_set, unit, 1U, time_ns);
-                emitOutputPin(unit, 1U, time_ns);
-            } else {
-                complementary.pending = true;
-                complementary.pending_level = true;
-                complementary.apply_ns = saturatingAdd(time_ns, magnitude);
-            }
-        }
+        return;
+    }
+
+    outgoing.pending = false;
+    if (outgoing.active) {
+        outgoing.active = false;
+        emitOutputPin(unit, off, time_ns);
+    }
+    if (magnitude == 0U) turnOn();
+    else {
+        incoming.pending = true;
+        incoming.pending_level = true;
+        incoming.apply_ns = saturatingAdd(time_ns, magnitude);
     }
 }
 
