@@ -2,6 +2,7 @@
 #include "fil/mem/mmio_router.hpp"
 #include "fil/stm32g4/peripheral.hpp"
 
+#include "../mmio_support.hpp"
 #include <gtest/gtest.h>
 
 #include <algorithm>
@@ -16,6 +17,7 @@
 namespace fil::stm32g4::detail { void resetOperatingPoint() noexcept; }
 
 namespace {
+using fil::test::writeWords;
 using fil::stm32g4::TimerPeripheral;
 using fil::stm32g4::DmaPeripheral;
 using fil::stm32g4::AdcPeripheral;
@@ -28,16 +30,12 @@ constexpr auto word = fil::mem::AccessSize::word;
 void configureDmaChannel(DmaPeripheral& dma, const std::uint32_t count, const std::uint32_t peripheral,
                          const std::uint32_t memory, const std::uint32_t control, const std::uint32_t channel = 1U) {
     const std::uint32_t base = 0x08U + (channel - 1U) * 0x14U;
-    ASSERT_TRUE(dma.write(base + 4U, word, count, write_context));
-    ASSERT_TRUE(dma.write(base + 8U, word, peripheral, write_context));
-    ASSERT_TRUE(dma.write(base + 12U, word, memory, write_context));
-    ASSERT_TRUE(dma.write(base, word, control, write_context));
+    ASSERT_TRUE(writeWords(dma, {{base + 4U, count}, {base + 8U, peripheral}, {base + 12U, memory}, {base, control}}));
 }
 
 TEST(PeripheralTest, MergesRegisterByteLanesAndRejectsOutOfBlockWrites) {
     fil::stm32g4::RegisterPeripheral registers("register-contract", 8U);
-    ASSERT_TRUE(registers.write(0U, word, 0x11223344U, write_context));
-    ASSERT_TRUE(registers.write(4U, word, 0x55667788U, write_context));
+    ASSERT_TRUE(writeWords(registers, {{0U, 0x11223344U}, {4U, 0x55667788U}}));
     ASSERT_TRUE(registers.write(1U, fil::mem::AccessSize::byte, 0xabU, write_context));
     ASSERT_TRUE(registers.write(2U, fil::mem::AccessSize::halfword, 0xcdefU, write_context));
     EXPECT_EQ(registers.peekRegister(0U), 0xcdefab44U);
@@ -478,9 +476,7 @@ TEST(PeripheralTest, DmaOwnerLocalAdcTransferRejectsPublicObserversAndSubstituti
     DmaPeripheral dma("DMA1", 7U, &memory, nullptr, &trace);
     constexpr std::uint32_t source = 0x50000040U;
     const auto trusted_generation = dma.interruptLevelCallbackGeneration();
-    ASSERT_TRUE(dma.write(0x0cU, word, 2U, {}));
-    ASSERT_TRUE(dma.write(0x10U, word, source, {}));
-    ASSERT_TRUE(dma.write(0x14U, word, 0x20000000U, {}));
+    ASSERT_TRUE(writeWords(dma, {{0x0cU, 2U}, {0x10U, source}, {0x14U, 0x20000000U}}, {}));
     // Halfword peripheral-to-memory, with a writable-RAM destination.
     ASSERT_TRUE(dma.write(0x08U, word, 1U | (1U << 8U) | (1U << 10U), {}));
 
@@ -523,8 +519,7 @@ TEST(PeripheralTest, DmaGlobalFlagClearDeassertsOnlySelectedChannel) {
     });
     for (const std::uint32_t channel : {1U, 8U}) {
         const std::uint32_t base = 0x08U + (channel - 1U) * 0x14U;
-        ASSERT_TRUE(dma.write(base + 4U, word, 1U, {}));
-        ASSERT_TRUE(dma.write(base, word, 1U, {}));
+        ASSERT_TRUE(writeWords(dma, {{base + 4U, 1U}, {base, 1U}}, {}));
         ASSERT_TRUE(dma.request(channel)); // No memory attached: TEIF, interrupt disabled.
         EXPECT_EQ(levels & (1U << (channel - 1U)), 0U);
         ASSERT_TRUE(dma.write(base, word, 1U << 3U, {})); // Enable TEIE after flag set.
@@ -878,8 +873,7 @@ TEST(PeripheralTest, AdcSamplingSelectorsAndResolutionTimingCoverSmprBoundary) {
             ASSERT_TRUE(adc.write(0x0c, word, resolution << 3U, write_context));
             ASSERT_TRUE(adc.write(0x14, word, selector << 27U, write_context)); // CH9
             ASSERT_TRUE(adc.write(0x18, word, selector, write_context)); // CH10
-            ASSERT_TRUE(adc.write(0x30, word, 1U | (9U << 6U) | (10U << 12U), write_context));
-            ASSERT_TRUE(adc.write(0x08, word, 1U | (1U << 2U), write_context));
+            ASSERT_TRUE(writeWords(adc, {{0x30, 1U | (9U << 6U) | (10U << 12U)}, {0x08, 1U | (1U << 2U)}}));
             ASSERT_EQ(loop.runDueEvents(delay_ns - 1U).events_executed, 0U) << "selector=" << selector << " RES=" << resolution;
             ASSERT_EQ(loop.runDueEvents(delay_ns).events_executed, 1U) << "selector=" << selector << " RES=" << resolution;
             ASSERT_EQ(samples.size(), 1U);
@@ -900,9 +894,7 @@ TEST(PeripheralTest, AdcSamplePlusAddsOneCycleToShortestSample) {
         fil::sim::EventLoop loop;
         AdcPeripheral adc("ADC1", &loop);
         adc.setInputClockHz(16'000'000U);
-        ASSERT_TRUE(adc.write(0x30U, word, channel << 6U, write_context));
-        ASSERT_TRUE(adc.write(0x14U, word, 1U << 31U, write_context));
-        ASSERT_TRUE(adc.write(0x08U, word, 5U, write_context));
+        ASSERT_TRUE(writeWords(adc, {{0x30U, channel << 6U}, {0x14U, 1U << 31U}, {0x08U, 5U}}));
         EXPECT_EQ(loop.runDueEvents(999U).events_executed, 0U);
         EXPECT_EQ(loop.runDueEvents(1'000U).events_executed, 1U) << "SMPPLUS adds one sample cycle for channel " << channel;
     }
@@ -947,10 +939,7 @@ TEST(PeripheralTest, TimerForcedUpdateStatusAndOnePulseRestart) {
     TimerPeripheral timer("TIM2", 1'000'000U, &loop);
     std::uint32_t callbacks = 0;
     timer.setUpdateCallback([&](fil::sim::SimTimeNs) { ++callbacks; });
-    ASSERT_TRUE(timer.write(0x2c, word, 9U, write_context));
-    ASSERT_TRUE(timer.write(0x28, word, 1U, write_context));
-    ASSERT_TRUE(timer.write(0x0c, word, 1U, write_context));
-    ASSERT_TRUE(timer.write(0x00, word, 1U | (1U << 3U), write_context));
+    ASSERT_TRUE(writeWords(timer, {{0x2c, 9U}, {0x28, 1U}, {0x0c, 1U}, {0x00, 1U | (1U << 3U)}}));
     ASSERT_EQ(loop.runDueEvents(19'999U).events_executed, 0U);
     ASSERT_EQ(timer.read(0x24, word, read_context).value(), 9U);
     ASSERT_EQ(loop.runDueEvents(20'000U).events_executed, 1U);
@@ -969,13 +958,9 @@ TEST(PeripheralTest, IwdgLockedWritesAndExactReloadDeadline) {
     fil::stm32g4::IwdgPeripheral watchdog(true, &loop);
     std::uint32_t resets = 0;
     watchdog.setResetCallback([&]() { ++resets; });
-    ASSERT_TRUE(watchdog.write(0x04, word, 0U, write_context));
-    ASSERT_TRUE(watchdog.write(0x08, word, 1U, write_context));
+    ASSERT_TRUE(writeWords(watchdog, {{0x04, 0U}, {0x08, 1U}}));
     EXPECT_EQ(watchdog.read(0x08, word, read_context).value(), 0x0fffU) << "PR/RLR writes are ignored until key 0x5555";
-    ASSERT_TRUE(watchdog.write(0x00, word, 0x5555U, write_context));
-    ASSERT_TRUE(watchdog.write(0x04, word, 0U, write_context));
-    ASSERT_TRUE(watchdog.write(0x08, word, 1U, write_context));
-    ASSERT_TRUE(watchdog.write(0x00, word, 0xccccU, write_context));
+    ASSERT_TRUE(writeWords(watchdog, {{0x00, 0x5555U}, {0x04, 0U}, {0x08, 1U}, {0x00, 0xccccU}}));
     EXPECT_TRUE(watchdog.running());
     ASSERT_EQ(loop.runDueEvents(249'999U).events_executed, 0U);
     ASSERT_TRUE(watchdog.write(0x00, word, 0xaaaaU, write_context));
@@ -987,8 +972,7 @@ TEST(PeripheralTest, IwdgLockedWritesAndExactReloadDeadline) {
 TEST(PeripheralTest, TimerPrescalerClockChangeCntWriteAndStopRestartRephase) {
     fil::sim::EventLoop loop;
     TimerPeripheral timer("TIM2", 1'000'000U, &loop);
-    ASSERT_TRUE(timer.write(0x2c, word, 99U, write_context));
-    ASSERT_TRUE(timer.write(0x00, word, 1U, write_context));
+    ASSERT_TRUE(writeWords(timer, {{0x2c, 99U}, {0x00, 1U}}));
     ASSERT_EQ(loop.runDueEvents(20'000U).events_executed, 0U);
     ASSERT_EQ(timer.read(0x24, word, read_context).value(), 20U);
 
@@ -1023,10 +1007,7 @@ TEST(PeripheralTest, IwdgPrescalerCodesProduceNominalTimeoutDeadlines) {
         fil::stm32g4::IwdgPeripheral watchdog(true, &loop);
         std::uint32_t resets = 0;
         watchdog.setResetCallback([&]() { ++resets; });
-        ASSERT_TRUE(watchdog.write(0x00, word, 0x5555U, write_context));
-        ASSERT_TRUE(watchdog.write(0x04, word, code, write_context));
-        ASSERT_TRUE(watchdog.write(0x08, word, 0U, write_context));
-        ASSERT_TRUE(watchdog.write(0x00, word, 0xccccU, write_context));
+        ASSERT_TRUE(writeWords(watchdog, {{0x00, 0x5555U}, {0x04, code}, {0x08, 0U}, {0x00, 0xccccU}}));
         EXPECT_EQ(watchdog.read(0x0c, word, read_context).value(), 0U)
             << "the modeled IWDG status register reports no synchronization flags";
         // RM0440 §35.3.1: starting the watchdog counts down from the reset
@@ -1541,10 +1522,7 @@ TEST(PeripheralTest, TimerPwm1Pwm2DutyAndPolarity) {
 TEST(PeripheralTest, TimerComparePreloadTransfersOnlyOnUpdate) {
     fil::sim::EventLoop loop;
     TimerPeripheral timer("TIM1", 1'000'000U, &loop);
-    ASSERT_TRUE(timer.write(0x2c, word, 9U, write_context));
-    ASSERT_TRUE(timer.write(0x18, word, 6U << 4U, write_context));
-    ASSERT_TRUE(timer.write(0x20, word, 1U, write_context));
-    ASSERT_TRUE(timer.write(0x34, word, 2U, write_context));
+    ASSERT_TRUE(writeWords(timer, {{0x2c, 9U}, {0x18, 6U << 4U}, {0x20, 1U}, {0x34, 2U}}));
     // PWM1 plus OC1PE preload; the active CCR keeps the value written above.
     ASSERT_TRUE(timer.write(0x18, word, (6U << 4U) | (1U << 3U), write_context));
     ASSERT_TRUE(timer.write(0x44, word, 1U << 15U, write_context));
@@ -1564,11 +1542,9 @@ TEST(PeripheralTest, TimerComparePreloadTransfersOnlyOnUpdate) {
 TEST(PeripheralTest, TimerComplementaryOutputsInsertDeadTime) {
     fil::sim::EventLoop loop;
     TimerPeripheral timer("TIM1", 1'000'000U, &loop);
-    ASSERT_TRUE(timer.write(0x2c, word, 99U, write_context));
-    ASSERT_TRUE(timer.write(0x18, word, 6U << 4U, write_context));
+    ASSERT_TRUE(writeWords(timer, {{0x2c, 99U}, {0x18, 6U << 4U}}));
     // CC1E and CC1NE.
-    ASSERT_TRUE(timer.write(0x20, word, 1U | (1U << 2U), write_context));
-    ASSERT_TRUE(timer.write(0x34, word, 50U, write_context));
+    ASSERT_TRUE(writeWords(timer, {{0x20, 1U | (1U << 2U)}, {0x34, 50U}}));
     // MOE with DTG=4 tDTS.
     ASSERT_TRUE(timer.write(0x44, word, (1U << 15U) | 4U, write_context));
     ASSERT_TRUE(timer.write(0x00, word, 1U, write_context));
@@ -1604,10 +1580,7 @@ TEST(PeripheralTest, TimerComplementaryOutputsInsertDeadTime) {
 TEST(PeripheralTest, TimerBreakForcesIdleAndAoeRestoresAtUpdate) {
     fil::sim::EventLoop loop;
     TimerPeripheral timer("TIM1", 1'000'000U, &loop);
-    ASSERT_TRUE(timer.write(0x2c, word, 99U, write_context));
-    ASSERT_TRUE(timer.write(0x18, word, 6U << 4U, write_context));
-    ASSERT_TRUE(timer.write(0x20, word, 1U, write_context));
-    ASSERT_TRUE(timer.write(0x34, word, 50U, write_context));
+    ASSERT_TRUE(writeWords(timer, {{0x2c, 99U}, {0x18, 6U << 4U}, {0x20, 1U}, {0x34, 50U}}));
     // BKE | AOE | MOE with active-low break input.
     ASSERT_TRUE(timer.write(0x44, word, (1U << 12U) | (1U << 14U) | (1U << 15U), write_context));
     ASSERT_TRUE(timer.write(0x00, word, 1U, write_context));
@@ -1637,8 +1610,7 @@ TEST(PeripheralTest, TimerCapturePrescalerFilterAndOvercapture) {
     fil::sim::EventLoop loop;
     TimerPeripheral timer("TIM1", 1'000'000U, &loop);
     // CC1S=01 selects input capture on TI1.
-    ASSERT_TRUE(timer.write(0x18, word, 1U, write_context));
-    ASSERT_TRUE(timer.write(0x00, word, 1U, write_context));
+    ASSERT_TRUE(writeWords(timer, {{0x18, 1U}, {0x00, 1U}}));
     ASSERT_EQ(loop.runDueEvents(1'000U).events_executed, 0U);
 
     timer.setCaptureInput(0U, true);
@@ -1660,8 +1632,7 @@ TEST(PeripheralTest, TimerCapturePrescalerFilterAndOvercapture) {
     fil::sim::EventLoop prescale_loop;
     TimerPeripheral prescaled("TIM2", 1'000'000U, &prescale_loop);
     // CC1S=01 with IC1PSC=01 (capture every second edge).
-    ASSERT_TRUE(prescaled.write(0x18, word, 1U | (1U << 2U), write_context));
-    ASSERT_TRUE(prescaled.write(0x00, word, 1U, write_context));
+    ASSERT_TRUE(writeWords(prescaled, {{0x18, 1U | (1U << 2U)}, {0x00, 1U}}));
     ASSERT_EQ(prescale_loop.runDueEvents(1'000U).events_executed, 0U);
     prescaled.setCaptureInput(0U, true);
     EXPECT_EQ(prescaled.read(0x10, word, read_context).value() & (1U << 1U), 0U);
@@ -1674,8 +1645,7 @@ TEST(PeripheralTest, TimerCapturePrescalerFilterAndOvercapture) {
     fil::sim::EventLoop filter_loop;
     TimerPeripheral filtered("TIM3", 1'000'000U, &filter_loop);
     // CC1S=01 with IC1F=0010; the approximation needs the level to persist.
-    ASSERT_TRUE(filtered.write(0x18, word, 1U | (2U << 4U), write_context));
-    ASSERT_TRUE(filtered.write(0x00, word, 1U, write_context));
+    ASSERT_TRUE(writeWords(filtered, {{0x18, 1U | (2U << 4U)}, {0x00, 1U}}));
     ASSERT_EQ(filter_loop.runDueEvents(1'000U).events_executed, 0U);
     filtered.setCaptureInput(0U, true);
     EXPECT_EQ(filtered.read(0x10, word, read_context).value() & (1U << 1U), 0U) << "short pulse is filtered";
@@ -1698,14 +1668,9 @@ TEST(PeripheralTest, TimerTriggerOutputAndSameTimeCompareUpdateOrdering) {
         triggers.emplace_back(source, now);
     });
 
-    ASSERT_TRUE(timer.write(0x2c, word, 4U, write_context));
-    ASSERT_TRUE(timer.write(0x18, word, 6U << 4U, write_context));
-    ASSERT_TRUE(timer.write(0x20, word, 1U, write_context));
-    ASSERT_TRUE(timer.write(0x34, word, 0U, write_context));
-    ASSERT_TRUE(timer.write(0x44, word, 1U << 15U, write_context));
+    ASSERT_TRUE(writeWords(timer, {{0x2c, 4U}, {0x18, 6U << 4U}, {0x20, 1U}, {0x34, 0U}, {0x44, 1U << 15U}}));
     // TRGO update.
-    ASSERT_TRUE(timer.write(0x04, word, 2U << 4U, write_context));
-    ASSERT_TRUE(timer.write(0x00, word, 1U, write_context));
+    ASSERT_TRUE(writeWords(timer, {{0x04, 2U << 4U}, {0x00, 1U}}));
     ASSERT_EQ(loop.runDueEvents(5'000U).events_executed, 1U);
     ASSERT_EQ(order.size(), 2U);
     EXPECT_EQ(order[0], "compare") << "compare precedes update at the same deadline";
@@ -1720,13 +1685,8 @@ TEST(PeripheralTest, TimerTriggerOutputAndSameTimeCompareUpdateOrdering) {
     pulse.setTriggerCallback([&](const std::uint32_t source, fil::sim::SimTimeNs) {
         pulse_sources.push_back(source);
     });
-    ASSERT_TRUE(pulse.write(0x2c, word, 9U, write_context));
-    ASSERT_TRUE(pulse.write(0x18, word, 6U << 4U, write_context));
-    ASSERT_TRUE(pulse.write(0x20, word, 1U, write_context));
-    ASSERT_TRUE(pulse.write(0x34, word, 3U, write_context));
-    ASSERT_TRUE(pulse.write(0x44, word, 1U << 15U, write_context));
-    ASSERT_TRUE(pulse.write(0x04, word, 3U << 4U, write_context));
-    ASSERT_TRUE(pulse.write(0x00, word, 1U, write_context));
+    ASSERT_TRUE(writeWords(pulse, {
+        {0x2c, 9U}, {0x18, 6U << 4U}, {0x20, 1U}, {0x34, 3U}, {0x44, 1U << 15U}, {0x04, 3U << 4U}, {0x00, 1U}}));
     ASSERT_EQ(pulse_loop.runDueEvents(3'000U).events_executed, 1U);
     ASSERT_EQ(pulse_sources.size(), 1U);
     EXPECT_EQ(pulse_sources[0], 3U) << "MMS=compare pulse emits on CC1 match";
@@ -1735,10 +1695,7 @@ TEST(PeripheralTest, TimerTriggerOutputAndSameTimeCompareUpdateOrdering) {
 TEST(PeripheralTest, TimerRepetitionCounterDirectionDownAndArrPreload) {
     fil::sim::EventLoop loop;
     TimerPeripheral repeated("TIM1", 1'000'000U, &loop);
-    ASSERT_TRUE(repeated.write(0x2c, word, 9U, write_context));
-    ASSERT_TRUE(repeated.write(0x30, word, 1U, write_context));
-    ASSERT_TRUE(repeated.write(0x0c, word, 1U, write_context));
-    ASSERT_TRUE(repeated.write(0x00, word, 1U, write_context));
+    ASSERT_TRUE(writeWords(repeated, {{0x2c, 9U}, {0x30, 1U}, {0x0c, 1U}, {0x00, 1U}}));
     ASSERT_EQ(loop.runDueEvents(9'999U).events_executed, 0U);
     ASSERT_EQ(loop.runDueEvents(10'000U).events_executed, 1U);
     EXPECT_EQ(repeated.read(0x10, word, read_context).value() & 1U, 0U) << "RCR=1 defers UIF to the second update";
@@ -1748,9 +1705,7 @@ TEST(PeripheralTest, TimerRepetitionCounterDirectionDownAndArrPreload) {
 
     fil::sim::EventLoop down_loop;
     TimerPeripheral down("TIM2", 1'000'000U, &down_loop);
-    ASSERT_TRUE(down.write(0x2c, word, 9U, write_context));
-    ASSERT_TRUE(down.write(0x24, word, 9U, write_context));
-    ASSERT_TRUE(down.write(0x00, word, 1U | (1U << 4U), write_context));
+    ASSERT_TRUE(writeWords(down, {{0x2c, 9U}, {0x24, 9U}, {0x00, 1U | (1U << 4U)}}));
     ASSERT_EQ(down_loop.runDueEvents(5'000U).events_executed, 0U);
     EXPECT_EQ(down.read(0x24, word, read_context).value(), 4U) << "DIR=1 counts down from the rephased CNT";
     ASSERT_EQ(down_loop.runDueEvents(9'999U).events_executed, 0U);
@@ -1759,8 +1714,7 @@ TEST(PeripheralTest, TimerRepetitionCounterDirectionDownAndArrPreload) {
 
     fil::sim::EventLoop arr_loop;
     TimerPeripheral preloaded("TIM3", 1'000'000U, &arr_loop);
-    ASSERT_TRUE(preloaded.write(0x2c, word, 9U, write_context));
-    ASSERT_TRUE(preloaded.write(0x00, word, 1U | (1U << 7U), write_context));
+    ASSERT_TRUE(writeWords(preloaded, {{0x2c, 9U}, {0x00, 1U | (1U << 7U)}}));
     ASSERT_EQ(arr_loop.runDueEvents(1'000U).events_executed, 0U);
     ASSERT_TRUE(preloaded.write(0x2c, word, 19U, write_context));
     ASSERT_EQ(arr_loop.runDueEvents(9'999U).events_executed, 0U);
@@ -1795,10 +1749,7 @@ TEST(PeripheralTest, TimerCenterAlignedCounterDirectionAndUpdateCadence) {
 TEST(PeripheralTest, TimerCenterAlignedPwmAndGeneralPurposeMoeIndependence) {
     fil::sim::EventLoop loop;
     TimerPeripheral timer("TIM2", 1'000'000U, &loop);
-    ASSERT_TRUE(timer.write(0x2c, word, 9U, write_context));
-    ASSERT_TRUE(timer.write(0x18, word, 6U << 4U, write_context));
-    ASSERT_TRUE(timer.write(0x20, word, 1U, write_context));
-    ASSERT_TRUE(timer.write(0x34, word, 4U, write_context));
+    ASSERT_TRUE(writeWords(timer, {{0x2c, 9U}, {0x18, 6U << 4U}, {0x20, 1U}, {0x34, 4U}}));
     // CMS=01, no BDTR.MOE: general-purpose TIM2 must still drive.
     ASSERT_TRUE(timer.write(0x00, word, 1U | (1U << 5U), write_context));
     EXPECT_TRUE(timer.isAdvancedTimer() == false);
@@ -1823,9 +1774,7 @@ TEST(PeripheralTest, TimerEncoderQuadratureCountsAndDirection) {
     TimerPeripheral timer("TIM3", 1'000'000U, &loop);
     ASSERT_TRUE(timer.write(0x2c, word, 99U, write_context));
     // CC1S=01, CC2S=01 (both in CCMR1), SMS=011 (encoder mode 3).
-    ASSERT_TRUE(timer.write(0x18, word, 1U | (1U << 8U), write_context));
-    ASSERT_TRUE(timer.write(0x08, word, 3U, write_context));
-    ASSERT_TRUE(timer.write(0x00, word, 1U, write_context));
+    ASSERT_TRUE(writeWords(timer, {{0x18, 1U | (1U << 8U)}, {0x08, 3U}, {0x00, 1U}}));
 
     // Forward 00 -> 10 -> 11 -> 01 -> 00.
     timer.setCaptureInput(0U, true);
@@ -1867,10 +1816,7 @@ TEST(PeripheralTest, TimerDmaRequestsFollowDierEnables) {
                                     fil::sim::SimTimeNs now) {
         requests.emplace_back(request, now);
     });
-    ASSERT_TRUE(timer.write(0x2c, word, 9U, write_context));
-    ASSERT_TRUE(timer.write(0x18, word, 6U << 4U, write_context));
-    ASSERT_TRUE(timer.write(0x20, word, 1U, write_context));
-    ASSERT_TRUE(timer.write(0x34, word, 3U, write_context));
+    ASSERT_TRUE(writeWords(timer, {{0x2c, 9U}, {0x18, 6U << 4U}, {0x20, 1U}, {0x34, 3U}}));
     // UDE | CC1DE.
     ASSERT_TRUE(timer.write(0x0c, word, (1U << 8U) | (1U << 9U), write_context));
     ASSERT_TRUE(timer.write(0x00, word, 1U, write_context));
@@ -1899,9 +1845,7 @@ TEST(PeripheralTest, TimerInternalTriggerSourcesAndGatedMode) {
     TimerPeripheral reset_mode("TIM2", 1'000'000U, &loop);
     ASSERT_TRUE(reset_mode.write(0x2c, word, 9U, write_context));
     // SMS=100 reset mode, TS=ITR0 (0).
-    ASSERT_TRUE(reset_mode.write(0x08, word, 4U, write_context));
-    ASSERT_TRUE(reset_mode.write(0x24, word, 5U, write_context));
-    ASSERT_TRUE(reset_mode.write(0x00, word, 1U, write_context));
+    ASSERT_TRUE(writeWords(reset_mode, {{0x08, 4U}, {0x24, 5U}, {0x00, 1U}}));
     ASSERT_EQ(loop.runDueEvents(2'000U).events_executed, 0U);
     ASSERT_EQ(reset_mode.read(0x24, word, read_context).value(), 7U);
     reset_mode.setInternalTriggerInput(0U, true);
@@ -1931,8 +1875,7 @@ TEST(PeripheralTest, TimerCaptureFilterUsesEncodedSampleCount) {
     fil::sim::EventLoop loop;
     TimerPeripheral timer("TIM2", 1'000'000U, &loop);
     // CC1S=01, IC1F=0001 (2 samples).
-    ASSERT_TRUE(timer.write(0x18, word, 1U | (1U << 4U), write_context));
-    ASSERT_TRUE(timer.write(0x00, word, 1U, write_context));
+    ASSERT_TRUE(writeWords(timer, {{0x18, 1U | (1U << 4U)}, {0x00, 1U}}));
     ASSERT_EQ(loop.runDueEvents(1'000U).events_executed, 0U);
     timer.setCaptureInput(0U, true);
     EXPECT_EQ(timer.read(0x10, word, read_context).value() & (1U << 1U), 0U);
@@ -1950,14 +1893,9 @@ TEST(PeripheralTest, TimerSplitAdvancedInterruptLines) {
         else if (line == 1U) line1 = asserted;
     });
     timer.setIrqLayout(fil::stm32g4::TimerIrqLayout::SplitAdvanced);
-    ASSERT_TRUE(timer.write(0x2c, word, 9U, write_context));
-    ASSERT_TRUE(timer.write(0x18, word, 6U << 4U, write_context));
-    ASSERT_TRUE(timer.write(0x20, word, 1U, write_context));
-    ASSERT_TRUE(timer.write(0x34, word, 3U, write_context));
-    ASSERT_TRUE(timer.write(0x44, word, 1U << 15U, write_context));
+    ASSERT_TRUE(writeWords(timer, {{0x2c, 9U}, {0x18, 6U << 4U}, {0x20, 1U}, {0x34, 3U}, {0x44, 1U << 15U}}));
     // UIE | CC1IE.
-    ASSERT_TRUE(timer.write(0x0c, word, 1U | (1U << 1U), write_context));
-    ASSERT_TRUE(timer.write(0x00, word, 1U, write_context));
+    ASSERT_TRUE(writeWords(timer, {{0x0c, 1U | (1U << 1U)}, {0x00, 1U}}));
 
     ASSERT_EQ(loop.runDueEvents(3'000U).events_executed, 1U);
     EXPECT_FALSE(line0);
@@ -1974,9 +1912,7 @@ TEST(PeripheralTest, TimerClockGateFreezesAndResumesCount) {
     TimerPeripheral timer("TIM2", 1'000'000U, &loop);
     std::uint32_t updates = 0;
     timer.setUpdateCallback([&](fil::sim::SimTimeNs) { ++updates; });
-    ASSERT_TRUE(timer.write(0x2c, word, 9U, write_context));
-    ASSERT_TRUE(timer.write(0x0c, word, 1U, write_context));
-    ASSERT_TRUE(timer.write(0x00, word, 1U, write_context));
+    ASSERT_TRUE(writeWords(timer, {{0x2c, 9U}, {0x0c, 1U}, {0x00, 1U}}));
     ASSERT_EQ(loop.runDueEvents(2'000U).events_executed, 0U);
     ASSERT_EQ(timer.read(0x24, word, read_context).value(), 2U);
 
@@ -2034,9 +1970,7 @@ TEST(PeripheralTest, DmaHalfAndFullFlagsFollowExactTransferBoundaries) {
 
     // An odd count reaches half at ceil(total/2), matching CNDTR == total/2.
     DmaPeripheral odd("DMA1-ODD", 1U, &bus);
-    ASSERT_TRUE(odd.write(0x0cU, word, 3U, write_context));
-    ASSERT_TRUE(odd.write(0x10U, word, 0x20000050U, write_context));
-    ASSERT_TRUE(odd.write(0x14U, word, 0x20000000U, write_context));
+    ASSERT_TRUE(writeWords(odd, {{0x0cU, 3U}, {0x10U, 0x20000050U}, {0x14U, 0x20000000U}}));
     ASSERT_TRUE(odd.write(0x08U, word, 1U | (1U << 4U) | (1U << 6U) | (1U << 7U),
                           write_context));
     ASSERT_TRUE(odd.request(1U));
@@ -2124,8 +2058,7 @@ TEST(PeripheralTest, DmaTimedBeatsFollowBusCostAndClockChanges) {
     ASSERT_EQ(dma.transferLog().size(), 1U);
     EXPECT_EQ(dma.transferLog().front().time_ns, 30U);
 
-    ASSERT_TRUE(dma.write(0x0cU, word, 1U, write_context));
-    ASSERT_TRUE(dma.write(0x08U, word, 1U | (1U << 4U), write_context));
+    ASSERT_TRUE(writeWords(dma, {{0x0cU, 1U}, {0x08U, 1U | (1U << 4U)}}));
     dma.setClockHz(200'000'000U, 200'000'000U);
     ASSERT_TRUE(dma.request(1U));
     EXPECT_EQ(dma.nextDeadline(), std::optional<fil::sim::SimTimeNs>{45U}) << "clock changes rescale the same cycle cost";
@@ -2137,9 +2070,7 @@ TEST(PeripheralTest, DmaTimedBeatsFollowBusCostAndClockChanges) {
     apb.setTiming(timing);
     fil::stm32g4::UnknownMmioDevice peripheral("apb-target", 0x40000000U);
     ASSERT_TRUE(bus.mapMmio(0x40000000U, 0x100U, peripheral, "apb-target"));
-    ASSERT_TRUE(apb.write(0x0cU, word, 1U, write_context));
-    ASSERT_TRUE(apb.write(0x10U, word, 0x40000000U, write_context));
-    ASSERT_TRUE(apb.write(0x14U, word, 0x20000000U, write_context));
+    ASSERT_TRUE(writeWords(apb, {{0x0cU, 1U}, {0x10U, 0x40000000U}, {0x14U, 0x20000000U}}));
     ASSERT_TRUE(apb.write(0x08U, word, 1U | (1U << 4U) | (2U << 8U) | (2U << 10U),
                           write_context));
     const auto before_apb = loop.now();
@@ -2317,9 +2248,7 @@ TEST(PeripheralTest, IwdgWindowRefreshOrdersResetAndReload) {
 
     ASSERT_TRUE(watchdog.write(0x00, word, 0x5555U, write_context));
     ASSERT_TRUE(watchdog.write(0x04, word, 0U, write_context)); // /4
-    ASSERT_TRUE(watchdog.write(0x08, word, 0x0fU, write_context));
-    ASSERT_TRUE(watchdog.write(0x10, word, 0x05U, write_context));
-    ASSERT_TRUE(watchdog.write(0x00, word, 0xccccU, write_context));
+    ASSERT_TRUE(writeWords(watchdog, {{0x08, 0x0fU}, {0x10, 0x05U}, {0x00, 0xccccU}}));
     EXPECT_TRUE(watchdog.running());
     EXPECT_EQ(watchdog.counterValue(), 0x0fffU);
     EXPECT_EQ(watchdog.window(), 0x05U);
@@ -2334,11 +2263,7 @@ TEST(PeripheralTest, IwdgWindowRefreshOrdersResetAndReload) {
     fil::stm32g4::IwdgPeripheral refreshed(true, &refresh_loop);
     std::uint32_t refresh_resets = 0U;
     refreshed.setResetCallback([&]() { ++refresh_resets; });
-    ASSERT_TRUE(refreshed.write(0x00, word, 0x5555U, write_context));
-    ASSERT_TRUE(refreshed.write(0x04, word, 0U, write_context));
-    ASSERT_TRUE(refreshed.write(0x08, word, 0x0fU, write_context));
-    ASSERT_TRUE(refreshed.write(0x10, word, 0x05U, write_context));
-    ASSERT_TRUE(refreshed.write(0x00, word, 0xccccU, write_context));
+    ASSERT_TRUE(writeWords(refreshed, {{0x00, 0x5555U}, {0x04, 0U}, {0x08, 0x0fU}, {0x10, 0x05U}, {0x00, 0xccccU}}));
     // 4090 ticks elapse (counter 0xFFF -> 0x5), still short of the 4096-tick
     // timeout; the counter has entered the refresh window (<= 0x05).
     ASSERT_EQ(refresh_loop.runDueEvents(511'250'000U).events_executed, 0U);

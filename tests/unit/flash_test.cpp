@@ -4,6 +4,7 @@
 #include "fil/stm32g4/peripheral.hpp"
 #include "fil/stm32g4/stm32g4.hpp"
 
+#include "../mmio_support.hpp"
 #include <gtest/gtest.h>
 
 #include <algorithm>
@@ -20,6 +21,7 @@
 namespace fil::stm32g4::detail { void resetOperatingPoint() noexcept; }
 
 namespace {
+using fil::test::writeWords;
 constexpr fil::mem::AccessContext read_context{fil::mem::AccessType::data_read, 0};
 constexpr fil::mem::AccessContext write_context{fil::mem::AccessType::data_write, 0};
 constexpr auto word = fil::mem::AccessSize::word;
@@ -65,8 +67,7 @@ void attachEraseToMemory(
 }
 
 void unlockFlash(fil::stm32g4::FlashPeripheral& flash) {
-    ASSERT_TRUE(flash.write(flash_keyr, word, 0x45670123U, write_context).hasValue());
-    ASSERT_TRUE(flash.write(flash_keyr, word, 0xcdef89abU, write_context).hasValue());
+    ASSERT_TRUE(writeWords(flash, {{flash_keyr, 0x45670123U}, {flash_keyr, 0xcdef89abU}}));
 }
 
 /** @brief A flash peripheral wired to an erased-initialized mapped backing store. */
@@ -274,14 +275,11 @@ TEST_F(FlashPeripheralTest, KeySequencesUnlockAndRelockControlAndOptionLock) {
     ASSERT_EQ(flash.read(0x14, word, read_context).value() & lock_bits, lock_bits);
     EXPECT_EQ(flash.read(0x08, word, read_context).value(), 0U);
     EXPECT_EQ(flash.read(0x0c, word, read_context).value(), 0U);
-    ASSERT_TRUE(flash.write(0x08, word, 0x1234U, write_context));
-    ASSERT_TRUE(flash.write(0x08, word, 0xcdef89abU, write_context));
+    ASSERT_TRUE(writeWords(flash, {{0x08, 0x1234U}, {0x08, 0xcdef89abU}}));
     EXPECT_EQ(flash.read(0x14, word, read_context).value() & lock_bits, lock_bits);
-    ASSERT_TRUE(flash.write(0x08, word, 0x45670123U, write_context));
-    ASSERT_TRUE(flash.write(0x08, word, 0xcdef89abU, write_context));
+    ASSERT_TRUE(writeWords(flash, {{0x08, 0x45670123U}, {0x08, 0xcdef89abU}}));
     EXPECT_EQ(flash.read(0x14, word, read_context).value() & lock_bits, 1U << 30U);
-    ASSERT_TRUE(flash.write(0x0c, word, 0x08192a3bU, write_context));
-    ASSERT_TRUE(flash.write(0x0c, word, 0x4c5d6e7fU, write_context));
+    ASSERT_TRUE(writeWords(flash, {{0x0c, 0x08192a3bU}, {0x0c, 0x4c5d6e7fU}}));
     EXPECT_EQ(flash.read(0x14, word, read_context).value() & lock_bits, 0U);
     ASSERT_TRUE(flash.write(0x14, word, (1U << 31U) | 1U, write_context));
     EXPECT_NE(flash.read(0x14, word, read_context).value() & (1U << 31U), 0U);
@@ -300,8 +298,7 @@ TEST_F(FlashPeripheralTest, StatusW1cAndPageEraseMapsBankAndPage) {
         erased.emplace_back(base, size);
         return fil::Result<void>{};
     });
-    ASSERT_TRUE(flash.write(0x08, word, 0x45670123U, write_context));
-    ASSERT_TRUE(flash.write(0x08, word, 0xcdef89abU, write_context));
+    ASSERT_TRUE(writeWords(flash, {{0x08, 0x45670123U}, {0x08, 0xcdef89abU}}));
     constexpr std::uint32_t bker = 1U << 11U;
     ASSERT_TRUE(flash.write(0x14, word,
                             cr_per | cr_strt | (3U << 3U) | bker | cr_eopie, write_context));
@@ -322,9 +319,7 @@ TEST_F(FlashPeripheralTest, EraseFailureClearsBusyWithoutReportingEopAndLockedPa
     flash.setPageEraseCallback([](std::uint32_t, std::uint32_t) {
         return fil::Error{fil::ErrorCategory::runtime, "backing erase failed", {}};
     });
-    ASSERT_TRUE(flash.write(0x08, word, 0x45670123U, write_context));
-    ASSERT_TRUE(flash.write(0x08, word, 0xcdef89abU, write_context));
-    ASSERT_TRUE(flash.write(0x14, word, cr_per | cr_strt, write_context));
+    ASSERT_TRUE(writeWords(flash, {{0x08, 0x45670123U}, {0x08, 0xcdef89abU}, {0x14, cr_per | cr_strt}}));
     EXPECT_EQ(flash.read(0x10, word, read_context).value() & (sr_bsy | sr_eop), 0U);
     ASSERT_TRUE(flash.write(0x14, word, cr_lock, write_context));
     const auto locked_before = flash.read(0x14, word, read_context).value();
@@ -430,11 +425,9 @@ TEST_F(FlashPeripheralTest, OptionByteReloadAppliesBootAndBankBits) {
 
     // Unlock both main and option control.
     unlockFlash(flash);
-    ASSERT_TRUE(flash.write(0x0c, word, 0x08192a3bU, write_context));
-    ASSERT_TRUE(flash.write(0x0c, word, 0x4c5d6e7fU, write_context));
+    ASSERT_TRUE(writeWords(flash, {{0x0c, 0x08192a3bU}, {0x0c, 0x4c5d6e7fU}}));
     const auto reset_bits = flash.optionBytes();
-    ASSERT_TRUE(flash.write(0x20, word, reset_bits | opt_dbank, write_context));
-    ASSERT_TRUE(flash.write(0x14, word, cr_obl_launch, write_context));
+    ASSERT_TRUE(writeWords(flash, {{0x20, reset_bits | opt_dbank}, {0x14, cr_obl_launch}}));
 
     EXPECT_EQ(flash.optionReloadCount(), 1U);
     EXPECT_EQ(observed, reset_bits | opt_dbank);
@@ -665,17 +658,14 @@ TEST_F(FlashPeripheralTest, SequenceChecksRejectIllegalCommands) {
     // The latched error blocks the next otherwise-valid erase.
     ASSERT_TRUE(flash.write(flash_cr, word, cr_per | cr_strt, write_context));
     EXPECT_EQ(erases, 0U) << "a prior error blocks a new erase";
-    ASSERT_TRUE(flash.write(flash_sr, word, sr_pgserr, write_context));
-    ASSERT_TRUE(flash.write(flash_cr, word, cr_per | cr_strt, write_context));
+    ASSERT_TRUE(writeWords(flash, {{flash_sr, sr_pgserr}, {flash_cr, cr_per | cr_strt}}));
     EXPECT_EQ(erases, 1U) << "clearing the error re-opens the command path";
 
     // Select single-bank DBANK=0 through an option reload.
-    ASSERT_TRUE(flash.write(0x0cU, word, 0x08192a3bU, write_context));
-    ASSERT_TRUE(flash.write(0x0cU, word, 0x4c5d6e7fU, write_context));
+    ASSERT_TRUE(writeWords(flash, {{0x0cU, 0x08192a3bU}, {0x0cU, 0x4c5d6e7fU}}));
     const std::uint32_t single_bank = flash.optionBytes() & ~opt_dbank;
-    ASSERT_TRUE(flash.write(0x20U, word, single_bank, write_context));
-    ASSERT_TRUE(flash.write(flash_cr, word, cr_obl_launch, write_context));
-    ASSERT_TRUE(flash.write(flash_cr, word, cr_per | (1U << 11U) | cr_strt, write_context));
+    ASSERT_TRUE(writeWords(flash, {
+        {0x20U, single_bank}, {flash_cr, cr_obl_launch}, {flash_cr, cr_per | (1U << 11U) | cr_strt}}));
     EXPECT_NE(flash.read(flash_sr, word, read_context).value() & sr_pgserr, 0U) << "single-bank page erase requires BKER=0";
     ASSERT_TRUE(flash.write(flash_sr, word, sr_pgserr, write_context));
     ASSERT_TRUE(flash.write(flash_cr, word, (1U << 2U) | cr_strt, write_context));

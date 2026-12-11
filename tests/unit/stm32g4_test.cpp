@@ -3,6 +3,7 @@
 #include "fil/stm32g4/stm32g4.hpp"
 
 #include "../fixture_support.hpp"
+#include "../mmio_support.hpp"
 
 #include <cstdint>
 #include <gtest/gtest.h>
@@ -19,6 +20,7 @@
 #include <vector>
 
 namespace {
+using fil::test::writeWords;
 constexpr auto word = fil::mem::AccessSize::word;
 
 constexpr fil::mem::AccessContext write_context{fil::mem::AccessType::data_write, 0};
@@ -292,8 +294,7 @@ TEST(Stm32G4Test, AdcCommonCkmodeClocksSeparateGroupsAndHonorsPartialCcrWrites) 
         "ADC12_COMMON", {&switched_adc}, &switched_events, &trace);
     switched_common.setSystemClockHz(170'000'000U);
     ASSERT_TRUE(switched_common.write(0x0aU, half, 3U, {}));
-    ASSERT_TRUE(switched_adc.write(0x08U, word, 1U, {}));
-    ASSERT_TRUE(switched_adc.write(0x08U, word, 1U | (1U << 2U), {}));
+    ASSERT_TRUE(writeWords(switched_adc, {{0x08U, 1U}, {0x08U, 1U | (1U << 2U)}}, {}));
     ASSERT_EQ(switched_events.advanceBy(100U).events_executed, 0U);
     switched_adc.setInputClockHz(170'000'000U); // RCC input changes may occur while active.
     EXPECT_EQ(switched_events.nextScheduledTime(), 164U);
@@ -308,9 +309,7 @@ TEST(Stm32G4Test, AdcCommonCkmodeClocksSeparateGroupsAndHonorsPartialCcrWrites) 
     lazy_common.setSystemClockHz(170'000'000U);
     ASSERT_TRUE(lazy_common.write(0x0aU, half, 1U, {}));
     lazy_adc.setSampleHistoryEnabled(false);
-    ASSERT_TRUE(lazy_adc.write(0x0cU, word, 1U << 13U, {}));
-    ASSERT_TRUE(lazy_adc.write(0x08U, word, 1U, {}));
-    ASSERT_TRUE(lazy_adc.write(0x08U, word, 1U | (1U << 2U), {}));
+    ASSERT_TRUE(writeWords(lazy_adc, {{0x0cU, 1U << 13U}, {0x08U, 1U}, {0x08U, 1U | (1U << 2U)}}, {}));
     ASSERT_EQ(lazy_events.advanceBy(40U).events_executed, 0U);
     lazy_adc.setInputClockHz(85'000'000U); // Retain the lazy deadline on an input-clock change.
     lazy_adc.setSampleHistoryEnabled(true);
@@ -328,9 +327,7 @@ TEST(Stm32G4Test, AdcCommonCkmodeClocksSeparateGroupsAndHonorsPartialCcrWrites) 
     gap_adc.setSampleHistoryEnabled(true);
     gap_adc.setDecimation(2U);
     ASSERT_TRUE(gap_common.write(0x0aU, half, 1U, {}));
-    ASSERT_TRUE(gap_adc.write(0x0cU, word, 1U << 13U, {}));
-    ASSERT_TRUE(gap_adc.write(0x08U, word, 1U, {}));
-    ASSERT_TRUE(gap_adc.write(0x08U, word, 1U | (1U << 2U), {}));
+    ASSERT_TRUE(writeWords(gap_adc, {{0x0cU, 1U << 13U}, {0x08U, 1U}, {0x08U, 1U | (1U << 2U)}}, {}));
     ASSERT_EQ(gap_events.runDueEvents(89U).events_executed, 1U);
     ASSERT_TRUE(gap_events.advanceBy(11U).events_executed == 0U);
     gap_adc.setInputClockHz(85'000'000U);
@@ -361,8 +358,7 @@ TEST(Stm32G4Test, AdcCommonClockTracksRccPllChanges) {
     auto* adc = mcu.value()->adc("ADC1");
     ASSERT_NE(adc, nullptr);
     ASSERT_TRUE(mcu.value()->router().write(0x1000030aU, half, 3U, {}));
-    ASSERT_TRUE(adc->write(0x08U, word, 1U, {}));
-    ASSERT_TRUE(adc->write(0x08U, word, 1U | (1U << 2U), {}));
+    ASSERT_TRUE(writeWords(*adc, {{0x08U, 1U}, {0x08U, 1U | (1U << 2U)}}, {}));
     ASSERT_EQ(rig.events.runDueEvents(400U).events_executed, 1U);
     ASSERT_EQ(adc->samples().size(), 1U);
     EXPECT_EQ(adc->samples().front().time_ns, 353U) << "RCC SYSCLK updates the ADC12 group, whose CKMODE=11 divides HCLK by four";
@@ -382,18 +378,16 @@ TEST(Stm32G4Test, Adc5RoutesItsDmaRequestAndDedicatedInterrupt) {
     mcu.value()->attachMemory(memory);
     auto& router = mcu.value()->router();
     ASSERT_TRUE(router.write(0x20800U, word, 39U, {})); // DMAMUX request ADC5.
-    ASSERT_TRUE(router.write(0x2000cU, word, 1U, {}));
-    ASSERT_TRUE(router.write(0x20010U, word, 0x50000640U, {}));
-    ASSERT_TRUE(router.write(0x20014U, word, 0x20000000U, {}));
-    ASSERT_TRUE(router.write(0x20008U, word, 1U | (1U << 8U) | (1U << 10U), {}));
+    ASSERT_TRUE(writeWords(router, {
+        {0x2000cU, 1U}, {0x20010U, 0x50000640U}, {0x20014U, 0x20000000U},
+        {0x20008U, 1U | (1U << 8U) | (1U << 10U)}}, {}));
     ASSERT_TRUE(system.write(0xe104U, word, 1U << 30U, {})); // IRQ62 = ADC5.
     auto* adc5 = mcu.value()->adc("ADC5");
     ASSERT_NE(adc5, nullptr);
     adc5->setChannelValue(0U, 0x5a5U);
     ASSERT_TRUE(adc5->write(0x04U, word, 1U << 2U, {})); // EOC interrupt.
     ASSERT_TRUE(adc5->write(0x0cU, word, 1U, {})); // CFGR.DMAEN.
-    ASSERT_TRUE(adc5->write(0x08U, word, 1U, {}));
-    ASSERT_TRUE(adc5->write(0x08U, word, 1U | (1U << 2U), {}));
+    ASSERT_TRUE(writeWords(*adc5, {{0x08U, 1U}, {0x08U, 1U | (1U << 2U)}}, {}));
     ASSERT_EQ(events.runDueEvents(5000U).events_executed, 1U);
     const auto transferred = memory.read16(0x20000000U);
     ASSERT_TRUE(transferred);
@@ -507,11 +501,9 @@ TEST(Stm32G4Test, FdcanInterruptRependsUntilSourceCleared) {
     auto* fdcan = mcu.value()->fdcan("FDCAN1");
     ASSERT_NE(fdcan, nullptr);
     ASSERT_TRUE(rig.system.write(0xe100U, word, 1U << 21U, {}));
-    ASSERT_TRUE(fdcan->write(Fdcan::cccrOffset, word, 0U, {}));
-    ASSERT_TRUE(fdcan->write(Fdcan::ieOffset, word, Fdcan::interruptTransmissionComplete, {}));
-    ASSERT_TRUE(fdcan->write(Fdcan::ileOffset, word, 1U, {}));
-    ASSERT_TRUE(fdcan->write(Fdcan::txbtieOffset, word, 1U, {}));
-    ASSERT_TRUE(fdcan->write(Fdcan::txbarOffset, word, 1U, {}));
+    ASSERT_TRUE(writeWords(*fdcan, {
+        {Fdcan::cccrOffset, 0U}, {Fdcan::ieOffset, Fdcan::interruptTransmissionComplete},
+        {Fdcan::ileOffset, 1U}, {Fdcan::txbtieOffset, 1U}, {Fdcan::txbarOffset, 1U}}, {}));
     ASSERT_EQ(rig.system.nextPending(0U, 0U, 0U), 37U);
 
     rig.system.enter(37U);
@@ -565,8 +557,7 @@ TEST(Stm32G4Test, SharedTimerIrqRemainsAssertedUntilAllSourcesClear) {
     ASSERT_TRUE(rig.system.write(0xe100U, word, 1U << 25U, {}));
     // TIM1 update and TIM16 share IRQ25. Both have UIE/UIF set.
     for (const std::uint32_t base : {0x12c00U, 0x14400U}) {
-        ASSERT_TRUE(router.write(base + 0x0cU, word, 1U, {}));
-        ASSERT_TRUE(router.write(base + 0x14U, word, 1U, {}));
+        ASSERT_TRUE(writeWords(router, {{base + 0x0cU, 1U}, {base + 0x14U, 1U}}, {}));
     }
     ASSERT_EQ(rig.system.nextPending(0U, 0U, 0U), 41U);
     rig.system.enter(41U);
@@ -593,11 +584,9 @@ TEST(Stm32G4Test, FdcanInterruptLineRoutingAndDisableUpdateNvicLevels) {
     auto* fdcan = mcu.value()->fdcan("FDCAN1");
     ASSERT_NE(fdcan, nullptr);
     ASSERT_TRUE(rig.system.write(0xe100U, word, (1U << 21U) | (1U << 22U), {}));
-    ASSERT_TRUE(fdcan->write(Fdcan::cccrOffset, word, 0U, {}));
-    ASSERT_TRUE(fdcan->write(Fdcan::ieOffset, word, Fdcan::interruptTransmissionComplete, {}));
-    ASSERT_TRUE(fdcan->write(Fdcan::ileOffset, word, 3U, {}));
-    ASSERT_TRUE(fdcan->write(Fdcan::txbtieOffset, word, 1U, {}));
-    ASSERT_TRUE(fdcan->write(Fdcan::txbarOffset, word, 1U, {}));
+    ASSERT_TRUE(writeWords(*fdcan, {
+        {Fdcan::cccrOffset, 0U}, {Fdcan::ieOffset, Fdcan::interruptTransmissionComplete},
+        {Fdcan::ileOffset, 3U}, {Fdcan::txbtieOffset, 1U}, {Fdcan::txbarOffset, 1U}}, {}));
     ASSERT_EQ(rig.system.nextPending(0U, 0U, 0U), 37U);
     rig.system.enter(37U);
     ASSERT_TRUE(fdcan->write(Fdcan::ilsOffset, word, 1U << 2U, {}));
@@ -776,8 +765,7 @@ TEST_P(Stm32G4SyscfgLineTest, SyscfgRoutesEveryExtiLineAcrossPorts) {
     fil::stm32g4::SyscfgPeripheral syscfg;
     fil::stm32g4::ExtiPeripheral exti;
     exti.setSyscfg(&syscfg);
-    ASSERT_TRUE(exti.write(0x00U, word, 0xffffU, write_context));
-    ASSERT_TRUE(exti.write(0x08U, word, 0xffffU, write_context));
+    ASSERT_TRUE(writeWords(exti, {{0x00U, 0xffffU}, {0x08U, 0xffffU}}));
     const std::uint32_t register_offset = 0x08U + (line / 4U) * 4U;
     const std::uint32_t shift = (line % 4U) * 4U;
     const std::uint32_t port = line % 7U;
@@ -802,8 +790,7 @@ TEST_P(Stm32G4SyscfgReservedTest, SyscfgRejectsReservedSelectorsForEveryLine) {
     fil::stm32g4::SyscfgPeripheral syscfg;
     fil::stm32g4::ExtiPeripheral exti;
     exti.setSyscfg(&syscfg);
-    ASSERT_TRUE(exti.write(0x00U, word, 0xffffU, write_context));
-    ASSERT_TRUE(exti.write(0x08U, word, 0xffffU, write_context));
+    ASSERT_TRUE(writeWords(exti, {{0x00U, 0xffffU}, {0x08U, 0xffffU}}));
     const std::uint32_t register_offset = 0x08U + (line / 4U) * 4U;
     const std::uint32_t shift = (line % 4U) * 4U;
     const std::uint32_t old_value = syscfg.peekRegister(register_offset);
@@ -834,8 +821,7 @@ TEST_P(Stm32G4ExtiRouteTest, ExtiDedicatedAndSharedInterruptOutputsAssertAndClea
         if (line == output) transitions.push_back(level);
     });
     transitions.clear();
-    ASSERT_TRUE(exti.write(0x00U, word, 1U << pin, write_context));
-    ASSERT_TRUE(exti.write(0x10U, word, 1U << pin, write_context));
+    ASSERT_TRUE(writeWords(exti, {{0x00U, 1U << pin}, {0x10U, 1U << pin}}));
     EXPECT_EQ(transitions, (std::vector<bool>{true})) << "pin=" << pin;
     ASSERT_TRUE(exti.write(0x14U, word, 1U << pin, write_context));
     EXPECT_EQ(transitions, (std::vector<bool>{true, false})) << "pin=" << pin;

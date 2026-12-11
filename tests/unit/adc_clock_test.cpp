@@ -1,6 +1,7 @@
 #include "fil/cortexm/system_control.hpp"
 #include "fil/stm32g4/stm32g4.hpp"
 #include "../fixture_support.hpp"
+#include "../mmio_support.hpp"
 
 #include <array>
 #include <cstdint>
@@ -8,6 +9,7 @@
 #include <gtest/gtest.h>
 
 namespace {
+using fil::test::writeWords;
 // Encodings are from RM0440 sections 7.4 and 21.8.2, not from the model.
 class AdcClockTest : public ::testing::Test {
 protected:
@@ -26,8 +28,7 @@ protected:
     }
     void start(fil::stm32g4::AdcPeripheral* adc) {
         ASSERT_NE(adc, nullptr);
-        ASSERT_TRUE(adc->write(0x08U, word, 1U, {}));
-        ASSERT_TRUE(adc->write(0x08U, word, 5U, {}));
+        ASSERT_TRUE(writeWords(*adc, {{0x08U, 1U}, {0x08U, 5U}}, {}));
     }
     static std::uint64_t delay(const std::uint64_t hz) { return (15'000'000'000ULL + hz - 1U) / hz; }
     void expectConversion(fil::stm32g4::AdcPeripheral* adc, const std::uint64_t hz) {
@@ -399,8 +400,7 @@ TEST(AdcInjectedTest, ResultsApplyOffsetAndAlignment) {
     // OFR2 applies a negative 250 offset to channel 6.
     ASSERT_TRUE(rig.adc.write(0x64U, adc_word,
         (1U << 31U) | (6U << 26U) | 250U, {}));
-    ASSERT_TRUE(rig.adc.write(0x4cU, adc_word, 6U << 9U, {}));
-    ASSERT_TRUE(rig.adc.write(0x08U, adc_word, 1U | (1U << 3U), {}));
+    ASSERT_TRUE(writeWords(rig.adc, {{0x4cU, 6U << 9U}, {0x08U, 1U | (1U << 3U)}}, {}));
     ASSERT_TRUE(rig.loop.runDueEvents(100U).events_executed == 1U);
     EXPECT_EQ(adcRead(rig.adc, 0x80U), 750U);
 
@@ -415,16 +415,14 @@ TEST(AdcInjectedTest, StopCommandsCancelTheirGroupAndClearStartBits) {
     StandaloneAdc rig;
     rig.adc.setChannelValue(1U, 101U);
     rig.adc.setChannelValue(5U, 505U);
-    ASSERT_TRUE(rig.adc.write(0x30U, adc_word, 1U << 6U, {}));
-    ASSERT_TRUE(rig.adc.write(0x08U, adc_word, 1U | (1U << 2U), {}));
+    ASSERT_TRUE(writeWords(rig.adc, {{0x30U, 1U << 6U}, {0x08U, 1U | (1U << 2U)}}, {}));
     ASSERT_TRUE(rig.loop.advanceBy(40U).events_executed == 0U);
     ASSERT_TRUE(rig.adc.write(0x08U, adc_word, 1U | (1U << 4U), {})); // ADEN|ADSTP
     EXPECT_EQ(adcRead(rig.adc, 0x08U) & ((1U << 2U) | (1U << 4U)), 0U);
     ASSERT_TRUE(rig.loop.advanceBy(1'000U).events_executed == 0U);
     EXPECT_TRUE(rig.adc.samples().empty());
 
-    ASSERT_TRUE(rig.adc.write(0x4cU, adc_word, 5U << 9U, {}));
-    ASSERT_TRUE(rig.adc.write(0x08U, adc_word, 1U | (1U << 3U), {}));
+    ASSERT_TRUE(writeWords(rig.adc, {{0x4cU, 5U << 9U}, {0x08U, 1U | (1U << 3U)}}, {}));
     ASSERT_TRUE(rig.loop.advanceBy(50U).events_executed == 0U);
     ASSERT_TRUE(rig.adc.write(0x08U, adc_word, 1U | (1U << 5U), {})); // ADEN|JADSTP
     EXPECT_EQ(adcRead(rig.adc, 0x08U) & ((1U << 3U) | (1U << 5U)), 0U);
@@ -502,8 +500,7 @@ TEST(AdcInjectedTest, PreemptsRegularAndResumesTheInterruptedRank) {
         injected.push_back(sample.channel);
     });
 
-    ASSERT_TRUE(rig.adc.write(0x30U, adc_word, 1U | (1U << 6U) | (2U << 12U), {}));
-    ASSERT_TRUE(rig.adc.write(0x4cU, adc_word, 7U << 9U, {}));
+    ASSERT_TRUE(writeWords(rig.adc, {{0x30U, 1U | (1U << 6U) | (2U << 12U)}, {0x4cU, 7U << 9U}}, {}));
     // OVRMOD=1 preserves every rank result for this ranking test; JQDIS keeps
     // the injected software trigger path enabled.
     ASSERT_TRUE(rig.adc.write(0x0cU, adc_word, (1U << 12U) | (1U << 31U), {}));
@@ -595,8 +592,7 @@ TEST(AdcWatchdogTest, Aw1WindowLatchesFirstViolationAndClearsOnIsrWriteOne) {
     ASSERT_TRUE(rig.adc.write(0x20U, adc_word, (200U << 16U) | 100U, {}));
     ASSERT_TRUE(rig.adc.write(0x0cU, adc_word,
         (1U << 23U) | (1U << 22U) | (3U << 26U) | (1U << 31U), {}));
-    ASSERT_TRUE(rig.adc.write(0x04U, adc_word, 1U << 7U, {}));
-    ASSERT_TRUE(rig.adc.write(0x30U, adc_word, 3U << 6U, {}));
+    ASSERT_TRUE(writeWords(rig.adc, {{0x04U, 1U << 7U}, {0x30U, 3U << 6U}}, {}));
 
     levels.clear();
     ASSERT_TRUE(rig.adc.write(0x08U, adc_word, 1U | (1U << 2U), {}));
@@ -629,12 +625,10 @@ TEST(AdcWatchdogTest, FlexibleWatchdogsUseChannelMasksAndInjectedScope) {
     ASSERT_TRUE(rig.adc.write(0xa4U, adc_word, 1U << 6U, {}));
     ASSERT_TRUE(rig.adc.write(0x04U, adc_word, (1U << 8U) | (1U << 9U), {}));
 
-    ASSERT_TRUE(rig.adc.write(0x30U, adc_word, 4U << 6U, {}));
-    ASSERT_TRUE(rig.adc.write(0x08U, adc_word, 1U | (1U << 2U), {}));
+    ASSERT_TRUE(writeWords(rig.adc, {{0x30U, 4U << 6U}, {0x08U, 1U | (1U << 2U)}}, {}));
     ASSERT_TRUE(rig.loop.runDueEvents(100U).events_executed == 1U);
     EXPECT_EQ(adcRead(rig.adc, 0x00U) & (1U << 8U), 0U) << "AWD2 ignores channels outside AWD2CR";
-    ASSERT_TRUE(rig.adc.write(0x30U, adc_word, 5U << 6U, {}));
-    ASSERT_TRUE(rig.adc.write(0x08U, adc_word, 1U | (1U << 2U), {}));
+    ASSERT_TRUE(writeWords(rig.adc, {{0x30U, 5U << 6U}, {0x08U, 1U | (1U << 2U)}}, {}));
     ASSERT_TRUE(rig.loop.runDueEvents(200U).events_executed == 1U);
     EXPECT_NE(adcRead(rig.adc, 0x00U) & (1U << 8U), 0U);
     EXPECT_EQ(adcRead(rig.adc, 0x00U) & (1U << 9U), 0U) << "AWD3 selected channel 6 was not converted";
@@ -644,12 +638,10 @@ TEST(AdcWatchdogTest, FlexibleWatchdogsUseChannelMasksAndInjectedScope) {
     ASSERT_TRUE(rig.adc.write(0x20U, adc_word, (200U << 16U) | 100U, {}));
     ASSERT_TRUE(rig.adc.write(0x0cU, adc_word,
         (1U << 24U) | (1U << 22U) | (4U << 26U) | (1U << 31U), {}));
-    ASSERT_TRUE(rig.adc.write(0x30U, adc_word, 4U << 6U, {}));
-    ASSERT_TRUE(rig.adc.write(0x08U, adc_word, 1U | (1U << 2U), {}));
+    ASSERT_TRUE(writeWords(rig.adc, {{0x30U, 4U << 6U}, {0x08U, 1U | (1U << 2U)}}, {}));
     ASSERT_TRUE(rig.loop.runDueEvents(300U).events_executed == 1U);
     EXPECT_EQ(adcRead(rig.adc, 0x00U) & (1U << 7U), 0U) << "AWD1EN is clear, so a regular channel-4 violation is not guarded";
-    ASSERT_TRUE(rig.adc.write(0x4cU, adc_word, 4U << 9U, {}));
-    ASSERT_TRUE(rig.adc.write(0x08U, adc_word, 1U | (1U << 3U), {}));
+    ASSERT_TRUE(writeWords(rig.adc, {{0x4cU, 4U << 9U}, {0x08U, 1U | (1U << 3U)}}, {}));
     ASSERT_TRUE(rig.loop.runDueEvents(400U).events_executed == 1U);
     EXPECT_NE(adcRead(rig.adc, 0x00U) & (1U << 7U), 0U) << "JAWD1EN guards injected conversions only";
 }
@@ -663,8 +655,7 @@ TEST(AdcOversamplingTest, RatioShiftAndTimingApplyToRegularResults) {
     });
     ASSERT_TRUE(rig.adc.write(0x30U, adc_word, 0U, {}));
     // ROVSE, OVSR=001 (4x), OVSS=2.
-    ASSERT_TRUE(rig.adc.write(0x10U, adc_word, 1U | (1U << 2U) | (2U << 5U), {}));
-    ASSERT_TRUE(rig.adc.write(0x08U, adc_word, 1U | (1U << 2U), {}));
+    ASSERT_TRUE(writeWords(rig.adc, {{0x10U, 1U | (1U << 2U) | (2U << 5U)}, {0x08U, 1U | (1U << 2U)}}, {}));
     ASSERT_TRUE(rig.loop.runDueEvents(399U).events_executed == 0U) << "four physical samples take four conversion periods";
     ASSERT_TRUE(rig.loop.runDueEvents(400U).events_executed == 1U);
     EXPECT_EQ(provider_calls, 4U);
@@ -710,8 +701,7 @@ TEST(AdcOversamplingTest, OffsetAndAlignmentApplyToRegularResults) {
     EXPECT_EQ(adcRead(rig.adc, 0x40U), 800U);
 
     // Left-align the same offset result in the 16-bit data register.
-    ASSERT_TRUE(rig.adc.write(0x0cU, adc_word, 1U << 15U, {}));
-    ASSERT_TRUE(rig.adc.write(0x08U, adc_word, 1U | (1U << 2U), {}));
+    ASSERT_TRUE(writeWords(rig.adc, {{0x0cU, 1U << 15U}, {0x08U, 1U | (1U << 2U)}}, {}));
     ASSERT_TRUE(rig.loop.runDueEvents(200U).events_executed == 1U);
     EXPECT_EQ(adcRead(rig.adc, 0x40U), 800U << 4U);
 
@@ -752,8 +742,7 @@ TEST(AdcInjectedTest, ClockRateChangeRescalesRemainingInjectedProgress) {
     fil::stm32g4::AdcPeripheral adc("ADC1", &loop);
     adc.setInputClockHz(16'000'000U);
     adc.setChannelValue(5U, 555U);
-    ASSERT_TRUE(adc.write(0x4cU, adc_word, 5U << 9U, {}));
-    ASSERT_TRUE(adc.write(0x08U, adc_word, 1U | (1U << 3U), {}));
+    ASSERT_TRUE(writeWords(adc, {{0x4cU, 5U << 9U}, {0x08U, 1U | (1U << 3U)}}, {}));
     ASSERT_TRUE(loop.advanceBy(400U).events_executed == 0U);
     adc.setInputClockHz(8'000'000U); // Remaining 538 ns doubles to 1076 ns.
     ASSERT_TRUE(loop.runDueEvents(1'475U).events_executed == 0U);
@@ -764,8 +753,7 @@ TEST(AdcInjectedTest, ClockRateChangeRescalesRemainingInjectedProgress) {
 TEST(AdcInjectedTest, ClockStopResumesInjectedSequenceProgress) {
     StandaloneAdc rig;
     rig.adc.setChannelValue(5U, 555U);
-    ASSERT_TRUE(rig.adc.write(0x4cU, adc_word, 5U << 9U, {}));
-    ASSERT_TRUE(rig.adc.write(0x08U, adc_word, 1U | (1U << 3U), {}));
+    ASSERT_TRUE(writeWords(rig.adc, {{0x4cU, 5U << 9U}, {0x08U, 1U | (1U << 3U)}}, {}));
     ASSERT_TRUE(rig.loop.advanceBy(40U).events_executed == 0U);
     rig.adc.setInputClockHz(0U);
     ASSERT_TRUE(rig.loop.advanceBy(1'000U).events_executed == 0U);
@@ -785,16 +773,13 @@ TEST(AdcQueueTest, JqdisResetQueueOverflowAndJqmEmpty) {
     EXPECT_EQ(adcRead(rig.adc, 0x0cU), 0x80000000U) << "CFGR.JQDIS resets to 1";
 
     // Enable the queue: the transition clears JSQR.
-    ASSERT_TRUE(rig.adc.write(0x4cU, adc_word, 5U << 9U, {}));
-    ASSERT_TRUE(rig.adc.write(0x0cU, adc_word, 0U, {}));
+    ASSERT_TRUE(writeWords(rig.adc, {{0x4cU, 5U << 9U}, {0x0cU, 0U}}, {}));
     EXPECT_EQ(adcRead(rig.adc, 0x4cU), 0U) << "JQDIS transition flushes JSQR";
 
     // P1: JEXTEN=01, JEXTSEL=2, JSQ1=5. P2 selects channel 6.
     const std::uint32_t p1 = (2U << 2U) | (1U << 7U) | (5U << 9U);
     const std::uint32_t p2 = (2U << 2U) | (1U << 7U) | (6U << 9U);
-    ASSERT_TRUE(rig.adc.write(0x4cU, adc_word, p1, {}));
-    ASSERT_TRUE(rig.adc.write(0x4cU, adc_word, p2, {}));
-    ASSERT_TRUE(rig.adc.write(0x4cU, adc_word, p1, {}));
+    ASSERT_TRUE(writeWords(rig.adc, {{0x4cU, p1}, {0x4cU, p2}, {0x4cU, p1}}, {}));
     EXPECT_EQ(adcRead(rig.adc, 0x4cU), p1) << "overflowing write is ignored";
     EXPECT_NE(adcRead(rig.adc, 0x00U) & (1U << 10U), 0U) << "JQOVF on queue overflow";
 
@@ -907,8 +892,7 @@ TEST(AdcFormatTest, SignedOffsetSixBitAlignmentAndOversamplingRounding) {
         });
         ASSERT_TRUE(rig.adc.write(0x30U, adc_word, 0U, {}));
         // ROVSE 2x, shift 1: (1 + 2) >> 1 rounds to 2.
-        ASSERT_TRUE(rig.adc.write(0x10U, adc_word, 1U | (1U << 5U), {}));
-        ASSERT_TRUE(rig.adc.write(0x08U, adc_word, 1U | (1U << 2U), {}));
+        ASSERT_TRUE(writeWords(rig.adc, {{0x10U, 1U | (1U << 5U)}, {0x08U, 1U | (1U << 2U)}}, {}));
         ASSERT_TRUE(rig.loop.runDueEvents(20U).events_executed == 1U);
         EXPECT_EQ(adcRead(rig.adc, 0x40U), 2U) << "oversampling rounds to nearest";
     }

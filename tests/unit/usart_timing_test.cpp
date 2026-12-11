@@ -1,5 +1,6 @@
 #include "fil/stm32g4/peripheral.hpp"
 
+#include "../mmio_support.hpp"
 #include <gtest/gtest.h>
 
 #include <array>
@@ -15,6 +16,7 @@
 // Conflicts are recorded in CONFLICTS.md.
 
 namespace {
+using fil::test::writeWords;
 constexpr auto byte = fil::mem::AccessSize::byte;
 constexpr auto word = fil::mem::AccessSize::word;
 constexpr fil::mem::AccessContext read_context{fil::mem::AccessType::data_read, 0};
@@ -60,15 +62,12 @@ void configure115200(fil::stm32g4::UsartPeripheral& uart) {
     // USARTDIV=1.0: BRR=0x0010 (mantissa 1, fraction 0) -> 1.8432 MHz / 16
     // = 115200 baud. RM0440 §40.8.5: BRR can only be written while UE=0.
     uart.setInputClockHz(1'843'200U);
-    ASSERT_TRUE(uart.write(brr, word, 16U, write_context));
-    ASSERT_TRUE(uart.write(cr1, word, ue | te | re, write_context));
+    ASSERT_TRUE(writeWords(uart, {{brr, 16U}, {cr1, ue | te | re}}));
 }
 
 void configureFifo115200(fil::stm32g4::UsartPeripheral& uart) {
     uart.setInputClockHz(1'843'200U);
-    ASSERT_TRUE(uart.write(brr, word, 16U, write_context));
-    ASSERT_TRUE(uart.write(cr1, word, fifo_enable | te | re, write_context));
-    ASSERT_TRUE(uart.write(cr1, word, ue | te | re | fifo_enable, write_context));
+    ASSERT_TRUE(writeWords(uart, {{brr, 16U}, {cr1, fifo_enable | te | re}, {cr1, ue | te | re | fifo_enable}}));
 }
 
 // Spec: RM0440 §40.5.1/§40.8.5: USARTDIV=BRR[15:4]+BRR[3:0]/16; with
@@ -342,8 +341,7 @@ TEST(UsartTimingTest, FifoModeReportsNotFullNotEmptyAndThresholdFlags) {
     fil::sim::EventLoop loop;
     fil::stm32g4::UsartPeripheral uart("USART1", &loop);
     uart.setInputClockHz(1'843'200U);
-    ASSERT_TRUE(uart.write(brr, word, 16U, write_context));
-    ASSERT_TRUE(uart.write(cr1, word, fifo_enable | te | re, write_context));
+    ASSERT_TRUE(writeWords(uart, {{brr, 16U}, {cr1, fifo_enable | te | re}}));
     EXPECT_EQ(uart.peekRegister(isr), 0x008004C0U) << "FIFO-enabled reset state: TC, TXFNF, TXFE and the idle-high CTS input";
     ASSERT_TRUE(uart.write(cr1, word, ue | te | re | fifo_enable, write_context));
     const fil::sim::SimTimeNs frame = uart.frameDurationNs();
@@ -422,8 +420,7 @@ TEST(UsartTimingTest, FifoTransmitThresholdDrivesTxftAndInterrupt) {
 TEST(UsartTimingTest, CtsToggleRaisesCtsifAndIcrClearsIt) {
     fil::sim::EventLoop loop;
     fil::stm32g4::UsartPeripheral uart("USART1", &loop);
-    ASSERT_TRUE(uart.write(cr1, word, ue | te | re, write_context));
-    ASSERT_TRUE(uart.write(0x08U, word, cts_enable | ctsie_enable, write_context));
+    ASSERT_TRUE(writeWords(uart, {{cr1, ue | te | re}, {0x08U, cts_enable | ctsie_enable}}));
     uart.setCts(false);
     EXPECT_NE(uart.peekRegister(isr) & ctsif_flag, 0U);
     EXPECT_TRUE(uart.irqLevel(0U)) << "CTSIE gates CTSIF onto the interrupt line";
@@ -436,21 +433,18 @@ TEST(UsartTimingTest, CtsToggleRaisesCtsifAndIcrClearsIt) {
 TEST(UsartTimingTest, PeieGatesParityAndEieGatesFramingErrors) {
     fil::sim::EventLoop loop;
     fil::stm32g4::UsartPeripheral uart("USART1", &loop);
-    ASSERT_TRUE(uart.write(cr1, word, ue | re | pe_interrupt, write_context));
-    ASSERT_TRUE(uart.write(icr, word, 0xffffffffU, write_context));
+    ASSERT_TRUE(writeWords(uart, {{cr1, ue | re | pe_interrupt}, {icr, 0xffffffffU}}));
 
     uart.injectRxWithError(0x11U, fil::stm32g4::UsartRxError::framing);
     EXPECT_FALSE(uart.irqLevel(0U)) << "PEIE must not gate a framing error";
     ASSERT_TRUE(uart.write(0x08U, word, eie_enable, write_context));
     EXPECT_TRUE(uart.irqLevel(0U)) << "EIE gates FE";
-    ASSERT_TRUE(uart.write(icr, word, fe_flag, write_context));
-    ASSERT_TRUE(uart.write(0x08U, word, 0U, write_context));
+    ASSERT_TRUE(writeWords(uart, {{icr, fe_flag}, {0x08U, 0U}}));
     EXPECT_FALSE(uart.irqLevel(0U));
 
     uart.injectRxWithError(0x22U, fil::stm32g4::UsartRxError::parity);
     EXPECT_TRUE(uart.irqLevel(0U)) << "PEIE gates PE";
-    ASSERT_TRUE(uart.write(cr1, word, ue | re, write_context));
-    ASSERT_TRUE(uart.write(0x08U, word, eie_enable, write_context));
+    ASSERT_TRUE(writeWords(uart, {{cr1, ue | re}, {0x08U, eie_enable}}));
     EXPECT_FALSE(uart.irqLevel(0U)) << "EIE must not gate a parity error";
 }
 

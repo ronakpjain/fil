@@ -1,10 +1,12 @@
 #include "fil/stm32g4/peripheral.hpp"
 
+#include "../mmio_support.hpp"
 #include <gtest/gtest.h>
 
 #include <cstdint>
 
 namespace {
+using fil::test::writeWords;
 constexpr fil::mem::AccessContext read_context{fil::mem::AccessType::data_read, 0};
 constexpr fil::mem::AccessContext write_context{fil::mem::AccessType::data_write, 0};
 constexpr auto word = fil::mem::AccessSize::word;
@@ -55,17 +57,13 @@ TEST(SyscfgFeaturesTest, Sram2ProtectionAndCcmEraseUseSpecKeySequence) {
     EXPECT_EQ(syscfg.sram2WriteProtection(), 0x5U) << "protection bits are set-only";
 
     // RM0440 §10.2.10: 0xCA alone does not unlock CCMER.
-    ASSERT_TRUE(syscfg.write(0x24U, word, 0xcaU, write_context));
-    ASSERT_TRUE(syscfg.write(0x18U, word, 1U, write_context));
+    ASSERT_TRUE(writeWords(syscfg, {{0x24U, 0xcaU}, {0x18U, 1U}}));
     EXPECT_EQ(syscfg.read(0x18U, word, read_context).value() & 1U, 0U);
     // Wrong second key re-locks.
-    ASSERT_TRUE(syscfg.write(0x24U, word, 0x12U, write_context));
-    ASSERT_TRUE(syscfg.write(0x18U, word, 1U, write_context));
+    ASSERT_TRUE(writeWords(syscfg, {{0x24U, 0x12U}, {0x18U, 1U}}));
     EXPECT_EQ(syscfg.read(0x18U, word, read_context).value() & 1U, 0U);
 
-    ASSERT_TRUE(syscfg.write(0x24U, word, 0xcaU, write_context));
-    ASSERT_TRUE(syscfg.write(0x24U, word, 0x53U, write_context));
-    ASSERT_TRUE(syscfg.write(0x18U, word, 1U, write_context));
+    ASSERT_TRUE(writeWords(syscfg, {{0x24U, 0xcaU}, {0x24U, 0x53U}, {0x18U, 1U}}));
     // The functional model completes the erase immediately: CCMER self-clears
     // and CCMBSY reads zero.
     EXPECT_EQ(syscfg.read(0x18U, word, read_context).value() & 0x3U, 0U);
