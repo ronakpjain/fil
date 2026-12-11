@@ -2,6 +2,7 @@
 
 #include "emit_aarch64.hpp"
 #include "emit_x86_64.hpp"
+#include "fil/common/little_endian.hpp"
 #include "fil/cpu/cortex_m4.hpp"
 #include "fil/cpu/decoder.hpp"
 #include "fil/mem/memory_bus.hpp"
@@ -35,24 +36,40 @@ constexpr std::uint32_t kMaxDispatchCodeSize = 1024U * 1024U; // 1 MB max Flash 
     return kind == InstrKind::nop || kind == InstrKind::wfi || kind == InstrKind::dmb || kind == InstrKind::dsb || kind == InstrKind::isb;
 }
 
-[[nodiscard]] bool isTerminator(const DecodedInstruction& d) noexcept {
-    return d.kind == InstrKind::b || d.kind == InstrKind::bl || d.kind == InstrKind::cbz || d.kind == InstrKind::cbnz
-        || d.kind == InstrKind::bx || d.kind == InstrKind::blx || (d.kind == InstrKind::pop && (d.register_list & (1U << 15U)) != 0U);
+[[nodiscard]] JitBlockEnd blockEnd(const DecodedInstruction& d) noexcept {
+    switch (d.kind) {
+    case InstrKind::b: return d.condition == Condition::al ? JitBlockEnd::jump : JitBlockEnd::conditional;
+    case InstrKind::bl: return JitBlockEnd::call;
+    case InstrKind::cbz:
+    case InstrKind::cbnz: return JitBlockEnd::conditional;
+    case InstrKind::bx:
+    case InstrKind::blx: return JitBlockEnd::indirect;
+    case InstrKind::pop:
+        if (d.register_list & (1U << 15U)) return JitBlockEnd::indirect;
+        break;
+    default: break;
+    }
+    return JitBlockEnd::fallthrough;
 }
 
-[[nodiscard]] std::uint16_t readHalfword(const std::span<const std::uint8_t> bytes,
-                                         const std::uint32_t offset) noexcept {
-    return static_cast<std::uint16_t>(
-        bytes[offset] | (static_cast<std::uint16_t>(bytes[offset + 1U]) << 8U));
-}
+struct CodeWindow {
+    std::span<const std::uint8_t> bytes;
+    std::uint32_t base;
 
-[[nodiscard]] std::uint32_t readWord(const std::span<const std::uint8_t> bytes,
-                                     const std::uint32_t offset) noexcept {
-    return static_cast<std::uint32_t>(bytes[offset])
-        | (static_cast<std::uint32_t>(bytes[offset + 1U]) << 8U)
-        | (static_cast<std::uint32_t>(bytes[offset + 2U]) << 16U)
-        | (static_cast<std::uint32_t>(bytes[offset + 3U]) << 24U);
-}
+    bool contains(std::uint32_t pc, std::uint32_t width) const noexcept {
+        return pc >= base && static_cast<std::uint64_t>(pc - base) + width <= bytes.size();
+    }
+
+    std::optional<DecodedInstruction> decode(std::uint32_t pc, std::uint8_t& size) const noexcept {
+        if ((pc & 1U) || !contains(pc, 2U)) return std::nullopt;
+        const auto offset = pc - base;
+        const auto first = readLittle<std::uint16_t>(bytes, offset);
+        size = is32BitThumbPrefix(first) ? 4U : 2U;
+        if (size == 2U) return decode16(first);
+        if (!contains(pc, size)) return std::nullopt;
+        return decode32(first, readLittle<std::uint16_t>(bytes, offset + 2U));
+    }
+};
 
 [[nodiscard]] std::uint32_t computeBranchTarget(const DecodedInstruction& d,
                                                 const std::uint32_t pc) noexcept {
@@ -63,35 +80,24 @@ constexpr std::uint32_t kMaxDispatchCodeSize = 1024U * 1024U; // 1 MB max Flash 
 // Discover reachable basic blocks via BFS from entry_pc and split at interior branch targets.
 std::vector<JitBasicBlock> buildBlocks(
     const std::span<const std::uint8_t> code, const std::uint32_t code_base, const std::uint32_t entry_pc, const std::uint32_t seq_stall ) {
-    const auto inCode = [&](const std::uint32_t pc, const std::uint32_t width) noexcept {
-        return pc >= code_base && static_cast<std::uint64_t>(pc - code_base) + width <= code.size();
-    };
-    const auto decodeAt = [&](const std::uint32_t pc, JitBlockOp& out) -> bool {
-        if ((pc & 1U) != 0U || !inCode(pc, 2U)) return false;
-        const auto off = pc - code_base;
-        const auto first = readHalfword(code, off);
-        const bool wide = is32BitThumbPrefix(first);
-        const std::uint8_t size = wide ? 4U : 2U;
-        if (!inCode(pc, size)) return false;
-        const auto decoded = wide ? decode32(first, readHalfword(code, off + 2U)) : decode16(first);
-        if (!decoded || !NativeJit::supportsInstruction(*decoded)) return false;
+    const CodeWindow window{code, code_base};
+    const auto prepare = [&](std::uint32_t pc, const DecodedInstruction& instruction, JitBlockOp& out) {
+        if (!NativeJit::supportsInstruction(instruction)) return false;
 #if defined(FIL_NATIVE_JIT_X86_64)
-        if (!x86_64::canEmit(*decoded)) return false;
+        if (!x86_64::canEmit(instruction)) return false;
 #endif
-        out = {};
-        out.decoded = *decoded;
+        out.decoded = instruction;
         out.pc = pc;
-        out.size = size;
-        out.base_cycles = basePipelineCycles(*decoded);
-        out.taken_penalty = takenBranchPenalty(decoded->kind);
-        if (decoded->kind == InstrKind::ldr && decoded->rn == 15U) {
+        out.base_cycles = basePipelineCycles(instruction);
+        out.taken_penalty = takenBranchPenalty(instruction.kind);
+        if (instruction.kind == InstrKind::ldr && instruction.rn == 15U) {
             // Native stores cannot modify executable windows. Checked writes
             // that do invalidate this region through the execution generation.
             const std::uint32_t base_pc = (pc + 4U) & ~3U;
-            const std::uint32_t addr = decoded->add ? base_pc + decoded->imm : base_pc - decoded->imm;
-            if (!inCode(addr, 4U)) return false;
+            const std::uint32_t addr = instruction.add ? base_pc + instruction.imm : base_pc - instruction.imm;
+            if (!window.contains(addr, 4U)) return false;
             out.is_literal_load = true;
-            out.literal_value = readWord(code, addr - code_base);
+            out.literal_value = readLittle<std::uint32_t>(code, addr - code_base);
         }
         return true;
     };
@@ -100,7 +106,7 @@ std::vector<JitBasicBlock> buildBlocks(
     std::unordered_set<std::uint32_t> leaders;
     std::deque<std::uint32_t> worklist;
     const auto enqueue = [&](const std::uint32_t pc) {
-        if ((pc & 1U) != 0U || !inCode(pc, 2U) || leaders.size() >= kMaxBlocksPerRegion) return;
+        if ((pc & 1U) != 0U || !window.contains(pc, 2U) || leaders.size() >= kMaxBlocksPerRegion) return;
         if (leaders.insert(pc).second) worklist.push_back(pc);
     };
     enqueue(entry_pc);
@@ -112,29 +118,20 @@ std::vector<JitBasicBlock> buildBlocks(
         for (std::size_t step = 0U; step < kMaxOpsPerBlock; ++step) {
             if (!visited.insert(pc).second) break;
             JitBlockOp op;
-            if (!decodeAt(pc, op)) {
-                if ((pc & 1U) == 0U && inCode(pc, 2U)) {
-                    const auto first = readHalfword(code, pc - code_base);
-                    const bool wide = is32BitThumbPrefix(first);
-                    const std::uint8_t size = wide ? 4U : 2U;
-                    if (inCode(pc, size)) {
-                        const auto raw_dec = wide ? decode32(first, readHalfword(code, pc - code_base + 2U)) : decode16(first);
-                        if (raw_dec && !isTerminator(*raw_dec) && raw_dec->kind != InstrKind::tbb && raw_dec->kind != InstrKind::tbh
-                            && raw_dec->kind != InstrKind::bkpt && raw_dec->kind != InstrKind::svc) {
-                            enqueue(pc + size);
-                        }
-                    }
-                }
+            const auto d = window.decode(pc, op.size);
+            if (!d) break;
+            const auto end = blockEnd(*d);
+            const auto next = pc + op.size;
+            if (!prepare(pc, *d, op)) {
+                // Resume discovery beyond unsupported straight-line instructions.
+                if (end == JitBlockEnd::fallthrough && d->kind != InstrKind::tbb && d->kind != InstrKind::tbh
+                    && d->kind != InstrKind::bkpt && d->kind != InstrKind::svc) enqueue(next);
                 break;
             }
-            const std::uint32_t next = pc + op.size;
-            const auto& d = op.decoded;
-            if (isTerminator(d)) {
-                if (d.kind == InstrKind::b || d.kind == InstrKind::bl || d.kind == InstrKind::cbz || d.kind == InstrKind::cbnz) {
-                    const std::uint32_t target = computeBranchTarget(d, pc);
-                    enqueue(target);
-                    if (d.kind != InstrKind::b || d.condition != Condition::al) enqueue(next);
-                } else if (d.kind == InstrKind::blx) { enqueue(next); }
+            if (end != JitBlockEnd::fallthrough) {
+                if (end != JitBlockEnd::indirect) enqueue(computeBranchTarget(*d, pc));
+                if (end == JitBlockEnd::conditional || end == JitBlockEnd::call || d->kind == InstrKind::blx)
+                    enqueue(next);
                 break;
             }
             pc = next;
@@ -158,23 +155,17 @@ std::vector<JitBasicBlock> buildBlocks(
         while (blk.ops.size() < kMaxOpsPerBlock) {
             if (!blk.ops.empty() && pc_to_block.contains(pc)) { blk.end = JitBlockEnd::fallthrough; break; }
             JitBlockOp op;
-            if (!decodeAt(pc, op)) { blk.end = JitBlockEnd::fallback; break; }
-            blk.ops.push_back(op);
-            pc += op.size;
-            const auto& d = op.decoded;
-            if (isTerminator(d)) {
-                if (d.kind == InstrKind::b) {
-                    blk.target_pc = computeBranchTarget(d, op.pc);
-                    blk.end = d.condition == Condition::al ? JitBlockEnd::jump : JitBlockEnd::conditional;
-                } else if (d.kind == InstrKind::bl) {
-                    blk.target_pc = computeBranchTarget(d, op.pc);
-                    blk.end = JitBlockEnd::call;
-                } else if (d.kind == InstrKind::cbz || d.kind == InstrKind::cbnz) {
-                    blk.target_pc = computeBranchTarget(d, op.pc);
-                    blk.end = JitBlockEnd::conditional;
-                } else { blk.end = JitBlockEnd::indirect; }
+            const auto d = window.decode(pc, op.size);
+            if (!d || !prepare(pc, *d, op)) {
+                blk.end = JitBlockEnd::fallback;
                 break;
             }
+            blk.ops.push_back(op);
+            pc += op.size;
+            blk.end = blockEnd(*d);
+            if (blk.end == JitBlockEnd::fallthrough) continue;
+            if (blk.end != JitBlockEnd::indirect) blk.target_pc = computeBranchTarget(*d, op.pc);
+            break;
         }
         blk.end_pc = pc;
 
@@ -511,16 +502,11 @@ bool NativeJit::isPureIdleLoop(
     if ((pc & 1U) != 0U) return false;
     mem::MemoryBus::DirectReadWindow win;
     if (!memory.directFetchWindow(pc, win)) return false;
-    const std::span<const std::uint8_t> code(win.bytes, win.size);
+    const CodeWindow window{{win.bytes, win.size}, win.begin};
     std::uint32_t cur = pc;
     for (std::size_t step = 0U; step < 16U; ++step) {
-        if (cur < win.begin || static_cast<std::uint64_t>(cur - win.begin) + 2U > win.size) return false;
-        const std::uint32_t off = cur - win.begin;
-        const std::uint16_t first = readHalfword(code, off);
-        const bool wide = is32BitThumbPrefix(first);
-        const std::uint8_t sz = wide ? 4U : 2U;
-        if (static_cast<std::uint64_t>(off) + sz > win.size) return false;
-        const auto d = wide ? decode32(first, readHalfword(code, off + 2U)) : decode16(first);
+        std::uint8_t sz;
+        const auto d = window.decode(cur, sz);
         if (!d) return false;
         if (d->kind == InstrKind::b && d->condition == Condition::al) { return computeBranchTarget(*d, cur) == pc; }
         if (!isPureNoopKind(d->kind)) return false;
