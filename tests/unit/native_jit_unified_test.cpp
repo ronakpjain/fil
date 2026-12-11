@@ -150,6 +150,20 @@ void expectIdentical(
     EXPECT_EQ(got.cpu->state().instruction_address, ref.cpu->state().instruction_address);
 }
 
+RunTotals runToFallback(Machine& native, std::uint64_t budget, std::uint64_t expected, std::uint32_t last_offset,
+                        std::uint32_t end_offset, std::uint32_t seq_stall, std::uint32_t nonseq_stall) {
+    NativeJit jit;
+    const auto result = jit.execute(native.cpu->state(), native.bus, budget, 10000U, 1U, seq_stall, nonseq_stall,
+                                    false, 0U);
+    EXPECT_EQ(result.reason, NativeExitReason::fallback);
+    EXPECT_EQ(result.instructions, expected);
+    EXPECT_EQ(result.last_instr_addr, kFlashBase + last_offset);
+    EXPECT_EQ(result.last_fetch_end, kFlashBase + end_offset);
+    EXPECT_EQ(native.cpu->state().r[15], kFlashBase + end_offset);
+    EXPECT_EQ(jit.stats().instructions, expected);
+    return {result.instructions, result.cycles, true, result.last_fetch_end};
+}
+
 TEST(NativeJitUnifiedTest, NonExecutableBackingRequiresCheckedFetch) {
     Machine machine({});
     auto& cpu = *machine.cpu;
@@ -453,15 +467,7 @@ TEST(NativeJitUnifiedTest, ActiveRamArithmeticLoopRetiresNatively) {
 
     Machine native(code);
     prepare(native);
-    NativeJit jit;
-    const auto result = jit.execute(
-        native.cpu->state(), native.bus, 200U, 10000U, 1U, 0U, 1U, false, 0U);
-    EXPECT_EQ(result.reason, NativeExitReason::fallback);
-    EXPECT_EQ(result.instructions, kNative);
-    EXPECT_EQ(result.last_instr_addr, kFlashBase + 0x08U);
-    EXPECT_EQ(result.last_fetch_end, kFlashBase + 0x0AU);
-    EXPECT_EQ(native.cpu->state().r[15], kFlashBase + 0x0AU);
-    EXPECT_EQ(jit.stats().instructions, kNative);
+    const auto native_totals = runToFallback(native, 200U, kNative, 0x08U, 0x0AU, 0U, 1U);
     EXPECT_EQ(native.cpu->state().xpsr & 0xF0000000U, 0x60000000U); // Z=1, C=1
     const auto word = native.bus.read32(kData, {});
     ASSERT_TRUE(static_cast<bool>(word));
@@ -470,8 +476,6 @@ TEST(NativeJitUnifiedTest, ActiveRamArithmeticLoopRetiresNatively) {
     Machine ref(code);
     prepare(ref);
     const auto ref_totals = runInterpreter(ref, kNative, 10000U, 0U, 1U);
-    const RunTotals native_totals{
-        result.instructions, result.cycles, true, result.last_fetch_end};
     expectIdentical(ref, ref_totals, native, native_totals);
 }
 
@@ -508,14 +512,7 @@ TEST(NativeJitUnifiedTest, NarrowWideAndShiftedScalarAccessesRetireNatively) {
         SCOPED_TRACE(base);
         Machine native(code, with_ccm);
         prepare(native, base);
-        NativeJit jit;
-        const auto result = jit.execute(
-            native.cpu->state(), native.bus, 100U, 10000U, 1U, 0U, 1U, false, 0U);
-        EXPECT_EQ(result.reason, NativeExitReason::fallback);
-        EXPECT_EQ(result.instructions, kNative);
-        EXPECT_EQ(result.last_instr_addr, kFlashBase + 0x1CU);
-        EXPECT_EQ(result.last_fetch_end, kFlashBase + 0x20U);
-        EXPECT_EQ(jit.stats().instructions, kNative);
+        const auto native_totals = runToFallback(native, 100U, kNative, 0x1CU, 0x20U, 0U, 1U);
         EXPECT_EQ(native.cpu->state().r[2], 0xC3U);
         EXPECT_EQ(native.cpu->state().r[4], 0xA5C3U);
         EXPECT_EQ(native.cpu->state().r[8], 0xFFFFFFC3U);
@@ -526,8 +523,6 @@ TEST(NativeJitUnifiedTest, NarrowWideAndShiftedScalarAccessesRetireNatively) {
         Machine ref(code, with_ccm);
         prepare(ref, base);
         const auto ref_totals = runInterpreter(ref, kNative, 10000U, 0U, 1U);
-        const RunTotals native_totals{
-            result.instructions, result.cycles, true, result.last_fetch_end};
         expectIdentical(ref, ref_totals, native, native_totals);
         const auto byte = native.bus.read8(base, {});
         const auto half = native.bus.read16(base + 2U, {});
@@ -706,15 +701,7 @@ TEST(NativeJitUnifiedTest, PushPopRoundTripHitsHighRegistersAndSpRelativeSlots) 
         Machine native(code), ref(code);
         prepare(native);
         prepare(ref);
-        NativeJit jit;
-        const auto result = jit.execute(
-            native.cpu->state(), native.bus, 100U, 10000U, 1U, seq_s, nonseq_s, false, 0U);
-        EXPECT_EQ(result.reason, NativeExitReason::fallback);
-        EXPECT_EQ(result.instructions, kNative);
-        EXPECT_EQ(result.last_instr_addr, kFlashBase + 0x14U);
-        EXPECT_EQ(result.last_fetch_end, kFlashBase + 0x18U);
-        EXPECT_EQ(native.cpu->state().r[15], kFlashBase + 0x18U);
-        EXPECT_EQ(jit.stats().instructions, kNative);
+        const auto native_totals = runToFallback(native, 100U, kNative, 0x14U, 0x18U, seq_s, nonseq_s);
         EXPECT_EQ(native.cpu->state().r[3], 0x33U);
         EXPECT_EQ(native.cpu->state().r[4], 0x44U);
         EXPECT_EQ(native.cpu->state().r[8], kHigh8); // reloaded from stack
@@ -733,8 +720,6 @@ TEST(NativeJitUnifiedTest, PushPopRoundTripHitsHighRegistersAndSpRelativeSlots) 
         EXPECT_EQ(slot3.value(), kLr);
 
         const auto ref_totals = runInterpreter(ref, kNative, 10000U, seq_s, nonseq_s);
-        const RunTotals native_totals{
-            result.instructions, result.cycles, true, result.last_fetch_end};
         expectIdentical(ref, ref_totals, native, native_totals);
     }
 }
@@ -768,15 +753,7 @@ TEST(NativeJitUnifiedTest, LdmStmWritebackOnOffMatchesInterpreter) {
     };
     prepare(native);
     prepare(ref);
-    NativeJit jit;
-    const auto result = jit.execute(
-        native.cpu->state(), native.bus, 100U, 10000U, 1U, 0U, 1U, false, 0U);
-    EXPECT_EQ(result.reason, NativeExitReason::fallback);
-    EXPECT_EQ(result.instructions, kNative);
-    EXPECT_EQ(result.last_instr_addr, kFlashBase + 0x16U);
-    EXPECT_EQ(result.last_fetch_end, kFlashBase + 0x1AU);
-    EXPECT_EQ(native.cpu->state().r[15], kFlashBase + 0x1AU);
-    EXPECT_EQ(jit.stats().instructions, kNative);
+    const auto native_totals = runToFallback(native, 100U, kNative, 0x16U, 0x1AU, 0U, 1U);
     // Writeback tracks the start address for DB forms: r0 ends at base - 12.
     EXPECT_EQ(native.cpu->state().r[0], kBase - 12U);
     EXPECT_EQ(native.cpu->state().r[4], 0x11111111U);
@@ -789,8 +766,6 @@ TEST(NativeJitUnifiedTest, LdmStmWritebackOnOffMatchesInterpreter) {
     EXPECT_EQ(ia_slot.value(), 0x11111111U);
 
     const auto ref_totals = runInterpreter(ref, kNative, 10000U, 0U, 1U);
-    const RunTotals native_totals{
-        result.instructions, result.cycles, true, result.last_fetch_end};
     expectIdentical(ref, ref_totals, native, native_totals);
 }
 
@@ -823,15 +798,7 @@ TEST(NativeJitUnifiedTest, PopPcCallReturnCrossesBlWithExactCycles) {
         Machine native(code), ref(code);
         prepare(native);
         prepare(ref);
-        NativeJit jit;
-        const auto result = jit.execute(
-            native.cpu->state(), native.bus, 100U, 10000U, 1U, seq_s, nonseq_s, false, 0U);
-        EXPECT_EQ(result.reason, NativeExitReason::fallback);
-        EXPECT_EQ(result.instructions, kNative);
-        EXPECT_EQ(result.last_instr_addr, kFlashBase + 0x06U);
-        EXPECT_EQ(result.last_fetch_end, kFlashBase + 0x08U);
-        EXPECT_EQ(native.cpu->state().r[15], kFlashBase + 0x08U);
-        EXPECT_EQ(jit.stats().instructions, kNative);
+        const auto native_totals = runToFallback(native, 100U, kNative, 0x06U, 0x08U, seq_s, nonseq_s);
         EXPECT_EQ(native.cpu->state().r[1], 6U);
         EXPECT_EQ(native.cpu->state().r[2], 0x77U);
         EXPECT_EQ(native.cpu->state().r[3], 0x33U);
@@ -841,8 +808,6 @@ TEST(NativeJitUnifiedTest, PopPcCallReturnCrossesBlWithExactCycles) {
         EXPECT_EQ(native.cpu->state().msp, kSp);
 
         const auto ref_totals = runInterpreter(ref, kNative, 10000U, seq_s, nonseq_s);
-        const RunTotals native_totals{
-            result.instructions, result.cycles, true, result.last_fetch_end};
         expectIdentical(ref, ref_totals, native, native_totals);
     }
 }
