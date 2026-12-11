@@ -70,17 +70,6 @@ bool parityBit(
     return even ? ((ones & 1U) != 0U) : ((ones & 1U) == 0U);
 }
 
-template <class Fn>
-void scheduleGated(
-    sim::ScheduledEvent& ev, const sim::SimTimeNs at_ns, const sim::SimTimeNs now, const bool clock_enabled, sim::EventLoop* const loop,
-    sim::SimTimeNs& deadline, sim::SimTimeNs& remaining, bool& paused, Fn&& fn ) {
-    deadline = at_ns;
-    if (!clock_enabled || loop == nullptr) { remaining = at_ns > now ? at_ns - now : 0U; paused = true; ev.cancel(); return; }
-    static_cast<void>(ev.scheduleAt(at_ns, [&ev, cb = std::forward<Fn>(fn)]() mutable {
-        ev.retireInvocation();
-        cb();
-    }));
-}
 } // namespace
 
 UsartPeripheral::UsartPeripheral(
@@ -349,11 +338,10 @@ void UsartPeripheral::storeRegister(
 }
 
 void UsartPeripheral::onReset() {
-    cancelIdle();
+    idle_event_.reset();
     cancelTimedTx();
     rx_event_.cancel();
     rx_line_event_.cancel();
-    tx_line_event_.cancel();
     rx_queue_.clear();
     rx_scheduled_.clear();
     tx_queue_.clear();
@@ -361,8 +349,7 @@ void UsartPeripheral::onReset() {
     cts_high_ = tx_line_level_ = true;
     rts_asserted_ = rx_line_active_ = false;
     next_rx_error_ = UsartRxError::none;
-    idle_paused_ = tx_paused_ = tx_line_paused_ = rx_paused_ = rx_line_paused_ = false;
-    idle_remaining_ns_ = tx_remaining_ns_ = tx_line_remaining_ns_ = 0U;
+    rx_paused_ = rx_line_paused_ = false;
     rx_line_data_ = rx_line_sample_ = 0U;
     setRegister(isr, tc_flag | txe_flag);
     updateRts();
@@ -467,27 +454,17 @@ void UsartPeripheral::signalDmaRequests() {
 }
 
 void UsartPeripheral::scheduleIdle() {
-    cancelIdle();
+    idle_event_.cancelPending();
     if (!clock_enabled_ || eventLoop() == nullptr || rx_queue_.empty()) return;
     armIdle(currentTime() + idle_gap_ns_);
 }
 
 void UsartPeripheral::armIdle(const sim::SimTimeNs deadline_ns) {
-    idle_deadline_ns_ = deadline_ns;
-    const sim::EventId id = idle_event_.scheduleAt(deadline_ns, [this]() {
-        idle_event_.retireInvocation();
-        idle_state_ = IdleLineState::disarmed;
+    idle_event_.arm(deadline_ns, [this] {
         setRegister(isr, registerValue(isr) | idle_flag);
         traceEvent("uart_idle");
         signalInterruptIfEnabled();
     });
-    idle_state_ = id != 0U ? IdleLineState::armed : IdleLineState::disarmed;
-}
-
-void UsartPeripheral::cancelIdle() noexcept {
-    if (idle_state_ != IdleLineState::armed) return;
-    idle_event_.cancel();
-    idle_state_ = IdleLineState::disarmed;
 }
 
 void UsartPeripheral::beginTimedTx(const std::uint8_t byte, const sim::SimTimeNs now) {
@@ -523,8 +500,7 @@ void UsartPeripheral::beginTimedBreak(const sim::SimTimeNs now) {
 }
 
 void UsartPeripheral::scheduleTx(const std::uint64_t at_ns) {
-    scheduleGated(tx_event_, at_ns, currentTime(), clock_enabled_, eventLoop(),
-        tx_deadline_ns_, tx_remaining_ns_, tx_paused_, [this]() { completeTimedTx(currentTime()); });
+    scheduleGated(tx_event_, at_ns, clock_enabled_, [this] { completeTimedTx(currentTime()); });
 }
 
 void UsartPeripheral::completeTimedTx(const sim::SimTimeNs now) {
@@ -532,7 +508,7 @@ void UsartPeripheral::completeTimedTx(const sim::SimTimeNs now) {
     if (tx_break_active_) traceEvent("uart_break_tx");
     else emitTxByte(tx_shift_byte_, now);
     tx_shift_active_ = tx_break_active_ = false;
-    tx_line_event_.cancel();
+    tx_line_event_.cancelPending();
     tx_line_level_ = true;
     if (tx_line_callback_) tx_line_callback_(true, now);
     if (break_pending_) { break_pending_ = false; beginTimedBreak(now); return; }
@@ -559,40 +535,28 @@ void UsartPeripheral::startNextTimedTx(const sim::SimTimeNs now) {
 }
 
 void UsartPeripheral::cancelTimedTx() noexcept {
-    tx_event_.cancel();
-    tx_line_event_.cancel();
-    tx_paused_ = tx_line_paused_ = tx_shift_active_ = false;
+    tx_event_.reset();
+    tx_line_event_.reset();
+    tx_shift_active_ = false;
 }
 
 void UsartPeripheral::pauseTimedClock(const sim::SimTimeNs now) {
-    const auto pause_rem = [now](sim::ScheduledEvent& ev, const sim::SimTimeNs dl,
-                                 sim::SimTimeNs& rem, bool& paused) {
-        if (!ev.pending()) return;
-        rem = dl > now ? dl - now : 0U;
-        ev.cancel();
-        paused = true;
-    };
     const auto pause_at = [now](sim::ScheduledEvent& ev, sim::SimTimeNs& start, bool& paused) {
         if (!ev.pending()) return;
         start = now;
         ev.cancel();
         paused = true;
     };
-    pause_rem(tx_event_, tx_deadline_ns_, tx_remaining_ns_, tx_paused_);
-    pause_rem(tx_line_event_, tx_line_deadline_ns_, tx_line_remaining_ns_, tx_line_paused_);
+    tx_event_.pause(now);
+    tx_line_event_.pause(now);
     pause_at(rx_event_, rx_pause_start_ns_, rx_paused_);
     pause_at(rx_line_event_, rx_line_pause_start_ns_, rx_line_paused_);
-    if (idle_state_ == IdleLineState::armed) {
-        idle_remaining_ns_ = idle_deadline_ns_ > now ? idle_deadline_ns_ - now : 0U;
-        idle_event_.cancel();
-        idle_state_ = IdleLineState::disarmed;
-        idle_paused_ = true;
-    }
+    idle_event_.pause(now);
 }
 
 void UsartPeripheral::resumeTimedClock(const sim::SimTimeNs now) {
-    if (tx_paused_) { tx_paused_ = false; scheduleTx(now + tx_remaining_ns_); }
-    if (tx_line_paused_) { tx_line_paused_ = false; scheduleTxLine(now + tx_line_remaining_ns_); }
+    if (const auto at = tx_event_.resumeDeadline(now)) scheduleTx(*at);
+    if (const auto at = tx_line_event_.resumeDeadline(now)) scheduleTxLine(*at);
     if (rx_paused_) {
         const sim::SimTimeNs delta = now - rx_pause_start_ns_;
         for (TimedRxByte& b : rx_scheduled_) b.arrival_ns += delta;
@@ -607,7 +571,7 @@ void UsartPeripheral::resumeTimedClock(const sim::SimTimeNs now) {
                 + ((static_cast<std::uint64_t>(rx_line_sample_) * 2U + 1U) * bitDurationNs()) / 2U);
         }
     }
-    if (idle_paused_) { idle_paused_ = false; armIdle(now + idle_remaining_ns_); }
+    if (const auto at = idle_event_.resumeDeadline(now)) armIdle(*at);
     if (!tx_shift_active_ && !tx_queue_.empty()) startNextTimedTx(now);
 }
 
@@ -639,8 +603,7 @@ void UsartPeripheral::publishTxLine(const sim::SimTimeNs now) {
 }
 
 void UsartPeripheral::scheduleTxLine(const std::uint64_t at_ns) {
-    scheduleGated(tx_line_event_, at_ns, currentTime(), clock_enabled_, eventLoop(),
-        tx_line_deadline_ns_, tx_line_remaining_ns_, tx_line_paused_, [this]() { txLineEvent(currentTime()); });
+    scheduleGated(tx_line_event_, at_ns, clock_enabled_, [this] { txLineEvent(currentTime()); });
 }
 
 void UsartPeripheral::txLineEvent(const sim::SimTimeNs now) {

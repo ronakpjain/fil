@@ -124,14 +124,12 @@ void SpiPeripheral::setClockEnabled(const bool enabled) {
     clock_enabled_ = enabled;
     const sim::SimTimeNs now = currentTime();
     if (enabled) {
-        if (edge_paused_) { frame_start_ns_ += now - pause_start_ns_; edge_paused_ = false; scheduleEdge(now + edge_remaining_ns_); }
+        if (const auto at = transfer_event_.resumeDeadline(now)) {
+            frame_start_ns_ += now - pause_start_ns_;
+            scheduleEdge(*at);
+        }
         if (!shift_active_ && !tx_frames_.empty()) startNextFrame(now);
-    } else if (transfer_event_.pending()) {
-        edge_remaining_ns_ = edge_deadline_ns_ > now ? edge_deadline_ns_ - now : 0U;
-        pause_start_ns_ = now;
-        edge_paused_ = true;
-        transfer_event_.cancel();
-    }
+    } else if (transfer_event_.pause(now)) pause_start_ns_ = now;
     signalRequests();
 }
 
@@ -262,19 +260,11 @@ void SpiPeripheral::startNextFrame(const sim::SimTimeNs now) {
 }
 
 void SpiPeripheral::scheduleEdge(const std::uint64_t at_ns) {
-    edge_deadline_ns_ = at_ns;
     if (!clock_enabled_ || eventLoop() == nullptr) {
         const sim::SimTimeNs now = currentTime();
-        edge_remaining_ns_ = at_ns > now ? at_ns - now : 0U;
-        if (!edge_paused_) pause_start_ns_ = now;
-        edge_paused_ = true;
-        transfer_event_.cancel();
-        return;
-    }
-    static_cast<void>(transfer_event_.scheduleAt(at_ns, [this]() {
-        transfer_event_.retireInvocation();
-        edgeEvent(currentTime());
-    }));
+        if (!transfer_event_.paused()) pause_start_ns_ = now;
+        transfer_event_.defer(at_ns, now);
+    } else transfer_event_.arm(at_ns, [this] { edgeEvent(currentTime()); });
 }
 
 void SpiPeripheral::edgeEvent(const sim::SimTimeNs now) {
@@ -333,9 +323,8 @@ void SpiPeripheral::completeFrame(const sim::SimTimeNs now) {
 }
 
 void SpiPeripheral::cancelFrame() noexcept {
-    transfer_event_.cancel();
-    edge_paused_ = shift_active_ = false;
-    edge_remaining_ns_ = 0U;
+    transfer_event_.reset();
+    shift_active_ = false;
     shift_tx_.clear();
     shift_rx_.clear();
     shift_response_.clear();

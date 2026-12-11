@@ -196,6 +196,25 @@ protected:
     void traceEvent(std::string type, std::vector<sim::TraceField> fields = {});
     void setInterruptLevel(std::uint32_t line, bool asserted);
 
+    /** A peripheral deadline freezes while its clock is gated, including zero remaining delay. */
+    class GatedEvent {
+    public:
+        explicit GatedEvent(sim::EventLoop* loop) : event_(loop) {}
+        void arm(sim::SimTimeNs at, sim::EventCallback callback);
+        void defer(sim::SimTimeNs at, sim::SimTimeNs now) noexcept;
+        bool pause(sim::SimTimeNs now) noexcept;
+        [[nodiscard]] bool paused() const noexcept { return remaining_.has_value(); }
+        [[nodiscard]] std::optional<sim::SimTimeNs> resumeDeadline(sim::SimTimeNs now) noexcept;
+        void cancelPending() noexcept { event_.cancel(); }
+        void reset() noexcept { event_.cancel(); remaining_.reset(); }
+
+    private:
+        sim::ScheduledEvent event_;
+        sim::SimTimeNs deadline_{};
+        std::optional<sim::SimTimeNs> remaining_;
+    };
+    void scheduleGated(GatedEvent& event, sim::SimTimeNs at, bool enabled, sim::EventCallback callback);
+
 private:
     [[nodiscard]] mem::BusFault accessFault(
         std::uint32_t offset, mem::AccessSize size, const mem::AccessContext& context, std::string message ) const;
@@ -961,11 +980,6 @@ protected:
     void onReset() override;
 
 private:
-    /** @brief Explicit idle-line detector state for the receive path. */
-    enum class IdleLineState : std::uint8_t {
-        disarmed, ///< No idle-line completion event is scheduled.
-        armed,    ///< An idle-line completion event is scheduled.
-    };
     /** @brief One scripted receiver byte with its serial arrival deadline. */
     struct TimedRxByte {
         sim::SimTimeNs arrival_ns{0};
@@ -980,7 +994,6 @@ private:
     void signalInterruptIfEnabled();
     void signalDmaRequests();
     void scheduleIdle();
-    void cancelIdle() noexcept;
 
     [[nodiscard]] std::uint32_t dataBits() const noexcept;
     [[nodiscard]] std::uint32_t stopTenths() const noexcept;
@@ -1020,13 +1033,12 @@ private:
     RtsCallback rts_callback_;
     bool dma_suppress_{false};
     sim::SimTimeNs idle_gap_ns_{1000000};
-    sim::ScheduledEvent idle_event_;
-    IdleLineState idle_state_{IdleLineState::disarmed};
+    GatedEvent idle_event_;
 
     std::uint64_t input_clock_hz_{16'000'000U};
     bool clock_enabled_{true};
     std::optional<bool> timing_override_;
-    sim::ScheduledEvent tx_event_;
+    GatedEvent tx_event_;
     sim::ScheduledEvent rx_event_;
     bool tx_shift_active_{false};
     bool tx_break_active_{false};
@@ -1037,23 +1049,14 @@ private:
     UsartRxError next_rx_error_{UsartRxError::none};
 
     // Clock-gate pause bookkeeping.
-    sim::SimTimeNs idle_deadline_ns_{0};
-    sim::SimTimeNs idle_remaining_ns_{0};
-    bool idle_paused_{false};
-    sim::SimTimeNs tx_deadline_ns_{0};
-    sim::SimTimeNs tx_remaining_ns_{0};
-    bool tx_paused_{false};
     sim::SimTimeNs rx_pause_start_ns_{0};
     bool rx_paused_{false};
 
     // TX pin waveform.
     LineCallback tx_line_callback_;
-    sim::ScheduledEvent tx_line_event_;
+    GatedEvent tx_line_event_;
     sim::SimTimeNs tx_frame_start_ns_{0};
     sim::SimTimeNs tx_frame_duration_ns_{0};
-    sim::SimTimeNs tx_line_deadline_ns_{0};
-    sim::SimTimeNs tx_line_remaining_ns_{0};
-    bool tx_line_paused_{false};
     std::uint32_t tx_line_boundary_{0};
     bool tx_line_level_{true};
 
@@ -1669,16 +1672,13 @@ private:
     bool clock_enabled_{true};
     std::optional<bool> timing_override_;
     std::uint32_t fifo_depth_{4U};
-    sim::ScheduledEvent transfer_event_;
+    GatedEvent transfer_event_;
     bool shift_active_{false};
     bool nss_asserted_{false};
     bool external_nss_high_{true};
     bool sck_level_{false};
     sim::SimTimeNs frame_start_ns_{0};
-    sim::SimTimeNs edge_deadline_ns_{0};
-    sim::SimTimeNs edge_remaining_ns_{0};
     sim::SimTimeNs pause_start_ns_{0};
-    bool edge_paused_{false};
     std::uint32_t shift_edge_{0};
     std::uint32_t sample_bit_{0};
     std::uint32_t tx_crc_{0};
@@ -1766,7 +1766,6 @@ private:
 
     void startTransaction(bool read, std::uint16_t address, bool ten_bit, bool autoend, bool reload);
     void scheduleEvent(std::uint64_t at_ns);
-    void armEvent(std::uint64_t at_ns);
     void pausePhaseClock(sim::SimTimeNs now);
     void resumePhaseClock(sim::SimTimeNs now);
     void processDeadline(sim::SimTimeNs now);
@@ -1788,10 +1787,7 @@ private:
 
     std::uint64_t input_clock_hz_{16'000'000U};
     bool clock_enabled_{true};
-    sim::ScheduledEvent event_;
-    sim::SimTimeNs event_deadline_ns_{0};
-    sim::SimTimeNs event_remaining_ns_{0};
-    bool event_paused_{false};
+    GatedEvent event_;
     State state_{State::idle};
     bool configured_target_{false};
     std::uint16_t target_address_{0};

@@ -189,6 +189,35 @@ void RegisterPeripheral::setRegister(const std::uint32_t word_offset, const std:
 std::uint32_t RegisterPeripheral::registerValue(const std::uint32_t word_offset) const noexcept { return validRegisterOffset(word_offset) ? registers_[word_offset / 4U] : 0U; }
 sim::SimTimeNs RegisterPeripheral::currentTime() const noexcept { return event_loop_ == nullptr ? 0U : event_loop_->now(); }
 
+void RegisterPeripheral::GatedEvent::arm(sim::SimTimeNs at, sim::EventCallback callback) {
+    deadline_ = at;
+    static_cast<void>(event_.scheduleAt(at, std::move(callback)));
+}
+
+void RegisterPeripheral::scheduleGated(GatedEvent& event, sim::SimTimeNs at, bool enabled,
+                                       sim::EventCallback callback) {
+    if (enabled && eventLoop()) event.arm(at, std::move(callback));
+    else event.defer(at, currentTime());
+}
+
+void RegisterPeripheral::GatedEvent::defer(sim::SimTimeNs at, sim::SimTimeNs now) noexcept {
+    remaining_ = at > now ? at - now : 0U;
+    event_.cancel();
+}
+
+bool RegisterPeripheral::GatedEvent::pause(sim::SimTimeNs now) noexcept {
+    if (!event_.pending()) return false;
+    defer(deadline_, now);
+    return true;
+}
+
+std::optional<sim::SimTimeNs> RegisterPeripheral::GatedEvent::resumeDeadline(sim::SimTimeNs now) noexcept {
+    if (!remaining_) return std::nullopt;
+    const auto at = now + *remaining_;
+    remaining_.reset();
+    return at;
+}
+
 void RegisterPeripheral::setInterruptLevel(const std::uint32_t line, const bool asserted) {
     if (line >= interrupt_levels_.size() || interrupt_levels_[line] == asserted) return;
     interrupt_levels_[line] = asserted;

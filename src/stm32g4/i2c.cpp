@@ -56,13 +56,8 @@ void I2cPeripheral::setClockEnabled(const bool enabled) {
     if (clock_enabled_ == enabled) return;
     clock_enabled_ = enabled;
     const sim::SimTimeNs now = currentTime();
-    if (enabled) {
-        if (event_paused_) { event_paused_ = false; armEvent(now + event_remaining_ns_); }
-    } else if (event_.pending()) {
-        event_remaining_ns_ = event_deadline_ns_ > now ? event_deadline_ns_ - now : 0U;
-        event_paused_ = true;
-        event_.cancel();
-    }
+    if (!enabled) event_.pause(now);
+    else if (const auto at = event_.resumeDeadline(now); at && eventLoop()) scheduleEvent(*at);
     updateStatus();
     signalInterrupts();
     signalDmaRequests();
@@ -131,8 +126,7 @@ void I2cPeripheral::storeRegister(
                         retain_transactions_, current_address_, write_buffer_, currentTime());
                 }
                 traceEvent("i2c_repeated_start", {{"address", std::to_string(current_address_)}});
-                event_.cancel();
-                event_paused_ = false;
+                event_.reset();
                 pending_read_.clear();
                 stop_pending_ = nack_pending_ = target_nack_ = false;
                 stretch_remaining_ns_ = 0U;
@@ -189,9 +183,8 @@ void I2cPeripheral::storeRegister(
 }
 
 void I2cPeripheral::onReset() {
-    event_.cancel();
-    event_paused_ = false;
-    event_remaining_ns_ = stretch_remaining_ns_ = 0U;
+    event_.reset();
+    stretch_remaining_ns_ = 0U;
     state_ = State::idle;
     current_read_ = current_ten_bit_ = autoend_ = reload_ = false;
     stop_pending_ = nack_pending_ = target_nack_ = false;
@@ -223,24 +216,7 @@ void I2cPeripheral::startTransaction(
 }
 
 void I2cPeripheral::scheduleEvent(const std::uint64_t at_ns) {
-    event_deadline_ns_ = at_ns;
-    if (!clock_enabled_ || eventLoop() == nullptr) {
-        const sim::SimTimeNs now = currentTime();
-        event_remaining_ns_ = at_ns > now ? at_ns - now : 0U;
-        event_paused_ = true;
-        event_.cancel();
-        return;
-    }
-    armEvent(at_ns);
-}
-
-void I2cPeripheral::armEvent(const std::uint64_t at_ns) {
-    event_deadline_ns_ = at_ns;
-    if (eventLoop() == nullptr) return;
-    static_cast<void>(event_.scheduleAt(at_ns, [this]() {
-        event_.retireInvocation();
-        processDeadline(currentTime());
-    }));
+    scheduleGated(event_, at_ns, clock_enabled_, [this] { processDeadline(currentTime()); });
 }
 
 void I2cPeripheral::processDeadline(const sim::SimTimeNs now) {
