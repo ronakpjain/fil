@@ -1,4 +1,5 @@
 #include "serve_protocol.hpp"
+#include "fil/common/little_endian.hpp"
 
 #include "fil/cli/network_protocol.hpp"
 #include "fil/devices/can_bus.hpp"
@@ -60,24 +61,15 @@ bool validUtf8(const std::string_view text) noexcept {
 
 class BinaryPayloadWriter {
 public:
-    void u8(const std::uint8_t value) { bytes_.push_back(value); }
-
-    void u16(const std::uint16_t value) {
-        u8(static_cast<std::uint8_t>(value & 0xffU));
-        u8(static_cast<std::uint8_t>((value >> 8U) & 0xffU));
-    }
-
-    void u32(const std::uint32_t value) {
-        for (std::uint32_t index = 0U; index < 4U; ++index) { u8(static_cast<std::uint8_t>((value >> (index * 8U)) & 0xffU)); }
-    }
-
-    void u64(const std::uint64_t value) {
-        for (std::uint32_t index = 0U; index < 8U; ++index) { u8(static_cast<std::uint8_t>((value >> (index * 8U)) & 0xffU)); }
+    template <std::unsigned_integral T> void number(T value) {
+        const auto offset = bytes_.size();
+        bytes_.resize(offset + sizeof(T));
+        writeLittle(bytes_, offset, value);
     }
 
     void string(const std::string_view value) {
         if (value.size() > std::numeric_limits<std::uint16_t>::max() || !validUtf8(value)) { valid_ = false; return; }
-        u16(static_cast<std::uint16_t>(value.size()));
+        number(static_cast<std::uint16_t>(value.size()));
         bytes_.insert(bytes_.end(), value.begin(), value.end());
     }
 
@@ -96,34 +88,16 @@ class BinaryPayloadReader {
 public:
     explicit BinaryPayloadReader(const std::span<const std::uint8_t> bytes) : bytes_(bytes) {}
 
-    bool u8(std::uint8_t& value) { if (remaining() < 1U) return false; value = bytes_[position_++]; return true; }
-
-    bool u16(std::uint16_t& value) {
-        std::uint8_t low = 0U;
-        std::uint8_t high = 0U;
-        if (!u8(low) || !u8(high)) return false;
-        value = static_cast<std::uint16_t>(low)
-            | static_cast<std::uint16_t>(static_cast<std::uint16_t>(high) << 8U);
-        return true;
-    }
-
-    bool u32(std::uint32_t& value) {
-        if (remaining() < 4U) return false;
-        value = 0U;
-        for (std::uint32_t index = 0U; index < 4U; ++index) { value |= static_cast<std::uint32_t>(bytes_[position_++]) << (index * 8U); }
-        return true;
-    }
-
-    bool u64(std::uint64_t& value) {
-        if (remaining() < 8U) return false;
-        value = 0U;
-        for (std::uint32_t index = 0U; index < 8U; ++index) { value |= static_cast<std::uint64_t>(bytes_[position_++]) << (index * 8U); }
+    template <std::unsigned_integral T> bool number(T& value) {
+        if (remaining() < sizeof(T)) return false;
+        value = readLittle<T>(bytes_, position_);
+        position_ += sizeof(T);
         return true;
     }
 
     bool string(std::string& value) {
         std::uint16_t length = 0U;
-        if (!u16(length) || remaining() < length) return false;
+        if (!number(length) || remaining() < length) return false;
         const auto* const data = reinterpret_cast<const char*>(bytes_.data() + position_);
         value.assign(data, length);
         position_ += length;
@@ -164,8 +138,8 @@ bool writeProtocolFrame(
 bool writeProtocolReply(
     std::ostream& out, const std::uint32_t request_id, const ProtocolReplyStatus status, const std::uint64_t time_ns, const std::string_view message ) {
     BinaryPayloadWriter payload;
-    payload.u16(static_cast<std::uint16_t>(status));
-    payload.u64(time_ns);
+    payload.number(static_cast<std::uint16_t>(status));
+    payload.number<std::uint64_t>(time_ns);
     payload.string(message);
     return writeProtocolFrame(out, network_protocol::MessageKind::reply, request_id,
                               std::move(payload));
@@ -176,19 +150,19 @@ bool writeProtocolHello(
     std::ostream& out, const std::string_view network_name, const sim::World& world ) {
     BinaryPayloadWriter hello;
     hello.string(network_name);
-    hello.u32(static_cast<std::uint32_t>(world.boardCount()));
-    hello.u32(static_cast<std::uint32_t>(world.canBusCount()));
+    hello.number(static_cast<std::uint32_t>(world.boardCount()));
+    hello.number(static_cast<std::uint32_t>(world.canBusCount()));
     return writeProtocolFrame(out, network_protocol::MessageKind::hello, 0U, std::move(hello));
 }
 
 bool writeProtocolTrace(std::ostream& out, const sim::TraceRecord& record) {
     if (record.fields.size() > std::numeric_limits<std::uint16_t>::max()) return false;
     BinaryPayloadWriter payload;
-    payload.u64(record.time_ns);
-    payload.u64(record.sequence);
+    payload.number<std::uint64_t>(record.time_ns);
+    payload.number<std::uint64_t>(record.sequence);
     payload.string(record.source);
     payload.string(record.type);
-    payload.u16(static_cast<std::uint16_t>(record.fields.size()));
+    payload.number(static_cast<std::uint16_t>(record.fields.size()));
     for (const auto& [key, value] : record.fields) { payload.string(key); payload.string(value); }
     return writeProtocolFrame(out, network_protocol::MessageKind::trace, 0U,
                               std::move(payload));
@@ -197,154 +171,115 @@ bool writeProtocolTrace(std::ostream& out, const sim::TraceRecord& record) {
 bool writeProtocolEnd(
     std::ostream& out, const std::uint64_t time_ns, const ProtocolEndReason reason, const ExitCode exit_code, const std::string_view message ) {
     BinaryPayloadWriter payload;
-    payload.u64(time_ns);
-    payload.u8(static_cast<std::uint8_t>(reason));
-    payload.u8(static_cast<std::uint8_t>(exit_code));
+    payload.number<std::uint64_t>(time_ns);
+    payload.number(static_cast<std::uint8_t>(reason));
+    payload.number(static_cast<std::uint8_t>(exit_code));
     payload.string(message);
     return writeProtocolFrame(out, network_protocol::MessageKind::end, 0U,
                               std::move(payload));
 }
 
-ProtocolRequestOutcome handleProtocolRequest(
-    const network_protocol::Frame& request, sim::World& world, std::ostream& out, std::ostream& err, const bool& trace_output_failed ) {
-    ProtocolReplyStatus status = ProtocolReplyStatus::ok;
-    std::string message;
-    bool stop_after_reply = false;
+ProtocolRequestOutcome handleProtocolRequest(const network_protocol::Frame& request, sim::World& world,
+                                             std::ostream& out, std::ostream& err, const bool& trace_output_failed) {
+    using Kind = network_protocol::MessageKind;
+    using Status = ProtocolReplyStatus;
+    using Outcome = ProtocolRequestOutcome;
+    const auto reply = [&](Status status = Status::ok, std::string_view message = {}) {
+        if (status != Status::ok) err << "fil: serve request " << request.request_id << ": " << message << '\n';
+        if (trace_output_failed ||
+            !writeProtocolReply(out, request.request_id, status, world.eventLoop().now(), message))
+            return Outcome::output_failed;
+        return status == Status::ok && request.kind == Kind::stop ? Outcome::stop_session : Outcome::continue_session;
+    };
+    const auto send = [&](Kind kind, BinaryPayloadWriter payload) {
+        return !trace_output_failed && writeProtocolFrame(out, kind, request.request_id, std::move(payload))
+                   ? Outcome::continue_session : Outcome::output_failed;
+    };
+
+    if (request.request_id == 0U)
+        return reply(Status::invalid_request, "request ID zero is reserved for server messages");
     BinaryPayloadReader payload(request.payload);
-
-    if (request.request_id == 0U) {
-        status = ProtocolReplyStatus::invalid_request;
-        message = "request ID zero is reserved for server messages";
-    } else if (request.kind == network_protocol::MessageKind::can_inject) {
+    switch (request.kind) {
+    case Kind::can_inject: {
         std::string bus_name;
-        std::uint32_t id = 0U;
-        std::uint8_t flags = 0U;
-        std::uint8_t data_length = 0U;
+        devices::CanFrame frame;
+        std::uint8_t flags, length;
         std::span<const std::uint8_t> data;
-        if (!payload.string(bus_name) || !payload.u32(id) || !payload.u8(flags)
-            || !payload.u8(data_length) || !payload.raw(data_length, data) || !payload.finished() || (flags & 0xf8U) != 0U) {
-            status = ProtocolReplyStatus::invalid_request;
-            message = "malformed CAN_INJECT payload";
-        } else {
-            const auto dlc = devices::lengthToDlc(data_length);
-            if (!dlc || devices::dlcToLength(*dlc) != data_length) {
-                status = ProtocolReplyStatus::invalid_request;
-                message = "CAN data length must be 0..8, 12, 16, 20, 24, 32, 48, or 64";
-            } else {
-                devices::CanFrame frame;
-                frame.id = id;
-                frame.extended = (flags & 0x01U) != 0U;
-                frame.fd = (flags & 0x02U) != 0U;
-                frame.brs = (flags & 0x04U) != 0U;
-                frame.dlc = *dlc;
-                std::copy(data.begin(), data.end(), frame.data.begin());
-                const auto valid = devices::validate(frame);
-                if (!valid) {
-                    status = ProtocolReplyStatus::invalid_request;
-                    message = valid.error().message;
-                } else if (devices::VirtualCanBus* bus = world.canBus(bus_name);
-                           bus == nullptr) {
-                    status = ProtocolReplyStatus::unknown_target;
-                    message = "CAN_INJECT names an undeclared bus";
-                } else {
-                    const auto injected = bus->inject(frame, world.eventLoop().now());
-                    if (!injected) {
-                        status = injected.error().message == "CAN transmit queue full" ? ProtocolReplyStatus::queue_full : ProtocolReplyStatus::invalid_request;
-                        message = injected.error().message;
-                    }
-                }
-            }
-        }
-    } else if (request.kind == network_protocol::MessageKind::adc_set) {
-        std::string board_name;
-        std::string instance_name;
-        std::uint8_t channel = 0U;
-        std::uint16_t value = 0U;
-        if (!payload.string(board_name) || !payload.string(instance_name)
-            || !payload.u8(channel) || !payload.u16(value) || !payload.finished() || channel > 19U || value > 4095U) {
-            status = ProtocolReplyStatus::invalid_request;
-            message = "malformed ADC_SET payload or value out of range";
-        } else if (sim::Board* board = world.board(board_name); board == nullptr) {
-            status = ProtocolReplyStatus::unknown_target;
-            message = "ADC_SET names an unknown board";
-        } else if (stm32g4::AdcPeripheral* adc = board->peripherals().adc(instance_name);
-                   adc == nullptr) {
-            status = ProtocolReplyStatus::unknown_target;
-            message = "ADC_SET names an unknown ADC instance";
-        } else { adc->setChannelValue(channel, value); }
-    } else if (request.kind == network_protocol::MessageKind::gpio_set) {
-        std::string board_name;
-        std::string port_name;
-        std::uint8_t pin = 0U;
-        std::uint8_t action = 0U;
-        if (!payload.string(board_name) || !payload.string(port_name)
-            || !payload.u8(pin) || !payload.u8(action) || !payload.finished() || pin > 15U || action > 2U) {
-            status = ProtocolReplyStatus::invalid_request;
-            message = "malformed GPIO_SET payload or value out of range";
-        } else if (sim::Board* board = world.board(board_name); board == nullptr) {
-            status = ProtocolReplyStatus::unknown_target;
-            message = "GPIO_SET names an unknown board";
-        } else if (stm32g4::GpioPeripheral* port = board->peripherals().gpio(port_name);
-                   port == nullptr) {
-            status = ProtocolReplyStatus::unknown_target;
-            message = "GPIO_SET names an unknown GPIO port";
-        } else if (action == 2U) {
-            port->releaseInput(pin);
-        } else { port->setInput(pin, action == 1U); }
-    } else if (request.kind == network_protocol::MessageKind::gpio_read) {
-        std::string board_name;
-        std::string port_name;
-        if (!payload.string(board_name) || !payload.string(port_name) || !payload.finished()) {
-            status = ProtocolReplyStatus::invalid_request;
-            message = "malformed GPIO_READ payload";
-        } else if (sim::Board* board = world.board(board_name); board == nullptr) {
-            status = ProtocolReplyStatus::unknown_target;
-            message = "GPIO_READ names an unknown board";
-        } else if (const auto* port = board->peripherals().gpio(port_name); port == nullptr) {
-            status = ProtocolReplyStatus::unknown_target;
-            message = "GPIO_READ names an unknown GPIO port";
-        } else {
-            const auto state = port->pinState();
-            BinaryPayloadWriter reply;
-            reply.u64(world.eventLoop().now());
-            reply.u32(state.modes);
-            reply.u16(state.input_levels);
-            reply.u16(state.output_latch);
-            reply.u16(state.external_mask);
-            return !trace_output_failed && writeProtocolFrame(
-                out, network_protocol::MessageKind::gpio_state, request.request_id, std::move(reply))
-                ? ProtocolRequestOutcome::continue_session : ProtocolRequestOutcome::output_failed;
-        }
-    } else if (request.kind == network_protocol::MessageKind::stop) {
-        if (!payload.finished()) {
-            status = ProtocolReplyStatus::invalid_request;
-            message = "STOP payload must be empty";
-        } else { stop_after_reply = true; }
-    } else if (request.kind == network_protocol::MessageKind::describe) {
-        if (!payload.finished()) {
-            status = ProtocolReplyStatus::invalid_request;
-            message = "DESCRIBE payload must be empty";
-        } else {
-            BinaryPayloadWriter targets;
-            targets.u32(static_cast<std::uint32_t>(world.boardCount()));
-            for (const auto name : world.boardNames()) targets.string(name);
-            targets.u32(static_cast<std::uint32_t>(world.canBusCount()));
-            for (const auto& bus : world.config().buses) targets.string(bus.name);
-            if (targets.valid()) {
-                return !trace_output_failed && writeProtocolFrame(
-                    out, network_protocol::MessageKind::targets, request.request_id, std::move(targets))
-                    ? ProtocolRequestOutcome::continue_session : ProtocolRequestOutcome::output_failed;
-            }
-            status = ProtocolReplyStatus::invalid_request;
-            message = "target list cannot fit in one frame";
-        }
-    } else { status = ProtocolReplyStatus::unsupported_message; message = "unsupported client message kind"; }
-
-    if (status != ProtocolReplyStatus::ok) { err << "fil: serve request " << request.request_id << ": " << message << '\n'; }
-    if (trace_output_failed || !writeProtocolReply(
-            out, request.request_id, status, world.eventLoop().now(), message)) {
-        return ProtocolRequestOutcome::output_failed;
+        if (!payload.string(bus_name) || !payload.number(frame.id) || !payload.number(flags) ||
+            !payload.number(length) || !payload.raw(length, data) || !payload.finished() || (flags & 0xf8U) != 0U)
+            return reply(Status::invalid_request, "malformed CAN_INJECT payload");
+        const auto dlc = devices::lengthToDlc(length);
+        if (!dlc || devices::dlcToLength(*dlc) != length)
+            return reply(Status::invalid_request, "CAN data length must be 0..8, 12, 16, 20, 24, 32, 48, or 64");
+        frame.extended = (flags & 0x01U) != 0U;
+        frame.fd = (flags & 0x02U) != 0U;
+        frame.brs = (flags & 0x04U) != 0U;
+        frame.dlc = *dlc;
+        std::copy(data.begin(), data.end(), frame.data.begin());
+        if (const auto valid = devices::validate(frame); !valid)
+            return reply(Status::invalid_request, valid.error().message);
+        auto* bus = world.canBus(bus_name);
+        if (!bus) return reply(Status::unknown_target, "CAN_INJECT names an undeclared bus");
+        const auto injected = bus->inject(frame, world.eventLoop().now());
+        if (injected) return reply();
+        const auto& message = injected.error().message;
+        return reply(message == "CAN transmit queue full" ? Status::queue_full : Status::invalid_request, message);
     }
-    return stop_after_reply ? ProtocolRequestOutcome::stop_session : ProtocolRequestOutcome::continue_session;
+    case Kind::adc_set:
+    case Kind::gpio_set:
+    case Kind::gpio_read: {
+        const bool adc = request.kind == Kind::adc_set;
+        const bool read = request.kind == Kind::gpio_read;
+        const std::string command = adc ? "ADC_SET" : read ? "GPIO_READ" : "GPIO_SET";
+        std::string board_name, device_name;
+        std::uint8_t index = 0, action = 0;
+        std::uint16_t value = 0;
+        bool valid = payload.string(board_name) && payload.string(device_name);
+        if (valid && adc) valid = payload.number(index) && payload.number(value) && index <= 19U && value <= 4095U;
+        if (valid && request.kind == Kind::gpio_set)
+            valid = payload.number(index) && payload.number(action) && index <= 15U && action <= 2U;
+        if (!valid || !payload.finished()) {
+            const auto suffix = read ? " payload" : " payload or value out of range";
+            return reply(Status::invalid_request, "malformed " + command + suffix);
+        }
+        auto* board = world.board(board_name);
+        if (!board) return reply(Status::unknown_target, command + " names an unknown board");
+        if (adc) {
+            auto* instance = board->peripherals().adc(device_name);
+            if (!instance) return reply(Status::unknown_target, "ADC_SET names an unknown ADC instance");
+            instance->setChannelValue(index, value);
+            return reply();
+        }
+        auto* port = board->peripherals().gpio(device_name);
+        if (!port) return reply(Status::unknown_target, command + " names an unknown GPIO port");
+        if (!read) {
+            if (action == 2U) port->releaseInput(index);
+            else port->setInput(index, action == 1U);
+            return reply();
+        }
+        const auto state = port->pinState();
+        BinaryPayloadWriter snapshot;
+        snapshot.number<std::uint64_t>(world.eventLoop().now());
+        snapshot.number<std::uint32_t>(state.modes);
+        snapshot.number<std::uint16_t>(state.input_levels);
+        snapshot.number<std::uint16_t>(state.output_latch);
+        snapshot.number<std::uint16_t>(state.external_mask);
+        return send(Kind::gpio_state, std::move(snapshot));
+    }
+    case Kind::stop:
+        if (!payload.finished()) return reply(Status::invalid_request, "STOP payload must be empty");
+        return reply();
+    case Kind::describe: {
+        if (!payload.finished()) return reply(Status::invalid_request, "DESCRIBE payload must be empty");
+        BinaryPayloadWriter targets;
+        targets.number(static_cast<std::uint32_t>(world.boardCount()));
+        for (const auto name : world.boardNames()) targets.string(name);
+        targets.number(static_cast<std::uint32_t>(world.canBusCount()));
+        for (const auto& bus : world.config().buses) targets.string(bus.name);
+        if (!targets.valid()) return reply(Status::invalid_request, "target list cannot fit in one frame");
+        return send(Kind::targets, std::move(targets));
+    }
+    default: return reply(Status::unsupported_message, "unsupported client message kind");
+    }
 }
 } // namespace fil::cli::detail

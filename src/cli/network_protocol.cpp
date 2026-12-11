@@ -1,6 +1,7 @@
 #include "fil/cli/network_protocol.hpp"
 
 #include "fil/common/error.hpp"
+#include "fil/common/little_endian.hpp"
 
 #include <algorithm>
 #include <array>
@@ -12,29 +13,6 @@
 namespace fil::cli::network_protocol {
 namespace {
 constexpr std::array<std::uint8_t, 4U> magic{'F', 'I', 'L', 'N'};
-
-std::uint16_t readU16(const std::span<const std::uint8_t> bytes, const std::size_t offset) {
-    return static_cast<std::uint16_t>(bytes[offset])
-        | static_cast<std::uint16_t>(static_cast<std::uint16_t>(bytes[offset + 1U]) << 8U);
-}
-
-std::uint32_t readU32(const std::span<const std::uint8_t> bytes, const std::size_t offset) {
-    return static_cast<std::uint32_t>(bytes[offset])
-        | (static_cast<std::uint32_t>(bytes[offset + 1U]) << 8U)
-        | (static_cast<std::uint32_t>(bytes[offset + 2U]) << 16U)
-        | (static_cast<std::uint32_t>(bytes[offset + 3U]) << 24U);
-}
-
-void writeU16(std::span<std::uint8_t> bytes, const std::size_t offset, const std::uint16_t value) {
-    bytes[offset] = static_cast<std::uint8_t>(value & 0xffU);
-    bytes[offset + 1U] = static_cast<std::uint8_t>((value >> 8U) & 0xffU);
-}
-
-void writeU32(std::span<std::uint8_t> bytes, const std::size_t offset, const std::uint32_t value) {
-    for (std::uint32_t index = 0U; index < 4U; ++index) {
-        bytes[offset + index] = static_cast<std::uint8_t>((value >> (index * 8U)) & 0xffU);
-    }
-}
 
 Error parseError(std::string message) { return Error{ErrorCategory::parse, std::move(message), std::nullopt}; }
 } // namespace
@@ -51,13 +29,12 @@ Result<std::optional<Frame>> FrameDecoder::next() {
         if (bytes_.size() < header_size) return std::optional<Frame>{};
 
         const std::span<const std::uint8_t> view{bytes_};
-        for (std::size_t index = 0U; index < magic.size(); ++index) {
-            if (view[index] != magic[index]) return parseError("invalid stdio protocol magic");
-        }
+        if (!std::ranges::equal(view.first(magic.size()), magic)) return parseError("invalid stdio protocol magic");
         if (view[4U] != protocol_version) return parseError("unsupported stdio protocol version");
-        if (readU16(view, 6U) != 0U) { return parseError("stdio protocol flags must be zero in version 1"); }
+        if (readLittle<std::uint16_t>(view, 6U) != 0U)
+            return parseError("stdio protocol flags must be zero in version 1");
 
-        payload_size_ = readU32(view, 8U);
+        payload_size_ = readLittle<std::uint32_t>(view, 8U);
         if (payload_size_ > maximum_payload_size) { return parseError("stdio protocol payload exceeds the 64 KiB limit"); }
         phase_ = Phase::payload;
         [[fallthrough]];
@@ -68,7 +45,7 @@ Result<std::optional<Frame>> FrameDecoder::next() {
 
         Frame frame;
         frame.kind = static_cast<MessageKind>(bytes_[5U]);
-        frame.request_id = readU32(bytes_, 12U);
+        frame.request_id = readLittle<std::uint32_t>(bytes_, 12U);
         frame.payload.assign(
             bytes_.begin() + static_cast<std::ptrdiff_t>(header_size), bytes_.begin() + static_cast<std::ptrdiff_t>(frame_size) );
         bytes_.erase(bytes_.begin(), bytes_.begin() + static_cast<std::ptrdiff_t>(frame_size));
@@ -81,13 +58,8 @@ Result<std::optional<Frame>> FrameDecoder::next() {
 }
 
 Result<void> FrameDecoder::finish() const {
-    switch (phase_) {
-    case Phase::header:
-        if (!bytes_.empty()) return parseError("truncated stdio protocol frame at end of input");
-        return {};
-    case Phase::payload:
+    if (phase_ == Phase::payload || !bytes_.empty())
         return parseError("truncated stdio protocol frame at end of input");
-    }
     return {};
 }
 
@@ -100,9 +72,9 @@ Result<void> writeFrame(std::ostream& output, const Frame& frame) {
     std::copy(magic.begin(), magic.end(), header.begin());
     header[4U] = protocol_version;
     header[5U] = static_cast<std::uint8_t>(frame.kind);
-    writeU16(header, 6U, 0U);
-    writeU32(header, 8U, static_cast<std::uint32_t>(frame.payload.size()));
-    writeU32(header, 12U, frame.request_id);
+    writeLittle<std::uint16_t>(header, 6U, 0U);
+    writeLittle<std::uint32_t>(header, 8U, static_cast<std::uint32_t>(frame.payload.size()));
+    writeLittle<std::uint32_t>(header, 12U, frame.request_id);
 
     output.write(reinterpret_cast<const char*>(header.data()),
                  static_cast<std::streamsize>(header.size()));
