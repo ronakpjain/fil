@@ -27,17 +27,6 @@ SimTimeNs cycleTimeQuotient(const std::uint64_t numerator, const std::uint64_t f
     }
 }
 
-struct AccessWatchGuard {
-    mem::MemoryBus& memory;
-    bool previous;
-    AccessWatchGuard(mem::MemoryBus& bus, const bool enabled) : memory(bus), previous(bus.accessWatchLogEnabled()) {
-        memory.setAccessWatchLog(enabled);
-    }
-    ~AccessWatchGuard() { memory.setAccessWatchLog(previous); }
-    AccessWatchGuard(const AccessWatchGuard&) = delete;
-    AccessWatchGuard& operator=(const AccessWatchGuard&) = delete;
-};
-
 Error runtimeError(std::string message) { return Error{ErrorCategory::runtime, std::move(message), std::nullopt}; }
 } // namespace
 
@@ -261,6 +250,22 @@ bool Board::boundaryWorkPending() const noexcept {
     return system_->hasTakablePending(state.primask, state.basepri, state.faultmask);
 }
 
+/** @brief Debugger stop message for the current PC, if it hits the selected stop set. */
+std::optional<std::string> Board::debugStopMessage(const BoardRunOptions& run) const {
+    const auto pc = cpu_->state().r[15];
+    if (run.stop_address && pc == (*run.stop_address & ~1U)) { return "target address reached at " + hex32(pc); }
+    if (std::find(run.breakpoints.begin(), run.breakpoints.end(), pc) != run.breakpoints.end()) {
+        return "breakpoint address reached at " + hex32(pc);
+    }
+    return std::nullopt;
+}
+
+void Board::stopAtWatchpoint(BoardRunResult& result, const WatchpointStop& hit) {
+    result.reason = BoardStopReason::watchpoint;
+    result.watchpoint = hit;
+    result.message = "watchpoint hit at " + hex32(hit.address) + (hit.write ? " (write)" : " (read)");
+}
+
 std::optional<WatchpointStop> Board::watchpointHit(
     const std::span<const Watchpoint> watchpoints, const std::span<const mem::MemoryBus::AccessWatchEntry> accesses ) const {
     for (const auto& access : accesses) {
@@ -335,8 +340,10 @@ std::optional<Board::BoundaryStop> Board::settleInstructionBoundarySlow() {
     return std::nullopt;
 }
 
-std::optional<Board::ProvenLoop> Board::observeLoopBoundary(
-    const cpu::FastStepResult& step, const std::uint64_t logical_instructions, const std::uint64_t logical_cycles ) {
+std::optional<Board::ProvenLoop> Board::detectSpin(
+    const cpu::FastStepResult& step, const BoardRunResult& run, SpinProgress& progress, std::uint64_t threshold) {
+    const auto logical_instructions = run.instructions;
+    const auto logical_cycles = run.cycles;
     const std::uint32_t boundary_pc = cpu_->state().r[15];
     if (step.reason != cpu::StopReason::step_complete || step.suppress_loop_observation || boundary_pc > step.instruction_address) {
         return std::nullopt;
@@ -353,6 +360,9 @@ std::optional<Board::ProvenLoop> Board::observeLoopBoundary(
             boundary_pc, logical_instructions - obs.instructions, logical_cycles - obs.cycles};
         obs.instructions = logical_instructions;
         obs.cycles = logical_cycles;
+        if (progress.pc != boundary_pc) progress = {boundary_pc, 0U};
+        progress.instructions += loop.instructions_per_iteration;
+        if (progress.instructions < threshold) return std::nullopt;
         return loop;
     }
     obs.valid = true;
@@ -430,8 +440,7 @@ BoardRunResult Board::run(const BoardRunOptions& options) {
     static_cast<void>(exclusive_execution);
     BoardRunResult aggregate;
     aggregate.reason = BoardStopReason::instruction_budget;
-    std::optional<std::uint32_t> proven_spin_pc;
-    std::uint64_t proven_spin_instructions = 0U;
+    SpinProgress spin;
     peripherals_->setAdcDecimation(options.adc_decimation);
     const SimTimeNs deadline = options.duration_ns == 0U ? 0U : saturatingAdd(event_loop_->now(), options.duration_ns);
     const auto limit_time = deadline == 0U ? std::nullopt : std::optional<SimTimeNs>{deadline};
@@ -455,16 +464,9 @@ BoardRunResult Board::run(const BoardRunOptions& options) {
                 break;
             }
         }
-        const std::uint32_t pc = cpu_->state().r[15];
-        if (options.stop_address && pc == (*options.stop_address & ~1U)) {
+        if (auto message = debugStopMessage(options)) {
             aggregate.reason = BoardStopReason::target_reached;
-            aggregate.message = "target address reached at " + hex32(pc);
-            break;
-        }
-        if (std::find(options.breakpoints.begin(), options.breakpoints.end(), pc)
-            != options.breakpoints.end()) {
-            aggregate.reason = BoardStopReason::target_reached;
-            aggregate.message = "breakpoint address reached at " + hex32(pc);
+            aggregate.message = std::move(*message);
             break;
         }
         if (deadline != 0U && event_loop_->now() >= deadline) {
@@ -541,21 +543,14 @@ BoardRunResult Board::run(const BoardRunOptions& options) {
                 }
             }
             if (hit) {
-                aggregate.reason = BoardStopReason::watchpoint;
-                aggregate.watchpoint = *hit;
-                aggregate.message = std::string("watchpoint hit at ")
-                    + hex32(hit->address) + (hit->write ? " (write)" : " (read)");
+                stopAtWatchpoint(aggregate, *hit);
                 break;
             }
         }
 
         if (!options.detect_spin) continue;
-        const auto loop = observeLoopBoundary(result, aggregate.instructions, aggregate.cycles);
+        const auto loop = detectSpin(result, aggregate, spin, options.spin_threshold);
         if (!loop) continue;
-        if (proven_spin_pc && *proven_spin_pc == loop->boundary_pc) {
-            proven_spin_instructions += loop->instructions_per_iteration;
-        } else { proven_spin_pc = loop->boundary_pc; proven_spin_instructions = loop->instructions_per_iteration; }
-        if (proven_spin_instructions < options.spin_threshold) continue;
         aggregate.reason = BoardStopReason::spin_detected;
         aggregate.message = "exact-state loop at " + hex32(loop->boundary_pc)
             + " period_instructions=" + std::to_string(loop->instructions_per_iteration)

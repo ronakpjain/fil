@@ -151,6 +151,22 @@ private:
         std::uint64_t flash_acr_generation{0};
     };
 
+    struct AccessWatchGuard {
+        mem::MemoryBus& memory;
+        bool previous;
+        AccessWatchGuard(mem::MemoryBus& bus, const bool enabled) : memory(bus), previous(bus.accessWatchLogEnabled()) {
+            memory.setAccessWatchLog(enabled);
+        }
+        ~AccessWatchGuard() { memory.setAccessWatchLog(previous); }
+        AccessWatchGuard(const AccessWatchGuard&) = delete;
+        AccessWatchGuard& operator=(const AccessWatchGuard&) = delete;
+    };
+
+    struct SpinProgress {
+        std::optional<std::uint32_t> pc;
+        std::uint64_t instructions{0};
+    };
+
     struct ProvenLoop {
         std::uint32_t boundary_pc{0};
         std::uint64_t instructions_per_iteration{0};
@@ -189,8 +205,10 @@ private:
     [[nodiscard]] std::optional<BoundaryStop> settleInstructionBoundarySlow();
     [[nodiscard]] std::optional<WatchpointStop> watchpointHit(
         std::span<const Watchpoint> watchpoints, std::span<const mem::MemoryBus::AccessWatchEntry> accesses) const;
-    [[nodiscard]] std::optional<ProvenLoop> observeLoopBoundary(
-        const cpu::FastStepResult& step, std::uint64_t logical_instructions, std::uint64_t logical_cycles);
+    [[nodiscard]] std::optional<std::string> debugStopMessage(const BoardRunOptions& run) const;
+    static void stopAtWatchpoint(BoardRunResult& result, const WatchpointStop& hit);
+    [[nodiscard]] std::optional<ProvenLoop> detectSpin(const cpu::FastStepResult& step, const BoardRunResult& run,
+                                                       SpinProgress& progress, std::uint64_t threshold);
     void invalidateLoopObservations() noexcept;
     [[nodiscard]] BoardRunResult cpuFailure(const cpu::RunResult& result) const;
     [[nodiscard]] BoardRunResult cpuFailure(const cpu::FastStepResult& result) const;

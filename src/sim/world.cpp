@@ -43,35 +43,12 @@ void stopBoard(
     output.terminal = terminal;
 }
 
-/** @brief Debugger stop message for @p pc, if it hits the selected stop set. */
-std::optional<std::string> debugStopMessage(const BoardRunOptions& run, const std::uint32_t pc) {
-    if (run.stop_address && pc == (*run.stop_address & ~1U)) { return "target address reached at " + hex32(pc); }
-    if (std::find(run.breakpoints.begin(), run.breakpoints.end(), pc) != run.breakpoints.end()) {
-        return "breakpoint address reached at " + hex32(pc);
-    }
-    return std::nullopt;
-}
-
 /** @brief Position of @p target in board-entry storage, or its size when absent. */
 template <typename Entries>
 std::size_t boardIndex(const Entries& entries, const Board* target) {
     for (std::size_t i = 0U; i < entries.size(); ++i) if (entries[i]->board.get() == target) return i;
     return entries.size();
 }
-
-class DebugAccessWatchScope {
-public:
-    explicit DebugAccessWatchScope(mem::MemoryBus& memory) : memory_(memory), previous_(memory.accessWatchLogEnabled()) {
-        memory_.clearAccessWatchLog();
-        memory_.setAccessWatchLog(true);
-    }
-    ~DebugAccessWatchScope() { memory_.setAccessWatchLog(previous_); }
-    DebugAccessWatchScope(const DebugAccessWatchScope&) = delete;
-    DebugAccessWatchScope& operator=(const DebugAccessWatchScope&) = delete;
-private:
-    mem::MemoryBus& memory_;
-    bool previous_;
-};
 
 class LaneTraceScope {
 public:
@@ -450,8 +427,7 @@ Result<WorldRunResult> World::run(const WorldRunOptions& options) {
         SimTimeNs ready_time_ns{0};
         Board::ConcurrentStepResult step{};
         std::uint64_t same_time_dispatches{0};
-        std::optional<std::uint32_t> spin_pc;
-        std::uint64_t spin_instructions{0};
+        Board::SpinProgress spin;
     };
     std::vector<LaneState> states(boards_.size());
     const std::size_t debug_index = boardIndex(boards_, options.debug_board);
@@ -518,17 +494,12 @@ Result<WorldRunResult> World::run(const WorldRunOptions& options) {
             return false;
         }
         if (options.detect_spin) {
-            if (const auto loop = board.observeLoopBoundary(res, out.result.instructions, out.result.cycles)) {
-                if (state.spin_pc && *state.spin_pc == loop->boundary_pc) {
-                    state.spin_instructions += loop->instructions_per_iteration;
-                } else { state.spin_pc = loop->boundary_pc; state.spin_instructions = loop->instructions_per_iteration; }
-                if (state.spin_instructions >= options.spin_threshold) {
-                    stopBoard(out, board, BoardStopReason::spin_detected,
-                        "exact-state loop at " + hex32(loop->boundary_pc), at);
-                    state.runnable = false;
-                    board_failed = true;
-                    return true;
-                }
+            if (const auto loop = board.detectSpin(res, out.result, state.spin, options.spin_threshold)) {
+                stopBoard(out, board, BoardStopReason::spin_detected,
+                          "exact-state loop at " + hex32(loop->boundary_pc), at);
+                state.runnable = false;
+                board_failed = true;
+                return true;
             }
         }
         return false;
@@ -648,8 +619,7 @@ Result<WorldRunResult> World::run(const WorldRunOptions& options) {
                 auto& board = *boards_[i]->board;
                 auto& out = output.boards[i];
                 if (i == debug_index && options.debug_run != nullptr) {
-                    if (const auto message =
-                            debugStopMessage(*options.debug_run, board.cpu().state().r[15])) {
+                    if (const auto message = board.debugStopMessage(*options.debug_run)) {
                         stopBoard(out, board, BoardStopReason::target_reached, *message, now);
                         state.runnable = false;
                         stop_for_debug = true;
@@ -659,8 +629,11 @@ Result<WorldRunResult> World::run(const WorldRunOptions& options) {
                 if (state.same_time_dispatches >= options.instruction_quantum) continue;
                 auto owner = event_loop_.useOwner(static_cast<EventOwner>(i));
                 const bool watch_dbg = i == debug_index && options.debug_run != nullptr && !options.debug_run->watchpoints.empty();
-                std::optional<DebugAccessWatchScope> watch_scope;
-                if (watch_dbg) watch_scope.emplace(board.memory());
+                std::optional<Board::AccessWatchGuard> watch_scope;
+                if (watch_dbg) {
+                    board.memory().clearAccessWatchLog();
+                    watch_scope.emplace(board.memory(), true);
+                }
                 state.step = board.beginConcurrentStep(options.trace_instructions);
                 ++output.dispatches;
                 ++output.exact_dispatches;
@@ -671,10 +644,7 @@ Result<WorldRunResult> World::run(const WorldRunOptions& options) {
                             options.debug_run->watchpoints, board.memory().accessWatchLog())) {
                         state.in_flight = true;
                         settleCompleted(i, now);
-                        out.result.reason = BoardStopReason::watchpoint;
-                        out.result.watchpoint = *hit;
-                        out.result.message = std::string("watchpoint hit at ")
-                            + hex32(hit->address) + (hit->write ? " (write)" : " (read)");
+                        Board::stopAtWatchpoint(out.result, *hit);
                         out.terminal = true;
                         state.runnable = false;
                         stop_for_debug = true;
