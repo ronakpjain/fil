@@ -19,7 +19,7 @@
  */
 
 #include "fil/cpu/cortex_m4.hpp"
-#include "fil/cpu/native_jit.hpp"
+#include "emit_region.hpp"
 #include "transfer.hpp"
 
 #include <bit>
@@ -615,7 +615,7 @@ inline bool emitRegion(
         if (blk.ops.empty()) { publish(blk.start_pc, NativeExitReason::fallback); continue; }
         const auto n_ops = static_cast<std::uint32_t>(blk.ops.size());
         const auto& last_op = blk.ops.back();
-        const std::uint32_t last_packed = last_op.pc | (last_op.size == 4U ? 1U : 0U);
+        const std::uint32_t last_packed = detail::packedFetch(last_op);
 
         // Charge this block's cycles plus the entry fetch delta and record
         // the last fetch so the exit can report the exact retired boundary.
@@ -679,7 +679,7 @@ inline bool emitRegion(
             const auto completed_cycles = prefix_cycles;
             const auto completed_fetch = prefix_last_fetch;
             prefix_cycles += op.base_cycles + seq_stall;
-            prefix_last_fetch = op.pc | (op.size == 4U ? 1U : 0U);
+            prefix_last_fetch = detail::packedFetch(op);
             if (const auto access = detail::scalarTransfer(d.kind);
                 access.width != 0U && !op.is_literal_load) {
                 loadGuest(kRax, d.rn);
@@ -888,26 +888,11 @@ inline bool emitRegion(
             else { a.movImm32(kRax, target_pc); a.jmp(L_dispatch); }
         };
 
-        switch (blk.end) {
-        case JitBlockEnd::fallthrough:
-        case JitBlockEnd::fallback:
-            retire(blk.seq_cycles);
-            if (blk.end == JitBlockEnd::fallback) publish(blk.end_pc, NativeExitReason::fallback);
-            else emitJump(blk.fall_block, blk.end_pc, true);
-            break;
-        case JitBlockEnd::jump:
-            retire(blk.taken_cycles);
-            emitJump(blk.target_block, blk.target_pc, blk.target_pc == blk.end_pc);
-            break;
-        case JitBlockEnd::call:
-            a.movImm32(kRax, blk.end_pc | 1U);
+        const auto writeLink = [&](std::uint32_t lr) {
+            a.movImm32(kRax, lr);
             storeGuest(14U, kRax);
-            retire(blk.taken_cycles);
-            emitJump(blk.target_block, blk.target_pc, blk.target_pc == blk.end_pc);
-            break;
-        case JitBlockEnd::conditional: {
-            const auto L_taken = a.makeLabel();
-            const auto& term = last_op.decoded;
+        };
+        const auto branchIfTaken = [&](const DecodedInstruction& term, std::size_t L_taken) {
             if (term.kind == InstrKind::cbz || term.kind == InstrKind::cbnz) {
                 loadGuest(kRax, term.rn);
                 a.testRR(kRax, kRax);
@@ -956,16 +941,11 @@ inline bool emitRegion(
                 default: a.jmp(L_taken); break;
                 }
             }
-            retire(blk.seq_cycles);
-            emitJump(blk.fall_block, blk.end_pc, true);
-            a.bind(L_taken);
-            retire(blk.taken_cycles);
-            emitJump(blk.target_block, blk.target_pc, blk.target_pc == blk.end_pc);
-            break;
-        }
-        case JitBlockEnd::indirect: {
-            const auto& term = last_op.decoded;
-            if (term.kind == InstrKind::pop) break; // emitted in the body above
+        };
+        const auto& term = last_op.decoded;
+        if (blk.end != JitBlockEnd::indirect) {
+            detail::emitDirectExit(blk, a, retire, emitJump, publish, writeLink, branchIfTaken);
+        } else if (term.kind != InstrKind::pop) { // POP PC was emitted in the body.
             const auto L_fb = a.makeLabel();
             loadGuest(kRax, term.rm);
             a.movRR(false, kRcx, kRax); a.aluRI(false, 4U, kRcx, 1); a.jcc(0x84U, L_fb);
@@ -985,8 +965,6 @@ inline bool emitRegion(
             a.bind(L_fb);
             retirePrefix(n_ops - 1U, prefix_cycles, prefix_last_fetch);
             publish(last_op.pc, NativeExitReason::fallback);
-            break;
-        }
         }
 
         a.bind(L_budget[bi]);

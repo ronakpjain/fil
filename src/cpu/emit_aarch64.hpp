@@ -5,7 +5,7 @@
  */
 
 #include "fil/cpu/cortex_m4.hpp"
-#include "fil/cpu/native_jit.hpp"
+#include "emit_region.hpp"
 #include "transfer.hpp"
 
 #include <bit>
@@ -642,10 +642,6 @@ inline bool emitRegion(
         }
     };
 
-    auto emitPackFetch = [&](const JitBlockOp& last_op) {
-        a.movImm32(kLastFetch, last_op.pc | (last_op.size == 4U ? 1U : 0U));
-    };
-
     // --- Emit each basic block ---
     for (std::size_t bi = 0U; bi < blocks.size(); ++bi) {
         const auto& blk = blocks[bi];
@@ -655,13 +651,13 @@ inline bool emitRegion(
 
         const auto n_ops = static_cast<std::uint32_t>(blk.ops.size());
         const auto& last_op = blk.ops.back();
-        const std::uint32_t last_packed = last_op.pc | (last_op.size == 4U ? 1U : 0U);
+        const std::uint32_t last_packed = detail::packedFetch(last_op);
 
         // Charge this block's cycles plus the entry fetch delta and record
         // the last fetch so the exit can report the exact retired boundary.
         auto retire = [&](const std::uint32_t cycles) {
             emitSubBudget(n_ops, cycles, true);
-            emitPackFetch(last_op);
+            a.movImm32(kLastFetch, last_packed);
         };
 
         // --- O(1) pure-idle self-loop fast-forward ---
@@ -736,7 +732,7 @@ inline bool emitRegion(
             if (is_scalar_mem || is_stack || is_multi) {
                 host_flags_live = false;
                 const auto fb = a.makeLabel();
-                const std::uint32_t prev_packed = oi > 0U ? (blk.ops[oi - 1U].pc | (blk.ops[oi - 1U].size == 4U ? 1U : 0U)) : 0xFFFFFFFFU;
+                const std::uint32_t prev_packed = oi > 0U ? detail::packedFetch(blk.ops[oi - 1U]) : 0xFFFFFFFFU;
                 fallback_stubs.push_back({fb, static_cast<std::uint32_t>(oi), prefix_cycles, op.pc, prev_packed});
 
                 if (is_scalar_mem) {
@@ -863,7 +859,7 @@ inline bool emitRegion(
         }
 
         // --- Emit block terminator ---
-        auto emitDirectJump = [&](const std::int32_t target_idx, const std::uint32_t target_pc,
+        auto emitJump = [&](const std::int32_t target_idx, const std::uint32_t target_pc,
                                   const bool sequential_edge) {
             if (nonseq_delta != 0U) a.movImm32(kDelta, sequential_edge ? 0U : nonseq_delta);
             if (target_idx >= 0) {
@@ -871,52 +867,21 @@ inline bool emitRegion(
             } else { a.movImm32(0U, target_pc); a.b(L_dispatch); }
         };
 
-        switch (blk.end) {
-        case JitBlockEnd::fallthrough:
-        case JitBlockEnd::fallback:
-            retire(blk.seq_cycles);
-            if (blk.end == JitBlockEnd::fallback) publish(blk.end_pc, NativeExitReason::fallback);
-            else emitDirectJump(blk.fall_block, blk.end_pc, true);
-            break;
-
-        case JitBlockEnd::jump:
-            retire(blk.taken_cycles);
-            emitDirectJump(blk.target_block, blk.target_pc, blk.target_pc == blk.end_pc);
-            break;
-
-        case JitBlockEnd::call:
-            a.movImm32(15U, blk.end_pc | 1U); // LR = return_pc | 1
-            retire(blk.taken_cycles);
-            emitDirectJump(blk.target_block, blk.target_pc, blk.target_pc == blk.end_pc);
-            break;
-
-        case JitBlockEnd::conditional: {
-            const auto L_taken = a.makeLabel();
-            const auto& term = last_op.decoded;
+        const auto writeLink = [&](std::uint32_t lr) { a.movImm32(15U, lr); };
+        const auto branchIfTaken = [&](const DecodedInstruction& term, std::size_t L_taken) {
             if (term.kind == InstrKind::cbz) {
                 a.cbzW(guestReg(term.rn), L_taken);
             } else if (term.kind == InstrKind::cbnz) {
                 a.cbnzW(guestReg(term.rn), L_taken);
             } else { if (!host_flags_live) a.msrNzcv(kNzcv); a.bCond(static_cast<std::uint32_t>(term.condition), L_taken); }
-            // Not-taken path
-            retire(blk.seq_cycles);
-            emitDirectJump(blk.fall_block, blk.end_pc, true);
-            // Taken path
-            a.bind(L_taken);
-            retire(blk.taken_cycles);
-            emitDirectJump(blk.target_block, blk.target_pc, blk.target_pc == blk.end_pc);
-            break;
-        }
-
-        case JitBlockEnd::indirect: {
-            const auto& term = last_op.decoded;
-            if (term.kind == InstrKind::pop) {
-                // Already emitted inside the pop handler above!
-                break;
-            }
+        };
+        const auto& term = last_op.decoded;
+        if (blk.end != JitBlockEnd::indirect) {
+            detail::emitDirectExit(blk, a, retire, emitJump, publish, writeLink, branchIfTaken);
+        } else if (term.kind != InstrKind::pop) { // POP PC was emitted in the body.
             // BX rm / BLX rm
             const auto fb = a.makeLabel();
-            const std::uint32_t prev_packed = n_ops > 1U ? (blk.ops[n_ops - 2U].pc | (blk.ops[n_ops - 2U].size == 4U ? 1U : 0U)) : 0xFFFFFFFFU;
+            const std::uint32_t prev_packed = n_ops > 1U ? detail::packedFetch(blk.ops[n_ops - 2U]) : 0xFFFFFFFFU;
             std::uint32_t sum_base = 0U;
             for (const auto& op : blk.ops) sum_base += op.base_cycles;
             const std::uint32_t seq_stall = (blk.seq_cycles >= sum_base && n_ops > 0U) ? (blk.seq_cycles - sum_base) / n_ops : 0U;
@@ -947,8 +912,6 @@ inline bool emitRegion(
             retire(blk.taken_cycles);
             if (nonseq_delta != 0U) a.movImm32(kDelta, nonseq_delta);
             a.b(L_dispatch);
-            break;
-        }
         }
 
         // Budget exit stub for this block
