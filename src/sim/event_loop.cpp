@@ -8,6 +8,7 @@
 #include <mutex>
 #include <numeric>
 #include <queue>
+#include <span>
 #include <stdexcept>
 #include <thread>
 #include <type_traits>
@@ -38,11 +39,6 @@ struct EventLoop::Impl {
         EventId id{0};
     };
 
-    struct SlotRef {
-        std::uint32_t slot{0};
-        EventId id{0};
-    };
-
     struct Later {
         bool operator()(const Entry& a, const Entry& b) const noexcept { return a.at != b.at ? a.at > b.at : a.sequence > b.sequence; }
     };
@@ -66,7 +62,7 @@ struct EventLoop::Impl {
     std::array<Queue, dense_owner_count> dense_owner_events;
     std::unordered_map<EventOwner, Queue> owner_events;
     std::shared_ptr<const ObservationBarrier> observation_barrier;
-    std::unordered_map<EventId, SlotRef> live_events;
+    std::unordered_map<EventId, std::uint32_t> live_events;
     std::array<std::optional<SimTimeNs>, dense_owner_count> dense_owner_now;
     std::unordered_map<EventOwner, SimTimeNs> owner_now;
     std::uint64_t executed_callbacks{0U};
@@ -135,6 +131,20 @@ struct EventLoop::Impl {
         return it == owner_now.end() ? shared_now : std::max(it->second, shared_now);
     }
 
+    [[nodiscard]] Impl* domainFor(EventOwner owner) noexcept {
+        return !lane_domain && lane_domains_active && owner < lane_owner_count ? lane_domains[owner].get() : this;
+    }
+
+    [[nodiscard]] SimTimeNs readClock(std::optional<EventOwner> requested = {}) {
+        CoordinatorGateGuard gate(*this);
+        const auto owner = requested ? *requested : serial_active_owner;
+        if (lane_domain && owner != lane_owner) throw std::logic_error("lane domain cannot read another owner's clock");
+        auto* target = domainFor(owner);
+        Lock lock(*target);
+        if (target != this) target->shared_now = std::max(target->shared_now, shared_now);
+        return target->timeFor(owner);
+    }
+
     void setTime(const EventOwner owner, const SimTimeNs time) {
         if (owner == shared_event_owner) shared_now = time;
         else if (owner < dense_owner_count) dense_owner_now[owner] = time;
@@ -179,20 +189,30 @@ struct EventLoop::Impl {
         return next_sequence++;
     }
 
-    void rebuildQueues() {
+    template <typename Visit>
+    void forEachQueued(Visit visit) {
+        for (const auto& [id, index] : live_events) {
+            if (index >= slots.size()) continue;
+            Slot& slot = slots[index];
+            if (slot.state == SlotState::queued && slot.id == id) visit(slot, index);
+        }
+    }
+
+    void clearQueues() {
         events = {};
         globally_observed_events = {};
         for (auto& q : dense_owner_events) q = {};
         owner_events.clear();
-        for (const auto& [id, ref] : live_events) {
-            if (ref.slot >= slots.size()) continue;
-            const Slot& slot = slots[ref.slot];
-            if (slot.state != SlotState::queued || slot.id != id) continue;
-            const Entry e{slot.at, slot.sequence, ref.slot, id};
+    }
+
+    void rebuildQueues() {
+        clearQueues();
+        forEachQueued([&](const Slot& slot, std::uint32_t index) {
+            const Entry e{slot.at, slot.sequence, index, slot.id};
             events.push(e);
             if (slot.globally_observed) globally_observed_events.push(e);
             schedulingQueue(slot.owner).push(e);
-        }
+        });
     }
 
     void swapEventStorage(Impl& other) noexcept {
@@ -218,10 +238,10 @@ struct EventLoop::Impl {
         if (id == 0U) return false;
         const auto it = live_events.find(id);
         if (it == live_events.end()) return false;
-        const SlotRef ref = it->second;
+        const auto index = it->second;
         live_events.erase(it);
-        if (ref.slot >= slots.size() || slots[ref.slot].id != ref.id) return false;
-        releaseSlot(ref.slot);
+        if (index >= slots.size() || slots[index].id != id) return false;
+        releaseSlot(index);
         discardDeadFront(globally_observed_events);
         return true;
     }
@@ -269,7 +289,7 @@ struct EventLoop::Impl {
         Queue& oq = schedulingQueue(owner);
         discardDeadFront(oq);
         oq.push(e);
-        live_events.emplace(id, SlotRef{idx, id});
+        live_events.emplace(id, idx);
         return id;
     }
 
@@ -286,15 +306,13 @@ struct EventLoop::Impl {
             if constexpr (Guarded) return target.enqueue(time, std::move(cb), std::move(*guard));
             else return target.enqueue(time, std::move(cb), {});
         };
-        if (!lane_domain && lane_domains_active && serial_active_owner < lane_owner_count) {
-            Impl& d = *lane_domains[serial_active_owner];
-            Lock lock(d);
-            d.shared_now = std::max(d.shared_now, shared_now);
-            OwnerContextGuard og(d, serial_active_owner);
-            return run_locked(d);
-        }
-        Lock lock(*this);
-        return run_locked(*this);
+        // Ordinary callers can race an owner scope until Lock is held.
+        auto* target = !lane_domain && lane_domains_active ? domainFor(serial_active_owner) : this;
+        Lock lock(*target);
+        if (target == this) return run_locked(*this);
+        target->shared_now = std::max(target->shared_now, shared_now);
+        OwnerContextGuard owner(*target, serial_active_owner);
+        return run_locked(*target);
     }
 
     void invoke(const Entry& e, EventRunResult& result) {
@@ -360,6 +378,51 @@ struct EventLoop::Impl {
         }
     }
 
+    // Both splitting and joining lanes stage copies before moving any live callback.
+    // Source slots stay put; destination vectors can grow, so retain indices there.
+    struct Migration {
+        struct Transfer { Slot* source; Impl* target; std::uint32_t index; };
+        std::vector<Transfer> transfers;
+
+        void stage(Impl& source, Impl& root, std::span<const std::unique_ptr<Impl>> lanes = {}) {
+            source.forEachQueued([&](Slot& slot, std::uint32_t) {
+                Impl& target = slot.owner < lanes.size() ? *lanes[slot.owner] : root;
+                const auto index = static_cast<std::uint32_t>(target.slots.size());
+                target.slots.push_back(slot);
+                target.live_events.emplace(slot.id, index);
+                transfers.push_back({&slot, &target, index});
+            });
+        }
+
+        void resequence() {
+            std::sort(transfers.begin(), transfers.end(), [](const Transfer& a, const Transfer& b) {
+                return a.source->sequence < b.source->sequence;
+            });
+            std::uint64_t sequence = 0;
+            for (const auto& t : transfers) t.target->slots[t.index].sequence = sequence++;
+        }
+
+        void commit() noexcept {
+            for (const auto& t : transfers) {
+                Slot& dst = t.target->slots[t.index];
+                dst.callback = std::move(t.source->callback);
+                dst.locality_guard = std::move(t.source->locality_guard);
+            }
+        }
+    };
+
+    [[nodiscard]] std::uint64_t callbackCount() const noexcept {
+        if (lane_domain || !lane_domains_active) return executed_callbacks;
+        std::uint64_t total = lane_counter_baseline;
+        const auto add = [&](std::uint64_t count) {
+            if (count <= lane_counter_baseline) return;
+            total += std::min(count - lane_counter_baseline, std::numeric_limits<std::uint64_t>::max() - total);
+        };
+        add(executed_callbacks);
+        for (const auto& lane : lane_domains) add(lane->executed_callbacks);
+        return total;
+    }
+
     void beginLaneDomains(const std::size_t owner_count) {
         if (lane_domains_active || lane_domain) throw std::logic_error("lane domains are already active");
         if (owner_count == 0U || owner_count > dense_owner_count) {
@@ -388,33 +451,12 @@ struct EventLoop::Impl {
         }
 
         Impl prepared;
-        prepared.shared_now = shared_now;
-        prepared.next_id = next_id;
-        prepared.next_sequence = next_sequence;
-        prepared.maximum_same_time_events = maximum_same_time_events;
-        prepared.observation_barrier = observation_barrier;
-        struct Transfer { const Slot* src; Impl* dst; std::uint32_t idx; };
-        std::vector<Transfer> transfers;
-        transfers.reserve(live_events.size());
-        for (const auto& [id, ref] : live_events) {
-            if (ref.slot >= slots.size()) continue;
-            const Slot& src = slots[ref.slot];
-            if (src.state != SlotState::queued || src.id != id) continue;
-            Impl& dst = src.owner < owner_count ? *domains[src.owner] : prepared;
-            const auto dst_idx = static_cast<std::uint32_t>(dst.slots.size());
-            dst.slots.push_back(src);
-            dst.live_events.emplace(id, SlotRef{dst_idx, id});
-            transfers.push_back(Transfer{&src, &dst, dst_idx});
-        }
+        Migration migration;
+        migration.transfers.reserve(live_events.size());
+        migration.stage(*this, prepared, domains);
         prepared.rebuildQueues();
         for (auto& d : domains) d->rebuildQueues();
-
-        // No-throw commit: move callbacks after all allocations succeed.
-        for (const auto& t : transfers) {
-            Slot& dst = t.dst->slots[t.idx];
-            dst.callback = std::move(const_cast<Slot*>(t.src)->callback);
-            dst.locality_guard = std::move(const_cast<Slot*>(t.src)->locality_guard);
-        }
+        migration.commit();
         swapEventStorage(prepared);
         lane_domains = std::move(domains);
         lane_counter_baseline = executed_callbacks;
@@ -430,58 +472,28 @@ struct EventLoop::Impl {
         if (active_lane_scopes.load(std::memory_order_acquire) != 0U) {
             throw std::logic_error("cannot close lane domains while workers are active");
         }
-        struct Src { Impl* domain; std::uint32_t src; std::uint32_t dst; };
         Impl prepared;
-        prepared.shared_now = shared_now;
-        prepared.next_id = next_id;
-        prepared.maximum_same_time_events = maximum_same_time_events;
-        prepared.observation_barrier = observation_barrier;
-
-        std::vector<Src> sources;
-        auto append_all = [&](Impl& src) {
-            for (const auto& [id, ref] : src.live_events) {
-                if (ref.slot >= src.slots.size()) continue;
-                const Slot& s = src.slots[ref.slot];
-                if (s.state != SlotState::queued || s.id != id) continue;
-                const auto dst_idx = static_cast<std::uint32_t>(prepared.slots.size());
-                prepared.slots.push_back(s);
-                prepared.live_events.emplace(id, SlotRef{dst_idx, id});
-                sources.push_back(Src{&src, ref.slot, dst_idx});
-            }
-        };
-        append_all(*this);
-        for (auto& d : lane_domains) append_all(*d);
-
-        std::sort(sources.begin(), sources.end(), [](const Src& a, const Src& b) {
-            return a.domain->slots[a.src].sequence < b.domain->slots[b.src].sequence;
-        });
-        for (std::size_t i = 0U; i < sources.size(); ++i) { prepared.slots[sources[i].dst].sequence = static_cast<std::uint64_t>(i); }
+        Migration migration;
+        migration.stage(*this, prepared);
+        for (auto& lane : lane_domains) migration.stage(*lane, prepared);
+        migration.resequence();
         prepared.rebuildQueues();
 
-        std::uint64_t total_cb = lane_counter_baseline;
-        auto add_cb = [&](const std::uint64_t c) {
-            const auto d = c >= lane_counter_baseline ? c - lane_counter_baseline : 0U;
-            total_cb = d > std::numeric_limits<std::uint64_t>::max() - total_cb ? std::numeric_limits<std::uint64_t>::max() : total_cb + d;
-        };
-        add_cb(executed_callbacks);
+        const auto total_cb = callbackCount();
         auto merged_ids = next_lane_ids;
         auto merged_clocks = dense_owner_now;
         std::size_t merged_max = maximum_same_time_events;
         auto merged_obs = observation_barrier;
         for (const auto& d : lane_domains) {
-            add_cb(d->executed_callbacks);
             merged_ids[d->lane_owner] = d->lane_next_id;
             merged_clocks[d->lane_owner] = d->dense_owner_now[d->lane_owner];
             if (d->lane_owner == 0U) { merged_max = d->maximum_same_time_events; merged_obs = d->observation_barrier; }
         }
-        for (const Src& s : sources) {
-            prepared.slots[s.dst].callback = std::move(s.domain->slots[s.src].callback);
-            prepared.slots[s.dst].locality_guard = std::move(s.domain->slots[s.src].locality_guard);
-        }
+        migration.commit();
         swapEventStorage(prepared);
         dense_owner_now = merged_clocks;
         next_lane_ids = merged_ids;
-        next_sequence = static_cast<std::uint64_t>(sources.size());
+        next_sequence = migration.transfers.size();
         executed_callbacks = total_cb;
         maximum_same_time_events = merged_max;
         observation_barrier = std::move(merged_obs);
@@ -489,7 +501,7 @@ struct EventLoop::Impl {
             d->slots.clear();
             d->free_slots.clear();
             d->live_events.clear();
-            d->rebuildQueues();
+            d->clearQueues();
             d->observation_barrier.reset();
             d->dense_owner_now.fill(std::nullopt);
             d->owner_now.clear();
@@ -691,10 +703,7 @@ void EventLoop::clear() {
     Impl* s = resolvedImpl();
     Impl::Lock lock(*s);
     auto clear_one = [](Impl& d) {
-        d.events = {};
-        d.globally_observed_events = {};
-        for (auto& q : d.dense_owner_events) q = {};
-        d.owner_events.clear();
+        d.clearQueues();
         d.live_events.clear();
         for (auto& slot : d.slots) { slot.state = Impl::SlotState::free; slot.callback = {}; slot.builtin = {}; slot.locality_guard = {}; }
         d.free_slots.resize(d.slots.size());
@@ -709,33 +718,10 @@ SimTimeNs EventLoop::now() const {
         Impl* const b = static_cast<Impl*>(laneBindingImpl());
         if (b && b->lane_domain && b->serial_active_owner == b->lane_owner) { return b->timeFor(b->lane_owner); }
     }
-    Impl* s = resolvedImpl();
-    Impl::CoordinatorGateGuard cg(*s);
-    const EventOwner owner = s->serial_active_owner;
-    if (s->lane_domain && owner != s->lane_owner) { throw std::logic_error("lane domain cannot read another owner's clock"); }
-    if (!s->lane_domain && s->lane_domains_active && owner < s->lane_owner_count) {
-        Impl& d = *s->lane_domains[owner];
-        Impl::Lock lock(d);
-        d.shared_now = std::max(d.shared_now, s->shared_now);
-        return d.timeFor(owner);
-    }
-    Impl::Lock lock(*s);
-    return s->timeFor(owner);
+    return resolvedImpl()->readClock();
 }
 
-SimTimeNs EventLoop::now(const EventOwner owner) const {
-    Impl* s = resolvedImpl();
-    Impl::CoordinatorGateGuard cg(*s);
-    if (s->lane_domain && owner != s->lane_owner) { throw std::logic_error("lane domain cannot read another owner's clock"); }
-    if (!s->lane_domain && s->lane_domains_active && owner < s->lane_owner_count) {
-        Impl& d = *s->lane_domains[owner];
-        Impl::Lock lock(d);
-        d.shared_now = std::max(d.shared_now, s->shared_now);
-        return d.timeFor(owner);
-    }
-    Impl::Lock lock(*s);
-    return s->timeFor(owner);
-}
+SimTimeNs EventLoop::now(const EventOwner owner) const { return resolvedImpl()->readClock(owner); }
 
 std::size_t EventLoop::pending() const {
     Impl* s = resolvedImpl();
@@ -748,15 +734,7 @@ std::size_t EventLoop::pending() const {
 std::uint64_t EventLoop::executedCallbacks() const {
     Impl* s = resolvedImpl();
     Impl::Lock lock(*s);
-    if (s->lane_domain || !s->lane_domains_active) return s->executed_callbacks;
-    std::uint64_t total = s->lane_counter_baseline;
-    auto add = [&](const std::uint64_t c) {
-        const auto delta = c >= s->lane_counter_baseline ? c - s->lane_counter_baseline : 0U;
-        total = delta > std::numeric_limits<std::uint64_t>::max() - total ? std::numeric_limits<std::uint64_t>::max() : total + delta;
-    };
-    add(s->executed_callbacks);
-    for (const auto& d : s->lane_domains) add(d->executed_callbacks);
-    return total;
+    return s->callbackCount();
 }
 
 std::optional<SimTimeNs> EventLoop::nextScheduledTime() {
@@ -780,7 +758,7 @@ std::optional<SimTimeNs> EventLoop::nextScheduledTime(const EventOwner owner) {
     Impl* s = resolvedImpl();
     Impl::CoordinatorGateGuard cg(*s);
     if (s->lane_domain && owner != s->lane_owner) { throw std::logic_error("lane domain cannot inspect another owner's queue"); }
-    if (!s->lane_domain && s->lane_domains_active && owner < s->lane_owner_count) { s = s->lane_domains[owner].get(); }
+    s = s->domainFor(owner);
     Impl::Lock lock(*s);
     Impl::Queue* q = s->ownerQueue(owner);
     return (q == nullptr || q->empty()) ? std::nullopt : std::optional<SimTimeNs>{q->top().at};
@@ -804,7 +782,7 @@ ObservationBarrier EventLoop::exchangeObservationBarrier(ObservationBarrier barr
 std::optional<SimTimeNs> EventLoop::nextObservationTime(const EventOwner owner) {
     Impl* s = resolvedImpl();
     if (s->lane_domain && owner != s->lane_owner) { throw std::logic_error("lane domain cannot inspect another owner's observations"); }
-    Impl* target = (!s->lane_domain && s->lane_domains_active && owner < s->lane_owner_count) ? s->lane_domains[owner].get() : s;
+    Impl* target = s->domainFor(owner);
     Impl::Lock lock(*s);
     Impl::Lock tlock(*target);
     std::optional<SimTimeNs> best;
