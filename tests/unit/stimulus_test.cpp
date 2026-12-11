@@ -24,32 +24,8 @@
 #include <vector>
 
 namespace {
-class TempStimulusFiles {
-public:
-    [[nodiscard]] std::filesystem::path write(
-        const std::filesystem::path& relative, const std::string_view contents ) const { return directory_.write(relative, contents); }
-
-    [[nodiscard]] std::filesystem::path writeBoard(const std::string_view name) const {
-        const auto fixture = fil::test::fixtureBoardConfig(name);
-        std::ostringstream json;
-        json << "{\n" << "  \"schema_version\": 1,\n" << "  \"name\": \"" << name << "\",\n" << "  \"mcu\": \"" << fixture.mcu_path.string() << "\",\n"
-             << "  \"elf\": \"" << fixture.elf_path.string() << "\",\n" << "  \"vector_base\": \"0x08000000\",\n"
-             << "  \"can\": {\"FDCAN1\": {\"bus\": \"vehicle\", \"loopback\": false}}\n" << "}\n";
-        return write(std::string(name) + ".json", json.str());
-    }
-
-    [[nodiscard]] fil::config::NetworkConfig network(
-        const std::filesystem::path& board ) const {
-        fil::config::NetworkConfig config;
-        config.name = "stimulus-network";
-        config.source_path = directory_.root() / "network.json";
-        config.buses.push_back({"vehicle", 500000U});
-        config.board_paths.push_back(board);
-        return config;
-    }
-
-private:
-    fil::test::TemporaryDirectory directory_{"fil-stimulus-tests"};
+struct TempStimulusFiles : fil::test::NetworkFiles {
+    TempStimulusFiles() : NetworkFiles("fil-stimulus-tests", "stimulus-network") {}
 };
 
 TEST(StimulusTest, LoadsMixedInputsAndRepeatSchedule) {
@@ -367,7 +343,7 @@ TEST(StimulusTest, RejectsInvalidEvents) {
 TEST(StimulusTest, SchedulesCanGpioAdcAndUsartInputs) {
     TempStimulusFiles files;
     const auto board_path = files.writeBoard("alpha");
-    auto world = fil::sim::World::load(files.network(board_path));
+    auto world = fil::sim::World::load(files.network({board_path}));
     ASSERT_TRUE(world.hasValue());
 
     const auto path = files.write(
@@ -444,7 +420,7 @@ class StimulusTargetTest : public testing::TestWithParam<TargetCase> {};
 TEST_P(StimulusTargetTest, ValidatesTargetsBeforeScheduling) {
     const auto target_case = GetParam();
     TempStimulusFiles files;
-    auto world = fil::sim::World::load(files.network(files.writeBoard("alpha")));
+    auto world = fil::sim::World::load(files.namedNetwork({"alpha"}));
     ASSERT_TRUE(world.hasValue());
 
     fil::sim::StimulusScript script;

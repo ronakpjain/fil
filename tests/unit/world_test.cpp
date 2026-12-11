@@ -27,36 +27,8 @@
 #include <vector>
 
 namespace {
-class TempWorldConfigs {
-public:
-    [[nodiscard]] std::filesystem::path writeBoard(
-        const std::string_view file_name, const std::string_view board_name, const std::string_view bus_name = "vehicle" ) const {
-        const auto fixture = fil::test::fixtureBoardConfig(board_name);
-        std::ostringstream json;
-        json << "{\n" << "  \"schema_version\": 1,\n" << "  \"name\": \"" << board_name << "\",\n" << "  \"mcu\": \"" << fixture.mcu_path.string() << "\",\n"
-             << "  \"elf\": \"" << fixture.elf_path.string() << "\",\n" << "  \"vector_base\": \"0x08000000\",\n"
-             << "  \"can\": {\"FDCAN1\": {\"bus\": \"" << bus_name << "\", \"loopback\": false}}\n" << "}\n";
-        return directory_.write(file_name, json.str());
-    }
-
-    [[nodiscard]] fil::config::NetworkConfig network(
-        std::vector<std::filesystem::path> boards ) const {
-        fil::config::NetworkConfig config;
-        config.name = "fixture-network";
-        config.source_path = directory_.root() / "network.json";
-        config.buses.push_back({"vehicle", 500000U});
-        config.board_paths = std::move(boards);
-        return config;
-    }
-
-    [[nodiscard]] std::filesystem::path writeStimulus(const std::string_view content) const {
-        return writeStimulusAs("expectation.json", content);
-    }
-
-    [[nodiscard]] std::filesystem::path writeStimulusAs(
-        const std::filesystem::path& relative, const std::string_view content ) const {
-        return directory_.write(relative, content);
-    }
+struct TempWorldConfigs : fil::test::NetworkFiles {
+    TempWorldConfigs() : NetworkFiles("fil-world-tests", "fixture-network") {}
 
     [[nodiscard]] std::filesystem::path writeNetwork(
         const std::vector<std::filesystem::path>& boards, const std::filesystem::path& stimulus = {},
@@ -75,25 +47,21 @@ public:
         json << "}";
         if (include_nested_bus) json << ", \"vehicle/sub\": {\"type\": \"can\", \"bitrate\": 500000}";
         json << "},\n  \"boards\": [";
-        for (std::size_t index = 0; index < boards.size(); ++index) {
-            if (index != 0U) json << ", ";
-            json << '"' << boards[index].string() << '"';
-        }
-        json << ']';
-        if (!stimuli.empty()) {
-            json << ",\n  \"stimuli\": [";
-            for (std::size_t index = 0; index < stimuli.size(); ++index) {
-                if (index != 0U) json << ", ";
-                json << '"' << stimuli[index].string() << '"';
+        const auto paths = [&](const auto& entries) {
+            for (std::size_t i = 0; i < entries.size(); ++i) {
+                if (i) json << ", ";
+                json << '"' << entries[i].string() << '"';
             }
             json << ']';
+        };
+        paths(boards);
+        if (!stimuli.empty()) {
+            json << ",\n  \"stimuli\": [";
+            paths(stimuli);
         }
         json << "\n}\n";
-        return directory_.write("network.json", json.str());
+        return write("network.json", json.str());
     }
-
-private:
-    fil::test::TemporaryDirectory directory_{"fil-world-tests"};
 };
 
 class ScopedStdinPipe {
@@ -222,8 +190,7 @@ TEST(WorldTest, DebugHoldDoesNotStopPeersOrSharedEvents) {
     for (const auto& hold_case : cases) {
         SCOPED_TRACE(hold_case.label);
         TempWorldConfigs files;
-        auto world = fil::sim::World::load(files.network({
-            files.writeBoard("alpha.json", "alpha"), files.writeBoard("beta.json", "beta")}));
+        auto world = fil::sim::World::load(files.namedNetwork({"alpha", "beta"}));
         ASSERT_TRUE(world);
         auto& alpha = *world.value()->board("alpha");
         auto& beta = *world.value()->board("beta");
@@ -304,8 +271,7 @@ TEST(WorldTest, DebugStepAndBreakpointOnlyControlSelectedCpu) {
     for (const auto& step_case : cases) {
         SCOPED_TRACE(step_case.label);
         TempWorldConfigs files;
-        auto world = fil::sim::World::load(files.network({
-            files.writeBoard("alpha.json", "alpha"), files.writeBoard("beta.json", "beta")}));
+        auto world = fil::sim::World::load(files.namedNetwork({"alpha", "beta"}));
         ASSERT_TRUE(world);
         auto& alpha = *world.value()->board("alpha");
         auto& beta = *world.value()->board("beta");
@@ -367,8 +333,7 @@ TEST(WorldTest, DebugWatchpointStopsAfterSelectedInstruction) {
     for (const auto& watch_case : cases) {
         SCOPED_TRACE(watch_case.label);
         TempWorldConfigs files;
-        auto world = fil::sim::World::load(files.network({
-            files.writeBoard("alpha.json", "alpha"), files.writeBoard("beta.json", "beta")}));
+        auto world = fil::sim::World::load(files.namedNetwork({"alpha", "beta"}));
         ASSERT_TRUE(world);
         auto& alpha = *world.value()->board("alpha");
         installDebugLoop(alpha);
@@ -404,7 +369,7 @@ TEST(WorldTest, DebugHoldAdvancesTimeWhenAllCpusStopped) {
     for (const fil::sim::SimTimeNs window_ns : std::array<fil::sim::SimTimeNs, 2>{0U, debug_window_ns}) {
         SCOPED_TRACE(window_ns);
         TempWorldConfigs files;
-        auto world = fil::sim::World::load(files.network({files.writeBoard("alpha.json", "alpha")}));
+        auto world = fil::sim::World::load(files.network({files.writeBoard("alpha")}));
         ASSERT_TRUE(world);
         fil::sim::WorldRunOptions options;
         options.debug_board = world.value()->board("alpha");
@@ -419,10 +384,7 @@ TEST(WorldTest, DebugHoldAdvancesTimeWhenAllCpusStopped) {
 
 TEST(WorldTest, LoadsSharedCanFabric) {
     TempWorldConfigs files;
-    auto network = files.network({
-        files.writeBoard("alpha.json", "alpha"),
-        files.writeBoard("beta.json", "beta"),
-    });
+    auto network = files.namedNetwork({"alpha", "beta"});
     auto world = fil::sim::World::load(network);
     EXPECT_TRUE(world.hasValue()) << "loads a two-board simulation world";
     if (!world) return;
@@ -436,7 +398,7 @@ TEST(WorldTest, LoadsSharedCanFabric) {
 
 TEST(WorldTest, TimedBusUsesWorldSharedEventLoop) {
     TempWorldConfigs files;
-    auto network = files.network({files.writeBoard("timed-world.json", "timed-world")});
+    auto network = files.network({files.writeBoard("timed-world")});
     network.buses[0].timed_delivery = true;
     auto world = fil::sim::World::load(network);
     ASSERT_TRUE(world);
@@ -459,10 +421,7 @@ TEST(WorldTest, TimedBusUsesWorldSharedEventLoop) {
 
 TEST(WorldTest, DispatchesBoardsInFixedOrder) {
     TempWorldConfigs files;
-    auto network = files.network({
-        files.writeBoard("alpha.json", "alpha"),
-        files.writeBoard("beta.json", "beta"),
-    });
+    auto network = files.namedNetwork({"alpha", "beta"});
     auto world = fil::sim::World::load(network);
     if (!world) { EXPECT_TRUE(false) << "loads world for scheduler test"; return; }
 
@@ -501,10 +460,7 @@ TEST(WorldTest, DispatchesBoardsInFixedOrder) {
 
 TEST(WorldTest, QualifiesSameNamedPeripheralTraceSources) {
     TempWorldConfigs files;
-    auto network = files.network({
-        files.writeBoard("alpha.json", "alpha"),
-        files.writeBoard("beta.json", "beta"),
-    });
+    auto network = files.namedNetwork({"alpha", "beta"});
     auto world = fil::sim::World::load(network);
     EXPECT_TRUE(world.hasValue()) << "loads two boards for peripheral trace qualification";
     if (!world) return;
@@ -530,7 +486,7 @@ TEST(WorldTest, QualifiesSameNamedPeripheralTraceSources) {
 
 TEST(WorldTest, EnforcesBudgetsAndValidatesTopology) {
     TempWorldConfigs files;
-    const std::filesystem::path alpha = files.writeBoard("alpha.json", "alpha");
+    const std::filesystem::path alpha = files.writeBoard("alpha");
     auto network = files.network({alpha});
     auto world = fil::sim::World::load(network);
     if (!world) { EXPECT_TRUE(false) << "loads world for budget test"; return; }
@@ -554,7 +510,7 @@ TEST(WorldTest, EnforcesBudgetsAndValidatesTopology) {
 
 TEST(WorldTest, StopsWatchNetworkWhenAllBoardsReachTerminalBoundaries) {
     TempWorldConfigs files;
-    const auto network_path = files.writeNetwork({files.writeBoard("watch.json", "watch")});
+    const auto network_path = files.writeNetwork({files.writeBoard("watch")});
     const std::string path = network_path.string();
     const std::string_view args[]{
         "watch", path, "--duration", "5ms", "--refresh-ms", "2",
@@ -569,7 +525,7 @@ TEST(WorldTest, StopsWatchNetworkWhenAllBoardsReachTerminalBoundaries) {
 
 TEST(WorldTest, WatchNetworkStreamsExpectationPendingAndIncompleteLive) {
     TempWorldConfigs files;
-    const auto stimulus = files.writeStimulus(R"({
+    const auto stimulus = files.write("expectation.json", R"({
   "schema_version": 1, "name": "live", "events": [
     {"type":"usart","at_ms":0,"board":"watch-live","instance":"USART1","bytes":[]}
   ], "expect": [
@@ -577,7 +533,7 @@ TEST(WorldTest, WatchNetworkStreamsExpectationPendingAndIncompleteLive) {
   ]
 })");
     const auto network_path = files.writeNetwork(
-        {files.writeBoard("watch-live.json", "watch-live")}, stimulus);
+        {files.writeBoard("watch-live")}, stimulus);
     const std::string path = network_path.string();
     const std::string_view args[]{"watch", path, "--no-wall-pacing",
         "--trace-type", "expectation_pending", "--trace-type", "expectation_incomplete"};
@@ -599,10 +555,10 @@ TEST(WorldTest, ExpectationCheckIdsDistinguishDuplicateScriptsAndAttachments) {
     {"type":"can","bus":"vehicle","id":"0x321","data":[1],"at_ms":100,"window_ms":10}
   ]
 })";
-    const auto first = files.writeStimulusAs("first.json", script);
-    const auto second = files.writeStimulusAs("second.json", script);
+    const auto first = files.write("first.json", script);
+    const auto second = files.write("second.json", script);
     const auto network_path = files.writeNetworkWithStimuli(
-        {files.writeBoard("duplicate-checks.json", "duplicate-checks")},
+        {files.writeBoard("duplicate-checks")},
         {first, second, first});
     const std::string path = network_path.string();
     const std::string_view args[]{"watch", path, "--no-wall-pacing",
@@ -705,7 +661,7 @@ TEST(WorldTest, ServeNetworkRejectsBinaryOutputToATerminalBeforeLoadingNetwork) 
 TEST(WorldTest, ServeNetworkUsesBinaryStdioFramesForControlsAndTraces) {
     TempWorldConfigs files;
     const auto network_path = files.writeNetwork(
-        {files.writeBoard("serve.json", "serve")}, {}, false, false);
+        {files.writeBoard("serve")}, {}, false, false);
     const std::string path = network_path.string();
 
     std::vector<std::uint8_t> request_bytes;
@@ -797,7 +753,7 @@ TEST(WorldTest, ServeNetworkUsesBinaryStdioFramesForControlsAndTraces) {
 TEST(WorldTest, ServeNetworkReportsTimedCanQueueFullStatus) {
     TempWorldConfigs files;
     const auto network_path = files.writeNetwork(
-        {files.writeBoard("serve-queue.json", "serve-queue")}, {}, false, true, 1U);
+        {files.writeBoard("serve-queue")}, {}, false, true, 1U);
     const std::string path = network_path.string();
     std::vector<std::uint8_t> requests;
     for (std::uint32_t id = 1U; id <= 3U; ++id) {
@@ -834,7 +790,7 @@ TEST(WorldTest, ServeNetworkReportsTimedCanQueueFullStatus) {
 
 TEST(WorldTest, ServeNetworkStopsOnCleanUnlimitedStdioEof) {
     TempWorldConfigs files;
-    const auto network_path = files.writeNetwork({files.writeBoard("serve-eof.json", "serve-eof")});
+    const auto network_path = files.writeNetwork({files.writeBoard("serve-eof")});
     const std::string path = network_path.string();
     const std::vector<std::uint8_t> no_input;
     ScopedStdinPipe stdin_pipe;
@@ -864,7 +820,7 @@ TEST(WorldTest, ServeNetworkStopsOnCleanUnlimitedStdioEof) {
 
 TEST(WorldTest, NestedBusInjectionDoesNotSatisfyParentBusExpectation) {
     TempWorldConfigs files;
-    const auto stimulus = files.writeStimulus(R"({
+    const auto stimulus = files.write("expectation.json", R"({
   "schema_version": 1, "name": "must-transmit", "events": [
     {"type":"can","at_ms":0,"bus":"vehicle/sub","id":"0x123","data":[1]}
   ], "expect": [
@@ -887,7 +843,7 @@ TEST(WorldTest, NestedBusInjectionDoesNotSatisfyParentBusExpectation) {
 TEST(WorldTest, RunNetworkEvaluatesGpioExpectationWithParallelLanes) {
     if (std::thread::hardware_concurrency() <= 1U) GTEST_SKIP();
     TempWorldConfigs files;
-    const auto stimulus = files.writeStimulus(R"({
+    const auto stimulus = files.write("expectation.json", R"({
   "schema_version": 1, "name": "gpio-expect", "events": [
     {"type":"gpio","at_ms":0,"board":"gpio-par-a","pin":"PB14","value":true}
   ], "expect": [
@@ -895,8 +851,8 @@ TEST(WorldTest, RunNetworkEvaluatesGpioExpectationWithParallelLanes) {
   ]
 })");
     const auto network_path = files.writeNetwork(
-        {files.writeBoard("gpio-par-a.json", "gpio-par-a"),
-         files.writeBoard("gpio-par-b.json", "gpio-par-b")}, stimulus);
+        {files.writeBoard("gpio-par-a"),
+         files.writeBoard("gpio-par-b")}, stimulus);
     const std::string path = network_path.string();
     const std::string_view args[]{"run", path, "--duration", "0",
         "--instruction-budget", "10"};
@@ -943,8 +899,8 @@ TEST(WorldTest, NetworkDefaultsUseParallelLanesAndHundredMicrosecondWindows) {
     EXPECT_TRUE(fil::sim::WorldRunOptions{}.enable_parallel_lanes);
     TempWorldConfigs files;
     const auto network_path = files.writeNetwork({
-        files.writeBoard("defaults-alpha.json", "defaults-alpha"),
-        files.writeBoard("defaults-beta.json", "defaults-beta"),
+        files.writeBoard("defaults-alpha"),
+        files.writeBoard("defaults-beta"),
     });
     const std::string path = network_path.string();
     const std::vector<std::vector<std::string_view>> overrides{
@@ -970,7 +926,7 @@ TEST(WorldTest, NetworkDefaultsUseParallelLanesAndHundredMicrosecondWindows) {
 
 TEST(WorldTest, WatchNetworkAcceptsParallelLaneOverrides) {
     TempWorldConfigs files;
-    const std::string path = files.writeNetwork({files.writeBoard("watch-lanes.json", "watch-lanes")}).string();
+    const std::string path = files.writeNetwork({files.writeBoard("watch-lanes")}).string();
     for (const std::string_view option : {"--parallel-lanes", "--no-parallel-lanes"}) {
         SCOPED_TRACE(option);
         const std::string_view args[]{"watch", path, "--duration", "1ms",
@@ -984,8 +940,8 @@ TEST(WorldTest, WatchNetworkAcceptsParallelLaneOverrides) {
 TEST(WorldTest, ExecutesRunNetworkCli) {
     TempWorldConfigs files;
     const auto network_path = files.writeNetwork({
-        files.writeBoard("cli-alpha.json", "cli-alpha"),
-        files.writeBoard("cli-beta.json", "cli-beta"),
+        files.writeBoard("cli-alpha"),
+        files.writeBoard("cli-beta"),
     });
     const std::string path = network_path.string();
     const std::filesystem::path trace_path = network_path.parent_path() / "cli-trace.jsonl";

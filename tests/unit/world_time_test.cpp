@@ -21,33 +21,8 @@
 #include <vector>
 
 namespace {
-class TempWorldTimeConfigs {
-public:
-    [[nodiscard]] std::filesystem::path writeBoard(const std::string& board_name) const {
-        const auto fixture = fil::test::fixtureBoardConfig(board_name);
-        std::ostringstream json;
-        json << "{\n" << "  \"schema_version\": 1,\n" << "  \"name\": \"" << board_name << "\",\n" << "  \"mcu\": \"" << fixture.mcu_path.string() << "\",\n"
-             << "  \"elf\": \"" << fixture.elf_path.string() << "\",\n" << "  \"vector_base\": \"0x08000000\"\n" << "}\n";
-        return directory_.write(board_name + ".json", json.str());
-    }
-
-    [[nodiscard]] fil::config::NetworkConfig namedNetwork(std::initializer_list<std::string> names) const {
-        std::vector<std::filesystem::path> paths;
-        for (const auto& name : names) paths.push_back(writeBoard(name));
-        return network(std::move(paths));
-    }
-
-    [[nodiscard]] fil::config::NetworkConfig network(
-        std::vector<std::filesystem::path> boards ) const {
-        fil::config::NetworkConfig config;
-        config.name = "world-time-fixture";
-        config.source_path = directory_.root() / "network.json";
-        config.board_paths = std::move(boards);
-        return config;
-    }
-
-private:
-    fil::test::TemporaryDirectory directory_{"fil-world-time-tests"};
+struct TempWorldTimeConfigs : fil::test::NetworkFiles {
+    TempWorldTimeConfigs() : NetworkFiles("fil-world-time-tests", "world-time-fixture", false) {}
 };
 
 // These scheduler vectors specify a zero-wait-state fixture, independently
@@ -129,7 +104,6 @@ using LoadedWorld = fil::Result<std::unique_ptr<fil::sim::World>>;
 std::pair<LoadedWorld, LoadedWorld> loadWorldPair(const fil::config::NetworkConfig& config) {
     auto first = fil::sim::World::load(config);
     auto second = fil::sim::World::load(config);
-    EXPECT_TRUE(first && second);
     return {std::move(first), std::move(second)};
 }
 
@@ -181,8 +155,7 @@ TEST(WorldTimeTest, FailedConditionalPreservesInstructionBudgetCuts) {
     };
     for (const std::uint64_t tail : {1U, 2U, 3U, 4U, 5U, 6U, 7U}) {
         SCOPED_TRACE(tail);
-        auto exact = fil::sim::World::load(config);
-        auto candidate = fil::sim::World::load(config);
+        auto [exact, candidate] = loadWorldPair(config);
         ASSERT_TRUE(exact && candidate);
         for (auto* world : {exact.value().get(), candidate.value().get()}) {
             ASSERT_TRUE(configureZeroWaitFixture(*world));
@@ -258,8 +231,7 @@ TEST(WorldTimeTest, ExactNativeAdmissionRespectsDataTimingAndAlignmentTraps) {
     const auto config = files.namedNetwork({"alpha"});
     for (const bool trap : {false, true}) {
         SCOPED_TRACE(trap);
-        auto checked = fil::sim::World::load(config);
-        auto candidate = fil::sim::World::load(config);
+        auto [checked, candidate] = loadWorldPair(config);
         ASSERT_TRUE(checked && candidate);
         for (auto* world : {checked.value().get(), candidate.value().get()}) {
             ASSERT_TRUE(configureZeroWaitFixture(*world));
@@ -335,8 +307,7 @@ TEST(WorldTimeTest, TimeBudgetProgressIsIndependentOfBoardCount) {
 TEST(WorldTimeTest, ConcurrentScheduleIsByteDeterministic) {
     TempWorldTimeConfigs files;
     const auto config = files.namedNetwork({"alpha", "beta"});
-    auto first = fil::sim::World::load(config);
-    auto second = fil::sim::World::load(config);
+    auto [first, second] = loadWorldPair(config);
     if (!first || !second) { EXPECT_TRUE(false) << "loads repeated worlds for virtual-time determinism test"; return; }
     ASSERT_TRUE(configureZeroWaitFixture(*first.value()));
     ASSERT_TRUE(configureZeroWaitFixture(*second.value()));
@@ -368,8 +339,7 @@ TEST(WorldTimeTest, ConcurrentScheduleIsByteDeterministic) {
 TEST(WorldTimeTest, LockstepRequiresAProvenPureBlock) {
     TempWorldTimeConfigs files;
     const auto config = files.namedNetwork({"single-alpha", "single-beta"});
-    auto lockstep = fil::sim::World::load(config);
-    auto exact = fil::sim::World::load(config);
+    auto [lockstep, exact] = loadWorldPair(config);
     ASSERT_TRUE(lockstep && exact);
     // Pure-idle loops are the only blocks the exact fast path may prove and
     // accelerate; both worlds install the same loops so the comparison below
@@ -428,8 +398,7 @@ TEST(WorldTimeTest, SharedEventsKeepTheirExactDeadlines) {
 TEST(WorldTimeTest, AcceleratedPhaseMismatchedLoopsMatchExactExecution) {
     TempWorldTimeConfigs files;
     const auto config = files.namedNetwork({"alpha", "beta"});
-    auto exact = fil::sim::World::load(config);
-    auto accelerated = fil::sim::World::load(config);
+    auto [exact, accelerated] = loadWorldPair(config);
     if (!exact || !accelerated) { EXPECT_TRUE(false) << "loads worlds for accelerated-loop equivalence"; return; }
     EXPECT_TRUE(installIdleLoop(*exact.value(), "alpha", 0U) &&
                 installIdleLoop(*exact.value(), "beta", 1U) && installIdleLoop(*accelerated.value(), "alpha", 0U) &&
@@ -482,8 +451,7 @@ TEST(WorldTimeTest, CompactFrontierMatchesGeneralSchedulerAcrossPaddingBoundary)
             paths.push_back(files.writeBoard(names.back()));
         }
         const auto config = files.network(paths);
-        auto compact = fil::sim::World::load(config);
-        auto general = fil::sim::World::load(config);
+        auto [compact, general] = loadWorldPair(config);
         ASSERT_TRUE(compact && general);
         for (auto* world : {compact.value().get(), general.value().get()}) {
             for (std::size_t i = 0U; i < count; ++i) {
@@ -519,8 +487,7 @@ TEST(WorldTimeTest, CompactFrontierMatchesGeneralSchedulerAcrossPaddingBoundary)
 TEST(WorldTimeTest, CompactQuantumMatchesGeneralAtSaturatedClock) {
     TempWorldTimeConfigs files;
     const auto config = files.namedNetwork({"saturated-alpha", "saturated-beta"});
-    auto compact = fil::sim::World::load(config);
-    auto general = fil::sim::World::load(config);
+    auto [compact, general] = loadWorldPair(config);
     ASSERT_TRUE(compact && general);
     for (auto* world : {compact.value().get(), general.value().get()}) {
         ASSERT_TRUE(installIdleLoop(*world, "saturated-alpha", 1U));
@@ -571,6 +538,7 @@ TEST(WorldTimeTest, SynchronizedJitMatchesInterpreterAcrossLaneShapes) {
         TempWorldTimeConfigs files;
         const auto config = files.namedNetwork({"alpha", "beta"});
         auto [exact, jit] = loadWorldPair(config);
+        EXPECT_TRUE(exact && jit);
         ASSERT_TRUE(exact && jit);
         for (auto* world : {exact.value().get(), jit.value().get()}) {
             ASSERT_TRUE(installIdleLoop(*world, "alpha", shape.nop_counts[0]));
@@ -609,8 +577,7 @@ TEST(WorldTimeTest, SynchronizedJitMatchesMemoryStepToPureBatch) {
     constexpr std::uint32_t data_address = 0x20000000U;
     TempWorldTimeConfigs files;
     const auto config = files.namedNetwork({"memory-step", "pure-batch"});
-    auto exact = fil::sim::World::load(config);
-    auto jit = fil::sim::World::load(config);
+    auto [exact, jit] = loadWorldPair(config);
     ASSERT_TRUE(exact && jit);
     for (auto* world : {exact.value().get(), jit.value().get()}) {
         auto* memory_board = world->board("memory-step");
@@ -641,8 +608,7 @@ TEST(WorldTimeTest, SynchronizedJitMatchesMemoryStepToPureBatch) {
 TEST(WorldTimeTest, StandaloneJitBlocksPreserveSysTickBoundaries) {
     TempWorldTimeConfigs files;
     const auto config = files.namedNetwork({"jit-tick"});
-    auto exact = fil::sim::World::load(config);
-    auto jit = fil::sim::World::load(config);
+    auto [exact, jit] = loadWorldPair(config);
     ASSERT_TRUE(exact && jit);
     ASSERT_TRUE(configureSysTickIdleLoop(*exact.value(), "jit-tick", 6U));
     ASSERT_TRUE(configureSysTickIdleLoop(*jit.value(), "jit-tick", 6U));
@@ -666,8 +632,7 @@ TEST(WorldTimeTest, JitPreservesSmallBudgetsEventsAndSysTick) {
     TempWorldTimeConfigs files;
     const auto config = files.namedNetwork({"jit-alpha", "jit-beta"});
     for (const bool tick : {false, true}) {
-        auto exact = fil::sim::World::load(config);
-        auto jit = fil::sim::World::load(config);
+        auto [exact, jit] = loadWorldPair(config);
         ASSERT_TRUE(exact && jit);
         for (const auto name : {"jit-alpha", "jit-beta"}) {
             if (tick) {
@@ -710,8 +675,7 @@ TEST(WorldTimeTest, CompactExactSchedulerMatchesGeneralWithEventsAndZeroTimeStep
     const auto config = files.namedNetwork({"compact-alpha", "compact-beta"});
     for (const bool extreme_clock : {false, true}) {
         for (const bool jit : {false, true}) {
-            auto exact = fil::sim::World::load(config);
-            auto general = fil::sim::World::load(config);
+            auto [exact, general] = loadWorldPair(config);
             ASSERT_TRUE(exact && general);
             for (auto* world : {exact.value().get(), general.value().get()}) {
                 ASSERT_TRUE(installIdleLoop(*world, "compact-alpha", 2U));
@@ -771,8 +735,7 @@ TEST(WorldTimeTest, CompactExactSchedulerPreservesFailureDrainingAndBudgets) {
     const auto config = files.namedNetwork({"drain-alpha", "drain-beta"});
     for (const bool stop_on_failure : {false, true}) {
         for (const auto budget : {0U, 1U, 7U}) {
-            auto exact = fil::sim::World::load(config);
-            auto general = fil::sim::World::load(config);
+            auto [exact, general] = loadWorldPair(config);
             ASSERT_TRUE(exact && general);
             for (auto* world : {exact.value().get(), general.value().get()}) {
                 ASSERT_TRUE(installIdleLoop(*world, "drain-alpha", 0U));
@@ -993,8 +956,7 @@ TEST(WorldTimeTest, QueuedLaneWorkersRestoreCoordinatorOwnerDomainsAfterExceptio
 TEST(WorldTimeTest, ParallelOwnerWindowsMatchSerialOwnerExecution) {
     TempWorldTimeConfigs files;
     const auto config = files.namedNetwork({"alpha", "beta"});
-    auto parallel = fil::sim::World::load(config);
-    auto serial = fil::sim::World::load(config);
+    auto [parallel, serial] = loadWorldPair(config);
     ASSERT_TRUE(parallel && serial);
     for (auto* world : {parallel.value().get(), serial.value().get()}) {
         ASSERT_TRUE(configureZeroWaitFixture(*world));
@@ -1028,8 +990,7 @@ TEST(WorldTimeTest, ParallelOwnerWindowsMatchSerialOwnerExecution) {
 TEST(WorldTimeTest, WindowControlsMatchExternalSlicesAndYieldAtTheRequestedBoundary) {
     TempWorldTimeConfigs files;
     const auto config = files.namedNetwork({"alpha", "beta"});
-    auto monitored = fil::sim::World::load(config);
-    auto sliced = fil::sim::World::load(config);
+    auto [monitored, sliced] = loadWorldPair(config);
     ASSERT_TRUE(monitored && sliced);
     for (auto* world : {monitored.value().get(), sliced.value().get()}) {
         ASSERT_TRUE(configureZeroWaitFixture(*world));
@@ -1077,8 +1038,7 @@ TEST(WorldTimeTest, WindowControlsMatchExternalSlicesAndYieldAtTheRequestedBound
 TEST(WorldTimeTest, OwnerRamRunnerMatchesCheckedMmioAndInterruptsAfterWarmup) {
     TempWorldTimeConfigs files;
     const auto config = files.namedNetwork({"alpha", "beta"});
-    auto fast = fil::sim::World::load(config);
-    auto checked = fil::sim::World::load(config);
+    auto [fast, checked] = loadWorldPair(config);
     ASSERT_TRUE(fast && checked);
     for (auto* world : {fast.value().get(), checked.value().get()}) {
         ASSERT_TRUE(configureZeroWaitFixture(*world));
@@ -1185,8 +1145,7 @@ TEST(WorldTimeTest, OwnerMmioReadsKeepUnchangedEventHorizonAndExactClock) {
         SCOPED_TRACE(flash_acr);
         TempWorldTimeConfigs files;
         const auto config = files.namedNetwork({"alpha"});
-        auto exact = fil::sim::World::load(config);
-        auto jit = fil::sim::World::load(config);
+        auto [exact, jit] = loadWorldPair(config);
         ASSERT_TRUE(exact && jit);
         for (auto* world : {exact.value().get(), jit.value().get()}) {
             ASSERT_TRUE(configureZeroWaitFixture(*world));
@@ -1228,8 +1187,7 @@ TEST(WorldTimeTest, IndependentWindowsPreserveLocalInterruptsAndInstructionBudge
     const auto config = files.namedNetwork({"alpha", "beta"});
     for (const auto window : {1'000U, 10'000U}) {
         SCOPED_TRACE(window);
-        auto independent = fil::sim::World::load(config);
-        auto lanes_reference = fil::sim::World::load(config);
+        auto [independent, lanes_reference] = loadWorldPair(config);
         auto lockstep = fil::sim::World::load(config);
         ASSERT_TRUE(independent && lanes_reference && lockstep);
         for (auto* world : {independent.value().get(), lanes_reference.value().get(),

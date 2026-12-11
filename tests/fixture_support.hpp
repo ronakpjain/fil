@@ -7,10 +7,14 @@
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <initializer_list>
 #include <optional>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <utility>
+#include <vector>
 
 namespace fil::test {
 /** @brief Collision-safe temporary directory removed when a test scope exits. */
@@ -73,6 +77,48 @@ inline config::BoardConfig fixtureBoardConfig(const std::string_view name = "fix
     config.vector_base = 0x08000000U;
     return config;
 }
+
+/** Synthetic boards with an optional shared CAN bus, backed by real config files. */
+class NetworkFiles : public TemporaryDirectory {
+public:
+    NetworkFiles(std::string_view prefix, std::string_view name, bool can = true)
+        : TemporaryDirectory(prefix), name_(name), can_(can) {}
+
+    [[nodiscard]] std::filesystem::path writeBoard(std::string_view name) const {
+        return writeBoard(std::string(name) + ".json", name);
+    }
+
+    [[nodiscard]] std::filesystem::path writeBoard(std::string_view file, std::string_view name,
+                                                  std::string_view bus = "vehicle") const {
+        const auto board = fixtureBoardConfig(name);
+        std::ostringstream json;
+        json << "{\n  \"schema_version\": 1,\n  \"name\": \"" << name << "\",\n"
+             << "  \"mcu\": \"" << board.mcu_path.string() << "\",\n"
+             << "  \"elf\": \"" << board.elf_path.string() << "\",\n  \"vector_base\": \"0x08000000\"";
+        if (can_) json << ",\n  \"can\": {\"FDCAN1\": {\"bus\": \"" << bus << "\", \"loopback\": false}}";
+        json << "\n}\n";
+        return write(file, json.str());
+    }
+
+    [[nodiscard]] config::NetworkConfig namedNetwork(std::initializer_list<std::string> names) const {
+        std::vector<std::filesystem::path> paths;
+        for (const auto& name : names) paths.push_back(writeBoard(name));
+        return network(std::move(paths));
+    }
+
+    [[nodiscard]] config::NetworkConfig network(std::vector<std::filesystem::path> boards) const {
+        config::NetworkConfig config;
+        config.name = name_;
+        config.source_path = root() / "network.json";
+        if (can_) config.buses.push_back({"vehicle", 500000U});
+        config.board_paths = std::move(boards);
+        return config;
+    }
+
+private:
+    std::string name_;
+    bool can_;
+};
 
 /**
  * @brief Finds the trimmed value of the first `key:` line in a report.
