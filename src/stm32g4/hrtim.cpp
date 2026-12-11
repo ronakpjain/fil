@@ -760,78 +760,46 @@ bool HrtimPeripheral::adcPostScalerDue(const std::uint32_t adc) noexcept {
 void HrtimPeripheral::emitAdcTriggers(
     const EventRef& event, const sim::SimTimeNs time_ns ) {
     using Kind = EventKind;
-    static constexpr EventRef adc13[32] = {
-        {Kind::master_compare1, 0U}, {Kind::master_compare2, 0U},
-        {Kind::master_compare3, 0U}, {Kind::master_compare4, 0U},
-        {Kind::master_period, 0U}, {Kind::external1, 0U},
-        {Kind::external2, 0U}, {Kind::external3, 0U},
-        {Kind::external4, 0U}, {Kind::external5, 0U},
+    // All four trigger maps start with five master events and five external inputs.
+    constexpr auto triggerMap = [](Kind first_external, const std::array<EventRef, 22>& timers) {
+        std::array<EventRef, 32> map{{{Kind::master_compare1}, {Kind::master_compare2}, {Kind::master_compare3},
+                                      {Kind::master_compare4}, {Kind::master_period}}};
+        for (unsigned i = 0; i < 5; ++i) map[5 + i].kind = static_cast<Kind>(static_cast<unsigned>(first_external) + i);
+        std::copy(timers.begin(), timers.end(), map.begin() + 10);
+        return map;
+    };
+    static constexpr auto adc13 = triggerMap(Kind::external1, {{
         {Kind::compare2, 5U}, {Kind::compare3, 0U},
-        {Kind::compare4, 0U}, {Kind::period, 0U},
-        {Kind::reset, 0U}, {Kind::compare3, 5U},
-        {Kind::compare3, 1U}, {Kind::compare4, 1U},
-        {Kind::period, 1U}, {Kind::reset, 1U},
-        {Kind::compare4, 5U}, {Kind::compare3, 2U},
-        {Kind::compare4, 2U}, {Kind::period, 2U},
-        {Kind::period, 5U}, {Kind::compare3, 3U},
-        {Kind::compare4, 3U}, {Kind::period, 3U},
-        {Kind::reset, 5U}, {Kind::compare3, 4U},
-        {Kind::compare4, 4U}, {Kind::period, 4U},
-    };
-    static constexpr EventRef adc24[32] = {
-        {Kind::master_compare1, 0U}, {Kind::master_compare2, 0U},
-        {Kind::master_compare3, 0U}, {Kind::master_compare4, 0U},
-        {Kind::master_period, 0U}, {Kind::external6, 0U},
-        {Kind::external7, 0U}, {Kind::external8, 0U},
-        {Kind::external9, 0U}, {Kind::external10, 0U},
+        {Kind::compare4, 0U}, {Kind::period, 0U}, {Kind::reset, 0U}, {Kind::compare3, 5U},
+        {Kind::compare3, 1U}, {Kind::compare4, 1U}, {Kind::period, 1U}, {Kind::reset, 1U},
+        {Kind::compare4, 5U}, {Kind::compare3, 2U}, {Kind::compare4, 2U}, {Kind::period, 2U},
+        {Kind::period, 5U}, {Kind::compare3, 3U}, {Kind::compare4, 3U}, {Kind::period, 3U},
+        {Kind::reset, 5U}, {Kind::compare3, 4U}, {Kind::compare4, 4U}, {Kind::period, 4U},
+    }});
+    static constexpr auto adc24 = triggerMap(Kind::external6, {{
         {Kind::compare2, 0U}, {Kind::compare2, 5U},
-        {Kind::compare4, 0U}, {Kind::period, 0U},
-        {Kind::compare2, 1U}, {Kind::compare3, 5U},
-        {Kind::compare4, 1U}, {Kind::period, 1U},
-        {Kind::compare2, 2U}, {Kind::compare4, 5U},
-        {Kind::compare4, 2U}, {Kind::period, 2U},
-        {Kind::reset, 2U}, {Kind::compare2, 3U},
-        {Kind::period, 5U}, {Kind::compare4, 3U},
-        {Kind::period, 3U}, {Kind::reset, 3U},
-        {Kind::compare2, 4U}, {Kind::compare3, 4U},
-        {Kind::compare4, 4U}, {Kind::reset, 4U},
-    };
-    static constexpr EventRef adc5[32] = {
-        {Kind::master_compare1, 0U}, {Kind::master_compare2, 0U},
-        {Kind::master_compare3, 0U}, {Kind::master_compare4, 0U},
-        {Kind::master_period, 0U}, {Kind::external1, 0U},
-        {Kind::external2, 0U}, {Kind::external3, 0U},
-        {Kind::external4, 0U}, {Kind::external5, 0U},
+        {Kind::compare4, 0U}, {Kind::period, 0U}, {Kind::compare2, 1U}, {Kind::compare3, 5U},
+        {Kind::compare4, 1U}, {Kind::period, 1U}, {Kind::compare2, 2U}, {Kind::compare4, 5U},
+        {Kind::compare4, 2U}, {Kind::period, 2U}, {Kind::reset, 2U}, {Kind::compare2, 3U},
+        {Kind::period, 5U}, {Kind::compare4, 3U}, {Kind::period, 3U}, {Kind::reset, 3U},
+        {Kind::compare2, 4U}, {Kind::compare3, 4U}, {Kind::compare4, 4U}, {Kind::reset, 4U},
+    }});
+    static constexpr auto adc5 = triggerMap(Kind::external1, {{
         {Kind::compare3, 0U}, {Kind::compare4, 0U},
-        {Kind::period, 0U}, {Kind::rollover_reset, 0U},
-        {Kind::compare3, 1U}, {Kind::compare4, 1U},
-        {Kind::period, 1U}, {Kind::rollover_reset, 1U},
-        {Kind::compare3, 2U}, {Kind::compare4, 2U},
-        {Kind::period, 2U}, {Kind::compare3, 3U},
-        {Kind::compare4, 3U}, {Kind::period, 3U},
-        {Kind::compare3, 4U}, {Kind::compare4, 4U},
-        {Kind::period, 4U}, {Kind::compare2, 5U},
-        {Kind::compare3, 5U}, {Kind::compare4, 5U},
-        {Kind::period, 5U}, {Kind::rollover_reset, 5U},
-    };
-    static constexpr EventRef adc6[32] = {
-        {Kind::master_compare1, 0U}, {Kind::master_compare2, 0U},
-        {Kind::master_compare3, 0U}, {Kind::master_compare4, 0U},
-        {Kind::master_period, 0U}, {Kind::external6, 0U},
-        {Kind::external7, 0U}, {Kind::external8, 0U},
-        {Kind::external9, 0U}, {Kind::external10, 0U},
+        {Kind::period, 0U}, {Kind::rollover_reset, 0U}, {Kind::compare3, 1U}, {Kind::compare4, 1U},
+        {Kind::period, 1U}, {Kind::rollover_reset, 1U}, {Kind::compare3, 2U}, {Kind::compare4, 2U},
+        {Kind::period, 2U}, {Kind::compare3, 3U}, {Kind::compare4, 3U}, {Kind::period, 3U},
+        {Kind::compare3, 4U}, {Kind::compare4, 4U}, {Kind::period, 4U}, {Kind::compare2, 5U},
+        {Kind::compare3, 5U}, {Kind::compare4, 5U}, {Kind::period, 5U}, {Kind::rollover_reset, 5U},
+    }});
+    static constexpr auto adc6 = triggerMap(Kind::external6, {{
         {Kind::compare2, 0U}, {Kind::compare4, 0U},
-        {Kind::period, 0U}, {Kind::compare2, 1U},
-        {Kind::compare4, 1U}, {Kind::period, 1U},
-        {Kind::compare2, 2U}, {Kind::compare4, 2U},
-        {Kind::period, 2U}, {Kind::rollover_reset, 2U},
-        {Kind::compare2, 3U}, {Kind::compare4, 3U},
-        {Kind::period, 3U}, {Kind::rollover_reset, 3U},
-        {Kind::compare2, 4U}, {Kind::compare3, 4U},
-        {Kind::compare4, 4U}, {Kind::rollover_reset, 4U},
-        {Kind::compare2, 5U}, {Kind::compare3, 5U},
-        {Kind::compare4, 5U}, {Kind::period, 5U},
-    };
+        {Kind::period, 0U}, {Kind::compare2, 1U}, {Kind::compare4, 1U}, {Kind::period, 1U},
+        {Kind::compare2, 2U}, {Kind::compare4, 2U}, {Kind::period, 2U}, {Kind::rollover_reset, 2U},
+        {Kind::compare2, 3U}, {Kind::compare4, 3U}, {Kind::period, 3U}, {Kind::rollover_reset, 3U},
+        {Kind::compare2, 4U}, {Kind::compare3, 4U}, {Kind::compare4, 4U}, {Kind::rollover_reset, 4U},
+        {Kind::compare2, 5U}, {Kind::compare3, 5U}, {Kind::compare4, 5U}, {Kind::period, 5U},
+    }});
 
     const auto unitKind = [](const Kind kind) {
         return kind == Kind::compare1 || kind == Kind::compare2 || kind == Kind::compare3 || kind == Kind::compare4
@@ -853,7 +821,7 @@ void HrtimPeripheral::emitAdcTriggers(
     for (std::uint32_t adc = 0U; adc < 4U; ++adc) {
         const std::uint32_t selection = registerValue(regAdc1 + adc * 4U);
         if (selection == 0U) continue;
-        const EventRef* mapping = (adc % 2U == 0U) ? adc13 : adc24;
+        const auto& mapping = (adc % 2U == 0U) ? adc13 : adc24;
         for (std::uint32_t bit = 0U; bit < 32U; ++bit) {
             if ((selection & (1U << bit)) == 0U) continue;
             if (!matches(mapping[bit])) continue;
@@ -866,7 +834,7 @@ void HrtimPeripheral::emitAdcTriggers(
     for (std::uint32_t adc = 5U; adc <= 10U; ++adc) {
         const std::uint32_t shift = (adc - 5U) * 5U;
         const std::uint32_t selection = (adcer >> shift) & 0x1FU;
-        const EventRef* mapping = (adc % 2U == 1U) ? adc5 : adc6;
+        const auto& mapping = (adc % 2U == 1U) ? adc5 : adc6;
         if (!matches(mapping[selection])) continue;
         emit(adc);
     }
