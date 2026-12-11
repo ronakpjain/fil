@@ -378,14 +378,16 @@ void NativeJit::invalidate() noexcept { if (impl_) impl_->resetCache(); }
 
 bool NativeJit::supportsInstruction(const DecodedInstruction& d) noexcept {
     if (d.condition != Condition::al && d.kind != InstrKind::b) return false;
+    const auto dataReg = [](std::uint8_t reg) { return reg < 15U && reg != 13U; };
+    const auto aluRhs = [&] {
+        return d.form == OperandForm::immediate || (d.form == OperandForm::register_value && d.rm < 15U);
+    };
     switch (d.kind) {
     case InstrKind::nop:
     case InstrKind::wfi:
     case InstrKind::dmb:
     case InstrKind::dsb:
     case InstrKind::isb:
-        return true;
-
     case InstrKind::b:
     case InstrKind::bl:
         return true;
@@ -396,67 +398,52 @@ bool NativeJit::supportsInstruction(const DecodedInstruction& d) noexcept {
 
     case InstrKind::bx:
     case InstrKind::blx:
-        return d.form == OperandForm::register_value && d.rm < 15U && d.rm != 13U;
+        return d.form == OperandForm::register_value && dataReg(d.rm);
 
     case InstrKind::mov:
     case InstrKind::mvn:
-        if (d.rd >= 15U) return false;
-        if (d.form == OperandForm::immediate) return true;
-        return d.form == OperandForm::register_value && d.rm < 15U;
+        return d.rd < 15U && aluRhs();
 
     case InstrKind::movw:
     case InstrKind::movt:
-        return d.rd < 15U && d.rd != 13U && !d.set_flags;
+        return dataReg(d.rd) && !d.set_flags;
 
     case InstrKind::add:
     case InstrKind::sub:
     case InstrKind::rsb:
     case InstrKind::adc:
     case InstrKind::sbc:
-        if (d.rd >= 15U || d.rn >= 15U) return false;
-        if (d.form == OperandForm::immediate) return true;
-        return d.form == OperandForm::register_value && d.rm < 15U;
-
-    case InstrKind::cmp:
-    case InstrKind::cmn:
-        if (d.rn >= 15U) return false;
-        if (d.form == OperandForm::immediate) return true;
-        return d.form == OperandForm::register_value && d.rm < 15U;
-
     case InstrKind::and_:
     case InstrKind::orr:
     case InstrKind::eor:
     case InstrKind::bic:
     case InstrKind::orn:
-        if (d.rd >= 15U || d.rn >= 15U) return false;
-        if (d.form == OperandForm::immediate) return true;
-        return d.form == OperandForm::register_value && d.rm < 15U;
+        return d.rd < 15U && d.rn < 15U && aluRhs();
 
+    case InstrKind::cmp:
+    case InstrKind::cmn:
     case InstrKind::tst:
     case InstrKind::teq:
-        if (d.rn >= 15U) return false;
-        if (d.form == OperandForm::immediate) return true;
-        return d.form == OperandForm::register_value && d.rm < 15U;
+        return d.rn < 15U && aluRhs();
 
     case InstrKind::lsl:
     case InstrKind::lsr:
     case InstrKind::asr:
     case InstrKind::ror:
     case InstrKind::rrx:
-        if (d.rd >= 15U || d.rd == 13U) return false;
-        if (d.form == OperandForm::immediate || d.kind == InstrKind::rrx) { return d.rm < 15U && d.rm != 13U; }
-        return d.form == OperandForm::register_value && d.rn < 15U && d.rn != 13U && d.rm < 15U && d.rm != 13U;
+        if (!dataReg(d.rd) || !dataReg(d.rm)) return false;
+        return d.form == OperandForm::immediate || d.kind == InstrKind::rrx ||
+               (d.form == OperandForm::register_value && dataReg(d.rn));
 
     case InstrKind::mul:
-        return d.rd < 15U && d.rd != 13U && d.rn < 15U && d.rn != 13U && d.rm < 15U && d.rm != 13U;
-
     case InstrKind::mla:
     case InstrKind::mls:
-        return !d.set_flags && d.rd < 15U && d.rd != 13U && d.rn < 15U && d.rn != 13U && d.rm < 15U && d.rm != 13U && d.ra < 15U && d.ra != 13U;
+        return dataReg(d.rd) && dataReg(d.rn) && dataReg(d.rm) &&
+               (d.kind == InstrKind::mul || (!d.set_flags && dataReg(d.ra)));
 
     case InstrKind::umull:
     case InstrKind::smull:
-        return !d.set_flags && d.rd < 13U && d.ra < 13U && d.rd != d.ra && d.rn < 15U && d.rn != 13U && d.rm < 15U && d.rm != 13U;
+        return !d.set_flags && d.rd < 13U && d.ra < 13U && d.rd != d.ra && dataReg(d.rn) && dataReg(d.rm);
 
     case InstrKind::sxtb:
     case InstrKind::sxth:
@@ -493,7 +480,8 @@ bool NativeJit::supportsInstruction(const DecodedInstruction& d) noexcept {
         if (d.rn == 15U) { return d.kind == InstrKind::ldr && d.form == OperandForm::literal && d.index && !d.writeback; }
         if (d.rn > 15U) return false;
         if (d.form == OperandForm::immediate) return true;
-        return d.form == OperandForm::register_value && d.rm < 15U && d.rm != 13U && d.shift_type == ShiftType::lsl && d.shift_amount <= 3U;
+        return d.form == OperandForm::register_value && dataReg(d.rm) && d.shift_type == ShiftType::lsl &&
+               d.shift_amount <= 3U;
     }
 
     case InstrKind::push:
@@ -505,8 +493,7 @@ bool NativeJit::supportsInstruction(const DecodedInstruction& d) noexcept {
     case InstrKind::ldm:
     case InstrKind::stm:
         return d.register_list != 0U && d.rn < 15U && (d.register_list & (1U << 15U)) == 0U
-            && !(d.kind == InstrKind::ldm && d.writeback && (d.register_list & (1U << d.rn)) != 0U)
-            && !(d.kind == InstrKind::stm && d.writeback && (d.register_list & (1U << d.rn)) != 0U);
+            && !(d.writeback && (d.register_list & (1U << d.rn)) != 0U);
 
     default:
         return false;
