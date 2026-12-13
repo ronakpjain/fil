@@ -7,6 +7,7 @@
 #include <raylib.h>
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstddef>
 #include <cstdlib>
@@ -54,30 +55,52 @@ inline Rectangle rect(int x, int y, int width, int height) {
             static_cast<float>(width), static_cast<float>(height)};
 }
 
-// One pixel of light along the top edge and shade along the bottom reads as a
-// crisp raised layer without a gradient.
-inline void raisedEdge(int x, int y, int width, int height) {
-    DrawLine(x + 1, y + 1, x + width - 2, y + 1, Fade(WHITE, 0.05F));
-    DrawLine(x + 1, y + height - 2, x + width - 2, y + height - 2, Fade(BLACK, 0.22F));
+// Rounded geometry: one restrained radius family (panels 6 px, controls 5 px)
+// keeps the console soft and deliberate instead of boxed in.
+inline float roundness(Rectangle bounds, float radius) {
+    const float shortest = std::min(bounds.width, bounds.height);
+    return shortest > 0.0F ? std::clamp(radius * 2.0F / shortest, 0.0F, 1.0F) : 0.0F;
+}
+
+inline void roundedFill(Rectangle bounds, float radius, Color color) {
+    DrawRectangleRounded(bounds, roundness(bounds, radius), 10, color);
+}
+
+inline void roundedOutline(Rectangle bounds, float radius, float thickness, Color color) {
+    DrawRectangleRoundedLinesEx(bounds, roundness(bounds, radius), 10, thickness, color);
+}
+
+// Header bands ride inside a rounded panel: top corners follow the panel arc,
+// bottom corners stay square so the band meets the body flush.
+inline void roundedTopFill(Rectangle bounds, float radius, Color color) {
+    roundedFill(bounds, radius, color);
+    DrawRectangleRec({bounds.x, bounds.y + std::min(radius, bounds.height), bounds.width,
+                      bounds.height - std::min(radius, bounds.height)}, color);
 }
 
 inline void panel(int x, int y, int width, int height, Color fill = base) {
-    const auto bounds = rect(x, y, width, height);
-    DrawRectangleRec(bounds, fill);
-    raisedEdge(x, y, width, height);
-    DrawRectangleLinesEx(bounds, 1.0F, surface);
+    const Rectangle bounds = rect(x, y, width, height);
+    roundedFill(bounds, 6.0F, fill);
+    // One hairline is all a panel needs to hold its edge on the crust.
+    roundedOutline(bounds, 6.0F, 1.0F, Fade(surface, 0.35F));
 }
 
-// 34 px band: darker tray, faint category wash, category chip, hairline
-// divider. Content is expected to start at y + 41.
+// 34 px band: top-rounded darker tray, faint category wash and a flat accent
+// capsule. No divider line; the tone shift alone separates it from the body.
+// Content is expected to start at y + 41.
 inline void paneHeader(int x, int y, int width, const char* title, Color category) {
-    DrawRectangle(x + 1, y + 1, width - 2, 33, mantle);
-    DrawRectangle(x + 1, y + 1, width - 2, 33, Fade(category, 0.05F));
-    DrawRectangle(x + 1, y + 1, width - 2, 1, Fade(WHITE, 0.05F));
-    DrawLine(x + 1, y + 34, x + width - 1, y + 34, surface);
-    DrawRectangle(x + 6, y + 8, 6, 18, Fade(category, 0.13F));
-    DrawRectangle(x + 8, y + 10, 2, 14, category);
-    DrawTextEx(bold_font, title, {static_cast<float>(x + 16), static_cast<float>(y + 10)}, 14.0F, 0.3F,
+    const Rectangle band = rect(x + 1, y + 1, width - 2, 33);
+    constexpr float radius = 5.0F;
+    roundedTopFill(band, radius, mantle);
+    roundedTopFill(band, radius, Fade(category, 0.05F));
+
+    roundedFill(rect(x + 8, y + 10, 2, 14), 1.0F, category);
+
+    std::string heading(title);
+    std::transform(heading.begin(), heading.end(), heading.begin(), [](unsigned char character) {
+        return static_cast<char>(std::toupper(character));
+    });
+    DrawTextEx(bold_font, heading.c_str(), {static_cast<float>(x + 16), static_cast<float>(y + 10)}, 13.0F, 0.6F,
                foreground);
 }
 
@@ -90,50 +113,64 @@ inline void clippedText(const std::string& value, int x, int y, int width, int s
 
 enum class ButtonStyle { normal, quiet, selected, primary };
 
-// Hover lifts the fill and warms the border; press sinks the label one pixel and
-// darkens the plate; selected keeps the peach accent; disabled fades to overlay.
+// Flat plates rather than outlined boxes. Hover lifts the fill, press settles
+// it and sinks the label one pixel. Selected is a plain peach wash and primary
+// a translucent accent wash; neither carries a border. Disabled fades to overlay.
 inline bool button(int x, int y, int width, const std::string& label, bool enabled = true,
                    Color ink = foreground, ButtonStyle style = ButtonStyle::normal, int height = 28) {
     const Rectangle bounds = rect(x, y, width, height);
     const bool hover = enabled && CheckCollisionPointRec(GetMousePosition(), bounds);
     const bool pressed = hover && IsMouseButtonDown(MOUSE_BUTTON_LEFT);
-    Color fill = hover ? hover_surface : mantle;
-    if (style == ButtonStyle::primary && enabled) fill = Fade(ink, pressed ? 0.30F : hover ? 0.22F : 0.12F);
-    if (style == ButtonStyle::selected) fill = Fade(peach, pressed ? 0.22F : hover ? 0.17F : 0.12F);
-    if (style == ButtonStyle::quiet) fill = !hover ? BLANK : pressed ? hover_surface : surface;
-    DrawRectangleRec(bounds, fill);
-    if (style != ButtonStyle::quiet) {
-        if (pressed) DrawRectangleRec(bounds, Fade(BLACK, 0.16F));
-        raisedEdge(x, y, width, height);
-        Color border = surface;
-        if (style == ButtonStyle::selected) border = peach;
-        else if (style == ButtonStyle::primary && enabled) border = Fade(ink, 0.55F);
-        else if (!enabled) border = Fade(surface, 0.55F);
-        else if (hover) border = Fade(ink, 0.45F);
-        DrawRectangleLinesEx(bounds, 1.0F, border);
+    const float radius = std::min(5.0F, static_cast<float>(height) * 0.20F);
+    const int label_y = y + (height - 14) / 2;
+
+    if (!enabled) {
+        if (style != ButtonStyle::quiet) roundedFill(bounds, radius, Fade(surface, 0.22F));
+        const int padding = std::max(4, (width - textWidth(label, 13, true)) / 2);
+        clippedText(label, x + padding, label_y, width - padding - 3, 13, overlay, true);
+        return false;
     }
-    const Color label_color = !enabled ? overlay : style == ButtonStyle::selected ? peach : ink;
+
+    Color fill;
+    if (style == ButtonStyle::primary) {
+        fill = Fade(ink, pressed ? 0.32F : hover ? 0.24F : 0.16F);
+    } else if (style == ButtonStyle::selected) {
+        fill = Fade(peach, pressed ? 0.22F : hover ? 0.18F : 0.13F);
+    } else if (style == ButtonStyle::quiet) {
+        fill = !hover ? BLANK : pressed ? Fade(hover_surface, 0.75F) : Fade(hover_surface, 0.48F);
+    } else {
+        fill = pressed ? Fade(surface, 0.85F) : hover ? hover_surface : Fade(surface, 0.40F);
+    }
+
+    if (fill.a != 0) roundedFill(bounds, radius, fill);
+
+    const Color label_color = style == ButtonStyle::selected ? peach : ink;
     const int padding = std::max(4, (width - textWidth(label, 13, true)) / 2);
-    clippedText(label, x + padding, y + (height - 14) / 2 + (pressed ? 1 : 0), width - padding - 3, 13,
-                label_color, true);
+    clippedText(label, x + padding, label_y + (pressed ? 1 : 0), width - padding - 3, 13, label_color, true);
     return hover && IsMouseButtonPressed(MOUSE_BUTTON_LEFT);
 }
 
-// Segmented value picker: label cell with hairline-separated chevron cells.
-// Whole-field hover outlines the control, chevrons keep their own hover.
+// Segmented value picker: a flat rounded field with hairline-separated chevron
+// cells. One faint border keeps the field legible on the pane header; hover
+// only warms that border, chevrons keep their own hover.
 inline void choices(int x, int y, int width, const std::string& label, std::size_t& index,
                     std::size_t count) {
-    panel(x, y, width, 28, mantle);
-    if (CheckCollisionPointRec(GetMousePosition(), rect(x, y, width, 28))) {
-        DrawRectangleLinesEx(rect(x, y, width, 28), 1.0F, Fade(foreground, 0.30F));
+    const Rectangle bounds = rect(x, y, width, 28);
+    constexpr float radius = 5.0F;
+    const bool hover = CheckCollisionPointRec(GetMousePosition(), bounds);
+    roundedFill(bounds, radius, mantle);
+    DrawLine(x + 25, y + 7, x + 25, y + 21, Fade(surface, 0.7F));
+    DrawLine(x + width - 26, y + 7, x + width - 26, y + 21, Fade(surface, 0.7F));
+    if (button(x, y, 24, "‹", count > 1U, lavender, ButtonStyle::quiet)) {
+        index = (index + count - 1U) % count;
     }
-    DrawLine(x + 25, y + 6, x + 25, y + 22, Fade(surface, 0.9F));
-    DrawLine(x + width - 26, y + 6, x + width - 26, y + 22, Fade(surface, 0.9F));
-    if (button(x, y, 24, "‹", count > 1U, lavender, ButtonStyle::quiet)) { index = (index + count - 1U) % count; }
     const int label_x = std::max(27, (width - textWidth(label, 13)) / 2);
     clippedText(label, x + label_x, y + 7, width - label_x - 25, 13,
                 count == 0U ? overlay : foreground);
-    if (button(x + width - 24, y, 24, "›", count > 1U, lavender, ButtonStyle::quiet)) { index = (index + 1U) % count; }
+    if (button(x + width - 24, y, 24, "›", count > 1U, lavender, ButtonStyle::quiet)) {
+        index = (index + 1U) % count;
+    }
+    roundedOutline(bounds, radius, 1.0F, hover ? Fade(foreground, 0.22F) : Fade(surface, 0.45F));
 }
 
 enum class TextField { none, can_id, can_data, adc_label, gpio_label, dbc_path, can_filter, adc_count, trace_search };
@@ -249,10 +286,10 @@ inline void textEntry(int x, int y, int width, TextField field, TextFocus& focus
         focus.offset = std::min(focus.offset, max_offset());
     }
 
-    DrawRectangleRec(bounds, crust);
-    DrawLine(x + 1, y + 1, x + width - 2, y + 1, Fade(BLACK, 0.35F));
-    DrawRectangleLinesEx(bounds, 1.0F, focused ? peach : hover ? Fade(foreground, 0.30F) : surface);
-    if (focused) DrawRectangleLinesEx(rect(x + 1, y + 1, width - 2, 26), 1.0F, Fade(peach, 0.28F));
+    constexpr float radius = 5.0F;
+    roundedFill(bounds, radius, crust);
+    roundedOutline(bounds, radius, 1.0F,
+                   focused ? Fade(peach, 0.85F) : hover ? Fade(foreground, 0.22F) : Fade(surface, 0.45F));
     const int origin = x + 8 - (focused ? focus.offset : max_offset());
     BeginScissorMode(x + 8, y, visible, 28);
     if (focused && focus.anchor != focus.caret) {
