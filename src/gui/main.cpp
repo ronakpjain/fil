@@ -8,7 +8,6 @@
 #include "masthead.hpp"
 #include "monitor.hpp"
 #include "peripheral_view.hpp"
-#include "pin_tile.hpp"
 #include "plot_view.hpp"
 #include "sample_strip.hpp"
 #include "signal_empty.hpp"
@@ -174,7 +173,7 @@ public:
     void draw() {
         const int width = GetScreenWidth();
         const int height = GetScreenHeight();
-        ClearBackground(crust);
+        ClearBackground(mantle);
         const std::string state = closed_ ? (failed_ ? "ERROR" : "ENDED")
                                          : stopping_ ? "STOPPING" : paused_ ? "PAUSED" : hello_ ? "LIVE" : "CONNECTING";
         const Color state_color = closed_ ? (failed_ ? red : overlay) : stopping_ || !hello_ || paused_ ? peach : green;
@@ -583,20 +582,20 @@ private:
         const auto& board = boards_[board_];
         const auto adc = adcName() + "." + std::to_string(channel_);
         const auto& samples = history_.adc(board + "." + adcName(), channel_);
-        const auto metric = [](int left, const std::string& name, const std::string& value, Color color) {
-            DrawRectangleRounded(rect(left, 552, 152, 70), 0.16F, 6, mantle);
-            DrawRectangle(left, 565, 2, 44, color);
-            text(name, left + 13, 564, 12, muted, true);
-            clippedText(value, left + 13, 585, 134, 19, color, true);
+        const auto metric = [](int y, const std::string& name, const std::string& value, Color color) {
+            DrawCircle(x + 5, y + 8, 3, color);
+            text(name, x + 17, y, 15, foreground);
+            text(value, x + width - textWidth(value, 15, true), y, 15, color, true);
         };
-        metric(x, adc, samples.empty() ? "—" : std::to_string(samples.back().value) + " count", lavender);
+        metric(557, adc, samples.empty() ? "—" : std::to_string(samples.back().value) + " count", lavender);
         const auto gpio = portName() + "." + std::to_string(pin_);
         const bool current = gpio_snapshot_ && gpio_snapshot_->target == GpioTarget{board_, port_};
         const std::string level = !current ? "—" : (gpio_snapshot_->levels & (1U << pin_)) ? "High" : "Low";
-        metric(x + 159, gpio, level, teal);
+        metric(583, gpio, level, teal);
         if (!buses_.empty() && decoders_.loaded(buses_[bus_])) {
-            text("DBC", x, 640, 12, peach, true);
-            clippedText(decoders_.path(buses_[bus_]).filename().string(), x + 36, 639, width - 36, 13, muted);
+            DrawLine(x, 611, x + width, 611, surface);
+            caption("Decoder", x, 623, 16, muted);
+            clippedText(decoders_.path(buses_[bus_]).filename().string(), x + 80, 625, width - 80, 14, peach);
         }
     }
 
@@ -646,19 +645,24 @@ private:
     void drawWorkspace(int x, int width, int height) {
         const int available = width - x - 16;
         constexpr std::array tabs{"Dashboard", "Trace", "CAN", "Signals", "Layout", "Inspect"};
-        const int stride = std::min(144, available / static_cast<int>(tabs.size()));
+        const int stride = std::min(121, available / static_cast<int>(tabs.size()));
+        DrawLine(x, 89, x + available, 89, surface);
         for (std::size_t index = 0; index < tabs.size(); ++index) {
             const auto workspace = static_cast<Workspace>(index);
-            const auto label = std::to_string(index + 1) + (stride < 112 ? " " : "  ") + tabs[index];
-            if (button(x + static_cast<int>(index) * stride, 55, stride - 5, label, true, foreground,
-                       (workspace_ == workspace || (workspace_ == Workspace::dbc && workspace == Workspace::can))
-                           ? ButtonStyle::selected : ButtonStyle::quiet) ||
+            const int left = x + static_cast<int>(index) * stride;
+            const bool selected = workspace_ == workspace || (workspace_ == Workspace::dbc && workspace == Workspace::can);
+            const auto bounds = rect(left, 51, stride, 38);
+            const bool hover = CheckCollisionPointRec(GetMousePosition(), bounds);
+            if (hover) DrawRectangleRec(bounds, surface);
+            if (selected) DrawRectangle(left, 88, stride, 2, peach);
+            text(std::to_string(index + 1), left + 6, 64, 13, selected ? peach : overlay);
+            caption(tabs[index], left + 21, 61, 17, selected ? peach : hover ? foreground : muted);
+            if ((hover && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) ||
                 (input_focus_.field == TextField::none && IsKeyPressed(KEY_ONE + static_cast<int>(index)))) {
                 workspace_ = workspace;
                 input_focus_ = {};
             }
         }
-        DrawLine(x, 89, x + available, 89, surface);
         if (workspace_ == Workspace::trace) drawEvents(x, width, height);
         else if (workspace_ == Workspace::inspect) drawInspector(x, available, height);
         else if (workspace_ == Workspace::layout) drawLayout(x, available);
@@ -891,37 +895,59 @@ private:
 
     void drawGpioPane(int x, int y, int width, int height) {
         const auto port = portName();
-        paneHeader(x, y, width, "GPIO", teal);
+        paneHeader(x, y, width, "GPIO pins", teal);
         choices(x + width - 137, y + 4, 124, port, port_, 7);
         const auto snapshot = gpio_snapshot_ && gpio_snapshot_->target == GpioTarget{board_, port_}
             ? &*gpio_snapshot_ : nullptr;
-        const int columns = width >= 535 && height < 340 ? 8 : 4;
+        constexpr std::array modes{"Input", "Output", "Alternate", "Analog"};
+        const int columns = height >= 253 ? 2 : 4;
         const int rows = 16 / columns;
-        const int tile_width = (width - 28 - (columns - 1) * 5) / columns;
-        const int tile_height = std::min(90, (height - 85 - (rows - 1) * 4) / rows);
+        const int cell = (width - 16) / columns;
+        const int pitch = std::min(40, (height - 82) / rows);
+        const int top = y + 41;
+        for (int column = 1; column < columns; ++column) {
+            const int divider = x + 8 + column * cell;
+            DrawLine(divider, top, divider, top + rows * pitch, surface);
+        }
         for (std::size_t pin = 0; pin < 16; ++pin) {
             const auto bit = 1U << pin;
             const bool high = snapshot && (snapshot->levels & bit) != 0U;
             const bool external = snapshot && (snapshot->external & bit) != 0U;
-            const int tile_x = x + 14 + (static_cast<int>(pin) % columns) * (tile_width + 5);
-            const int tile_y = y + 43 + (static_cast<int>(pin) / columns) * (tile_height + 4);
-            const auto bounds = rect(tile_x, tile_y, tile_width, tile_height);
+            const int left = x + 8 + static_cast<int>(pin) / rows * cell;
+            const int row = static_cast<int>(pin) % rows;
+            const int line = top + row * pitch;
+            const int middle = line + pitch / 2;
+            const auto bounds = rect(left + 1, line, cell - 2, pitch);
             const bool hover = CheckCollisionPointRec(GetMousePosition(), bounds);
             if (hover && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) { pin_ = pin; can_tab_ = false; input_focus_ = {}; }
             const std::string name = std::string{'P', port.back()} + std::to_string(pin);
-            drawPinTile(tile_x, tile_y, tile_width, tile_height, name, snapshot != nullptr, high, external,
-                        pin_ == pin, hover);
+            const bool selected = pin_ == pin;
+            if (selected || hover || row % 2 == 0) {
+                DrawRectangleRec(bounds, selected ? Fade(peach, 0.10F) : hover ? surface : Fade(mantle, 0.5F));
+            }
+            if (selected) DrawRectangle(left + 1, line + 2, 2, pitch - 4, peach);
+            if (snapshot) DrawCircle(left + 13, middle, 3.5F, high ? teal : hover_surface);
+            else DrawCircleLines(left + 13, middle, 3.5F, overlay);
+            if (external) DrawCircleLines(left + 13, middle, 6.0F, peach);
+            text(name, left + 24, middle - 7, 14, selected ? peach : foreground, true);
+            if (!snapshot) continue;
+            const auto mode = (snapshot->modes >> (pin * 2U)) & 3U;
+            if (cell >= 132) caption(modes[mode], left + 65, middle - 8, 15, muted);
+            if (cell >= 176 || (cell < 132 && cell >= 94)) {
+                text(high ? "HI" : "LO", left + cell - 30, middle - 7, 14, high ? teal : overlay, true);
+            }
         }
         std::string details = gpio_unavailable_ ? "GPIO snapshots unavailable on this server" : "Waiting for port state";
         if (snapshot) {
-            constexpr std::array modes{"Input", "Output", "Alternate", "Analog"};
             const auto bit = 1U << pin_;
             const auto mode = (snapshot->modes >> (pin_ * 2U)) & 3U;
-            details = std::string(modes[mode]) + ((snapshot->levels & bit) ? " · High" : " · Low");
+            details = "P" + std::string(1, port.back()) + std::to_string(pin_) + " · " + modes[mode]
+                + ((snapshot->levels & bit) ? " · High" : " · Low");
             if ((snapshot->external & bit) != 0U) details += " · Driven";
             if (mode == 1U || mode == 2U) details += (snapshot->outputs & bit) ? " · Latch 1" : " · Latch 0";
         }
-        clippedText(details, x + 14, y + height - 33, width - 28, 12, muted);
+        DrawLine(x + 9, y + height - 38, x + width - 9, y + height - 38, surface);
+        clippedText(details, x + 14, y + height - 33, width - 28, 13, muted);
         if (!boards_.empty()) {
             const auto label = annotations_.get({network_name_, boards_[board_] + "." + port, std::to_string(pin_)});
             if (!label.empty()) clippedText(label, x + 14, y + height - 17, width - 28, 11, mauve);
