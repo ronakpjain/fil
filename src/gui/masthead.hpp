@@ -73,9 +73,15 @@ inline void networkLine(int x, int limit, const std::string& value) {
     EndScissorMode();
 }
 
+inline int stateWidth(const std::string& state) { return 28 + textWidth(state, 13, true); }
+
 inline void stateLabel(int x, const std::string& state, Color state_color) {
-    DrawCircleV({static_cast<float>(x + 4), static_cast<float>(baseline)}, 3.0F, state_color);
-    text(state, x + 13, 17, 14, state_color, true);
+    const int pill_w = stateWidth(state);
+    const Rectangle pill = rect(x, baseline - 12, pill_w, 24);
+    roundedFill(pill, 4.0F, Fade(state_color, 0.12F));
+    roundedOutline(pill, 4.0F, 1.0F, Fade(state_color, 0.28F));
+    DrawCircleV({static_cast<float>(x + 11), static_cast<float>(baseline)}, 3.0F, state_color);
+    text(state, x + 20, baseline - 6, 13, state_color, true);
 }
 
 } // namespace masthead_detail
@@ -101,10 +107,12 @@ inline MastheadActions drawMasthead(int width, const std::string& network, const
     const int stop_x = right_edge - stop_width;
     const int pause_x = stop_x - 94;
     constexpr int pause_width = 86;
-    const int state_x = pause_x - 16 - (14 + textWidth(state, 14, true));
-    const int toggle_x = state_x - 14 - toggle_width;
+    const int state_x = pause_x - 12 - stateWidth(state);
+    const int divider_x = state_x - 12;
+    const int toggle_x = divider_x - 12 - toggle_width;
 
     networkLine(network_x, toggle_x - 18, network);
+    DrawLine(divider_x, bar_y + 9, divider_x, bar_y + bar_height - 9, surface);
     stateLabel(state_x, state, state_color);
 
     const bool toggle =

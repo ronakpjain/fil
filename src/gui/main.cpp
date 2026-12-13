@@ -199,7 +199,18 @@ public:
         DrawCircle(20, height - 19, 3, failed_ ? red : teal);
         const auto clock = hello_ ? "SIM  " + timeLabel(latest_time_ns_) : std::string{};
         const int clock_x = width - 20 - textWidth(clock, 13, true);
-        clippedText(status_, 32, height - 26, clock_x - 48, 13, failed_ ? red : foreground);
+        int status_limit = clock_x - 24;
+        if (hello_) {
+            const char* hints = "1–6 Tabs  ·  / Search  ·  I Sidebar  ·  Space Pause";
+            const int hint_w = captionWidth(hints, 14);
+            const int hint_x = clock_x - 26 - hint_w;
+            if (hint_x > 32 + textWidth(status_, 13) + 28) {
+                caption(hints, hint_x, height - 26, 14, Fade(overlay, 0.78F));
+                DrawLine(clock_x - 13, height - 26, clock_x - 13, height - 12, surface);
+                status_limit = hint_x - 18;
+            }
+        }
+        clippedText(status_, 32, height - 26, std::max(0, status_limit - 32), 13, failed_ ? red : foreground);
         text(clock, clock_x, height - 26, 13, teal, true);
     }
 
@@ -469,13 +480,15 @@ private:
         if (adc_ != previous_adc || channel_ != previous_channel) adc_chosen_ = true;
         caption("Raw count", x, 238, 16, muted);
         textEntry(x + 198, 232, 61, TextField::adc_count, input_focus_, adc_count_, 4U, "0", true);
-        const Rectangle slider = rect(x, 260, width, 21);
+        const Rectangle slider = rect(x, 257, width, 18);
+        constexpr int track_inset = 6;
+        const int track_w = width - track_inset * 2;
         const auto mouse = GetMousePosition();
         if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && CheckCollisionPointRec(mouse, slider)) { dragging_ = true; }
         if (IsMouseButtonUp(MOUSE_BUTTON_LEFT)) dragging_ = false;
         if (dragging_) {
-            const float fraction = std::clamp((mouse.x - slider.x - 8.0F) / (slider.width - 16.0F),
-                                              0.0F, 1.0F);
+            const float fraction =
+                std::clamp((mouse.x - static_cast<float>(x + track_inset)) / static_cast<float>(track_w), 0.0F, 1.0F);
             adc_count_ = std::to_string(static_cast<unsigned>(fraction * 4095.0F + 0.5F));
         }
         unsigned value = 0U;
@@ -484,12 +497,12 @@ private:
         const bool valid_count = parsed.ec == std::errc{} && parsed.ptr == end && value <= 4095U;
         text("/ 4095", x + 265, 241, 13, valid_count ? muted : red);
         const bool slider_hover = CheckCollisionPointRec(mouse, slider);
-        roundedFill(rect(x, 264, width, 4), 2.0F, surface);
+        roundedFill(rect(x + track_inset, 264, track_w, 4), 2.0F, surface);
         if (valid_count) {
-            const int fill = static_cast<int>(value * static_cast<unsigned>(width - 16) / 4095U);
-            roundedFill(rect(x + 8, 264, fill, 4), 2.0F, lavender);
-            if (dragging_ || slider_hover) DrawCircle(x + 8 + fill, 266, 9.0F, Fade(lavender, 0.22F));
-            DrawCircle(x + 8 + fill, 266, dragging_ ? 6.5F : 5.0F, lavender);
+            const int fill = static_cast<int>(value * static_cast<unsigned>(track_w) / 4095U);
+            roundedFill(rect(x + track_inset, 264, fill, 4), 2.0F, lavender);
+            if (dragging_ || slider_hover) DrawCircle(x + track_inset + fill, 266, 9.0F, Fade(lavender, 0.22F));
+            DrawCircle(x + track_inset + fill, 266, dragging_ ? 6.5F : 5.0F, lavender);
         }
         const bool coarse = IsKeyDown(KEY_LEFT_SHIFT) || IsKeyDown(KEY_RIGHT_SHIFT);
         const unsigned step = coarse ? 100U : 1U;
@@ -540,10 +553,11 @@ private:
             const bool is_active = have_gpio && ((action == 0U && driven && !pin_high) ||
                                                  (action == 1U && driven && pin_high) ||
                                                  (action == 2U && !driven));
-            if (!button(x + static_cast<int>(action) * 106, 436, 99, actions[action], active() && have_board,
-                        colors[action], is_active ? ButtonStyle::selected : ButtonStyle::normal)) {
-                continue;
-            }
+            const int bx = x + static_cast<int>(action) * 106;
+            const bool clicked = button(bx, 436, 99, actions[action], active() && have_board, colors[action],
+                                        is_active ? ButtonStyle::primary : ButtonStyle::normal);
+            if (is_active) roundedOutline(rect(bx, 436, 99, 28), 4.0F, 1.0F, Fade(colors[action], 0.50F));
+            if (!clicked) continue;
             std::vector<std::uint8_t> payload;
             appendText(payload, boards_[board_]);
             appendText(payload, port);
@@ -565,7 +579,9 @@ private:
             if (input_focus_.field == field) input_focus_ = {};
         }
         textEntry(x, y, 246, field, input_focus_, editor.draft, 120U, "Label");
-        if (button(x + 254, y, 57, "Save", true, mauve, ButtonStyle::quiet) || (input_focus_.field == field && enterPressed())) {
+        const bool dirty = editor.draft != annotations_.get(editor.key);
+        if (button(x + 254, y, 57, "Save", dirty, mauve, dirty ? ButtonStyle::primary : ButtonStyle::quiet) ||
+            (dirty && input_focus_.field == field && enterPressed())) {
             try {
                 annotations_.set(editor.key, editor.draft);
                 status_ = editor.draft.empty() ? "Label cleared" : "Label saved: " + editor.draft;
@@ -620,9 +636,9 @@ private:
         const auto adc = adcName() + "." + std::to_string(channel_);
         const auto& samples = history_.adc(board + "." + adcName(), channel_);
         const auto metric = [](int y, const std::string& name, const std::string& value, Color color) {
-            DrawCircle(x + 5, y + 8, 3, color);
-            text(name, x + 17, y, 15, foreground);
-            text(value, x + width - textWidth(value, 15, true), y, 15, color, true);
+            DrawCircle(x + 5, y + 7, 3, color);
+            text(name, x + 17, y, 14, foreground);
+            text(value, x + width - textWidth(value, 14, true), y, 14, color, true);
         };
         metric(557, adc, samples.empty() ? "—" : std::to_string(samples.back().value) + " count", lavender);
         const auto gpio = portName() + "." + std::to_string(pin_);
@@ -631,8 +647,10 @@ private:
         metric(583, gpio, level, teal);
         if (!buses_.empty() && decoders_.loaded(buses_[bus_])) {
             DrawLine(x, 611, x + width, 611, surface);
-            caption("Decoder", x, 623, 16, muted);
-            clippedText(decoders_.path(buses_[bus_]).filename().string(), x + 80, 625, width - 80, 14, peach);
+            caption("Decoder", x, 622, 16, muted);
+            const auto name = decoders_.path(buses_[bus_]).filename().string();
+            const int name_w = std::min(width - 78, textWidth(name, 13) + 2);
+            clippedText(name, x + width - name_w, 624, name_w, 13, peach);
         }
     }
 
