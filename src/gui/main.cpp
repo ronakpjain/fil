@@ -5,6 +5,7 @@
 #include "csv.hpp"
 #include "monitor.hpp"
 #include "signal_plot.hpp"
+#include "widgets.hpp"
 
 #include "fil/config/config.hpp"
 #include "fil/devices/can_bus.hpp"
@@ -26,6 +27,8 @@
 #include <string_view>
 #include <vector>
 
+using namespace fil::gui::ui;
+
 namespace {
 using fil::cli::network_protocol::Frame;
 using fil::cli::network_protocol::MessageKind;
@@ -34,25 +37,7 @@ using fil::gui::AnnotationKey;
 using fil::gui::PaneKind;
 using fil::gui::PaneLayout;
 
-// Catppuccin Mocha.
-constexpr Color base{30, 30, 46, 255};
-constexpr Color mantle{24, 24, 37, 255};
-constexpr Color crust{17, 17, 27, 255};
-constexpr Color surface{49, 50, 68, 255};
-constexpr Color hover_surface{69, 71, 90, 255};
-constexpr Color overlay{127, 132, 156, 255};
-constexpr Color foreground{205, 214, 244, 255};
-constexpr Color muted{166, 173, 200, 255};
-constexpr Color lavender{180, 190, 254, 255};
-constexpr Color mauve{203, 166, 247, 255};
-constexpr Color teal{148, 226, 213, 255};
-constexpr Color green{166, 227, 161, 255};
-constexpr Color red{243, 139, 168, 255};
-constexpr Color peach{250, 179, 135, 255};
 constexpr int rail_width = 332;
-
-Font regular_font;
-Font bold_font;
 
 Font loadUiFont(const char* filename) {
     std::vector<int> codepoints{0xf011, 0xf120, 0xf12d, 0xf1de};
@@ -115,200 +100,6 @@ void appendText(std::vector<std::uint8_t>& payload, const std::string& value) {
 }
 
 std::string timeLabel(std::uint64_t ns) { return std::to_string(ns / 1000U) + " µs"; }
-
-void text(const std::string& value, int x, int y, int size, Color color, bool strong = false) {
-    DrawTextEx(strong ? bold_font : regular_font, value.c_str(),
-               {static_cast<float>(x), static_cast<float>(y)}, static_cast<float>(size), 0.0F, color);
-}
-
-int textWidth(const std::string& value, int size, bool strong = false) {
-    return static_cast<int>(MeasureTextEx(strong ? bold_font : regular_font,
-                                         value.c_str(), static_cast<float>(size), 0.0F).x);
-}
-
-Rectangle rect(int x, int y, int width, int height) {
-    return {static_cast<float>(x), static_cast<float>(y),
-            static_cast<float>(width), static_cast<float>(height)};
-}
-
-void panel(int x, int y, int width, int height, Color fill = base) {
-    const auto bounds = rect(x, y, width, height);
-    DrawRectangleRec(bounds, fill);
-    DrawRectangleLinesEx(bounds, 1.0F, surface);
-}
-
-void paneHeader(int x, int y, int width, const char* title, Color category) {
-    DrawRectangle(x + 1, y + 1, width - 2, 33, mantle);
-    DrawLine(x + 1, y + 34, x + width - 1, y + 34, surface);
-    DrawRectangle(x + 8, y + 10, 2, 14, category);
-    text(title, x + 16, y + 10, 14, foreground, true);
-}
-
-void clippedText(const std::string& value, int x, int y, int width, int size, Color color,
-                 bool strong = false) {
-    BeginScissorMode(x, y, width, size + 4);
-    text(value, x, y, size, color, strong);
-    EndScissorMode();
-}
-
-enum class ButtonStyle { normal, quiet, selected, primary };
-
-bool button(int x, int y, int width, const std::string& label, bool enabled = true,
-            Color ink = foreground, ButtonStyle style = ButtonStyle::normal, int height = 28) {
-    const Rectangle bounds = rect(x, y, width, height);
-    const bool hover = enabled && CheckCollisionPointRec(GetMousePosition(), bounds);
-    Color fill = hover ? surface : mantle;
-    if (style == ButtonStyle::quiet && !hover) fill = BLANK;
-    if (style == ButtonStyle::primary && enabled) fill = Fade(ink, hover ? 0.22F : 0.10F);
-    if (style == ButtonStyle::selected) fill = Fade(peach, 0.10F);
-    DrawRectangleRec(bounds, fill);
-    if (style != ButtonStyle::quiet) {
-        const Color border = style == ButtonStyle::selected ? peach : style == ButtonStyle::primary && enabled ? Fade(ink, 0.65F) : surface;
-        DrawRectangleLinesEx(bounds, 1.0F, border);
-    }
-    const Color label_color = !enabled ? overlay : style == ButtonStyle::selected ? peach : ink;
-    const int padding = std::max(4, (width - textWidth(label, 13, true)) / 2);
-    clippedText(label, x + padding, y + (height - 14) / 2, width - padding - 3, 13, label_color, true);
-    return hover && IsMouseButtonPressed(MOUSE_BUTTON_LEFT);
-}
-
-void choices(int x, int y, int width, const std::string& label, std::size_t& index,
-             std::size_t count) {
-    panel(x, y, width, 28, mantle);
-    if (button(x, y, 24, "‹", count > 1U, lavender, ButtonStyle::quiet)) { index = (index + count - 1U) % count; }
-    const int label_x = std::max(27, (width - textWidth(label, 13)) / 2);
-    clippedText(label, x + label_x, y + 7, width - label_x - 25, 13,
-                count == 0U ? overlay : foreground);
-    if (button(x + width - 24, y, 24, "›", count > 1U, lavender, ButtonStyle::quiet)) { index = (index + 1U) % count; }
-}
-
-enum class TextField { none, can_id, can_data, adc_label, gpio_label, dbc_path, can_filter, adc_count };
-
-struct TextFocus {
-    TextField field{TextField::none};
-    std::size_t caret{0};
-    std::size_t anchor{0};
-    int offset{0};
-};
-
-std::size_t glyphBoundary(std::string_view value, std::size_t current, int direction) {
-    do {
-        if (direction < 0) {
-            if (current == 0) break;
-            --current;
-        } else { if (current == value.size()) break; ++current; }
-    } while (current < value.size() && (static_cast<unsigned char>(value[current]) & 0xc0U) == 0x80U);
-    return current;
-}
-
-bool keyPressed(KeyboardKey key) { return IsKeyPressed(key) || IsKeyPressedRepeat(key); }
-
-bool enterPressed() { return IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_KP_ENTER); }
-
-void editText(TextFocus& focus, std::string& value, std::size_t limit, bool digits_only) {
-    focus.caret = std::min(focus.caret, value.size());
-    focus.anchor = std::min(focus.anchor, value.size());
-    const bool extend = IsKeyDown(KEY_LEFT_SHIFT) || IsKeyDown(KEY_RIGHT_SHIFT);
-    const auto move = [&](std::size_t target) {
-        focus.caret = target;
-        if (!extend) focus.anchor = target;
-    };
-    if (keyPressed(KEY_LEFT)) {
-        move(!extend && focus.caret != focus.anchor ? std::min(focus.caret, focus.anchor) : glyphBoundary(value, focus.caret, -1));
-    }
-    if (keyPressed(KEY_RIGHT)) {
-        move(!extend && focus.caret != focus.anchor ? std::max(focus.caret, focus.anchor) : glyphBoundary(value, focus.caret, 1));
-    }
-    if (keyPressed(KEY_HOME)) move(0U);
-    if (keyPressed(KEY_END)) move(value.size());
-
-    const auto replace = [&](std::string_view inserted) {
-        const auto [from, to] = std::minmax(focus.caret, focus.anchor);
-        if (value.size() - (to - from) + inserted.size() > limit && !inserted.empty()) return;
-        value.replace(from, to - from, inserted);
-        focus.caret = focus.anchor = from + inserted.size();
-    };
-    const auto accepts = [digits_only](std::string_view inserted) {
-        return std::ranges::all_of(inserted, [digits_only](unsigned char character) {
-            return digits_only ? character >= '0' && character <= '9' : character >= 32 && character != 127;
-        });
-    };
-    if (keyPressed(KEY_BACKSPACE)) { if (focus.anchor == focus.caret) focus.anchor = glyphBoundary(value, focus.caret, -1); replace({}); }
-    if (keyPressed(KEY_DELETE)) { if (focus.anchor == focus.caret) focus.anchor = glyphBoundary(value, focus.caret, 1); replace({}); }
-
-    const bool shortcut = IsKeyDown(KEY_LEFT_CONTROL) || IsKeyDown(KEY_RIGHT_CONTROL) || IsKeyDown(KEY_LEFT_SUPER) || IsKeyDown(KEY_RIGHT_SUPER);
-    if (shortcut) {
-        if (IsKeyPressed(KEY_A)) { focus.anchor = 0U; focus.caret = value.size(); }
-        const bool cut = IsKeyPressed(KEY_X);
-        if ((cut || IsKeyPressed(KEY_C)) && focus.anchor != focus.caret) {
-            const auto [from, to] = std::minmax(focus.caret, focus.anchor);
-            SetClipboardText(value.substr(from, to - from).c_str());
-            if (cut) replace({});
-        }
-        if (IsKeyPressed(KEY_V)) {
-            if (const char* clipboard = GetClipboardText(); clipboard != nullptr && accepts(clipboard)) { replace(clipboard); }
-        }
-    }
-    for (int character = GetCharPressed(); character > 0; character = GetCharPressed()) {
-        if (shortcut || character < 32 || character == 127) continue;
-        int size = 0;
-        const char* utf8 = CodepointToUTF8(character, &size);
-        const std::string_view inserted(utf8, static_cast<std::size_t>(size));
-        if (accepts(inserted)) replace(inserted);
-    }
-}
-
-void textEntry(int x, int y, int width, TextField field, TextFocus& focus, std::string& value,
-               std::size_t limit, const char* placeholder, bool digits_only = false) {
-    const Rectangle bounds = rect(x, y, width, 28);
-    constexpr int size = 13;
-    const int visible = width - 16;
-    const auto max_offset = [&]() { return std::max(0, textWidth(value, size) - visible + 2); };
-    if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
-        const auto mouse = GetMousePosition();
-        if (CheckCollisionPointRec(mouse, bounds)) {
-            const int offset = focus.field == field ? focus.offset : max_offset();
-            const float clicked = mouse.x - static_cast<float>(x + 8 - offset);
-            float previous_x = 0.0F;
-            std::size_t boundary = 0U;
-            while (boundary < value.size()) {
-                const auto next = glyphBoundary(value, boundary, 1);
-                const auto glyph = value.substr(boundary, next - boundary);
-                const auto advance = MeasureTextEx(regular_font, glyph.c_str(), size, 0.0F).x;
-                if (clicked < previous_x + advance / 2.0F) break;
-                previous_x += advance;
-                boundary = next;
-            }
-            focus = {field, boundary, boundary, offset};
-        } else if (focus.field == field) { focus = {}; }
-    }
-    if (focus.field == field && IsKeyPressed(KEY_ESCAPE)) focus = {};
-    const bool focused = focus.field == field;
-    int caret_x = 0;
-    if (focused) {
-        editText(focus, value, limit, digits_only);
-        caret_x = textWidth(value.substr(0, focus.caret), size);
-        focus.offset = std::clamp(focus.offset, std::max(0, caret_x - visible + 2), caret_x);
-        focus.offset = std::min(focus.offset, max_offset());
-    }
-
-    DrawRectangleRec(bounds, mantle);
-    DrawRectangleLinesEx(bounds, 1.0F, focused ? peach : surface);
-    const int origin = x + 8 - (focused ? focus.offset : max_offset());
-    BeginScissorMode(x + 8, y, visible, 28);
-    if (focused && focus.anchor != focus.caret) {
-        const int anchor_x = textWidth(value.substr(0, focus.anchor), size);
-        DrawRectangle(origin + std::min(caret_x, anchor_x), y + 5,
-                      std::abs(caret_x - anchor_x), 17, hover_surface);
-    }
-    const bool show_placeholder = value.empty() && !focused;
-    text(show_placeholder ? placeholder : value, origin, y + 7, size, show_placeholder ? overlay : foreground);
-    if (focused && static_cast<int>(GetTime() * 2.0) % 2 == 0) {
-        const int caret = origin + caret_x;
-        DrawLine(caret, y + 5, caret, y + 22, lavender);
-    }
-    EndScissorMode();
-}
 
 std::string plotNumber(double value, int precision = 6) {
     std::array<char, 32> buffer{};
