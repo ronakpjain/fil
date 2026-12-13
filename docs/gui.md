@@ -1,7 +1,7 @@
 # Peripheral console
 
 `fil-gui` is an optional raylib desktop client for [`fil serve`](serve_network.md).
-It uses the Catppuccin Mocha palette and bundled Hack Nerd Font.
+It uses the Catppuccin Mocha palette (`#1e1e2e` base) and bundled Hack Nerd Font.
 
 ## Build and connect
 
@@ -42,17 +42,20 @@ for a wider view. These shortcuts are inactive while editing a text field.
 
 - **Dashboard:** See live GPIO, ADC, and CAN panes alongside the input controls.
   Use **Layout** to show, hide, or reorder panes and switch between grid and
-  stacked layouts. The choices are restored next time you open the console.
+  stacked layouts. The preview updates as you make changes. The choices are
+  restored next time you open the console.
 - **GPIO pane:** Select a port to see its 16 pins. A lit LED means the effective
   pin level is high; a small marker means it is externally driven. Click a pin
   to select it for the GPIO controls and inspect its mode and latch. Port state
   is sampled about four times a second; use **Trace** for transitions between
   samples.
 - **ADC pane:** See the latest raw conversion and a plot of the last three
-  simulated seconds for the selected channel. If you haven't chosen a channel,
+  simulated seconds for the selected channel. The bar above the plot shows
+  the reading relative to the full 0–4095 range. If you haven't chosen a channel,
   the pane follows the first sampled channel on the selected ADC.
 - **CAN pane:** Select a bus to see recent TX and RX frames. A matching DBC
-  shows the message name and a signal preview. Click a row to inspect the raw
+  shows the message name and a signal preview, with raw bytes alongside them
+  when space permits. Click a row to inspect the raw
   payload and decoded signals in the **CAN** tab, where **Copy** copies both.
 - **CAN tab:** Search the last 512 frames per bus by ID, message name, or source,
   and narrow to TX or RX. **Hold** freezes the visible log while the simulator
@@ -80,7 +83,8 @@ for a wider view. These shortcuts are inactive while editing a text field.
   An accepted injection means the virtual bus accepted the frame; it does not
   indicate delivery or receiver acknowledgment. CAN FD requires a bus configured
   for immediate delivery.
-- **Trace tab:** Choose All, ADC, GPIO, or CAN. Select a row to inspect it or
+- **Trace tab:** Choose All, ADC, GPIO, or CAN. Search within that category by
+  source, event type, label, or payload. Select a row to inspect it or
   copy its details. **Hold** captures the most recent 512 events for scrolling
   and filtering while new events keep arriving. **Resume** returns to live data.
   **Copy CSV** exports all matching events in chronological order, including

@@ -15,25 +15,25 @@
 
 namespace fil::gui::ui {
 
-// Navy Mocha: Catppuccin Mocha hues pulled toward a navy instrument panel.
+// Catppuccin Mocha, with #1e1e2e as the console base.
 // Layers, deepest first: crust (wells, canvas) < mantle (raised bars) < base
 // (panels) < surface (hairlines) < hover_surface (hover fills, chips).
 // Text runs: overlay (tertiary/disabled) < muted (secondary) < foreground.
 // Accents: peach leads, lavender/teal/mauve/green/red carry category meaning.
-inline constexpr Color crust{8, 11, 18, 255};
-inline constexpr Color mantle{13, 18, 30, 255};
-inline constexpr Color base{20, 26, 41, 255};
-inline constexpr Color surface{38, 49, 73, 255};
-inline constexpr Color hover_surface{55, 69, 98, 255};
-inline constexpr Color overlay{104, 120, 150, 255};
-inline constexpr Color muted{150, 164, 191, 255};
-inline constexpr Color foreground{228, 235, 248, 255};
-inline constexpr Color lavender{160, 181, 255, 255};
-inline constexpr Color mauve{196, 160, 248, 255};
-inline constexpr Color teal{118, 224, 213, 255};
-inline constexpr Color green{152, 229, 172, 255};
-inline constexpr Color red{249, 138, 158, 255};
-inline constexpr Color peach{255, 184, 140, 255};
+inline constexpr Color crust{17, 17, 27, 255};
+inline constexpr Color mantle{24, 24, 37, 255};
+inline constexpr Color base{30, 30, 46, 255};
+inline constexpr Color surface{49, 50, 68, 255};
+inline constexpr Color hover_surface{69, 71, 90, 255};
+inline constexpr Color overlay{127, 132, 156, 255};
+inline constexpr Color muted{166, 173, 200, 255};
+inline constexpr Color foreground{205, 214, 244, 255};
+inline constexpr Color lavender{180, 190, 254, 255};
+inline constexpr Color mauve{203, 166, 247, 255};
+inline constexpr Color teal{148, 226, 213, 255};
+inline constexpr Color green{166, 227, 161, 255};
+inline constexpr Color red{243, 139, 168, 255};
+inline constexpr Color peach{250, 179, 135, 255};
 
 // Loaded once by main() before the first frame; empty until then.
 inline Font regular_font;
