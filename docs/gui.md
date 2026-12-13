@@ -1,7 +1,8 @@
 # Peripheral console
 
 `fil-gui` is an optional raylib desktop client for [`fil serve`](serve_network.md).
-It uses the Catppuccin Mocha palette (`#1e1e2e` base) and bundled Hack Nerd Font.
+It uses the Catppuccin Mocha palette (`#1e1e2e` base), Source Sans 3 for controls
+and Hack Nerd Font for data.
 
 ## Build and connect
 

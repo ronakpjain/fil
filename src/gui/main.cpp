@@ -56,7 +56,7 @@ Font loadUiFont(const char* filename) {
         for (int point = first; point <= last; ++point) codepoints.push_back(point);
     }
     const auto path = std::string(GetApplicationDirectory()) + "fil-gui-fonts/" + filename;
-    const Font font = LoadFontEx(path.c_str(), 48, codepoints.data(), static_cast<int>(codepoints.size()));
+    const Font font = LoadFontEx(path.c_str(), 28, codepoints.data(), static_cast<int>(codepoints.size()));
     SetTextureFilter(font.texture, TEXTURE_FILTER_BILINEAR);
     return font;
 }
@@ -221,7 +221,7 @@ private:
             }
             return;
         }
-        text("  I/O CONTROLS", 18, 59, 13, muted, true);
+        caption("Input controls", 18, 55, 21, foreground);
         if (button(18, 81, 152, "ADC / GPIO", true, foreground,
                    can_tab_ ? ButtonStyle::quiet : ButtonStyle::selected)) {
             can_tab_ = false;
@@ -461,18 +461,18 @@ private:
         constexpr int width = 311;
         const bool have_board = !boards_.empty();
         const std::string board = have_board ? boards_[board_] : "No board discovered";
-        text("Board", x, 132, 13, muted);
+        caption("Board", x, 130, 17, muted);
         choices(x + 62, 125, width - 62, board, board_, boards_.size());
 
         DrawRectangle(x, 166, width, 1, surface);
-        text("ADC INPUT", x, 177, 13, lavender, true);
+        caption("Analog input", x, 174, 18, lavender);
         const std::string adc = adcName();
         const auto previous_adc = adc_;
         const auto previous_channel = channel_;
         choices(x, 200, 151, adc, adc_, 5);
         choices(x + 159, 200, 152, "Ch " + std::to_string(channel_), channel_, 20);
         if (adc_ != previous_adc || channel_ != previous_channel) adc_chosen_ = true;
-        text("Raw count", x, 241, 13, muted);
+        caption("Raw count", x, 238, 16, muted);
         textEntry(x + 198, 232, 61, TextField::adc_count, input_focus_, adc_count_, 4U, "0", true);
         const Rectangle slider = rect(x, 260, width, 21);
         const auto mouse = GetMousePosition();
@@ -511,7 +511,7 @@ private:
         if (have_board) { drawAnnotation(x, 321, TextField::adc_label, adc_label_, boards_[board_] + "." + adc, channel_); }
 
         DrawRectangle(x, 365, width, 1, surface);
-        text("GPIO DRIVE", x, 377, 13, teal, true);
+        caption("GPIO drive", x, 373, 18, teal);
         const std::string port = portName();
         choices(x, 400, 151, port, port_, 7);
         choices(x + 159, 400, 152, "Pin " + std::to_string(pin_), pin_, 16);
@@ -578,7 +578,7 @@ private:
         constexpr int x = 18;
         constexpr int width = 311;
         DrawRectangle(x, 516, width, 1, surface);
-        text("CURRENT SIGNALS", x, 530, 12, muted, true);
+        caption("Live signals", x, 526, 18, foreground);
         if (boards_.empty()) return;
         const auto& board = boards_[board_];
         const auto adc = adcName() + "." + std::to_string(channel_);
@@ -1221,7 +1221,7 @@ private:
 
     void drawEvents(int x, int width, int height) {
         const int right = width - 16;
-        if (button(right - 91, 96, 91, " Clear", !events_.empty(), muted, ButtonStyle::quiet)) {
+        if (button(right - 91, 96, 91, "Clear", !events_.empty(), muted, ButtonStyle::quiet)) {
             events_.clear();
             held_trace_.reset();
             selected_.reset();
@@ -1457,9 +1457,11 @@ int main(int argc, char** argv) {
         SetExitKey(KEY_NULL);
         regular_font = loadUiFont("HackNerdFont-Regular.ttf");
         bold_font = loadUiFont("HackNerdFont-Bold.ttf");
+        label_font = loadUiFont("SourceSans3-Semibold.ttf");
         SetWindowMinSize(980, 746);
         SetTargetFPS(60);
         while (!WindowShouldClose()) { dashboard.update(); BeginDrawing(); dashboard.draw(); EndDrawing(); }
+        UnloadFont(label_font);
         UnloadFont(bold_font);
         UnloadFont(regular_font);
         CloseWindow();

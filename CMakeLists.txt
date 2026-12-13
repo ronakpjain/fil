@@ -368,6 +368,8 @@ if(FIL_BUILD_GUI)
     set_property(TARGET fil-gui APPEND PROPERTY LINK_DEPENDS
         "${CMAKE_CURRENT_SOURCE_DIR}/src/gui/fonts/HackNerdFont-Regular.ttf"
         "${CMAKE_CURRENT_SOURCE_DIR}/src/gui/fonts/HackNerdFont-Bold.ttf"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/gui/fonts/SourceSans3-Semibold.ttf"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/gui/fonts/source-sans-license.md"
         "${CMAKE_CURRENT_SOURCE_DIR}/src/gui/fonts/LICENSE.md")
     target_include_directories(fil-gui PRIVATE src)
     target_link_libraries(fil-gui PRIVATE fil_core raylib)

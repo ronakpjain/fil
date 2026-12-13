@@ -39,6 +39,11 @@ inline constexpr Color peach{250, 179, 135, 255};
 // Loaded once by main() before the first frame; empty until then.
 inline Font regular_font;
 inline Font bold_font;
+inline Font label_font;
+
+inline void caption(const char* value, int x, int y, int size, Color color) {
+    DrawTextEx(label_font, value, {static_cast<float>(x), static_cast<float>(y)}, static_cast<float>(size), 0, color);
+}
 
 inline void text(const std::string& value, int x, int y, int size, Color color, bool strong = false) {
     DrawTextEx(strong ? bold_font : regular_font, value.c_str(),
@@ -70,38 +75,15 @@ inline void roundedOutline(Rectangle bounds, float radius, float thickness, Colo
     DrawRectangleRoundedLinesEx(bounds, roundness(bounds, radius), 10, thickness, color);
 }
 
-// Header bands ride inside a rounded panel: top corners follow the panel arc,
-// bottom corners stay square so the band meets the body flush.
-inline void roundedTopFill(Rectangle bounds, float radius, Color color) {
-    roundedFill(bounds, radius, color);
-    DrawRectangleRec({bounds.x, bounds.y + std::min(radius, bounds.height), bounds.width,
-                      bounds.height - std::min(radius, bounds.height)}, color);
-}
-
 inline void panel(int x, int y, int width, int height, Color fill = base) {
     const Rectangle bounds = rect(x, y, width, height);
-    roundedFill(bounds, 6.0F, fill);
-    // One hairline is all a panel needs to hold its edge on the crust.
-    roundedOutline(bounds, 6.0F, 1.0F, Fade(surface, 0.35F));
+    DrawRectangleRec(bounds, fill);
+    DrawRectangleLinesEx(bounds, 1, surface);
 }
 
-// 34 px band: top-rounded darker tray, faint category wash and a flat accent
-// capsule. No divider line; the tone shift alone separates it from the body.
-// Content is expected to start at y + 41.
 inline void paneHeader(int x, int y, int width, const char* title, Color category) {
-    const Rectangle band = rect(x + 1, y + 1, width - 2, 33);
-    constexpr float radius = 5.0F;
-    roundedTopFill(band, radius, mantle);
-    roundedTopFill(band, radius, Fade(category, 0.05F));
-
-    roundedFill(rect(x + 8, y + 10, 2, 14), 1.0F, category);
-
-    std::string heading(title);
-    std::transform(heading.begin(), heading.end(), heading.begin(), [](unsigned char character) {
-        return static_cast<char>(std::toupper(character));
-    });
-    DrawTextEx(bold_font, heading.c_str(), {static_cast<float>(x + 16), static_cast<float>(y + 10)}, 13.0F, 0.6F,
-               foreground);
+    DrawLine(x + 1, y + 35, x + width - 1, y + 35, surface);
+    caption(title, x + 13, y + 8, 18, category);
 }
 
 inline void clippedText(const std::string& value, int x, int y, int width, int size, Color color,
@@ -121,18 +103,10 @@ inline bool button(int x, int y, int width, const std::string& label, bool enabl
     const Rectangle bounds = rect(x, y, width, height);
     const bool hover = enabled && CheckCollisionPointRec(GetMousePosition(), bounds);
     const bool pressed = hover && IsMouseButtonDown(MOUSE_BUTTON_LEFT);
-    const float radius = std::min(5.0F, static_cast<float>(height) * 0.20F);
-    const int label_y = y + (height - 14) / 2;
-
-    if (!enabled) {
-        if (style != ButtonStyle::quiet) roundedFill(bounds, radius, Fade(surface, 0.22F));
-        const int padding = std::max(4, (width - textWidth(label, 13, true)) / 2);
-        clippedText(label, x + padding, label_y, width - padding - 3, 13, overlay, true);
-        return false;
-    }
-
     Color fill;
-    if (style == ButtonStyle::primary) {
+    if (!enabled) {
+        fill = style == ButtonStyle::quiet ? BLANK : Fade(surface, 0.22F);
+    } else if (style == ButtonStyle::primary) {
         fill = Fade(ink, pressed ? 0.32F : hover ? 0.24F : 0.16F);
     } else if (style == ButtonStyle::selected) {
         fill = Fade(peach, pressed ? 0.22F : hover ? 0.18F : 0.13F);
@@ -142,11 +116,15 @@ inline bool button(int x, int y, int width, const std::string& label, bool enabl
         fill = pressed ? Fade(surface, 0.85F) : hover ? hover_surface : Fade(surface, 0.40F);
     }
 
-    if (fill.a != 0) roundedFill(bounds, radius, fill);
-
-    const Color label_color = style == ButtonStyle::selected ? peach : ink;
-    const int padding = std::max(4, (width - textWidth(label, 13, true)) / 2);
-    clippedText(label, x + padding, label_y + (pressed ? 1 : 0), width - padding - 3, 13, label_color, true);
+    if (fill.a != 0) roundedFill(bounds, 3, fill);
+    const Color label_color = !enabled ? overlay : style == ButtonStyle::selected ? peach : ink;
+    int size = std::min(17, height - 5);
+    const auto measure = [&] { return static_cast<int>(MeasureTextEx(label_font, label.c_str(), float(size), 0).x); };
+    while (size > 13 && measure() > width - 6) --size;
+    const int padding = std::max(3, (width - measure()) / 2);
+    BeginScissorMode(x, y, width, height);
+    caption(label.c_str(), x + padding, y + (height - size) / 2 + int(pressed), size, label_color);
+    EndScissorMode();
     return hover && IsMouseButtonPressed(MOUSE_BUTTON_LEFT);
 }
 
