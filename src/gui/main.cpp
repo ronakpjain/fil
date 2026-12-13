@@ -5,6 +5,7 @@
 #include "csv.hpp"
 #include "masthead.hpp"
 #include "monitor.hpp"
+#include "pin_tile.hpp"
 #include "plot_view.hpp"
 #include "signal_empty.hpp"
 #include "signal_plot.hpp"
@@ -705,20 +706,9 @@ private:
             const auto bounds = rect(tile_x, tile_y, tile_width, tile_height);
             const bool hover = CheckCollisionPointRec(GetMousePosition(), bounds);
             if (hover && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) { pin_ = pin; can_tab_ = false; input_focus_ = {}; }
-            const bool selected = pin_ == pin;
-            const Color fill = hover ? hover_surface : high ? Fade(teal, 0.15F) : selected ? Fade(peach, 0.1F) : crust;
-            DrawRectangleRounded(bounds, 0.22F, 5, fill);
-            DrawRectangleRoundedLines(bounds, 0.22F, 5, selected ? peach : high ? Fade(teal, 0.5F) : surface);
-            const int middle = tile_y + tile_height / 2;
-            if (high) DrawCircle(tile_x + 11, middle, 7, Fade(teal, 0.18F));
-            if (snapshot) DrawCircle(tile_x + 11, middle, 3.0F, high ? teal : overlay);
-            else DrawCircleLines(tile_x + 11, middle, 3.0F, overlay);
             const std::string name = std::string{'P', port.back()} + std::to_string(pin);
-            text(name, tile_x + 21, middle - 6, 12, selected ? peach : snapshot ? foreground : overlay, selected);
-            if (snapshot && tile_width >= 88) {
-                text(high ? "HI" : "LO", tile_x + tile_width - 25, middle - 6, 11, high ? teal : overlay, true);
-            }
-            if (external) DrawRectangle(tile_x + tile_width - 8, tile_y + 5, 3, 3, peach);
+            drawPinTile(tile_x, tile_y, tile_width, tile_height, name, snapshot != nullptr, high, external,
+                        pin_ == pin, hover);
         }
         std::string details = gpio_unavailable_ ? "GPIO snapshots unavailable on this server" : "Waiting for port state";
         if (snapshot) {
