@@ -1,20 +1,22 @@
 #pragma once
 
-// Live CPU inspector: a flat, draw-only view of one sample of the simulated
-// core. The parent owns board selection, hold/resume, polling and unavailable
-// states, and draws the panel (and pane header) around this content. The view
-// is laid out for a 600x525 content area and reflows from there: the register
-// bank switches between 3 and 10 columns, the three program pointers carry
-// their own accent, and values that differ from `previous` warm to peach.
+// Live CPU inspector: a flat, draw-only register ledger for one sample of the
+// simulated core. The parent owns board selection, hold/resume, polling and
+// unavailable states, and draws the panel (and pane header) around this content.
+// The view is laid out for panes 608-1600 px wide and 389 or 424 px tall, and
+// reflows from there: the register bank runs in labelled columns of aligned hex
+// words (two at narrow panes, up to four when width allows), changed values
+// warm to peach with their previous word in grey beside them, and hairline rules
+// carry the structure instead of plates or wells.
 //
 // `halted` is the only execution bit the snapshot carries. When it is false the
 // view deliberately does not claim the CPU is running, because the simulator
-// may be paused; the mode chip (thread vs handler) still describes where the
-// core is. A HALTED chip only appears while the core is actually halted.
+// may be paused; the mode key (thread vs handler) still describes where the
+// core is. A HALTED key only appears while the core is actually halted.
 //
 // xPSR is decoded straight from the snapshot word (ARMv7-M layout): N/Z/C/V/Q
 // flags, T, and the 9-bit IPSR. PC is shown with its Thumb bit cleared, matching
-// debugger conventions. No shadows or gradients: flat Mocha plates and wells.
+// debugger conventions.
 
 #include "widgets.hpp"
 
@@ -144,241 +146,248 @@ inline Color exceptionColor(std::uint32_t ipsr) {
     return peach;
 }
 
-// Soft capsule with a single status dot. Width is returned so callers can place
-// the next chip without measuring the same label twice.
+// Flat state key: a solid dot and an uppercase label in the state color. Width
+// is returned so callers can place the next key without measuring it twice.
 inline int chip(int x, int y, const std::string& label, Color color) {
-    constexpr int label_size = 11;
-    const int width = textWidth(label, label_size, true) + 32;
-    const Rectangle bounds = rect(x, y, width, 24);
-    roundedFill(bounds, 12.0F, Fade(color, 0.10F));
-    roundedOutline(bounds, 12.0F, 1.0F, Fade(color, 0.32F));
-    DrawCircle(x + 13, y + 12, 3.0F, color);
-    text(label, x + 22, y + 7, label_size, color, true);
-    return width;
+    constexpr int label_size = 14;
+    DrawCircle(x + 4, y + 12, 3.0F, color);
+    text(label, x + 13, y + 4, label_size, color, true);
+    return textWidth(label, label_size, true) + 13;
 }
 
-// xPSR flag key: lit flags are teal, changed flags are peach, clear flags stay
-// quietly grey so the strip reads at a glance.
+// xPSR flag key: the letter over a 2 px tick. Set flags are teal, changed flags
+// peach, clear flags stay quiet grey, so six letters read as one compact strip.
 inline void flagPill(int x, int y, char letter, bool active, bool changed) {
-    const Rectangle bounds = rect(x, y, 18, 18);
+    constexpr int cell = 18;
     const Color ink = changed ? peach : active ? teal : overlay;
-    const Color fill = changed ? Fade(peach, 0.12F) : active ? Fade(teal, 0.12F) : Fade(surface, 0.30F);
-    const Color border = changed ? Fade(peach, 0.55F) : active ? Fade(teal, 0.40F) : Fade(surface, 0.55F);
-    roundedFill(bounds, 4.0F, fill);
-    roundedOutline(bounds, 4.0F, 1.0F, border);
     const std::string label(1U, letter);
-    text(label, x + (18 - textWidth(label, 10, true)) / 2, y + 4, 10, ink, true);
+    text(label, x + (cell - textWidth(label, 13, true)) / 2, y, 13, ink, true);
+    DrawRectangle(x + 4, y + 18, cell - 8, 2, changed ? peach : active ? Fade(teal, 0.75F) : Fade(surface, 0.6F));
 }
 
 } // namespace cpu_detail
 
 inline void drawCpuView(int x, int y, int width, int height, const CpuSnapshot& current, const CpuSnapshot* previous) {
     if (width <= 0 || height <= 0) return;
-    const int margin = width >= 760 ? 16 : 14;
+    constexpr int margin = 14;
     const int inner = width - 2 * margin;
     if (inner < 240 || height < 320) return;
     const int left = x + margin;
     const int right = left + inner;
 
-    constexpr int status_height = 30;
-    constexpr int gap_after_status = 12;
-    constexpr int label_height = 14;
-    constexpr int symbol_height = 24;
-    constexpr int gap_after_symbol = 16;
-    constexpr int gap_after_spotlight = 18;
-    constexpr int header_height = 12;
-    constexpr int gap_after_header = 8;
-    constexpr int row_gap = 6;
-    constexpr int column_gap = 6;
+    const std::uint32_t ipsr = current.xpsr & cpu_detail::ipsr_mask;
+    const std::string_view exception = cpu_detail::exceptionName(ipsr);
+    const auto progress = cpu_detail::instructionProgress(current, previous);
+
+    // Vertical rhythm. Every band but the register bank has a fixed height, so
+    // the bank alone absorbs the pane height and the flag strip can never
+    // overlap a row.
+    constexpr int status_height = 24;
+    constexpr int rule_height = 1;
+    constexpr int rule_gap = 6;
+    constexpr int function_gap = 8;
+    constexpr int function_height = 26;
+    constexpr int pointer_gap = 6;
+    constexpr int pointer_height = 24;
+    constexpr int table_gap = 10;
+    constexpr int header_lead = 9;
+    constexpr int header_height = 21;
+    constexpr int header_trail = 5;
+    constexpr int grid_gap = 8;
+    constexpr int footer_lead = 6;
+    constexpr int footer_height = 20;
+    constexpr int row_gap = 5;
+    constexpr int column_gap = 12;
+    constexpr int label_column = 30;
     constexpr int general_registers = 13;
 
-    const int spotlight_height = std::clamp(height / 10, 46, 60);
-    const int fixed = status_height + gap_after_status + label_height + symbol_height + gap_after_symbol +
-                      spotlight_height + gap_after_spotlight + header_height + gap_after_header;
+    constexpr int fixed_height = status_height + rule_gap + rule_height + function_gap + function_height + pointer_gap +
+                                 pointer_height + table_gap + rule_height + header_lead + header_height + header_trail +
+                                 grid_gap + rule_height + footer_lead + footer_height;
+    const int available = height - 2 * margin;
+    const int grid_available = std::max(0, available - fixed_height);
 
-    // Keep cells wide enough for a full 0x12345678 value; wide panes gain
-    // columns instead of ever-wider boxes. The final row always has room for
-    // the xPSR flag block (13 general registers leave 2-7 trailing columns).
-    const std::array<int, 6> candidates{3, 4, 5, 6, 8, 10};
-    int columns = candidates.front();
-    for (const int candidate : candidates) {
-        const int cell = (inner - (candidate - 1) * column_gap) / candidate;
-        if (cell >= 118) columns = candidate;
+    // Cells stay wide enough for a label, a full 0x12345678 word and its
+    // previous word; short panes borrow columns instead of clipping rows.
+    int columns = std::clamp((inner + 120) / 280, 2, 4);
+    int rows = 0;
+    int cell_width = 0;
+    int row_height = 0;
+    while (true) {
+        rows = (general_registers + columns - 1) / columns;
+        cell_width = (inner - (columns - 1) * column_gap) / columns;
+        row_height = (grid_available - (rows - 1) * row_gap) / rows;
+        if (row_height >= 20 || columns >= 6) break;
+        ++columns;
     }
-    const int rows = (general_registers + columns - 1) / columns;
-    const int last_row_registers = general_registers - (rows - 1) * columns;
-    const int flag_span = columns - last_row_registers;
-    const int cell_width = (inner - (columns - 1) * column_gap) / columns;
+    row_height = std::clamp(row_height, 18, 38);
+    const int grid_height = rows * row_height + (rows - 1) * row_gap;
+    const int top = y + margin + std::clamp((available - fixed_height - grid_height) / 2, 0, 40);
 
-    const int grid_space = height - 2 * margin - fixed;
-    int row_height = (grid_space - (rows - 1) * row_gap) / rows;
-    row_height = std::clamp(row_height, 34, 120);
-    const int content_height = fixed + rows * row_height + (rows - 1) * row_gap;
-    const int top = y + margin + std::clamp((height - 2 * margin - content_height) / 2, 0, 24);
-
-    // --- status line -------------------------------------------------------
-    // What is executing (mode + IPSR) on the left, instruction progress on the
-    // right. "Running" is never asserted: only an actual halt is announced.
-    const std::uint32_t ipsr = current.xpsr & cpu_detail::ipsr_mask;
-    const auto progress = cpu_detail::instructionProgress(current, previous);
-    const int progress_width = std::max(textWidth(progress.value, 13, true), textWidth(progress.detail, 10));
-    const int progress_x = right - progress_width;
-    clippedText(progress.value, progress_x, top + 2, progress_width + 2, 13, progress.known ? foreground : overlay,
-                true);
-    const int detail_width = textWidth(progress.detail, 10);
-    clippedText(progress.detail, right - detail_width, top + 18, detail_width + 2, 10, muted);
-
-    int chip_x = left;
-    if (current.halted) chip_x += cpu_detail::chip(chip_x, top + 3, "HALTED", peach) + 8;
+    // --- status -----------------------------------------------------------
+    // Where the core is, then how far it moved since the previous sample.
+    int status_x = left;
+    if (current.halted) status_x += cpu_detail::chip(status_x, top, "HALTED", peach) + 16;
     const Color mode_color = cpu_detail::exceptionColor(ipsr);
-    const std::string mode = ipsr == 0U ? "THREAD · IPSR 0" : "HANDLER · IPSR " + std::to_string(ipsr);
-    const int mode_right = chip_x + cpu_detail::chip(chip_x, top + 3, mode, mode_color);
-    const std::string_view exception = cpu_detail::exceptionName(ipsr);
+    const std::string mode = ipsr == 0U ? "THREAD" : "HANDLER";
+    status_x += cpu_detail::chip(status_x, top, mode, mode_color);
+
+    const int delta_width = textWidth(progress.value, 13, true);
+    const int delta_x = right - delta_width;
+    clippedText(progress.value, delta_x, top + 5, delta_width + 2, 13, progress.known ? peach : overlay, true);
+    const int detail_width = textWidth(progress.detail, 12);
+    const int detail_x = delta_x - 16 - detail_width;
+    const bool show_detail = detail_x > left + inner / 2;
+    if (show_detail) clippedText(progress.detail, detail_x, top + 7, detail_width + 2, 12, muted);
+
     if (!exception.empty()) {
-        const int name_x = mode_right + 9;
-        const int name_width = std::max(0, progress_x - 12 - name_x);
-        if (name_width > 24) {
-            clippedText(std::string(exception), name_x, top + 8, name_width, 11, Fade(mode_color, 0.85F));
+        const std::string name = " · " + std::string(exception);
+        const int name_x = status_x + 14;
+        const int name_width = (show_detail ? detail_x : delta_x) - 12 - name_x;
+        if (name_width > 40) clippedText(name, name_x, top + 5, name_width, 13, Fade(mode_color, 0.85F));
+    }
+
+    const int rule1_y = top + status_height + rule_gap;
+    DrawLine(left, rule1_y, right - 1, rule1_y, Fade(surface, 0.55F));
+
+    // --- current function -------------------------------------------------
+    // The symbol is the location the whole pane reads for, so it sits on its
+    // own line-height beside a quiet caption instead of in a plate.
+    constexpr int function_label_size = 14;
+    const char* function_label = "Current function";
+    const int function_label_width =
+        static_cast<int>(MeasureTextEx(label_font, function_label, static_cast<float>(function_label_size), 0).x);
+    const int function_y = rule1_y + rule_height + function_gap;
+    caption(function_label, left, function_y + 6, function_label_size, muted);
+    const int symbol_x = left + function_label_width + 16;
+    const int symbol_width = right - symbol_x;
+    if (current.symbol.empty()) {
+        clippedText("No symbol available", symbol_x, function_y + 4, symbol_width, 15, overlay);
+    } else {
+        int symbol_size = 19;
+        while (symbol_size > 13 && textWidth(current.symbol, symbol_size, true) > symbol_width) --symbol_size;
+        clippedText(current.symbol, symbol_x, function_y + 1, symbol_width, symbol_size, foreground, true);
+    }
+
+    // --- program pointers -------------------------------------------------
+    // PC, SP and LR state where the core is; each keeps its own accent so the
+    // row scans without the labels competing with the values.
+    const int pointer_y = function_y + function_height + pointer_gap;
+    constexpr int pointer_strip_gap = 10;
+    const int pointer_width = (inner - 2 * pointer_strip_gap) / 3;
+    constexpr std::array<const char*, 3> pointer_labels{"PC", "SP", "LR"};
+    constexpr std::array<Color, 3> pointer_colors{lavender, mauve, teal};
+    constexpr std::array<std::size_t, 3> pointer_registers{15U, 13U, 14U};
+    const std::array<std::uint32_t, 3> pointer_values{current.regs[15] & cpu_detail::thumb_mask, current.regs[13],
+                                                      current.regs[14]};
+    for (std::size_t index = 0; index < pointer_labels.size(); ++index) {
+        const int cell_x = left + static_cast<int>(index) * (pointer_width + pointer_strip_gap);
+        const auto slot = pointer_registers[index];
+        const std::uint32_t value = pointer_values[index];
+        std::uint32_t prior = 0U;
+        if (previous != nullptr) {
+            prior = slot == 15U ? previous->regs[slot] & cpu_detail::thumb_mask : previous->regs[slot];
+        }
+        const bool changed = previous != nullptr && prior != value;
+        const std::string hex = cpu_detail::wordHex(value);
+        const int value_width = textWidth(hex, 14, true);
+        text(pointer_labels[index], cell_x, pointer_y + 4, 13, changed ? peach : pointer_colors[index], true);
+        clippedText(hex, cell_x + label_column, pointer_y + 3, pointer_width - label_column - 2, 14,
+                    changed ? peach : foreground, true);
+        if (changed) {
+            const std::string was = "was " + cpu_detail::wordHex(prior);
+            const int was_width = textWidth(was, 12);
+            const int was_x = cell_x + pointer_width - 2 - was_width;
+            if (was_x > cell_x + label_column + value_width + 12) text(was, was_x, pointer_y + 5, 12, overlay);
         }
     }
 
-    // --- current function --------------------------------------------------
-    int cursor = top + status_height + gap_after_status;
-    text("CURRENT FUNCTION", left, cursor, 10, overlay, true);
-    cursor += label_height;
-    if (current.symbol.empty()) {
-        clippedText("No symbol available", left, cursor + 2, inner, 15, overlay);
-    } else {
-        int symbol_size = 20;
-        while (symbol_size > 14 && textWidth(current.symbol, symbol_size, true) > inner) --symbol_size;
-        clippedText(current.symbol, left, cursor, inner, symbol_size, foreground, true);
-    }
-    cursor += symbol_height + gap_after_symbol;
+    const int rule2_y = pointer_y + pointer_height + table_gap;
+    DrawLine(left, rule2_y, right - 1, rule2_y, Fade(surface, 0.55F));
 
-    // --- program pointers --------------------------------------------------
-    // PC, SP and LR are the three values that explain where the core is, so
-    // they get a wider, slightly raised strip above the full register bank.
-    const int spotlight_y = cursor;
-    constexpr int spot_gap = 8;
-    const int spot_width = (inner - 2 * spot_gap) / 3;
-    const int spot_value_size = std::clamp((spot_width - 56) / 6, 11, 19);
-    constexpr std::array<const char*, 3> spot_labels{"PC", "SP", "LR"};
-    constexpr std::array<Color, 3> spot_colors{lavender, mauve, teal};
-    constexpr std::array<std::size_t, 3> spot_registers{15U, 13U, 14U};
-    const std::array<std::uint32_t, 3> spot_values{current.regs[15] & cpu_detail::thumb_mask, current.regs[13],
-                                                   current.regs[14]};
-    const auto spotChanged = [previous](std::size_t index, std::uint32_t value) {
-        if (previous == nullptr) return false;
-        const std::uint32_t prior = index == 15U ? previous->regs[index] & cpu_detail::thumb_mask
-                                                 : previous->regs[index];
-        return prior != value;
-    };
-    for (std::size_t index = 0; index < spot_labels.size(); ++index) {
-        const bool changed = spotChanged(spot_registers[index], spot_values[index]);
-        const Rectangle bounds =
-            rect(left + static_cast<int>(index) * (spot_width + spot_gap), spotlight_y, spot_width, spotlight_height);
-        roundedFill(bounds, 6.0F, mantle);
-        if (changed) roundedFill(bounds, 6.0F, Fade(peach, 0.08F));
-        roundedOutline(bounds, 6.0F, 1.0F, changed ? Fade(peach, 0.30F) : Fade(surface, 0.70F));
-
-        const int label_y = spotlight_y + (spotlight_height - 10) / 2 - 1;
-        const int value_y = spotlight_y + (spotlight_height - spot_value_size) / 2 - 1;
-        text(spot_labels[index], static_cast<int>(bounds.x) + 12, label_y, 10, spot_colors[index], true);
-        const std::string value = cpu_detail::wordHex(spot_values[index]);
-        const int value_width = textWidth(value, spot_value_size, true);
-        const int value_x =
-            std::max(static_cast<int>(bounds.x) + 12, static_cast<int>(bounds.x) + spot_width - 12 - value_width);
-        clippedText(value, value_x, value_y, static_cast<int>(bounds.x) + spot_width - 10 - value_x, spot_value_size,
-                    changed ? peach : foreground, true);
-    }
-    cursor = spotlight_y + spotlight_height + gap_after_spotlight;
-
-    // --- register bank -----------------------------------------------------
-    const int header_y = cursor;
-    DrawLine(left, header_y - 9, right - 1, header_y - 9, Fade(surface, 0.45F));
-    text("REGISTERS", left, header_y, 10, overlay, true);
+    // --- register bank ----------------------------------------------------
+    const int header_y = rule2_y + rule_height + header_lead;
+    caption("Registers", left, header_y, 15, muted);
     if (previous != nullptr) {
-        const std::string legend = "changed";
-        const int legend_width = textWidth(legend, 10);
-        DrawCircle(right - legend_width - 9, header_y + 5, 2.5F, peach);
-        text(legend, right - legend_width, header_y, 10, muted);
+        constexpr int legend_size = 14;
+        const char* legend = "changed";
+        const int legend_width =
+            static_cast<int>(MeasureTextEx(label_font, legend, static_cast<float>(legend_size), 0).x);
+        DrawCircle(right - legend_width - 11, header_y + 11, 2.5F, peach);
+        caption(legend, right - legend_width, header_y + 1, legend_size, muted);
     }
-    const int grid_top = header_y + header_height + gap_after_header;
+    const int underline_y = header_y + header_height;
+    DrawLine(left, underline_y, right - 1, underline_y, Fade(surface, 0.55F));
+    const int grid_top = underline_y + header_trail;
 
-    const int register_value_size = std::clamp(std::min((cell_width - 20) / 6, row_height - 28), 12, 19);
+    for (int row = 1; row < rows; ++row) {
+        const int line_y = grid_top + row * (row_height + row_gap) - row_gap / 2 - 1;
+        DrawLine(left, line_y, right - 1, line_y, Fade(surface, 0.35F));
+    }
     for (int index = 0; index < general_registers; ++index) {
         const int column = index % columns;
         const int row = index / columns;
-        const bool changed = previous != nullptr && previous->regs[static_cast<std::size_t>(index)] !=
-                                                        current.regs[static_cast<std::size_t>(index)];
-        const Rectangle bounds = rect(left + column * (cell_width + column_gap),
-                                      grid_top + row * (row_height + row_gap), cell_width, row_height);
-        roundedFill(bounds, 5.0F, crust);
-        if (changed) roundedFill(bounds, 5.0F, Fade(peach, 0.07F));
-        roundedOutline(bounds, 5.0F, 1.0F, changed ? Fade(peach, 0.24F) : Fade(surface, 0.55F));
-
-        constexpr int padding = 10;
-        const int stack_height = 10 + 3 + register_value_size;
-        const int pad_y = std::max(6, (row_height - stack_height) / 2);
-        text("r" + std::to_string(index), static_cast<int>(bounds.x) + padding, static_cast<int>(bounds.y) + pad_y, 10,
-             overlay, true);
-        clippedText(cpu_detail::wordHex(current.regs[static_cast<std::size_t>(index)]),
-                    static_cast<int>(bounds.x) + padding, static_cast<int>(bounds.y) + pad_y + 13,
-                    cell_width - 2 * padding, register_value_size, changed ? peach : foreground, true);
+        const int cell_x = left + column * (cell_width + column_gap);
+        const int row_y = grid_top + row * (row_height + row_gap);
+        const auto slot = static_cast<std::size_t>(index);
+        const std::uint32_t value = current.regs[slot];
+        const bool changed = previous != nullptr && previous->regs[slot] != value;
+        const std::string hex = cpu_detail::wordHex(value);
+        const int value_y = row_y + (row_height - 17) / 2;
+        text("r" + std::to_string(index), cell_x, value_y + 2, 13, changed ? peach : muted);
+        clippedText(hex, cell_x + label_column, value_y, cell_width - label_column - 2, 14,
+                    changed ? peach : foreground, changed);
+        if (changed) {
+            const std::string was = "was " + cpu_detail::wordHex(previous->regs[slot]);
+            const int was_width = textWidth(was, 12);
+            const int was_x = cell_x + cell_width - 2 - was_width;
+            if (was_x > cell_x + label_column + textWidth(hex, 14, changed) + 12) {
+                text(was, was_x, value_y + 1, 12, overlay);
+            }
+        }
     }
 
-    // xPSR sits in the trailing columns of the last row, so the bank closes as
-    // a clean rectangle: flags at a glance, raw word beside them.
-    const int flags_x = left + last_row_registers * (cell_width + column_gap);
-    const int flags_y = grid_top + (rows - 1) * (row_height + row_gap);
-    const int flags_width = flag_span * cell_width + (flag_span - 1) * column_gap;
-    const Rectangle flags = rect(flags_x, flags_y, flags_width, row_height);
-    roundedFill(flags, 5.0F, mantle);
-    roundedOutline(flags, 5.0F, 1.0F, Fade(surface, 0.70F));
+    // --- xPSR and flags ---------------------------------------------------
+    // One compact footer row: the raw word, the six condition letters, and the
+    // handler index that already sits inside those bits.
+    const int footer_rule_y = grid_top + grid_height + grid_gap;
+    DrawLine(left, footer_rule_y, right - 1, footer_rule_y, Fade(surface, 0.55F));
+    const int footer_y = footer_rule_y + rule_height + footer_lead;
 
-    constexpr int flag_padding = 10;
-    constexpr int pill_width = 18;
-    constexpr int pill_gap = 3;
-    constexpr int pill_height = 18;
-    constexpr int flag_count = 6;
-    const int flag_value_size = std::clamp(register_value_size, 13, 15);
-    const int pad_y = std::max(4, (row_height - (10 + 3 + pill_height)) / 2);
+    const std::string xpsr = cpu_detail::wordHex(current.xpsr);
     const bool xpsr_changed = previous != nullptr && previous->xpsr != current.xpsr;
-    text("xPSR", flags_x + flag_padding, flags_y + pad_y, 10, overlay, true);
-    const int value_y = flags_y + pad_y + 13;
-    clippedText(cpu_detail::wordHex(current.xpsr), flags_x + flag_padding, value_y, flags_width - 2 * flag_padding,
-                flag_value_size, xpsr_changed ? peach : foreground, true);
+    const int xpsr_x = left + 42;
+    text("xPSR", left, footer_y + 3, 13, muted, true);
+    clippedText(xpsr, xpsr_x, footer_y, textWidth(xpsr, 14, xpsr_changed) + 2, 14, xpsr_changed ? peach : foreground,
+                xpsr_changed);
 
-    const int pills_width = flag_count * pill_width + (flag_count - 1) * pill_gap;
-    const int pills_x = flags_x + flags_width - flag_padding - pills_width;
-    const int pills_y = value_y + (flag_value_size - pill_height) / 2;
-    struct FlagBit {
-        char letter;
-        std::uint32_t bit;
-    };
-    constexpr std::array<FlagBit, flag_count> flag_bits{{
-        {'N', cpu_detail::xpsr_n},
-        {'Z', cpu_detail::xpsr_z},
-        {'C', cpu_detail::xpsr_c},
-        {'V', cpu_detail::xpsr_v},
-        {'Q', cpu_detail::xpsr_q},
-        {'T', cpu_detail::xpsr_t},
-    }};
-    for (std::size_t index = 0; index < flag_bits.size(); ++index) {
-        const auto [letter, bit] = flag_bits[index];
-        const bool active = (current.xpsr & bit) != 0U;
-        const bool changed = previous != nullptr && ((previous->xpsr ^ current.xpsr) & bit) != 0U;
-        cpu_detail::flagPill(pills_x + static_cast<int>(index) * (pill_width + pill_gap), pills_y, letter, active,
-                             changed);
+    const std::string ipsr_text = "IPSR " + std::to_string(ipsr);
+    const int ipsr_width = textWidth(ipsr_text, 13);
+    constexpr int flag_count = 6;
+    constexpr int flag_stride = 20;
+    constexpr int flag_width = 18;
+    const int flags_x = xpsr_x + textWidth(xpsr, 14, xpsr_changed) + 24;
+    if (flags_x + flag_width + (flag_count - 1) * flag_stride <= right - ipsr_width - 16) {
+        struct FlagBit {
+            char letter;
+            std::uint32_t bit;
+        };
+        constexpr std::array<FlagBit, flag_count> flag_bits{{
+            {'N', cpu_detail::xpsr_n},
+            {'Z', cpu_detail::xpsr_z},
+            {'C', cpu_detail::xpsr_c},
+            {'V', cpu_detail::xpsr_v},
+            {'Q', cpu_detail::xpsr_q},
+            {'T', cpu_detail::xpsr_t},
+        }};
+        for (std::size_t index = 0; index < flag_bits.size(); ++index) {
+            const auto [letter, bit] = flag_bits[index];
+            const bool active = (current.xpsr & bit) != 0U;
+            const bool changed = previous != nullptr && ((previous->xpsr ^ current.xpsr) & bit) != 0U;
+            cpu_detail::flagPill(flags_x + static_cast<int>(index) * flag_stride, footer_y, letter, active, changed);
+        }
     }
-
-    // Wide panes leave the flag cell airy; IPSR pins the raw handler index to
-    // the right so the space carries information instead of padding.
-    if (flags_width >= 470) {
-        const std::string exception_index = "IPSR " + std::to_string(ipsr);
-        text(exception_index, flags_x + flags_width - flag_padding - textWidth(exception_index, 10), flags_y + pad_y,
-             10, overlay, true);
-    }
+    text(ipsr_text, right - ipsr_width, footer_y + 3, 13, muted);
 }
 
 } // namespace fil::gui::ui
