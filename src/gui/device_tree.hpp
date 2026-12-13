@@ -200,14 +200,8 @@ struct DeviceTree {
                 row_y += row_height;
             }
             EndScissorMode();
-            if (content_height_ > view) {
-                const int thumb = std::max(18, view * view / content_height_);
-                const int travel = content_height_ - view;
-                const int offset = travel > 0 ? (view - thumb) * scroll_ / travel : 0;
-                const int track_x = x + width - 8;
-                DrawRectangle(track_x, list_top, 3, view, Fade(surface, 0.55F));
-                roundedFill(rect(track_x, list_top + offset, 3, thumb), 1.5F, Fade(lavender, 0.6F));
-            }
+            scrollbar(x + width - 8, list_top, view, static_cast<float>(scroll_),
+                      static_cast<float>(std::max(0, content_height_ - view)), view, content_height_);
         }
 
         // A pick already sits in view; keep the caller's target in sync so the

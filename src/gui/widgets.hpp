@@ -9,6 +9,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdlib>
+#include <span>
 #include <string>
 #include <string_view>
 
@@ -41,6 +42,10 @@ inline Font label_font;
 
 inline void caption(const char* value, int x, int y, int size, Color color) {
     DrawTextEx(label_font, value, {static_cast<float>(x), static_cast<float>(y)}, static_cast<float>(size), 0, color);
+}
+
+inline int captionWidth(const char* value, int size) {
+    return static_cast<int>(MeasureTextEx(label_font, value, static_cast<float>(size), 0.0F).x);
 }
 
 inline void text(const std::string& value, int x, int y, int size, Color color, bool strong = false) {
@@ -144,6 +149,55 @@ inline void choices(int x, int y, int width, const std::string& label, std::size
         else if (wheel < 0.0F) index = (index + 1U) % count;
     }
     roundedOutline(bounds, radius, 1.0F, hover ? Fade(foreground, 0.22F) : Fade(surface, 0.45F));
+}
+
+inline bool segmented(int x, int y, int width, std::span<const char* const> labels, std::size_t& active,
+                      Color accent = peach, int height = 30) {
+    if (labels.empty()) return false;
+    const Rectangle track = rect(x, y, width, height);
+    roundedFill(track, 5.0F, crust);
+    roundedOutline(track, 5.0F, 1.0F, Fade(surface, 0.70F));
+    constexpr int pad = 3;
+    const int count = static_cast<int>(labels.size());
+    const int inner_w = width - pad * 2;
+    const int seg_h = height - pad * 2;
+    const auto mouse = GetMousePosition();
+    bool changed = false;
+    for (int i = 0; i < count; ++i) {
+        const int seg_x = x + pad + inner_w * i / count;
+        const int next_x = x + pad + inner_w * (i + 1) / count;
+        const Rectangle seg = rect(seg_x, y + pad, next_x - seg_x, seg_h);
+        const bool selected = active == static_cast<std::size_t>(i);
+        const bool hover = CheckCollisionPointRec(mouse, seg);
+        if (selected) {
+            roundedFill(seg, 4.0F, Fade(accent, 0.16F));
+            roundedOutline(seg, 4.0F, 1.0F, Fade(accent, 0.35F));
+        } else if (hover) {
+            roundedFill(seg, 4.0F, Fade(hover_surface, 0.42F));
+        }
+        const int size = std::min(16, seg_h - 6);
+        const int label_w = captionWidth(labels[static_cast<std::size_t>(i)], size);
+        const int label_x = seg_x + std::max(3, (next_x - seg_x - label_w) / 2);
+        BeginScissorMode(seg_x, y + pad, next_x - seg_x, seg_h);
+        caption(labels[static_cast<std::size_t>(i)], label_x, y + pad + (seg_h - size) / 2, size,
+                selected ? accent : hover ? foreground : muted);
+        EndScissorMode();
+        if (hover && !selected && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
+            active = static_cast<std::size_t>(i);
+            changed = true;
+        }
+    }
+    return changed;
+}
+
+inline void scrollbar(int track_x, int top, int track_height, float scroll, float max_scroll, int visible, int total) {
+    if (total <= visible || visible <= 0 || track_height <= 8 || max_scroll <= 0.0F) return;
+    DrawRectangle(track_x, top, 3, track_height, Fade(surface, 0.55F));
+    const int thumb = std::max(18, track_height * visible / total);
+    const int travel = track_height - thumb;
+    const float fraction = std::clamp(scroll / max_scroll, 0.0F, 1.0F);
+    const int thumb_y = top + static_cast<int>(fraction * static_cast<float>(travel));
+    roundedFill(rect(track_x, thumb_y, 3, thumb), 1.5F, Fade(lavender, 0.65F));
 }
 
 enum class TextField {

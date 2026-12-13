@@ -220,15 +220,11 @@ private:
             }
             return;
         }
-        caption("Input controls", 18, 55, 21, foreground);
-        if (button(18, 81, 152, "ADC / GPIO", true, foreground,
-                   can_tab_ ? ButtonStyle::quiet : ButtonStyle::selected)) {
-            can_tab_ = false;
-            input_focus_ = {};
-        }
-        if (button(177, 81, 152, "CAN inject", true, foreground,
-                   can_tab_ ? ButtonStyle::selected : ButtonStyle::quiet)) {
-            can_tab_ = true;
+        caption("Input controls", 18, 55, 20, foreground);
+        constexpr std::array<const char*, 2> control_tabs{"ADC / GPIO", "CAN inject"};
+        std::size_t tab_index = can_tab_ ? 1U : 0U;
+        if (segmented(18, 82, 311, control_tabs, tab_index, peach, 30)) {
+            can_tab_ = tab_index == 1U;
             input_focus_ = {};
         }
         if (can_tab_) drawCan();
@@ -582,19 +578,21 @@ private:
     void drawCan() {
         constexpr int x = 18;
         constexpr int width = 311;
-        text("Virtual CAN bus", x, 128, 13, muted);
+        caption("Virtual CAN bus", x, 126, 16, muted);
         choices(x, 149, width, buses_.empty() ? "No bus configured" : buses_[bus_], bus_, buses_.size());
         DrawRectangle(x, 189, width, 1, surface);
         constexpr std::array formats{"Classic / 11-bit", "Classic / 29-bit",
                                      "CAN FD / 11-bit", "CAN FD / 29-bit"};
-        text("Frame format", x, 202, 13, muted);
+        caption("Frame format", x, 199, 16, muted);
         choices(x, 223, width, formats[format_], format_, formats.size());
-        if (button(x, 259, width, brs_ && format_ >= 2U ? "Bit-rate switching: on" : "Bit-rate switching: off", format_ >= 2U)) {
+        if (button(x, 259, width, brs_ && format_ >= 2U ? "Bit-rate switching: on" : "Bit-rate switching: off",
+                   format_ >= 2U, brs_ && format_ >= 2U ? peach : foreground,
+                   brs_ && format_ >= 2U ? ButtonStyle::selected : ButtonStyle::normal)) {
             brs_ = !brs_;
         }
-        text("Identifier · hex", x, 307, 13, muted);
+        caption("Identifier · hex", x, 304, 16, muted);
         textEntry(x, 328, width, TextField::can_id, input_focus_, can_id_, 32U, "123");
-        text("Data bytes · hex", x, 371, 13, muted);
+        caption("Data bytes · hex", x, 368, 16, muted);
         textEntry(x, 392, width, TextField::can_data, input_focus_, can_data_, 512U, "DE AD BE EF");
         if (IsKeyPressed(KEY_TAB)) {
             if (input_focus_.field == TextField::can_id) {
@@ -807,11 +805,11 @@ private:
 
     void drawPcHistory(int x, int top, int width, int bottom, std::size_t index) {
         DrawLine(x, top - 8, x + width, top - 8, Fade(surface, 0.7F));
-        text("SAMPLED PC", x + 4, top, 12, muted, true);
-        text("SIM TIME", x + 116, top, 12, muted, true);
-        text("FUNCTION", x + 266, top, 12, muted, true);
-        const int instr_header_w = textWidth("INSTRUCTIONS", 12, true);
-        text("INSTRUCTIONS", x + width - 4 - instr_header_w, top, 12, muted, true);
+        caption("Sampled PC", x + 4, top - 2, 15, muted);
+        caption("Sim time", x + 116, top - 2, 15, muted);
+        caption("Function", x + 266, top - 2, 15, muted);
+        const int instr_header_w = captionWidth("Instructions", 15);
+        caption("Instructions", x + width - 4 - instr_header_w, top - 2, 15, muted);
         const int rows = std::min(static_cast<int>(index + 1), (bottom - top - 22) / 21);
         for (int row = 0; row < rows; ++row) {
             const auto slot = index - static_cast<std::size_t>(row);
@@ -843,15 +841,21 @@ private:
     }
 
     void drawDecoderSettings(int x, int width) {
-        text("CAN decoding", x, 156, 18, foreground, true);
-        if (button(x + width - 113, 148, 113, "Back to CAN")) { workspace_ = Workspace::can; input_focus_ = {}; }
-        if (buses_.empty()) { text("No CAN buses in this session", x, 193, 14, muted); return; }
-        choices(x, 194, 200, buses_[bus_], bus_, buses_.size());
+        caption("CAN decoding", x, 114, 22, foreground);
+        caption("Assign a DBC database to decode CAN frames and plot physical signals.", x, 143, 16, muted);
+        if (button(x + width - 113, 112, 113, "Back to CAN", true, muted, ButtonStyle::quiet)) {
+            workspace_ = Workspace::can;
+            input_focus_ = {};
+        }
+        if (buses_.empty()) { caption("No CAN buses in this session", x, 186, 16, muted); return; }
+        caption("Bus", x, 188, 16, muted);
+        choices(x + 48, 183, 210, buses_[bus_], bus_, buses_.size());
         const auto& bus = buses_[bus_];
         if (dbc_bus_ != bus_) { dbc_bus_ = bus_; dbc_path_ = decoders_.path(bus).string(); input_focus_ = {}; }
-        text("DBC file", x, 245, 13, muted);
-        textEntry(x, 266, width - 97, TextField::dbc_path, input_focus_, dbc_path_, 4096U, "Path to a .dbc file");
-        if ((button(x + width - 89, 266, 89, "Load", !dbc_path_.empty(), peach)
+        caption("DBC file", x, 232, 16, muted);
+        textEntry(x, 256, width - 97, TextField::dbc_path, input_focus_, dbc_path_, 4096U, "Path to a .dbc file",
+                  false, true);
+        if ((button(x + width - 89, 256, 89, "Load", !dbc_path_.empty(), peach, ButtonStyle::primary)
             || (input_focus_.field == TextField::dbc_path && enterPressed())) && !dbc_path_.empty()) {
             configureDecoder(bus, dbc_path_);
         }
@@ -861,12 +865,18 @@ private:
             UnloadDroppedFiles(files);
         }
         const auto& active_path = decoders_.path(bus);
-        clippedText(active_path.empty() ? "Decoder: none" :
+        const Rectangle card = rect(x, 302, width, 44);
+        roundedFill(card, 5.0F, mantle);
+        roundedOutline(card, 5.0F, 1.0F, Fade(surface, 0.7F));
+        DrawCircle(x + 16, 324, 3.5F, active_path.empty() ? overlay : decoders_.loaded(bus) ? green : red);
+        clippedText(active_path.empty() ? "No decoder configured (raw frames)" :
                     std::string(decoders_.loaded(bus) ? "Loaded: " : "Unavailable: ") + active_path.string(),
-                    x, 322, width - 100, 13, active_path.empty() ? muted : peach);
-        if (button(x + width - 89, 311, 89, "Remove", !active_path.empty(), muted)) { configureDecoder(bus, {}); }
-        text("Paste a path or drop a DBC file here.", x, 363, 13, muted);
-        text("Mappings are saved locally for each network and bus.", x, 385, 13, muted);
+                    x + 28, 317, width - 130, 13, active_path.empty() ? muted : peach);
+        if (button(x + width - 97, 310, 89, "Remove", !active_path.empty(), muted, ButtonStyle::quiet)) {
+            configureDecoder(bus, {});
+        }
+        caption("Paste a path or drop a .dbc file onto the window. Mappings are saved per network and bus.",
+                x, 362, 15, overlay);
     }
 
     void saveLayout() {
@@ -878,41 +888,41 @@ private:
     }
 
     void drawLayout(int x, int width) {
-        text("Workspace layout", x, 116, 20, foreground, true);
-        text("Choose which panes to show and set their order.", x, 148, 14, muted);
-        text("ARRANGEMENT", x, 199, 12, muted, true);
-        if (button(x, 225, 111, "Grid", true, teal,
-                   layout_.stacked ? ButtonStyle::quiet : ButtonStyle::selected)) {
-            layout_.stacked = false;
+        caption("Workspace layout", x, 112, 22, foreground);
+        caption("Choose which panes to show on the dashboard and set their order.", x, 141, 16, muted);
+        caption("Arrangement", x, 186, 16, muted);
+        constexpr std::array<const char*, 2> modes{"Grid", "Stacked"};
+        std::size_t mode = layout_.stacked ? 1U : 0U;
+        if (segmented(x, 210, 228, modes, mode, teal, 30)) {
+            layout_.stacked = mode == 1U;
             saveLayout();
         }
-        if (button(x + 119, 225, 111, "Stacked", true, teal,
-                   layout_.stacked ? ButtonStyle::selected : ButtonStyle::quiet)) {
-            layout_.stacked = true;
-            saveLayout();
-        }
-        if (button(x + width - 87, 225, 87, "Reset", true, muted, ButtonStyle::quiet)) { layout_ = {}; saveLayout(); }
+        if (button(x + width - 87, 211, 87, "Reset", true, muted, ButtonStyle::quiet)) { layout_ = {}; saveLayout(); }
 
         for (std::size_t index = 0; index < layout_.order.size(); ++index) {
             auto& entry = layout_.order[index];
-            const int y = 278 + static_cast<int>(index) * 52;
+            const int y = 262 + static_cast<int>(index) * 52;
             const auto kind = static_cast<std::size_t>(entry.kind);
-            DrawRectangleRounded(rect(x, y, width, 46), 0.22F, 6, mantle);
-            text(pane_titles[kind], x + 14, y + 13, 17, entry.visible ? pane_colors[kind] : overlay, true);
-            if (button(x + width - 191, y + 6, 87, entry.visible ? "Shown" : "Hidden", true,
-                       entry.visible ? green : muted)) {
+            const Rectangle row_bounds = rect(x, y, width, 44);
+            roundedFill(row_bounds, 5.0F, mantle);
+            roundedOutline(row_bounds, 5.0F, 1.0F, Fade(surface, 0.7F));
+            DrawCircle(x + 18, y + 22, 4.0F, entry.visible ? pane_colors[kind] : overlay);
+            caption(pane_titles[kind], x + 32, y + 12, 19, entry.visible ? foreground : overlay);
+            if (button(x + width - 191, y + 8, 87, entry.visible ? "Shown" : "Hidden", true,
+                       entry.visible ? green : muted, entry.visible ? ButtonStyle::primary : ButtonStyle::normal)) {
                 entry.visible = !entry.visible;
                 saveLayout();
             }
-            const bool move_up = button(x + width - 93, y + 6, 37, "↑", index > 0U);
-            const bool move_down = button(x + width - 48, y + 6, 37, "↓", index + 1U < layout_.order.size());
+            const bool move_up = button(x + width - 93, y + 8, 37, "↑", index > 0U, foreground, ButtonStyle::quiet);
+            const bool move_down =
+                button(x + width - 48, y + 8, 37, "↓", index + 1U < layout_.order.size(), foreground, ButtonStyle::quiet);
             if (move_up || move_down) { std::swap(entry, layout_.order[move_up ? index - 1U : index + 1U]); saveLayout(); break; }
         }
-        text("PREVIEW", x, 456, 12, muted, true);
-        if (button(x + width - 157, 447, 157, "Open dashboard", true, peach, ButtonStyle::quiet)) {
+        caption("Preview", x, 434, 16, muted);
+        if (button(x + width - 157, 428, 157, "Open dashboard", true, peach, ButtonStyle::quiet)) {
             workspace_ = Workspace::monitor;
         }
-        drawMonitor(x, 484, width, std::min(320, GetScreenHeight() - 546), true);
+        drawMonitor(x, 464, width, std::min(320, GetScreenHeight() - 526), true);
     }
 
     void drawMonitor(int x, int top, int width, int usable, bool preview = false) {
@@ -1372,18 +1382,18 @@ private:
                   TextField::trace_search, input_focus_, trace_query_, 128U, "Search trace", false, true);
         if (previous_query != trace_query_) scroll_ = 0;
         const int header_y = narrow ? 164 : 130;
-        const int first_y = header_y + 30;
+        const int first_y = header_y + 24;
         constexpr int row_height = 23;
         const int details_y = height - 124;
         const int rows = (details_y - first_y - 10) / row_height;
         const int source_x = x + 110;
         const int type_x = source_x + std::clamp((right - x) * 26 / 100, 135, 237);
         const int fields_x = type_x + 147;
-        DrawRectangle(x, header_y, right - x, 29, surface);
-        text("TIME (µs)", x + 10, header_y + 8, 12, muted, true);
-        text("SOURCE", source_x, header_y + 8, 12, muted, true);
-        text("EVENT", type_x, header_y + 8, 12, muted, true);
-        text("DETAILS", fields_x, header_y + 8, 12, muted, true);
+        caption("Time (µs)", x + 10, header_y + 2, 15, muted);
+        caption("Source", source_x, header_y + 2, 15, muted);
+        caption("Event", type_x, header_y + 2, 15, muted);
+        caption("Details", fields_x, header_y + 2, 15, muted);
+        DrawLine(x, first_y - 4, right, first_y - 4, surface);
 
         const auto count = static_cast<int>(std::ranges::count_if(
             trace, [this](const Event& event) { return matchesFilter(event); }));

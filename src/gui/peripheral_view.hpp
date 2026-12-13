@@ -192,16 +192,7 @@ inline bool drawPeripheralView(int x, int y, int width, int height, const fil::c
         if (hovered && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) selected = slot;
     }
 
-    if (count > rows && rows > 0) {
-        const int track_x = x + width - 8;
-        const int track_height = rows * row_height - 2;
-        DrawRectangle(track_x, first_row, 3, track_height, Fade(surface, 0.55F));
-        const int thumb_height = std::max(18, track_height * rows / count);
-        const int travel = track_height - thumb_height;
-        const float fraction = scroll / static_cast<float>(maximum_scroll);
-        const int thumb_y = first_row + static_cast<int>(fraction * static_cast<float>(travel));
-        roundedFill(rect(track_x, thumb_y, 3, thumb_height), 1.5F, Fade(lavender, 0.6F));
-    }
+    scrollbar(x + width - 8, first_row, rows * row_height - 2, scroll, static_cast<float>(maximum_scroll), rows, count);
 
     DrawLine(left, inspector_top, right, inspector_top, surface);
 
