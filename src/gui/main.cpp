@@ -4,6 +4,7 @@
 #include "connection.hpp"
 #include "csv.hpp"
 #include "monitor.hpp"
+#include "signal_empty.hpp"
 #include "signal_plot.hpp"
 #include "trace_search.hpp"
 #include "widgets.hpp"
@@ -1073,9 +1074,7 @@ private:
             }
         }
         if (signal_plots_.empty()) {
-            text("No signals plotted", x + 15, y + 54, 15, foreground, true);
-            text("Select a CAN frame, then click Plot beside a decoded signal.", x + 15, y + 80, 13, muted);
-            if (button(x + 15, y + 106, 124, "Open CAN", true, peach)) workspace_ = Workspace::can;
+            if (drawSignalEmpty(x, y, width, height)) workspace_ = Workspace::can;
             return;
         }
 
