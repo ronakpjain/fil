@@ -37,6 +37,9 @@ over the connection. Restart `fil serve` for another session.
 
 ## Controls
 
+Use **1–5** to switch workspaces and **I** to hide or restore the I/O controls
+for a wider view. These shortcuts are inactive while editing a text field.
+
 - **Dashboard:** See live GPIO, ADC, and CAN panes alongside the input controls.
   Use **Layout** to show, hide, or reorder panes and switch between grid and
   stacked layouts. The choices are restored next time you open the console.

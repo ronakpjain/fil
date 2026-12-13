@@ -49,7 +49,6 @@ constexpr Color green{166, 227, 161, 255};
 constexpr Color red{243, 139, 168, 255};
 constexpr Color peach{250, 179, 135, 255};
 constexpr int rail_width = 332;
-constexpr int trace_left = 348;
 
 Font regular_font;
 Font bold_font;
@@ -440,19 +439,41 @@ public:
     void draw() {
         const int width = GetScreenWidth();
         const int height = GetScreenHeight();
-        ClearBackground(mantle);
-        panel(4, 4, width - 8, 38, base);
-        text("  fil", 16, 13, 16, peach, true);
-        DrawLine(85, 10, 85, 36, surface);
-        clippedText(network_, 99, 14, width - 338, 13, foreground);
-        const std::string state = closed_ ? "ENDED" : stopping_ ? "STOPPING" : hello_ ? "LIVE" : "CONNECTING";
-        const Color state_color = closed_ ? overlay : stopping_ || !hello_ ? peach : green;
+        ClearBackground(crust);
+        panel(8, 5, width - 16, 38);
+        DrawRectangle(8, 12, 3, 24, peach);
+        text("  FIL", 22, 14, 16, peach, true);
+        DrawLine(94, 13, 94, 35, surface);
+        clippedText(network_, 110, 16, width - 530, 13, foreground, true);
+        if (button(width - 403, 10, 126, controls_ ? "Hide I/O  [I]" : "Show I/O  [I]", true, lavender,
+                   ButtonStyle::quiet) || (input_focus_.field == TextField::none && IsKeyPressed(KEY_I))) {
+            controls_ = !controls_;
+            input_focus_ = {};
+            dragging_ = false;
+        }
+        const std::string state = closed_ ? (failed_ ? "ERROR" : "ENDED")
+                                         : stopping_ ? "STOPPING" : hello_ ? "LIVE" : "CONNECTING";
+        const Color state_color = closed_ ? (failed_ ? red : overlay) : stopping_ || !hello_ ? peach : green;
         const int state_x = width - 164 - textWidth(state, 13, true);
+        DrawCircle(state_x - 10, 23, 7, Fade(state_color, 0.15F));
         DrawCircle(state_x - 10, 23, 3, state_color);
         text(state, state_x, 16, 13, state_color, true);
         if (button(width - 126, 9, 108, "  Stop", active(), red, ButtonStyle::quiet)) { stopping_ = request(MessageKind::stop, "Stop"); }
+        if (controls_) drawRail(height);
+        const int left = controls_ ? rail_width + 16 : 8;
+        panel(left, 48, width - left - 8, height - 88);
+        drawWorkspace(left + 8, width, height);
+        panel(8, height - 34, width - 16, 30, base);
+        DrawCircle(20, height - 19, 3, failed_ ? red : teal);
+        const auto clock = hello_ ? "SIM  " + timeLabel(latest_time_ns_) : std::string{};
+        const int clock_x = width - 20 - textWidth(clock, 13, true);
+        clippedText(status_, 32, height - 26, clock_x - 48, 13, failed_ ? red : foreground);
+        text(clock, clock_x, height - 26, 13, teal, true);
+    }
+
+private:
+    void drawRail(int height) {
         panel(8, 48, rail_width, height - 88);
-        panel(trace_left, 48, width - trace_left - 8, height - 88);
         text("  I/O CONTROLS", 18, 59, 13, muted, true);
         if (button(18, 81, 152, "ADC / GPIO", true, foreground,
                    can_tab_ ? ButtonStyle::quiet : ButtonStyle::selected)) {
@@ -467,16 +488,8 @@ public:
         if (can_tab_) drawCan();
         else drawInputs();
         drawControlSummary();
-        drawWorkspace(width, height);
-        panel(4, height - 34, width - 8, 30, base);
-        DrawCircle(17, height - 19, 3, failed_ ? red : teal);
-        const auto clock = hello_ ? "Sim " + timeLabel(latest_time_ns_) : std::string{};
-        const int clock_x = width - 17 - textWidth(clock, 13);
-        clippedText(status_, 29, height - 26, clock_x - 45, 13, failed_ ? red : foreground);
-        text(clock, clock_x, height - 26, 13, muted);
     }
 
-private:
     bool active() const { return hello_ && !closed_ && !stopping_; }
 
     std::uint32_t nextRequestId() {
@@ -807,21 +820,23 @@ private:
         } catch (const std::exception& error) { status_ = error.what(); failed_ = true; }
     }
 
-    void drawWorkspace(int width, int height) {
-        constexpr int x = trace_left + 8;
+    void drawWorkspace(int x, int width, int height) {
+        const int available = width - x - 16;
+        const int stride = std::min(144, available / 5);
         constexpr std::array tabs{"Dashboard", "Trace", "CAN", "Signals", "Layout"};
         for (std::size_t index = 0; index < tabs.size(); ++index) {
             const auto workspace = static_cast<Workspace>(index);
-            if (button(x + static_cast<int>(index) * 97, 55, 91, tabs[index], true, foreground,
+            const auto label = std::to_string(index + 1) + "  " + tabs[index];
+            if (button(x + static_cast<int>(index) * stride, 55, stride - 5, label, true, foreground,
                        (workspace_ == workspace || (workspace_ == Workspace::dbc && workspace == Workspace::can))
-                           ? ButtonStyle::selected : ButtonStyle::quiet)) {
+                           ? ButtonStyle::selected : ButtonStyle::quiet) ||
+                (input_focus_.field == TextField::none && IsKeyPressed(KEY_ONE + static_cast<int>(index)))) {
                 workspace_ = workspace;
                 input_focus_ = {};
             }
         }
-        const int available = width - x - 16;
         DrawLine(x, 89, x + available, 89, surface);
-        if (workspace_ == Workspace::trace) drawEvents(width, height);
+        if (workspace_ == Workspace::trace) drawEvents(x, width, height);
         else if (workspace_ == Workspace::layout) drawLayout(x, available);
         else if (workspace_ == Workspace::dbc) drawDecoderSettings(x, available);
         else if (workspace_ == Workspace::can) drawCanPane(x, 96, available, height - 147, true);
@@ -1269,8 +1284,7 @@ private:
         if (remove) signal_plots_.erase(signal_plots_.begin() + static_cast<std::ptrdiff_t>(*remove));
     }
 
-    void drawEvents(int width, int height) {
-        constexpr int x = trace_left + 8;
+    void drawEvents(int x, int width, int height) {
         const int right = width - 16;
         if (button(right - 91, 96, 91, " Clear", !events_.empty(), muted, ButtonStyle::quiet)) {
             events_.clear();
@@ -1373,6 +1387,7 @@ private:
     bool failed_{false};
     bool dragging_{false};
     bool adc_chosen_{false};
+    bool controls_{true};
     bool can_tab_{false};
     bool brs_{false};
     std::string network_{"Waiting for simulator"};
