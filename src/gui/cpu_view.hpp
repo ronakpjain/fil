@@ -134,10 +134,14 @@ inline Color exceptionColor(std::uint32_t ipsr) {
 // Flat state key: a solid dot and an uppercase label in the state color. Width
 // is returned so callers can place the next key without measuring it twice.
 inline int chip(int x, int y, const std::string& label, Color color) {
-    constexpr int label_size = 14;
-    DrawCircle(x + 4, y + 12, 3.0F, color);
-    text(label, x + 13, y + 4, label_size, color, true);
-    return textWidth(label, label_size, true) + 13;
+    constexpr int label_size = 13;
+    const int pill_w = 26 + textWidth(label, label_size, true);
+    const Rectangle pill = rect(x, y + 1, pill_w, 22);
+    roundedFill(pill, 4.0F, Fade(color, 0.12F));
+    roundedOutline(pill, 4.0F, 1.0F, Fade(color, 0.28F));
+    DrawCircle(x + 10, y + 12, 3.0F, color);
+    text(label, x + 18, y + 6, label_size, color, true);
+    return pill_w;
 }
 
 // xPSR flag key: the letter over a 2 px tick. Set flags are teal, changed flags
@@ -172,16 +176,16 @@ inline bool drawCpuView(int x, int y, int width, int height, const CpuSnapshot& 
     constexpr int rule_gap = 6;
     constexpr int function_gap = 8;
     constexpr int function_height = 26;
-    constexpr int pointer_gap = 6;
-    constexpr int pointer_height = 24;
+    constexpr int pointer_gap = 8;
+    constexpr int pointer_height = 30;
     constexpr int table_gap = 10;
-    constexpr int header_lead = 9;
+    constexpr int header_lead = 8;
     constexpr int header_height = 21;
     constexpr int header_trail = 5;
     constexpr int grid_gap = 8;
     constexpr int footer_lead = 6;
     constexpr int footer_height = 20;
-    constexpr int row_gap = 5;
+    constexpr int row_gap = 4;
     constexpr int column_gap = 12;
     constexpr int label_column = 30;
     constexpr int general_registers = 13;
@@ -192,8 +196,6 @@ inline bool drawCpuView(int x, int y, int width, int height, const CpuSnapshot& 
     const int available = height - 2 * margin;
     const int grid_available = std::max(0, available - fixed_height);
 
-    // Cells stay wide enough for a label, a full 0x12345678 word and its
-    // previous word; short panes borrow columns instead of clipping rows.
     int columns = std::clamp((inner + 120) / 280, 2, 4);
     int rows = 0;
     int cell_width = 0;
@@ -205,9 +207,9 @@ inline bool drawCpuView(int x, int y, int width, int height, const CpuSnapshot& 
         if (row_height >= 20 || columns >= 6) break;
         ++columns;
     }
-    row_height = std::clamp(row_height, 18, 30);
+    row_height = std::clamp(row_height, 18, 28);
     const int grid_height = rows * row_height + (rows - 1) * row_gap;
-    const int top = y + 10;
+    const int top = y + 12;
 
     // Status and instruction delta.
     int status_x = left;
@@ -286,14 +288,17 @@ inline bool drawCpuView(int x, int y, int width, int height, const CpuSnapshot& 
         const bool changed = previous != nullptr && prior != value;
         const std::string hex = cpu_detail::wordHex(value);
         const int value_width = textWidth(hex, 14, true);
-        text(pointer_labels[index], cell_x, pointer_y + 4, 13, changed ? peach : pointer_colors[index], true);
-        clippedText(hex, cell_x + label_column, pointer_y + 3, pointer_width - label_column - 2, 14,
+        const Rectangle card = rect(cell_x, pointer_y, pointer_width, pointer_height);
+        roundedFill(card, 4.0F, mantle);
+        roundedOutline(card, 4.0F, 1.0F, changed ? Fade(peach, 0.55F) : Fade(surface, 0.70F));
+        text(pointer_labels[index], cell_x + 10, pointer_y + 8, 13, changed ? peach : pointer_colors[index], true);
+        clippedText(hex, cell_x + 10 + label_column, pointer_y + 7, pointer_width - label_column - 16, 14,
                     changed ? peach : foreground, true);
         if (changed) {
             const std::string was = "was " + cpu_detail::wordHex(prior);
             const int was_width = textWidth(was, 12);
-            const int was_x = cell_x + pointer_width - 2 - was_width;
-            if (was_x > cell_x + label_column + value_width + 12) text(was, was_x, pointer_y + 5, 12, overlay);
+            const int was_x = cell_x + pointer_width - 10 - was_width;
+            if (was_x > cell_x + 10 + label_column + value_width + 10) text(was, was_x, pointer_y + 9, 12, overlay);
         }
     }
 

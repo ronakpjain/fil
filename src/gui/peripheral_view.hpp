@@ -186,7 +186,9 @@ inline bool drawPeripheralView(int x, int y, int width, int height, const fil::c
                 bar = peach;
             else if (set)
                 bar = Fade(lavender, 0.55F);
-            DrawRectangle(cell_x, row_y + 8, std::max(1, lane_cell - 2), 10, bar);
+            const int bar_w = std::max(1, lane_cell - 2);
+            if (bar_w >= 4) roundedFill(rect(cell_x, row_y + 8, bar_w, 10), 1.5F, bar);
+            else DrawRectangle(cell_x, row_y + 8, bar_w, 10, bar);
         }
 
         if (hovered && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) selected = slot;
@@ -194,25 +196,29 @@ inline bool drawPeripheralView(int x, int y, int width, int height, const fil::c
 
     scrollbar(x + width - 8, first_row, rows * row_height - 2, scroll, static_cast<float>(maximum_scroll), rows, count);
 
-    DrawLine(left, inspector_top, right, inspector_top, surface);
+    const Rectangle card = rect(left, inspector_top, right - left, y + height - inspector_top - 10);
+    roundedFill(card, 5.0F, mantle);
+    roundedOutline(card, 5.0F, 1.0F, Fade(surface, 0.70F));
+    const int card_left = left + 12;
+    const int card_right = right - 12;
 
     const auto& reg = device.registers[selected];
     const bool known = selected < values.size();
     const std::uint32_t value = known ? values[selected] : 0U;
     const std::uint32_t changed = known && selected < previous.size() ? value ^ previous[selected] : 0U;
     const std::string name(reg.name);
-    const int title_y = inspector_top + 12;
+    const int title_y = inspector_top + 10;
     constexpr int copy_width = 74;
-    const int name_span = std::max(0, std::min(textWidth(name, 15, true), right - left - 240));
-    clippedText(name, left, title_y, name_span, 15, peach, true);
-    text(peripheral_detail::hexWord(reg.offset, peripheral_detail::offsetDigits(reg.offset)), left + name_span + 12,
+    const int name_span = std::max(0, std::min(textWidth(name, 15, true), card_right - card_left - 240));
+    clippedText(name, card_left, title_y, name_span, 15, peach, true);
+    text(peripheral_detail::hexWord(reg.offset, peripheral_detail::offsetDigits(reg.offset)), card_left + name_span + 12,
          title_y + 1, 12, overlay);
 
-    const int grid_top = inspector_top + 56;
+    const int grid_top = inspector_top + 52;
     constexpr int cell_height = 22;
-    const int cell_width = (right - left) / 16;
+    const int cell_width = (card_right - card_left) / 16;
     const int grid_width = cell_width * 16;
-    const int grid_x = left + (right - left - grid_width) / 2;
+    const int grid_x = card_left + (card_right - card_left - grid_width) / 2;
     int hovered_bit = -1;
     for (int row = 0; row < 2; ++row) {
         for (int column = 0; column < 16; ++column) {
@@ -243,10 +249,10 @@ inline bool drawPeripheralView(int x, int y, int width, int height, const fil::c
             meta += "    unchanged";
         }
     }
-    clippedText(meta, left, title_y + 22, right - left - copy_width - 18, 12, meta_color);
+    clippedText(meta, card_left, title_y + 21, card_right - card_left - copy_width - 18, 12, meta_color);
 
     bool copied = false;
-    if (button(right - copy_width, inspector_top + 8, copy_width, "Copy", true, muted, ButtonStyle::quiet)) {
+    if (button(card_right - copy_width, inspector_top + 6, copy_width, "Copy", true, muted, ButtonStyle::quiet)) {
         std::string summary(device.name);
         if (!summary.empty()) summary += '.';
         summary += name;
@@ -269,7 +275,7 @@ inline bool drawPeripheralView(int x, int y, int width, int height, const fil::c
             const auto cell = rect(cell_x, cell_y, cell_width - 2, cell_height);
             const bool set = known && ((value >> bit) & 1U) != 0U;
             const bool hot = changed != 0U && ((changed >> bit) & 1U) != 0U;
-            roundedFill(cell, 2.5F, hot ? Fade(peach, 0.92F) : set ? Fade(lavender, 0.30F) : Fade(mantle, 0.9F));
+            roundedFill(cell, 2.5F, hot ? Fade(peach, 0.92F) : set ? Fade(lavender, 0.30F) : base);
             if (bit == hovered_bit) roundedOutline(cell, 2.5F, 1.0F, Fade(foreground, 0.45F));
 
             const Color ink = hot ? crust : set ? lavender : overlay;

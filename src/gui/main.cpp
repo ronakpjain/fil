@@ -226,7 +226,9 @@ private:
                 if (shown_probe_.cpu) return cpu_detail::wordHex(i == 16 ? sample.cpu.xpsr : sample.cpu.regs[i]);
                 return peripheral_detail::hexWord(sample.registers[i], 8);
             };
-            if (tree_.draw(18, 94, 311, height - 144, input_focus_, probe_.cpu, probe_.device, readValue)) {
+            const std::optional<std::size_t> active_reg =
+                !probe_.cpu ? std::optional<std::size_t>{selected_register_} : std::nullopt;
+            if (tree_.draw(18, 94, 311, height - 144, input_focus_, probe_.cpu, probe_.device, readValue, active_reg)) {
                 input_focus_ = {};
             }
             return;
@@ -802,12 +804,14 @@ private:
         clippedText((held_sample_ ? "HELD  " : "") + timestamp, stamp_x, 104, right - 275 - stamp_x, 13,
                     held_sample_ ? peach : muted);
         if (probe_.cpu) {
-            const int view_height = width < 690 ? 392 : 352;
+            const int panel_h = height - 219;
+            panel(x, 131, width, panel_h);
+            const int view_height = width < 690 ? 388 : 348;
             if (drawCpuView(x, 131, width, view_height, sample.cpu, previous ? &previous->cpu : nullptr)) {
                 status_ = "Copied CPU snapshot";
                 failed_ = false;
             }
-            drawPcHistory(x + 14, 131 + view_height + 10, width - 28, height - 88, index);
+            drawPcHistory(x + 14, 131 + view_height + 6, width - 28, 131 + panel_h - 8, index);
         } else {
             const std::span<const std::uint32_t> before = previous ? std::span(previous->registers) :
                                                                    std::span<const std::uint32_t>{};

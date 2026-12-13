@@ -85,13 +85,13 @@ struct DeviceTree {
     // Draws inside x..x+width: search well, count strip, scrolling tree. Returns
     // true when a core row or a peripheral row was picked, with cpu/device set.
     bool draw(int x, int y, int width, int height, TextFocus& focus, bool& cpu, std::size_t& device,
-              const auto& readValue) {
+              const auto& readValue, std::optional<std::size_t> active_register = std::nullopt) {
         picked_register.reset();
         if (width < 120 || height < 96) return false;
         prepare();
         const auto& catalog = fil::cli::detail::peripheralCatalog;
 
-        textEntry(x + 12, y + 8, width - 24, TextField::device_search, focus, query, 64U,
+        textEntry(x, y + 6, width, TextField::device_search, focus, query, 64U,
                   "Search devices or registers", false, true);
         if (query != last_query_) {
             last_query_ = query;
@@ -101,8 +101,8 @@ struct DeviceTree {
         const bool searching = !filter.empty();
 
         // Geometry before the reveal below, which needs the visible list height.
-        constexpr int list_gap = 62;
-        constexpr int list_foot = 8;
+        constexpr int list_gap = 60;
+        constexpr int list_foot = 6;
         const int list_top = y + list_gap;
         const int list_bottom = y + height - list_foot;
         const int view = list_bottom - list_top;
@@ -132,18 +132,18 @@ struct DeviceTree {
         if (retarget) scrollToCurrent(cpu, device, view);
         scroll_ = std::clamp(scroll_, 0, std::max(0, content_height_ - view));
 
-        caption("Devices", x + 14, y + 39, 16, muted);
+        caption("Devices", x + 2, y + 38, 16, muted);
         const std::string total = std::to_string(catalog.size());
         const std::string summary = searching ? std::to_string(visible_devices_) + " / " + total : total;
         const int summary_width = textWidth(summary, 11, true);
-        clippedText(summary, x + width - 14 - summary_width, y + 42, summary_width + 2, 11, searching ? peach : overlay,
+        clippedText(summary, x + width - 4 - summary_width, y + 41, summary_width + 2, 11, searching ? peach : overlay,
                     true);
-        DrawLine(x + 14, y + 57, x + width - 14, y + 57, Fade(surface, 0.45F));
+        DrawLine(x, y + 56, x + width, y + 56, Fade(surface, 0.55F));
 
         bool picked = false;
         if (rows_.empty()) {
-            clippedText(searching ? "No matching devices" : "No devices in this catalog", x + 14, list_top + 8,
-                        width - 28, 12, overlay);
+            clippedText(searching ? "No matching devices" : "No devices in this catalog", x + 4, list_top + 8,
+                        width - 8, 12, overlay);
         } else {
             BeginScissorMode(x, list_top, width, view);
             int row_y = list_top - scroll_;
@@ -152,12 +152,24 @@ struct DeviceTree {
                 if (row_y + row_height > list_top && row_y < list_bottom) {
                     const bool selected = isCurrent(row, cpu, device);
                     const bool owner = ownsCurrent(row, cpu, device);
+                    const bool active_leaf =
+                        selected && row.kind == RowKind::device_register && active_register && *active_register == row.count;
                     const bool hover = inside && CheckCollisionPointRec(mouse, rect(x, row_y, width, row_height));
-                    drawRow(x, width, row_y, row, selected, owner, hover);
+                    drawRow(x, width, row_y, row, selected, owner, active_leaf, hover);
                     if (selected && !picked &&
                         (row.kind == RowKind::core_register || row.kind == RowKind::device_register)) {
                         const auto value = readValue(row.count);
-                        text(value, x + width - 16 - textWidth(value, 14), row_y + (row_height - 14) / 2, 14, foreground);
+                        if (value.size() > 2U && value[0] == '0' && value[1] == 'x') {
+                            const int total_w = textWidth(value, 13);
+                            const int vx = x + width - 10 - total_w;
+                            const int vy = row_y + (row_height - 13) / 2;
+                            text("0x", vx, vy, 13, overlay);
+                            text(value.substr(2), vx + textWidth("0x", 13), vy, 13,
+                                 active_leaf ? peach : foreground, active_leaf);
+                        } else if (!value.empty()) {
+                            text(value, x + width - 10 - textWidth(value, 13), row_y + (row_height - 13) / 2, 13,
+                                 active_leaf ? peach : foreground, active_leaf);
+                        }
                     }
                     if (hover && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
                         const float click_x = mouse.x;
@@ -166,8 +178,8 @@ struct DeviceTree {
                             if (row.expandable) family_open_[row.index] ^= 1U;
                             break;
                         case RowKind::core:
-                            if (row.expandable && click_x >= static_cast<float>(x + 10) &&
-                                click_x < static_cast<float>(x + 34)) {
+                            if (row.expandable && click_x >= static_cast<float>(x + 4) &&
+                                click_x < static_cast<float>(x + 28)) {
                                 cpu_open_ ^= 1U;
                             } else {
                                 cpu = true;
@@ -179,8 +191,8 @@ struct DeviceTree {
                             picked = true;
                             break;
                         case RowKind::device:
-                            if (row.expandable && click_x >= static_cast<float>(x + 22) &&
-                                click_x < static_cast<float>(x + 46)) {
+                            if (row.expandable && click_x >= static_cast<float>(x + 16) &&
+                                click_x < static_cast<float>(x + 40)) {
                                 device_open_[row.index] ^= 1U;
                             } else {
                                 cpu = false;
@@ -200,7 +212,7 @@ struct DeviceTree {
                 row_y += row_height;
             }
             EndScissorMode();
-            scrollbar(x + width - 8, list_top, view, static_cast<float>(scroll_),
+            scrollbar(x + width - 3, list_top, view, static_cast<float>(scroll_),
                       static_cast<float>(std::max(0, content_height_ - view)), view, content_height_);
         }
 
@@ -382,65 +394,65 @@ private:
         }
     }
 
-    void drawRow(int x, int width, int row_y, const Row& row, bool selected, bool owner, bool hover) const {
+    void drawRow(int x, int width, int row_y, const Row& row, bool selected, bool owner, bool active_leaf,
+                 bool hover) const {
         const int row_height = rowHeight(row.kind);
         const bool leaf = row.kind == RowKind::core_register || row.kind == RowKind::device_register;
-        const bool marked = selected && !leaf;
-        constexpr int inset = 6;
+        const bool marked = (selected && !leaf) || active_leaf;
+        const int row_w = width - 6;
         if (hover) {
-            roundedFill(rect(x + inset, row_y + 1, width - inset * 2, row_height - 2), 4.0F,
-                        Fade(hover_surface, 0.30F));
+            roundedFill(rect(x, row_y + 1, row_w, row_height - 2), 4.0F, Fade(hover_surface, 0.30F));
         }
         if (marked) {
-            roundedFill(rect(x + inset, row_y + 1, width - inset * 2, row_height - 2), 4.0F, Fade(peach, 0.10F));
-            roundedFill(rect(x + inset, row_y + (row_height - 12) / 2, 2, 12), 1.0F, peach);
+            roundedFill(rect(x, row_y + 1, row_w, row_height - 2), 4.0F, Fade(peach, active_leaf ? 0.14F : 0.10F));
+            roundedFill(rect(x, row_y + (row_height - 12) / 2, 2, 12), 1.0F, peach);
         }
 
         const Color chevron_ink = hover ? foreground : overlay;
         switch (row.kind) {
         case RowKind::family:
             if (row.expandable) {
-                device_tree_detail::chevron(x + 16, row_y + (row_height - 9) / 2, row.open, chevron_ink);
+                device_tree_detail::chevron(x + 8, row_y + (row_height - 9) / 2, row.open, chevron_ink);
             }
-            clippedText(std::string(row.label), x + 34, row_y + (row_height - 14) / 2, width - 86, 14,
+            clippedText(std::string(row.label), x + 26, row_y + (row_height - 14) / 2, width - 70, 14,
                         hover || owner ? foreground : muted, true);
             if (row.count != 0U) {
                 const std::string count = std::to_string(row.count);
                 const int count_width = textWidth(count, 10, true);
-                clippedText(count, x + width - 14 - count_width, row_y + (row_height - 10) / 2, count_width + 2, 10,
+                clippedText(count, x + width - 10 - count_width, row_y + (row_height - 10) / 2, count_width + 2, 10,
                             owner ? peach : overlay, true);
             }
             break;
         case RowKind::core:
             if (row.expandable) {
-                device_tree_detail::chevron(x + 16, row_y + (row_height - 9) / 2, row.open, chevron_ink);
+                device_tree_detail::chevron(x + 8, row_y + (row_height - 9) / 2, row.open, chevron_ink);
             }
-            clippedText(std::string(row.label), x + 34, row_y + (row_height - 14) / 2, width - 86, 14,
+            clippedText(std::string(row.label), x + 26, row_y + (row_height - 14) / 2, width - 70, 14,
                         selected ? peach : foreground, true);
             if (row.count != 0U) {
                 const std::string count = std::to_string(row.count);
                 const int count_width = textWidth(count, 10, true);
-                clippedText(count, x + width - 14 - count_width, row_y + (row_height - 10) / 2, count_width + 2, 10,
+                clippedText(count, x + width - 10 - count_width, row_y + (row_height - 10) / 2, count_width + 2, 10,
                             selected ? peach : overlay, true);
             }
             break;
         case RowKind::device:
             if (row.expandable) {
-                device_tree_detail::chevron(x + 28, row_y + (row_height - 9) / 2, row.open, chevron_ink);
+                device_tree_detail::chevron(x + 20, row_y + (row_height - 9) / 2, row.open, chevron_ink);
             }
-            clippedText(std::string(row.label), x + 48, row_y + (row_height - 14) / 2, width - 96, 14,
+            clippedText(std::string(row.label), x + 38, row_y + (row_height - 14) / 2, width - 82, 14,
                         selected ? peach : foreground);
             if (row.count != 0U) {
                 const std::string count = std::to_string(row.count);
                 const int count_width = textWidth(count, 10);
-                clippedText(count, x + width - 14 - count_width, row_y + (row_height - 10) / 2, count_width + 2, 10,
+                clippedText(count, x + width - 10 - count_width, row_y + (row_height - 10) / 2, count_width + 2, 10,
                             selected ? peach : overlay);
             }
             break;
         case RowKind::core_register:
         case RowKind::device_register:
-            clippedText(std::string(row.label), x + 62, row_y + (row_height - 14) / 2, width - 165, 14,
-                        selected ? peach : muted);
+            clippedText(std::string(row.label), x + 48, row_y + (row_height - 13) / 2, width - 150, 13,
+                        active_leaf ? peach : selected ? foreground : muted, active_leaf);
             break;
         }
     }
