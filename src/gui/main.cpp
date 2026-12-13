@@ -4,6 +4,7 @@
 #include "connection.hpp"
 #include "csv.hpp"
 #include "monitor.hpp"
+#include "plot_view.hpp"
 #include "signal_empty.hpp"
 #include "signal_plot.hpp"
 #include "trace_search.hpp"
@@ -102,88 +103,6 @@ void appendText(std::vector<std::uint8_t>& payload, const std::string& value) {
 }
 
 std::string timeLabel(std::uint64_t ns) { return std::to_string(ns / 1000U) + " µs"; }
-
-std::string plotNumber(double value, int precision = 6) {
-    std::array<char, 32> buffer{};
-    const auto formatted = std::to_chars(buffer.data(), buffer.data() + buffer.size(),
-                                        value, std::chars_format::general, precision);
-    return formatted.ec == std::errc{} ? std::string(buffer.data(), formatted.ptr) : "—";
-}
-
-struct PlotScale {
-    double minimum;
-    double maximum;
-};
-
-PlotScale autoScale(std::span<const fil::gui::PlotPoint> points) {
-    if (points.empty()) return {0.0, 1.0};
-    const auto [low, high] = std::ranges::minmax_element(points, {}, &fil::gui::PlotPoint::value);
-    if (low->value != high->value) return {low->value, high->value};
-    const double margin = std::max(1.0, std::abs(low->value) * 0.05);
-    constexpr auto maximum = std::numeric_limits<double>::max();
-    return {std::max(-maximum, low->value - margin), std::min(maximum, high->value + margin)};
-}
-
-void drawPlot(int left, int top, int width, int height, std::span<const fil::gui::PlotPoint> points,
-              PlotScale scale, std::uint64_t end, unsigned seconds, Color color, const std::string& unit, std::optional<float> cursor = {}) {
-    const int right = left + width;
-    const int bottom = top + height;
-    const auto bounds = rect(left, top, width, height);
-    DrawRectangleRec(bounds, mantle);
-    const int divisions = height < 110 ? 4 : 8;
-    for (int line = 0; line <= divisions; ++line) {
-        const int level_y = top + height * line / divisions;
-        const bool major = line % 2 == 0;
-        if (major) {
-            const double value = std::lerp(scale.maximum, scale.minimum,
-                                           static_cast<double>(line) / divisions);
-            const auto label = plotNumber(value, 4);
-            const int label_width = std::min(48, textWidth(label, 11));
-            clippedText(label, left - 5 - label_width, level_y - 5, label_width, 11, muted);
-        }
-        DrawLine(left, level_y, right, level_y, major ? surface : Fade(surface, 0.54F));
-    }
-    for (int tick = 0; tick <= 12; ++tick) {
-        const int tick_x = left + width * tick / 12;
-        DrawLine(tick_x, top, tick_x, bottom, tick % 4 == 0 ? surface : Fade(surface, 0.54F));
-    }
-
-    const auto mouse = GetMousePosition();
-    if (!cursor && CheckCollisionPointRec(mouse, bounds)) { cursor = std::clamp((mouse.x - bounds.x) / bounds.width, 0.0F, 1.0F); }
-    const auto span = static_cast<std::uint64_t>(seconds) * 1'000'000'000U;
-    const float cursor_x = bounds.x + bounds.width * cursor.value_or(1.0F);
-    std::optional<Vector2> previous;
-    std::optional<Vector2> nearest_position;
-    const fil::gui::PlotPoint* nearest = nullptr;
-    float distance = bounds.width + 1.0F;
-    const double range = scale.maximum - scale.minimum;
-    for (const auto& point : points) {
-        if (point.time_ns > end || end - point.time_ns > span) continue;
-        const auto fraction = 1.0F - static_cast<float>(end - point.time_ns) / static_cast<float>(span);
-        const auto normalized = std::isfinite(range) ? (point.value - scale.minimum) / range
-            : (point.value / 2.0 - scale.minimum / 2.0) / (scale.maximum / 2.0 - scale.minimum / 2.0);
-        const Vector2 current{
-            bounds.x + bounds.width * fraction,
-            static_cast<float>(bottom) - bounds.height * static_cast<float>(normalized)
-        };
-        if (const auto delta = std::abs(cursor_x - current.x); cursor && delta < distance) {
-            distance = delta;
-            nearest = &point;
-            nearest_position = current;
-        }
-        if (previous) DrawLineEx(*previous, current, 1.6F, color);
-        previous = current;
-    }
-
-    if (cursor) DrawLineV({cursor_x, static_cast<float>(top)}, {cursor_x, static_cast<float>(bottom)}, peach);
-    if (nearest_position) DrawCircleV(*nearest_position, 3.0F, peach);
-    else if (previous) DrawCircleV(*previous, 2.7F, color);
-    if (!previous) text("No samples in this window", left + 7, top + 9, 12, muted);
-
-    const auto readout = nearest != nullptr ? timeLabel(nearest->time_ns) + "  ·  " + plotNumber(nearest->value) + (unit.empty() ? "" : " " + unit)
-        : "Last " + std::to_string(seconds) + " s" + (unit.empty() ? "" : "  ·  " + unit);
-    clippedText(readout, left, bottom + 8, width, 11, muted);
-}
 
 struct Event {
     std::uint64_t time_ns;
