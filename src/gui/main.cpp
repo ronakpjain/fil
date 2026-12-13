@@ -764,17 +764,20 @@ private:
         const auto& board = boards_[board_];
         const auto adc = adcName() + "." + std::to_string(channel_);
         const auto& samples = history_.adc(board + "." + adcName(), channel_);
-        clippedText(adc, x, 556, 190, 13, foreground);
-        text(samples.empty() ? "—" : std::to_string(samples.back().value) + " count",
-             x + 212, 556, 13, lavender);
+        const auto metric = [](int left, const std::string& name, const std::string& value, Color color) {
+            DrawRectangleRounded(rect(left, 552, 152, 70), 0.16F, 6, mantle);
+            DrawRectangle(left, 565, 2, 44, color);
+            text(name, left + 13, 564, 12, muted, true);
+            clippedText(value, left + 13, 585, 134, 19, color, true);
+        };
+        metric(x, adc, samples.empty() ? "—" : std::to_string(samples.back().value) + " count", lavender);
         const auto gpio = portName() + "." + std::to_string(pin_);
-        clippedText(gpio, x, 578, 190, 13, foreground);
         const bool current = gpio_snapshot_ && gpio_snapshot_->target == GpioTarget{board_, port_};
         const std::string level = !current ? "—" : (gpio_snapshot_->levels & (1U << pin_)) ? "High" : "Low";
-        text(level, x + 212, 578, 13, teal);
+        metric(x + 159, gpio, level, teal);
         if (!buses_.empty() && decoders_.loaded(buses_[bus_])) {
-            clippedText(decoders_.path(buses_[bus_]).filename().string(),
-                        x, 600, width, 13, peach);
+            text("DBC", x, 640, 12, peach, true);
+            clippedText(decoders_.path(buses_[bus_]).filename().string(), x + 36, 639, width - 36, 13, muted);
         }
     }
 
@@ -1065,6 +1068,10 @@ private:
         const int id_x = x + (inspector ? 144 : 54);
         const int length_x = id_x + 91;
         const int data_x = show_length ? length_x + 47 : id_x + 81;
+        const int data_width = x + width - data_x - 15;
+        const bool split_data = decoder && data_width >= 410;
+        const int payload_width = std::min(260, data_width * 2 / 5);
+        const int payload_x = x + width - 15 - payload_width;
         const auto mouse = GetMousePosition();
         std::vector<const fil::gui::CanTraffic*> filtered;
         int scroll_rows = 0;
@@ -1080,6 +1087,7 @@ private:
         text("ID", id_x, head, 11, overlay, true);
         if (show_length) text("BYTES", length_x, head, 11, overlay, true);
         text(decoder ? "MESSAGE / DATA" : "DATA", data_x, head, 11, overlay, true);
+        if (split_data) text("RAW BYTES", payload_x, head, 11, overlay, true);
         DrawLine(x + 12, first_row - 4, x + width - 12, first_row - 4, surface);
         if (count == 0U) {
             const bool empty = inspector && held_can_log_ ? held_can_log_->empty() : live.empty();
@@ -1115,8 +1123,11 @@ private:
                     data += "  ·  " + signal.name + "=" + signal.value;
                 }
             }
-            clippedText(data, data_x, line + 5, x + width - data_x - 15,
-                        12, decoded ? peach : foreground, decoded.has_value());
+            if (split_data && decoded) {
+                clippedText(frame.data, payload_x, line + 5, payload_width, 12, muted);
+            }
+            clippedText(data, data_x, line + 5, split_data && decoded ? payload_x - data_x - 8 : data_width,
+                        12, decoded ? lavender : foreground, decoded.has_value());
             if (hover && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
                 inspected_can_ = std::pair{bus, frame};
                 signal_scroll_ = 0;
