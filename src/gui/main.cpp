@@ -1045,11 +1045,23 @@ private:
             if ((snapshot->external & bit) != 0U) details += " · Driven";
             if (mode == 1U || mode == 2U) details += (snapshot->outputs & bit) ? " · Latch 1" : " · Latch 0";
         }
-        DrawLine(x + 9, y + height - 38, x + width - 9, y + height - 38, surface);
-        clippedText(details, x + 14, y + height - 33, width - 28, 13, muted);
-        if (!boards_.empty()) {
-            const auto label = annotations_.get({network_name_, boards_[board_] + "." + port, std::to_string(pin_)});
-            if (!label.empty()) clippedText(label, x + 14, y + height - 17, width - 28, 11, mauve);
+        DrawLine(x + 9, y + height - 36, x + width - 9, y + height - 36, surface);
+        const std::string pin_label =
+            boards_.empty() ? std::string{} : annotations_.get({network_name_, boards_[board_] + "." + port, std::to_string(pin_)});
+        const bool show_legend = snapshot != nullptr && pin_label.empty() && width >= 340;
+        const int details_width = width - 28 - (show_legend ? 116 : 0);
+        const int details_y = pin_label.empty() ? y + height - 25 : y + height - 32;
+        clippedText(details, x + 14, details_y, std::max(40, details_width), 13, muted);
+        if (!pin_label.empty()) {
+            clippedText(pin_label, x + 14, y + height - 16, width - 28, 11, mauve);
+        } else if (show_legend) {
+            const int legend_y = y + height - 18;
+            const int driven_x = x + width - 58;
+            const int high_x = driven_x - 52;
+            DrawCircle(high_x, legend_y, 3.0F, teal);
+            caption("High", high_x + 8, legend_y - 7, 13, overlay);
+            DrawCircleLines(driven_x, legend_y, 4.5F, peach);
+            caption("Driven", driven_x + 9, legend_y - 7, 13, overlay);
         }
     }
 
@@ -1058,10 +1070,10 @@ private:
         const auto previous_adc = adc_;
         const auto previous_channel = channel_;
         const int instance_width = width < 300 ? 112 : 124;
-        const int channel_width = width < 300 ? 90 : 106;
+        const int channel_width = width < 300 ? 96 : 112;
         const int channel_x = x + width - 13 - channel_width;
         choices(channel_x - instance_width - 7, y + 4, instance_width, adcName(), adc_, 5);
-        choices(channel_x, y + 4, channel_width, std::to_string(channel_), channel_, 20);
+        choices(channel_x, y + 4, channel_width, "Ch " + std::to_string(channel_), channel_, 20);
         if (adc_ != previous_adc || channel_ != previous_channel) adc_chosen_ = true;
         const auto source = boards_.empty() ? std::string{} : boards_[board_] + "." + adcName();
         const auto& samples = history_.adc(source, channel_);
@@ -1074,11 +1086,11 @@ private:
         const int right = x + width - 16;
         const int top = y + 79;
         const int meter_width = width - 28;
-        DrawRectangle(x + 14, y + 65, meter_width, 4, surface);
+        roundedFill(rect(x + 14, y + 65, meter_width, 4), 2.0F, surface);
         if (!samples.empty()) {
             const float ratio = std::clamp(static_cast<float>(samples.back().value) / 4095.0F, 0.0F, 1.0F);
             const int fill = static_cast<int>(ratio * static_cast<float>(meter_width));
-            DrawRectangle(x + 14, y + 65, fill, 4, lavender);
+            if (fill > 0) roundedFill(rect(x + 14, y + 65, fill, 4), 2.0F, lavender);
         }
         const int bottom = y + height - 29;
         std::vector<fil::gui::PlotPoint> points;
@@ -1142,15 +1154,15 @@ private:
             DrawRectangleRec(bounds, hover || selected ? surface : row % 2 == 0 ? mantle : base);
             if (selected) DrawRectangle(x + 12, line, 2, row_height - 1, peach);
             const auto direction_color = frame.transmit ? peach : teal;
-            DrawRectangle(x + 15, line + 3, 25, 15, Fade(direction_color, 0.15F));
-            text(frame.transmit ? "TX" : "RX", x + 20, line + 4, 12, direction_color, true);
+            roundedFill(rect(x + 15, line + 3, 26, 15), 3.0F, Fade(direction_color, 0.16F));
+            text(frame.transmit ? "TX" : "RX", x + 21, line + 4, 12, direction_color, true);
             if (show_time) {
                 const auto micros = frame.time_ns / 1000U;
                 const auto fractional = std::to_string(1000U + micros % 1000U).substr(1);
                 clippedText(std::to_string(micros / 1000U) + "." + fractional,
                             x + 55, line + 4, id_x - x - 63, 14, muted);
             }
-            clippedText(frame.id, id_x, line + 5, (show_length ? length_x : data_x) - id_x - 6,
+            clippedText(frame.id, id_x, line + 4, (show_length ? length_x : data_x) - id_x - 6,
                         14, foreground, true);
             if (show_length) text(frame.length, length_x, line + 4, 14, frame.fd ? lavender : muted);
             const auto decoded = decoders_.decode(bus, frame);
@@ -1172,6 +1184,10 @@ private:
                 signal_scroll_ = 0;
                 workspace_ = Workspace::can;
             }
+        }
+        if (inspector) {
+            scrollbar(x + width - 8, first_row, rows * row_height, can_scroll_,
+                      static_cast<float>(std::max(0, static_cast<int>(count) - rows)), rows, static_cast<int>(count));
         }
         if (inspector) {
             const auto total = held_can_log_ ? held_can_log_->size() : live.size();
@@ -1230,9 +1246,13 @@ private:
     }
 
     void drawCanInspector(const std::string& bus, int x, int y, int width) {
-        DrawRectangle(x, y, width, 1, surface);
+        const Rectangle card = rect(x, y, width, 184);
+        roundedFill(card, 5.0F, mantle);
+        roundedOutline(card, 5.0F, 1.0F, Fade(surface, 0.70F));
+        const int inner_x = x + 12;
+        const int inner_w = width - 24;
         if (!inspected_can_ || inspected_can_->first != bus) {
-            text("Select a frame to see the payload and signals", x, y + 18, 13, muted);
+            caption("Select a frame to inspect its payload and decoded signals", inner_x, y + 16, 15, muted);
             return;
         }
         const auto& frame = inspected_can_->second;
@@ -1240,9 +1260,12 @@ private:
         const auto title = frame.id + "  " + (decoded ? decoded->name : frame.source);
         const auto details = timeLabel(frame.time_ns) + (frame.transmit ? "  TX  " : "  RX  ")
             + (frame.fd ? "FD  " : "") + frame.data;
-        clippedText(title, x, y + 11, width - 160, 15, peach, true);
-        clippedText(details, x, y + 34, width, 12, muted);
-        if (button(x + width - 150, y + 3, 72, "Reuse", !buses_.empty(), peach, ButtonStyle::quiet)) {
+        const Color dir_color = frame.transmit ? peach : teal;
+        roundedFill(rect(inner_x, y + 12, 26, 16), 3.0F, Fade(dir_color, 0.16F));
+        text(frame.transmit ? "TX" : "RX", inner_x + 6, y + 14, 12, dir_color, true);
+        clippedText(title, inner_x + 34, y + 12, inner_w - 194, 15, peach, true);
+        clippedText(details, inner_x, y + 36, inner_w, 12, muted);
+        if (button(inner_x + inner_w - 150, y + 7, 72, "Reuse", !buses_.empty(), peach, ButtonStyle::quiet)) {
             if (const auto found = std::ranges::find(buses_, bus); found != buses_.end()) {
                 bus_ = static_cast<std::size_t>(found - buses_.begin());
             }
@@ -1259,7 +1282,7 @@ private:
             status_ = "Loaded CAN " + frame.id + " into inject controls";
             failed_ = false;
         }
-        if (button(x + width - 72, y + 3, 72, "Copy", true, muted, ButtonStyle::quiet)) {
+        if (button(inner_x + inner_w - 72, y + 7, 72, "Copy", true, muted, ButtonStyle::quiet)) {
             auto summary = title + '\n' + details;
             if (decoded) {
                 for (const auto& signal : decoded->signals) { summary += '\n' + signal.name + " = " + signal.value; }
@@ -1269,23 +1292,27 @@ private:
             failed_ = false;
         }
         if (!decoded || decoded->signals.empty()) return;
+        DrawLine(inner_x, y + 54, inner_x + inner_w, y + 54, Fade(surface, 0.65F));
         constexpr int rows = 6;
         const int count = static_cast<int>(decoded->signals.size());
-        if (CheckCollisionPointRec(GetMousePosition(), rect(x, y + 54, width, rows * 19))) {
+        if (CheckCollisionPointRec(GetMousePosition(), rect(inner_x, y + 58, inner_w, rows * 19))) {
             signal_scroll_ -= static_cast<int>(GetMouseWheelMove());
         }
         signal_scroll_ = std::clamp(signal_scroll_, 0, std::max(0, count - rows));
+        const int row_w = count > rows ? inner_w - 10 : inner_w;
         for (int row = 0; row < rows && row + signal_scroll_ < count; ++row) {
             const auto& signal = decoded->signals[static_cast<std::size_t>(row + signal_scroll_)];
-            const int detail_y = y + 54 + row * 19;
-            if (row % 2 == 0) DrawRectangle(x, detail_y - 2, width, 19, base);
-            clippedText(signal.name, x + 4, detail_y, width / 2 - 8, 13, foreground);
-            clippedText(signal.value, x + width / 2, detail_y, width / 2 - 68, 13, lavender);
-            if (button(x + width - 56, detail_y - 2, 56, "Plot", std::isfinite(signal.physical_value),
+            const int detail_y = y + 60 + row * 19;
+            if (row % 2 == 0) DrawRectangle(inner_x, detail_y - 2, row_w, 19, base);
+            clippedText(signal.name, inner_x + 6, detail_y, row_w / 2 - 12, 13, foreground);
+            clippedText(signal.value, inner_x + row_w / 2, detail_y, row_w / 2 - 66, 13, lavender);
+            if (button(inner_x + row_w - 56, detail_y - 2, 56, "Plot", std::isfinite(signal.physical_value),
                        lavender, ButtonStyle::quiet, 18)) {
                 pinSignal(frame, *decoded, signal);
             }
         }
+        scrollbar(inner_x + inner_w - 4, y + 58, rows * 19, static_cast<float>(signal_scroll_),
+                  static_cast<float>(std::max(0, count - rows)), rows, count);
     }
 
     void pinSignal(const fil::gui::CanTraffic& frame, const fil::devices::DecodedCanMessage& message,
@@ -1402,7 +1429,7 @@ private:
         const int header_y = narrow ? 164 : 130;
         const int first_y = header_y + 24;
         constexpr int row_height = 23;
-        const int details_y = height - 124;
+        const int details_y = height - 134;
         const int rows = (details_y - first_y - 10) / row_height;
         const int source_x = x + 110;
         const int type_x = source_x + std::clamp((right - x) * 26 / 100, 135, 237);
@@ -1430,8 +1457,10 @@ private:
         }
         const auto mouse = GetMousePosition();
         if (CheckCollisionPointRec(mouse, rect(x, first_y, right - x, details_y - first_y))) { scroll_ += GetMouseWheelMove() * 2.0F; }
-        scroll_ = std::clamp(scroll_, 0.0F, static_cast<float>(std::max(0, count - rows)));
+        const float max_scroll = static_cast<float>(std::max(0, count - rows));
+        scroll_ = std::clamp(scroll_, 0.0F, max_scroll);
         const int scroll_rows = static_cast<int>(scroll_);
+        const int row_right = count > rows ? right - 10 : right;
         int position = std::min(count, rows + scroll_rows);
         for (auto next = trace.rbegin(); next != trace.rend(); ++next) {
             if (!matchesFilter(*next)) continue;
@@ -1439,7 +1468,7 @@ private:
             if (position < 0) break;
             if (position < rows) {
                 const int y = first_y + position * row_height;
-                const auto bounds = rect(x, y, right - x, row_height - 1);
+                const auto bounds = rect(x, y, row_right - x, row_height - 1);
                 const bool hovered = CheckCollisionPointRec(mouse, bounds);
                 if (hovered && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) selected_ = *next;
                 const bool selected = selected_ && selected_->sequence == next->sequence;
@@ -1449,46 +1478,50 @@ private:
                 const auto label = eventLabel(*next);
                 const Color category = next->type.starts_with("gpio_") ? teal
                     : next->type.starts_with("adc_") ? lavender : next->type.starts_with("can_") ? peach : muted;
-                clippedText(std::to_string(next->time_ns / 1000U), x + 10, y + 7,
+                clippedText(cpu_detail::grouped(next->time_ns / 1000U), x + 10, y + 6,
                             source_x - x - 16, 13, muted);
-                clippedText(next->source, source_x, y + 7, type_x - source_x - 12, 13, foreground);
-                clippedText(next->type, type_x, y + 7, fields_x - type_x - 10, 13, category, true);
+                clippedText(next->source, source_x, y + 6, type_x - source_x - 12, 13, foreground);
+                DrawCircle(type_x + 4, y + 11, 2.5F, category);
+                clippedText(next->type, type_x + 12, y + 6, fields_x - type_x - 18, 13, category, true);
                 clippedText(label.empty() ? next->fields : label + " · " + next->fields,
-                            fields_x, y + 7, right - fields_x - 8, 13, label.empty() ? muted : mauve);
+                            fields_x, y + 6, row_right - fields_x - 8, 13, label.empty() ? muted : mauve);
             }
         }
+        scrollbar(right - 4, first_y, rows * row_height, max_scroll - scroll_, max_scroll, rows, count);
         if (count == 0) {
             const std::string headline = events_.empty() ? "No trace events yet" : "No matching events";
             const std::string hint = events_.empty() ? "Events appear here as the simulator emits them." : "Choose another filter to see recent events.";
             const int center = (x + right) / 2;
             const int middle = (first_y + details_y) / 2;
-            text(headline, center - textWidth(headline, 17, true) / 2, middle - 16, 17, foreground, true);
-            text(hint, center - textWidth(hint, 13) / 2, middle + 13, 13, overlay);
+            caption(headline.c_str(), center - captionWidth(headline.c_str(), 19) / 2, middle - 18, 19, foreground);
+            caption(hint.c_str(), center - captionWidth(hint.c_str(), 15) / 2, middle + 10, 15, overlay);
         }
 
-        DrawRectangle(x, details_y, right - x, 1, surface);
+        const Rectangle detail_card = rect(x, details_y + 2, right - x, 62);
+        roundedFill(detail_card, 5.0F, mantle);
+        roundedOutline(detail_card, 5.0F, 1.0F, Fade(surface, 0.70F));
         if (selected_) {
             const auto label = eventLabel(*selected_);
             const auto title = selected_->source + " · " + selected_->type + " · "
                 + timeLabel(selected_->time_ns) + (label.empty() ? "" : " · " + label);
-            clippedText(title, x + 10, details_y + 13, right - x - 98, 14, mauve, true);
-            clippedText(selected_->fields, x + 10, details_y + 40, right - x - 20, 13, foreground);
-            if (button(right - 74, details_y + 5, 74, "Copy", true, muted, ButtonStyle::quiet)) {
+            clippedText(title, x + 12, details_y + 12, right - x - 102, 14, mauve, true);
+            clippedText(selected_->fields, x + 12, details_y + 38, right - x - 24, 13, foreground);
+            if (button(right - 80, details_y + 8, 72, "Copy", true, muted, ButtonStyle::quiet)) {
                 SetClipboardText((title + "\n" + selected_->fields).c_str());
                 status_ = "Copied trace event " + selected_->source + " " + selected_->type;
                 failed_ = false;
             }
-        } else { text("Select an event to inspect its payload", x + 10, details_y + 17, 13, overlay); }
+        } else { caption("Select an event to inspect its payload", x + 12, details_y + 24, 15, overlay); }
         text(std::to_string(count) + " / " + std::to_string(trace.size()) + " events",
-             x + 10, height - 80, 12, muted);
+             x + 10, height - 60, 12, muted);
         const bool following = !held_trace_ && scroll_rows == 0;
         if (!held_trace_ && scroll_rows > 0) {
-            if (button(right - 114, height - 86, 110, "Jump to latest", true, peach, ButtonStyle::quiet, 22)) {
+            if (button(right - 114, height - 66, 110, "Jump to latest", true, peach, ButtonStyle::quiet, 22)) {
                 scroll_ = 0.0F;
             }
         } else {
             const std::string follow = held_trace_ ? "Held snapshot" : "Following latest";
-            text(follow, right - textWidth(follow, 12) - 8, height - 80, 12, following ? teal : peach);
+            text(follow, right - textWidth(follow, 12) - 8, height - 60, 12, following ? teal : peach);
         }
     }
 

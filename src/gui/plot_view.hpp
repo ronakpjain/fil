@@ -59,7 +59,16 @@ inline PlotScale autoScale(std::span<const fil::gui::PlotPoint> points) {
     return {std::max(-maximum, low - padding), std::min(maximum, high + padding)};
 }
 
-inline std::string plotTimeText(std::uint64_t ns) { return std::to_string(ns / 1000U) + " µs"; }
+inline std::string plotTimeText(std::uint64_t ns) {
+    const std::string digits = std::to_string(ns / 1000U);
+    std::string out;
+    out.reserve(digits.size() + digits.size() / 3U + 4U);
+    for (std::size_t i = 0; i < digits.size(); ++i) {
+        if (i != 0U && (digits.size() - i) % 3U == 0U) out.push_back(',');
+        out.push_back(digits[i]);
+    }
+    return out + " µs";
+}
 
 // 1/2/5 x 10^n steps keep axis labels on human-readable values.
 inline double plotNiceStep(double range, int target) {
@@ -105,7 +114,7 @@ inline void drawPlot(int left, int top, int width, int height, std::span<const f
     const float plot_bottom = std::max(plot_top + 1.0F,
                                        bounds.y + bounds.height - (time_axis ? 17.0F : 3.0F));
 
-    DrawRectangleRec(bounds, crust);
+    roundedFill(bounds, 4.0F, crust);
 
     const double range = scale.maximum - scale.minimum;
     const bool scaled = std::isfinite(scale.minimum) && std::isfinite(scale.maximum)
@@ -137,21 +146,22 @@ inline void drawPlot(int left, int top, int width, int height, std::span<const f
             const double value = first_minor + static_cast<double>(index) * minor_step;
             if (value > scale.maximum + minor_step * 1e-6) break;
             const float y = map_value(value);
-            DrawLineV({plot_left, y}, {plot_right, y}, Fade(surface, 0.35F));
+            DrawLineV({plot_left, y}, {plot_right, y}, Fade(surface, 0.22F));
         }
         const double first_major = std::ceil(scale.minimum / y_step) * y_step;
         for (int index = 0; index < 32; ++index) {
             const double value = first_major + static_cast<double>(index) * y_step;
             if (value > scale.maximum + y_step * 1e-6) break;
             const float y = map_value(value);
-            DrawLineV({plot_left, y}, {plot_right, y}, surface);
+            DrawLineV({plot_left, y}, {plot_right, y}, Fade(surface, 0.65F));
             const auto label = plotNumber(value, 4);
-            const int label_width = std::min(46, textWidth(label, 13) + 2);
+            const int exact_width = textWidth(label, 12);
+            const int label_width = std::min(46, exact_width + 2);
             const int label_max_y = std::max(top, static_cast<int>(plot_bottom) - 13);
             const int label_y = std::clamp(static_cast<int>(std::lround(y)) - 6, top, label_max_y);
             if (previous_label_y == std::numeric_limits<int>::min()
                 || std::abs(label_y - previous_label_y) >= 14) {
-                clippedText(label, left - 5 - label_width, label_y, label_width, 13, muted);
+                clippedText(label, left - 6 - std::min(46, exact_width), label_y, label_width, 12, muted);
                 previous_label_y = label_y;
             }
         }
@@ -172,13 +182,13 @@ inline void drawPlot(int left, int top, int width, int height, std::span<const f
             const double remaining = static_cast<double>(index) * minor_step;
             if (remaining > window + minor_step * 1e-6) break;
             const float x = bounds.x + bounds.width * static_cast<float>(1.0 - remaining / window);
-            DrawLineV({x, plot_top}, {x, plot_bottom}, Fade(surface, 0.35F));
+            DrawLineV({x, plot_top}, {x, plot_bottom}, Fade(surface, 0.22F));
         }
         for (int index = 0; index < 32; ++index) {
             const double remaining = static_cast<double>(index) * time_step;
             if (remaining > window + time_step * 1e-6) break;
             const float x = bounds.x + bounds.width * static_cast<float>(1.0 - remaining / window);
-            DrawLineV({x, plot_top}, {x, plot_bottom}, surface);
+            DrawLineV({x, plot_top}, {x, plot_bottom}, Fade(surface, 0.65F));
             if (!time_axis) continue;
             const bool now = index == 0;
             const auto label = now ? std::string("now") : "-" + plotNumber(remaining, 3) + "s";
@@ -275,7 +285,7 @@ inline void drawPlot(int left, int top, int width, int height, std::span<const f
         }
     }
     EndScissorMode();
-    DrawRectangleLinesEx(bounds, 1.0F, Fade(surface, 0.90F));
+    roundedOutline(bounds, 4.0F, 1.0F, Fade(surface, 0.90F));
 
     if (samples.empty() && width > 24) {
         const auto empty = std::string("No samples in this window");
@@ -293,10 +303,10 @@ inline void drawPlot(int left, int top, int width, int height, std::span<const f
         auto reading = plotNumber(sample.point->value, 6);
         if (!unit.empty()) reading += " " + unit;
 
-        constexpr int pad = 8;
-        constexpr int box_height = 34;
+        constexpr int pad = 9;
+        constexpr int box_height = 36;
         const int box_width = std::min(width - 8,
-            std::max(textWidth(title, 10), textWidth(reading, 12, true)) + pad * 2);
+            std::max(textWidth(title, 11), textWidth(reading, 13, true)) + pad * 2);
         if (box_width > 40) {
             const float preferred = cursor_x + 12.0F;
             const float box_x = std::clamp(preferred + static_cast<float>(box_width) < bounds.x + bounds.width
@@ -306,13 +316,13 @@ inline void drawPlot(int left, int top, int width, int height, std::span<const f
                                            bounds.x + bounds.width - static_cast<float>(box_width) - 4.0F);
             const float box_y = bounds.y + 4.0F;
             const Rectangle box{box_x, box_y, static_cast<float>(box_width), static_cast<float>(box_height)};
-            DrawRectangleRec(box, Fade(base, 0.94F));
-            DrawRectangleLinesEx(box, 1.0F, surface);
-            DrawRectangle(static_cast<int>(box_x), static_cast<int>(box_y) + 1, 2, box_height - 2, color);
-            clippedText(title, static_cast<int>(box_x) + pad, static_cast<int>(box_y) + 6,
-                            box_width - pad - 4, 10, muted);
+            roundedFill(box, 4.0F, Fade(mantle, 0.96F));
+            roundedOutline(box, 4.0F, 1.0F, hover_surface);
+            DrawRectangle(static_cast<int>(box_x) + 1, static_cast<int>(box_y) + 4, 2, box_height - 8, color);
+            clippedText(title, static_cast<int>(box_x) + pad, static_cast<int>(box_y) + 5,
+                            box_width - pad - 4, 11, muted);
             clippedText(reading, static_cast<int>(box_x) + pad, static_cast<int>(box_y) + 18,
-                            box_width - pad - 4, 12, color, true);
+                            box_width - pad - 4, 13, color, true);
         }
     }
 
