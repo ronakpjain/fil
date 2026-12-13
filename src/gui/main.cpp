@@ -535,9 +535,17 @@ private:
         choices(x + 159, 400, 152, "Pin " + std::to_string(pin_), pin_, 16);
         constexpr std::array actions{"Low", "High", "Release"};
         constexpr std::array colors{lavender, green, muted};
+        const bool have_gpio = gpio_snapshot_ && gpio_snapshot_->target == GpioTarget{board_, port_};
+        const bool driven = have_gpio && (gpio_snapshot_->external & (1U << pin_)) != 0U;
+        const bool pin_high = have_gpio && (gpio_snapshot_->levels & (1U << pin_)) != 0U;
         for (std::uint32_t action = 0; action < actions.size(); ++action) {
-            if (!button(x + static_cast<int>(action) * 106, 436, 99, actions[action],
-                        active() && have_board, colors[action])) continue;
+            const bool is_active = have_gpio && ((action == 0U && driven && !pin_high) ||
+                                                 (action == 1U && driven && pin_high) ||
+                                                 (action == 2U && !driven));
+            if (!button(x + static_cast<int>(action) * 106, 436, 99, actions[action], active() && have_board,
+                        colors[action], is_active ? ButtonStyle::selected : ButtonStyle::normal)) {
+                continue;
+            }
             std::vector<std::uint8_t> payload;
             appendText(payload, boards_[board_]);
             appendText(payload, port);
@@ -1189,8 +1197,25 @@ private:
         const auto title = frame.id + "  " + (decoded ? decoded->name : frame.source);
         const auto details = timeLabel(frame.time_ns) + (frame.transmit ? "  TX  " : "  RX  ")
             + (frame.fd ? "FD  " : "") + frame.data;
-        clippedText(title, x, y + 11, width - 86, 15, peach, true);
+        clippedText(title, x, y + 11, width - 160, 15, peach, true);
         clippedText(details, x, y + 34, width, 12, muted);
+        if (button(x + width - 150, y + 3, 72, "Reuse", !buses_.empty(), peach, ButtonStyle::quiet)) {
+            if (const auto found = std::ranges::find(buses_, bus); found != buses_.end()) {
+                bus_ = static_cast<std::size_t>(found - buses_.begin());
+            }
+            const bool extended = frame.payload && frame.payload->extended;
+            format_ = (frame.fd ? 2U : 0U) + (extended ? 1U : 0U);
+            brs_ = frame.payload && frame.payload->brs;
+            std::string_view id(frame.id);
+            if (id.starts_with("0x") || id.starts_with("0X")) id.remove_prefix(2);
+            can_id_.assign(id);
+            can_data_ = frame.data;
+            controls_ = true;
+            can_tab_ = true;
+            input_focus_ = {};
+            status_ = "Loaded CAN " + frame.id + " into inject controls";
+            failed_ = false;
+        }
         if (button(x + width - 72, y + 3, 72, "Copy", true, muted, ButtonStyle::quiet)) {
             auto summary = title + '\n' + details;
             if (decoded) {
@@ -1410,8 +1435,14 @@ private:
         text(std::to_string(count) + " / " + std::to_string(trace.size()) + " events",
              x + 10, height - 80, 12, muted);
         const bool following = !held_trace_ && scroll_rows == 0;
-        const std::string follow = held_trace_ ? "Held snapshot" : following ? "Following latest" : "Scroll down to follow";
-        text(follow, right - textWidth(follow, 12) - 8, height - 80, 12, following ? teal : peach);
+        if (!held_trace_ && scroll_rows > 0) {
+            if (button(right - 114, height - 86, 110, "Jump to latest", true, peach, ButtonStyle::quiet, 22)) {
+                scroll_ = 0.0F;
+            }
+        } else {
+            const std::string follow = held_trace_ ? "Held snapshot" : "Following latest";
+            text(follow, right - textWidth(follow, 12) - 8, height - 80, 12, following ? teal : peach);
+        }
     }
 
     bool matchesFilter(const Event& event) const {
