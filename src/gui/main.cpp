@@ -690,10 +690,8 @@ private:
         }
         const auto& device = peripheralCatalog[probe_.device];
         const auto title = probe_.cpu ? std::string{"CPU"} : std::string(device.name);
-        if (button(x, 96, 120, title + (controls_ ? "  ‹" : "  ›"), true, peach, ButtonStyle::quiet)) {
-            controls_ = !controls_;
-            input_focus_ = {};
-        }
+        const int title_width = textWidth(title, 15, true);
+        text(title, x + 4, 102, 15, peach, true);
         const int right = x + width;
         const bool ready = !samples_.empty();
         if (button(right - 93, 96, 93, held_sample_ ? "Latest" : "Hold", ready, peach,
@@ -726,7 +724,9 @@ private:
         const auto& sample = samples_[index];
         const auto* previous = index ? &samples_[index - 1] : nullptr;
         const auto timestamp = timeLabel(sample.cpu.time_ns);
-        clippedText((held_sample_ ? "HELD  " : "") + timestamp, x + 125, 104, width - 395, 13, muted);
+        const int stamp_x = x + title_width + 20;
+        clippedText((held_sample_ ? "HELD  " : "") + timestamp, stamp_x, 104, right - 275 - stamp_x, 13,
+                    held_sample_ ? peach : muted);
         if (probe_.cpu) {
             const int view_height = width < 690 ? 424 : 389;
             drawCpuView(x, 131, width, view_height, sample.cpu, previous ? &previous->cpu : nullptr);
@@ -979,7 +979,7 @@ private:
         if (!samples.empty()) {
             const float ratio = std::clamp(static_cast<float>(samples.back().value) / 4095.0F, 0.0F, 1.0F);
             const int fill = static_cast<int>(ratio * static_cast<float>(meter_width));
-            DrawRectangleGradientH(x + 14, y + 65, fill, 4, mauve, lavender);
+            DrawRectangle(x + 14, y + 65, fill, 4, lavender);
         }
         const int bottom = y + height - 29;
         std::vector<fil::gui::PlotPoint> points;

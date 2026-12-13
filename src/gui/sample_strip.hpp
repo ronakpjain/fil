@@ -1,10 +1,7 @@
 #pragma once
 
-// Telemetry scrubber for the register inspector: a fixed 32 px band with one
-// column per captured sample. Bar height follows the number of registers that
-// changed since the previous sample, so activity bursts read at a glance. A
-// peach cursor marks the sample on screen, hovering previews a sample's time in
-// the footer, and click-drag scrubs. Flat fills only: no gradients or shadows.
+// Sample timeline scrubber for the register inspector.
+// Bar height reflects changed-register count per sample; click-drag scrubs.
 
 #include "widgets.hpp"
 
@@ -115,9 +112,6 @@ inline std::optional<std::size_t> drawSampleStrip(int x, int y, int width, std::
         }
     }
 
-    // Activity bars: one flat plate per sample, scaling with changed-register
-    // count. Idle samples keep a flat nub so every index stays visible without
-    // reading as data.
     const float bar_width = std::clamp(cell * 0.6F, 1.0F, 6.0F);
     const int full_bar = baseline - bar_top - 1;
     for (std::size_t index = 0; index < count; ++index) {
@@ -136,8 +130,6 @@ inline std::optional<std::size_t> drawSampleStrip(int x, int y, int width, std::
     }
     DrawRectangle(x + inset, y + baseline, inner, 1, Fade(surface, 0.75F));
 
-    // Peach cursor: one hairline, one small head. It tracks the drag directly,
-    // so scrubbing feels attached to the pointer even before the caller reholds.
     const int cursor_x = static_cast<int>(std::lround(center_of(cursor)));
     DrawRectangle(cursor_x, y + 2, 1, baseline - 3, peach);
     DrawRectangle(cursor_x - 2, y + 2, 5, 2, peach);

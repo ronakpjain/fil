@@ -1,9 +1,6 @@
 #pragma once
 
-// Console masthead: one flat 38 px bar holding the wave logomark, FIL wordmark,
-// network identity, connection state and the sidebar + I/O controls. Draw-only;
-// clicks are reported back to the caller, which owns all state transitions
-// (including the [I] shortcut).
+// Top masthead bar: FIL wordmark, network summary, connection state, and session buttons.
 
 #include "widgets.hpp"
 
@@ -31,8 +28,6 @@ constexpr int control_y = 10;
 constexpr int control_height = 27;
 constexpr int baseline = bar_y + bar_height / 2; // shared vertical center
 
-// Compact terminal wave: a single peach polyline, bright while the session is
-// live and stepped down to overlay once it is paused or finished.
 inline void waveMark(int x, int y, bool active) {
     const Color ink = active ? peach : overlay;
     const Vector2 points[] = {
@@ -49,9 +44,6 @@ inline void waveMark(int x, int y, bool active) {
     DrawCircleV(points[std::size(points) - 1U], 1.6F, ink);
 }
 
-// Network identity on one line: the name leads in bright bold, then the board
-// and bus counts step down to muted. Scissored so long names never reach the
-// controls.
 inline void networkLine(int x, int limit, const std::string& value) {
     constexpr std::string_view separator{"  \xC2\xB7  "};
     constexpr int size = 14;
@@ -69,7 +61,7 @@ inline void networkLine(int x, int limit, const std::string& value) {
         const auto end = at == std::string::npos ? value.size() : at;
         const std::string segment = value.substr(start, end - start);
         if (!lead) {
-            DrawCircleV({cursor + 4.0F, static_cast<float>(baseline)}, 1.4F, Fade(muted, 0.85F));
+            DrawCircleV({cursor + 8.0F, static_cast<float>(baseline)}, 1.4F, Fade(muted, 0.85F));
             cursor += 16.0F;
         }
         text(segment, static_cast<int>(cursor), ink_y, size, lead ? foreground : muted, lead);
@@ -81,8 +73,6 @@ inline void networkLine(int x, int limit, const std::string& value) {
     EndScissorMode();
 }
 
-// Connection state without a capsule: a solid dot plus its uppercase label in
-// the caller's state color.
 inline void stateLabel(int x, const std::string& state, Color state_color) {
     DrawCircleV({static_cast<float>(x + 4), static_cast<float>(baseline)}, 3.0F, state_color);
     text(state, x + 13, 17, 14, state_color, true);
@@ -90,8 +80,6 @@ inline void stateLabel(int x, const std::string& state, Color state_color) {
 
 } // namespace masthead_detail
 
-// Draws the masthead band at y = 5. Fits every width >= 980; the network block
-// is scissored so it never collides with the controls.
 inline MastheadActions drawMasthead(int width, const std::string& network, const std::string& state, Color state_color,
                                     bool controls, bool active, bool paused, bool pending) {
     using namespace masthead_detail;

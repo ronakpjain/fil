@@ -1,14 +1,6 @@
 #pragma once
 
-// Compact searchable device tree for the inspect workspace. One Cortex-M core
-// section sits above collapsible peripheral families (GPIO, ADC, ...), with a
-// row per peripheral and a leaf per register, plus one field that matches
-// peripheral and register names. Navigation only: a leaf click reports the
-// target and the caller renders the register values.
-//
-// The caller owns the surrounding panel (and the board selector above it) and
-// passes ~310x550. A selection returns true with either cpu = true (Cortex-M
-// core registers) or cpu = false and device set to the catalog index.
+// Searchable Cortex-M core and peripheral device tree for the Inspect workspace.
 
 #include "widgets.hpp"
 
@@ -399,8 +391,6 @@ private:
     void drawRow(int x, int width, int row_y, const Row& row, bool selected, bool owner, bool hover) const {
         const int row_height = rowHeight(row.kind);
         const bool leaf = row.kind == RowKind::core_register || row.kind == RowKind::device_register;
-        // A leaf inherits the live peach ink, but only the owning row carries the
-        // wash and the accent bar; every register of the device would be noise.
         const bool marked = selected && !leaf;
         constexpr int inset = 6;
         if (hover) {

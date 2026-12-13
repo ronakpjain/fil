@@ -1,8 +1,6 @@
 #pragma once
 
-// Shared console styling: palette, text primitives, and the input widgets the
-// dashboard is built from. Extracted from main.cpp so the look of the GUI has a
-// single source of truth.
+// Shared console palette, text helpers, and basic input widgets.
 
 #include <raylib.h>
 
@@ -60,8 +58,6 @@ inline Rectangle rect(int x, int y, int width, int height) {
             static_cast<float>(width), static_cast<float>(height)};
 }
 
-// Rounded geometry: one restrained radius family (panels 6 px, controls 5 px)
-// keeps the console soft and deliberate instead of boxed in.
 inline float roundness(Rectangle bounds, float radius) {
     const float shortest = std::min(bounds.width, bounds.height);
     return shortest > 0.0F ? std::clamp(radius * 2.0F / shortest, 0.0F, 1.0F) : 0.0F;
@@ -95,9 +91,6 @@ inline void clippedText(const std::string& value, int x, int y, int width, int s
 
 enum class ButtonStyle { normal, quiet, selected, primary };
 
-// Flat plates rather than outlined boxes. Hover lifts the fill, press settles
-// it and sinks the label one pixel. Selected is a plain peach wash and primary
-// a translucent accent wash; neither carries a border. Disabled fades to overlay.
 inline bool button(int x, int y, int width, const std::string& label, bool enabled = true,
                    Color ink = foreground, ButtonStyle style = ButtonStyle::normal, int height = 28) {
     const Rectangle bounds = rect(x, y, width, height);
@@ -128,9 +121,6 @@ inline bool button(int x, int y, int width, const std::string& label, bool enabl
     return hover && IsMouseButtonPressed(MOUSE_BUTTON_LEFT);
 }
 
-// Segmented value picker: a flat rounded field with hairline-separated chevron
-// cells. One faint border keeps the field legible on the pane header; hover
-// only warms that border, chevrons keep their own hover.
 inline void choices(int x, int y, int width, const std::string& label, std::size_t& index,
                     std::size_t count) {
     const Rectangle bounds = rect(x, y, width, 28);
@@ -261,9 +251,7 @@ inline void editText(TextFocus& focus, std::string& value, std::size_t limit, bo
     }
 }
 
-// Recessed well: crust fill, hairline border, peach focus ring and caret,
-// soft peach selection. Supports click-drag selection, double-click select-all,
-// and an optional inline clear button for search/filter fields.
+// Single-line text input with drag selection, double-click select-all, and optional clear button.
 inline void textEntry(int x, int y, int width, TextField field, TextFocus& focus, std::string& value,
                       std::size_t limit, const char* placeholder, bool digits_only = false, bool clearable = false) {
     const Rectangle bounds = rect(x, y, width, 28);

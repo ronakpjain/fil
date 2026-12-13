@@ -1,15 +1,6 @@
 #pragma once
 
-// Live peripheral register table. One flat row per register: name, offset,
-// value, and a 32-cell bit map whose changed bits glow peach against the
-// previous snapshot. Clicking a row selects it, and the inspector pinned to
-// the bottom names the register, lists the changed bit numbers, and copies the
-// row. The parent owns the device selector and pause state; this view owns the
-// table's scroll and selection.
-//
-// Layout targets a 600x500 pane or larger: a 34 px header band, a column ruler,
-// and a 120-150 px bit inspector. Rows never bleed into the inspector, and a
-// slim scrollbar appears when the register list overflows.
+// Peripheral register table with 32-bit map and bit-level inspector.
 
 #include "widgets.hpp"
 
@@ -160,8 +151,6 @@ inline void drawPeripheralView(int x, int y, int width, int height, const fil::c
         text(peripheral_detail::hexWord(reg.offset, peripheral_detail::offsetDigits(reg.offset)), offset_x, row_y + 6,
              14, muted);
 
-        // Hex digits that cover a changed bit switch to peach and bold, so a
-        // row answers "what moved?" before the bit map spells out which bits.
         int digit_x = value_x;
         text("0x", digit_x, row_y + 6, 15, overlay);
         digit_x += textWidth("0x", 15);

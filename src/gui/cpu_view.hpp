@@ -1,22 +1,7 @@
 #pragma once
 
-// Live CPU inspector: a flat, draw-only register ledger for one sample of the
-// simulated core. The parent owns board selection, hold/resume, polling and
-// unavailable states, and draws the panel (and pane header) around this content.
-// The view is laid out for panes 608-1600 px wide and 389 or 424 px tall, and
-// reflows from there: the register bank runs in labelled columns of aligned hex
-// words (two at narrow panes, up to four when width allows), changed values
-// warm to peach with their previous word in grey beside them, and hairline rules
-// carry the structure instead of plates or wells.
-//
-// `halted` is the only execution bit the snapshot carries. When it is false the
-// view deliberately does not claim the CPU is running, because the simulator
-// may be paused; the mode key (thread vs handler) still describes where the
-// core is. A HALTED key only appears while the core is actually halted.
-//
-// xPSR is decoded straight from the snapshot word (ARMv7-M layout): N/Z/C/V/Q
-// flags, T, and the 9-bit IPSR. PC is shown with its Thumb bit cleared, matching
-// debugger conventions.
+// CPU register snapshot view (ARMv7-M core registers, xPSR flags, IPSR, and instruction progress).
+// PC is displayed with its Thumb bit cleared.
 
 #include "widgets.hpp"
 
@@ -224,8 +209,7 @@ inline void drawCpuView(int x, int y, int width, int height, const CpuSnapshot& 
     const int grid_height = rows * row_height + (rows - 1) * row_gap;
     const int top = y + margin + std::clamp((available - fixed_height - grid_height) / 2, 0, 40);
 
-    // --- status -----------------------------------------------------------
-    // Where the core is, then how far it moved since the previous sample.
+    // Status and instruction delta.
     int status_x = left;
     if (current.halted) status_x += cpu_detail::chip(status_x, top, "HALTED", peach) + 16;
     const Color mode_color = cpu_detail::exceptionColor(ipsr);
@@ -250,9 +234,7 @@ inline void drawCpuView(int x, int y, int width, int height, const CpuSnapshot& 
     const int rule1_y = top + status_height + rule_gap;
     DrawLine(left, rule1_y, right - 1, rule1_y, Fade(surface, 0.55F));
 
-    // --- current function -------------------------------------------------
-    // The symbol is the location the whole pane reads for, so it sits on its
-    // own line-height beside a quiet caption instead of in a plate.
+    // Current function symbol.
     constexpr int function_label_size = 14;
     const char* function_label = "Current function";
     const int function_label_width =
@@ -269,9 +251,7 @@ inline void drawCpuView(int x, int y, int width, int height, const CpuSnapshot& 
         clippedText(current.symbol, symbol_x, function_y + 1, symbol_width, symbol_size, foreground, true);
     }
 
-    // --- program pointers -------------------------------------------------
-    // PC, SP and LR state where the core is; each keeps its own accent so the
-    // row scans without the labels competing with the values.
+    // PC, SP, and LR.
     const int pointer_y = function_y + function_height + pointer_gap;
     constexpr int pointer_strip_gap = 10;
     const int pointer_width = (inner - 2 * pointer_strip_gap) / 3;
@@ -305,7 +285,7 @@ inline void drawCpuView(int x, int y, int width, int height, const CpuSnapshot& 
     const int rule2_y = pointer_y + pointer_height + table_gap;
     DrawLine(left, rule2_y, right - 1, rule2_y, Fade(surface, 0.55F));
 
-    // --- register bank ----------------------------------------------------
+    // General-purpose registers r0-r12.
     const int header_y = rule2_y + rule_height + header_lead;
     caption("Registers", left, header_y, 15, muted);
     if (previous != nullptr) {
@@ -347,9 +327,7 @@ inline void drawCpuView(int x, int y, int width, int height, const CpuSnapshot& 
         }
     }
 
-    // --- xPSR and flags ---------------------------------------------------
-    // One compact footer row: the raw word, the six condition letters, and the
-    // handler index that already sits inside those bits.
+    // xPSR word, condition flags, and IPSR.
     const int footer_rule_y = grid_top + grid_height + grid_gap;
     DrawLine(left, footer_rule_y, right - 1, footer_rule_y, Fade(surface, 0.55F));
     const int footer_y = footer_rule_y + rule_height + footer_lead;
