@@ -1104,7 +1104,7 @@ private:
         }
         const auto previous_query = can_query_;
         textEntry(x + 151, y, width - 345, TextField::can_filter, input_focus_, can_query_,
-                  128U, "Filter ID, message or source");
+                  128U, "Filter ID, message or source", false, true);
         if (can_query_ != previous_query) can_scroll_ = 0.0F;
 
         const float wheel = CheckCollisionPointRec(GetMousePosition(), table) ? GetMouseWheelMove() : 0.0F;
@@ -1277,7 +1277,7 @@ private:
         const bool narrow = right - x < 780;
         const auto previous_query = trace_query_;
         textEntry(narrow ? x : x + 274, narrow ? 130 : 96, narrow ? right - x : right - x - 562,
-                  TextField::trace_search, input_focus_, trace_query_, 128U, "Search trace");
+                  TextField::trace_search, input_focus_, trace_query_, 128U, "Search trace", false, true);
         if (previous_query != trace_query_) scroll_ = 0;
         const int header_y = narrow ? 164 : 130;
         const int first_y = header_y + 30;

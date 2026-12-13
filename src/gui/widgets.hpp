@@ -148,6 +148,11 @@ inline void choices(int x, int y, int width, const std::string& label, std::size
     if (button(x + width - 24, y, 24, "›", count > 1U, lavender, ButtonStyle::quiet)) {
         index = (index + 1U) % count;
     }
+    if (count > 1U && hover) {
+        const float wheel = GetMouseWheelMove();
+        if (wheel > 0.0F) index = (index + count - 1U) % count;
+        else if (wheel < 0.0F) index = (index + 1U) % count;
+    }
     roundedOutline(bounds, radius, 1.0F, hover ? Fade(foreground, 0.22F) : Fade(surface, 0.45F));
 }
 
@@ -160,6 +165,9 @@ struct TextFocus {
     std::size_t caret{0};
     std::size_t anchor{0};
     int offset{0};
+    bool dragging{false};
+    double last_click{0.0};
+    TextField last_click_field{TextField::none};
 };
 
 inline std::size_t glyphBoundary(std::string_view value, std::size_t current, int direction) {
@@ -176,19 +184,39 @@ inline bool keyPressed(KeyboardKey key) { return IsKeyPressed(key) || IsKeyPress
 
 inline bool enterPressed() { return IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_KP_ENTER); }
 
+inline std::size_t caretIndexAt(std::string_view value, float clicked, int size) {
+    float previous_x = 0.0F;
+    std::size_t boundary = 0U;
+    while (boundary < value.size()) {
+        const auto next = glyphBoundary(value, boundary, 1);
+        const auto glyph = std::string(value.substr(boundary, next - boundary));
+        const auto advance = MeasureTextEx(regular_font, glyph.c_str(), static_cast<float>(size), 0.0F).x;
+        if (clicked < previous_x + advance / 2.0F) break;
+        previous_x += advance;
+        boundary = next;
+    }
+    return boundary;
+}
+
 inline void editText(TextFocus& focus, std::string& value, std::size_t limit, bool digits_only) {
     focus.caret = std::min(focus.caret, value.size());
     focus.anchor = std::min(focus.anchor, value.size());
     const bool extend = IsKeyDown(KEY_LEFT_SHIFT) || IsKeyDown(KEY_RIGHT_SHIFT);
+    const bool shortcut = IsKeyDown(KEY_LEFT_CONTROL) || IsKeyDown(KEY_RIGHT_CONTROL) || IsKeyDown(KEY_LEFT_SUPER) ||
+                          IsKeyDown(KEY_RIGHT_SUPER);
     const auto move = [&](std::size_t target) {
         focus.caret = target;
         if (!extend) focus.anchor = target;
     };
     if (keyPressed(KEY_LEFT)) {
-        move(!extend && focus.caret != focus.anchor ? std::min(focus.caret, focus.anchor) : glyphBoundary(value, focus.caret, -1));
+        if (shortcut) move(0U);
+        else move(!extend && focus.caret != focus.anchor ? std::min(focus.caret, focus.anchor)
+                                                         : glyphBoundary(value, focus.caret, -1));
     }
     if (keyPressed(KEY_RIGHT)) {
-        move(!extend && focus.caret != focus.anchor ? std::max(focus.caret, focus.anchor) : glyphBoundary(value, focus.caret, 1));
+        if (shortcut) move(value.size());
+        else move(!extend && focus.caret != focus.anchor ? std::max(focus.caret, focus.anchor)
+                                                         : glyphBoundary(value, focus.caret, 1));
     }
     if (keyPressed(KEY_HOME)) move(0U);
     if (keyPressed(KEY_END)) move(value.size());
@@ -207,7 +235,6 @@ inline void editText(TextFocus& focus, std::string& value, std::size_t limit, bo
     if (keyPressed(KEY_BACKSPACE)) { if (focus.anchor == focus.caret) focus.anchor = glyphBoundary(value, focus.caret, -1); replace({}); }
     if (keyPressed(KEY_DELETE)) { if (focus.anchor == focus.caret) focus.anchor = glyphBoundary(value, focus.caret, 1); replace({}); }
 
-    const bool shortcut = IsKeyDown(KEY_LEFT_CONTROL) || IsKeyDown(KEY_RIGHT_CONTROL) || IsKeyDown(KEY_LEFT_SUPER) || IsKeyDown(KEY_RIGHT_SUPER);
     if (shortcut) {
         if (IsKeyPressed(KEY_A)) { focus.anchor = 0U; focus.caret = value.size(); }
         const bool cut = IsKeyPressed(KEY_X);
@@ -217,7 +244,12 @@ inline void editText(TextFocus& focus, std::string& value, std::size_t limit, bo
             if (cut) replace({});
         }
         if (IsKeyPressed(KEY_V)) {
-            if (const char* clipboard = GetClipboardText(); clipboard != nullptr && accepts(clipboard)) { replace(clipboard); }
+            if (const char* clipboard = GetClipboardText(); clipboard != nullptr) {
+                std::string sanitized(clipboard);
+                std::erase(sanitized, '\r');
+                std::erase(sanitized, '\n');
+                if (!sanitized.empty() && accepts(sanitized)) replace(sanitized);
+            }
         }
     }
     for (int character = GetCharPressed(); character > 0; character = GetCharPressed()) {
@@ -230,31 +262,38 @@ inline void editText(TextFocus& focus, std::string& value, std::size_t limit, bo
 }
 
 // Recessed well: crust fill, hairline border, peach focus ring and caret,
-// soft peach selection. Text and caret metrics match the original.
+// soft peach selection. Supports click-drag selection, double-click select-all,
+// and an optional inline clear button for search/filter fields.
 inline void textEntry(int x, int y, int width, TextField field, TextFocus& focus, std::string& value,
-                      std::size_t limit, const char* placeholder, bool digits_only = false) {
+                      std::size_t limit, const char* placeholder, bool digits_only = false, bool clearable = false) {
     const Rectangle bounds = rect(x, y, width, 28);
     constexpr int size = 13;
-    const int visible = width - 16;
+    const bool show_clear = clearable && !value.empty() && width >= 64;
+    const Rectangle clear_bounds = rect(x + width - 24, y + 3, 21, 22);
+    const int visible = std::max(8, width - 16 - (show_clear ? 20 : 0));
     const auto max_offset = [&]() { return std::max(0, textWidth(value, size) - visible + 2); };
-    const bool hover = CheckCollisionPointRec(GetMousePosition(), bounds);
+    const auto mouse = GetMousePosition();
+    const bool hover = CheckCollisionPointRec(mouse, bounds);
+    const bool over_clear = show_clear && CheckCollisionPointRec(mouse, clear_bounds);
+    if (IsMouseButtonUp(MOUSE_BUTTON_LEFT) && focus.field == field) focus.dragging = false;
     if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
-        const auto mouse = GetMousePosition();
-        if (CheckCollisionPointRec(mouse, bounds)) {
+        if (over_clear) {
+            value.clear();
+            focus = {field, 0U, 0U, 0, false, 0.0, TextField::none};
+        } else if (hover) {
             const int offset = focus.field == field ? focus.offset : max_offset();
-            const float clicked = mouse.x - static_cast<float>(x + 8 - offset);
-            float previous_x = 0.0F;
-            std::size_t boundary = 0U;
-            while (boundary < value.size()) {
-                const auto next = glyphBoundary(value, boundary, 1);
-                const auto glyph = value.substr(boundary, next - boundary);
-                const auto advance = MeasureTextEx(regular_font, glyph.c_str(), size, 0.0F).x;
-                if (clicked < previous_x + advance / 2.0F) break;
-                previous_x += advance;
-                boundary = next;
+            const double now = GetTime();
+            const bool double_click = focus.last_click_field == field && (now - focus.last_click) <= 0.35;
+            if (double_click) {
+                focus = {field, value.size(), 0U, offset, false, 0.0, TextField::none};
+            } else {
+                const auto boundary = caretIndexAt(value, mouse.x - static_cast<float>(x + 8 - offset), size);
+                focus = {field, boundary, boundary, offset, true, now, field};
             }
-            focus = {field, boundary, boundary, offset};
         } else if (focus.field == field) { focus = {}; }
+    }
+    if (focus.field == field && focus.dragging && IsMouseButtonDown(MOUSE_BUTTON_LEFT)) {
+        focus.caret = caretIndexAt(value, mouse.x - static_cast<float>(x + 8 - focus.offset), size);
     }
     if (focus.field == field && IsKeyPressed(KEY_ESCAPE)) focus = {};
     const bool focused = focus.field == field;
@@ -284,6 +323,11 @@ inline void textEntry(int x, int y, int width, TextField field, TextFocus& focus
         DrawLine(caret, y + 5, caret, y + 22, peach);
     }
     EndScissorMode();
+    if (show_clear) {
+        if (over_clear) roundedFill(clear_bounds, 3.0F, Fade(hover_surface, 0.55F));
+        const int glyph_x = static_cast<int>(clear_bounds.x) + (static_cast<int>(clear_bounds.width) - textWidth("×", 14)) / 2;
+        text("×", glyph_x, static_cast<int>(clear_bounds.y) + 4, 14, over_clear ? foreground : overlay);
+    }
 }
 
 } // namespace fil::gui::ui

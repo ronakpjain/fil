@@ -100,7 +100,7 @@ struct DeviceTree {
         const auto& catalog = fil::cli::detail::peripheralCatalog;
 
         textEntry(x + 12, y + 8, width - 24, TextField::device_search, focus, query, 64U,
-                  "Search devices or registers");
+                  "Search devices or registers", false, true);
         if (query != last_query_) {
             last_query_ = query;
             scroll_ = 0;
