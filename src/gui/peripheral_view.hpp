@@ -64,7 +64,7 @@ inline std::string changedBitList(std::uint32_t changed) {
 // change highlights. scroll and selected persist across frames for the caller.
 inline void drawPeripheralView(int x, int y, int width, int height, const fil::cli::detail::PeripheralInfo& device,
                                std::span<const std::uint32_t> values, std::span<const std::uint32_t> previous,
-                               float& scroll, std::size_t& selected) {
+                               float& scroll, std::size_t& selected, bool keyboard_nav = false) {
     if (width <= 0 || height <= 0) return;
     panel(x, y, width, height);
     paneHeader(x, y, width, "Peripheral registers", lavender);
@@ -93,6 +93,16 @@ inline void drawPeripheralView(int x, int y, int width, int height, const fil::c
     const int table_bottom = inspector_top - 8;
     const int rows = std::max(0, (table_bottom - first_row) / row_height);
     const int maximum_scroll = rows > 0 ? std::max(0, count - rows) : 0;
+    if (keyboard_nav && count > 0) {
+        bool moved = false;
+        if (keyPressed(KEY_UP) && selected > 0U) { --selected; moved = true; }
+        if (keyPressed(KEY_DOWN) && selected + 1U < device.registers.size()) { ++selected; moved = true; }
+        if (moved && rows > 0) {
+            const float target = static_cast<float>(selected);
+            if (target < scroll) scroll = target;
+            else if (target >= scroll + static_cast<float>(rows)) scroll = target - static_cast<float>(rows - 1);
+        }
+    }
     scroll = std::clamp(scroll, 0.0F, static_cast<float>(maximum_scroll));
 
     // Columns from the right: a 32-bit map, the value, the offset, and all the

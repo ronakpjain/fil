@@ -493,8 +493,27 @@ private:
             DrawRectangle(x + 8, 265, fill, 3, lavender);
             DrawCircle(x + 8 + fill, 266, dragging_ ? 7.0F : 5.0F, lavender);
         }
-        if (button(x, 285, 40, "-1", valid_count && value > 0U)) adc_count_ = std::to_string(--value);
-        if (button(x + 46, 285, 40, "+1", valid_count && value < 4095U)) adc_count_ = std::to_string(++value);
+        const bool coarse = IsKeyDown(KEY_LEFT_SHIFT) || IsKeyDown(KEY_RIGHT_SHIFT);
+        const unsigned step = coarse ? 100U : 1U;
+        if (valid_count && input_focus_.field == TextField::adc_count) {
+            if (keyPressed(KEY_UP)) {
+                value = std::min(4095U, value + step);
+                adc_count_ = std::to_string(value);
+                input_focus_.caret = input_focus_.anchor = adc_count_.size();
+            } else if (keyPressed(KEY_DOWN)) {
+                value = value > step ? value - step : 0U;
+                adc_count_ = std::to_string(value);
+                input_focus_.caret = input_focus_.anchor = adc_count_.size();
+            }
+        }
+        if (button(x, 285, 40, coarse ? "-100" : "-1", valid_count && value > 0U)) {
+            value = value > step ? value - step : 0U;
+            adc_count_ = std::to_string(value);
+        }
+        if (button(x + 46, 285, 40, coarse ? "+100" : "+1", valid_count && value < 4095U)) {
+            value = std::min(4095U, value + step);
+            adc_count_ = std::to_string(value);
+        }
         const bool can_apply = active() && have_board && valid_count;
         if (button(x + 94, 285, 217, "Apply ADC input", can_apply, lavender, ButtonStyle::primary)
             || (can_apply && input_focus_.field == TextField::adc_count && enterPressed())) {
@@ -567,8 +586,18 @@ private:
         textEntry(x, 328, width, TextField::can_id, input_focus_, can_id_, 32U, "123");
         text("Data bytes · hex", x, 371, 13, muted);
         textEntry(x, 392, width, TextField::can_data, input_focus_, can_data_, 512U, "DE AD BE EF");
-        if (button(x, 436, width, "Inject CAN frame", active() && !buses_.empty(), peach,
-                   ButtonStyle::primary)) {
+        if (IsKeyPressed(KEY_TAB)) {
+            if (input_focus_.field == TextField::can_id) {
+                input_focus_ = {TextField::can_data, can_data_.size(), 0U, 0};
+            } else if (input_focus_.field == TextField::can_data) {
+                input_focus_ = {TextField::can_id, can_id_.size(), 0U, 0};
+            }
+        }
+        const bool can_inject = active() && !buses_.empty();
+        const bool submit = can_inject &&
+                            (input_focus_.field == TextField::can_id || input_focus_.field == TextField::can_data) &&
+                            enterPressed();
+        if (button(x, 436, width, "Inject CAN frame", can_inject, peach, ButtonStyle::primary) || submit) {
             injectCan();
         }
     }
@@ -663,6 +692,17 @@ private:
                 input_focus_ = {};
             }
         }
+        if (input_focus_.field == TextField::none && IsKeyPressed(KEY_SLASH)) {
+            while (GetCharPressed() > 0) {}
+            if (workspace_ == Workspace::trace) {
+                input_focus_ = {TextField::trace_search, trace_query_.size(), 0U, 0};
+            } else if (workspace_ == Workspace::can) {
+                input_focus_ = {TextField::can_filter, can_query_.size(), 0U, 0};
+            } else if (workspace_ == Workspace::inspect) {
+                controls_ = true;
+                input_focus_ = {TextField::device_search, tree_.query.size(), 0U, 0};
+            }
+        }
         if (workspace_ == Workspace::trace) drawEvents(x, width, height);
         else if (workspace_ == Workspace::inspect) drawInspector(x, available, height);
         else if (workspace_ == Workspace::layout) drawLayout(x, available);
@@ -694,8 +734,11 @@ private:
         text(title, x + 4, 102, 15, peach, true);
         const int right = x + width;
         const bool ready = !samples_.empty();
-        if (button(right - 93, 96, 93, held_sample_ ? "Latest" : "Hold", ready, peach,
-                   held_sample_ ? ButtonStyle::selected : ButtonStyle::quiet)) {
+        const bool toggle_hold =
+            button(right - 93, 96, 93, held_sample_ ? "Latest" : "Hold", ready, peach,
+                   held_sample_ ? ButtonStyle::selected : ButtonStyle::quiet) ||
+            (ready && input_focus_.field == TextField::none && IsKeyPressed(KEY_H));
+        if (toggle_hold) {
             if (held_sample_) held_sample_.reset();
             else held_sample_ = samples_.size() - 1;
         }
@@ -717,8 +760,13 @@ private:
             index = *scrub;
             held_sample_ = index;
         }
-        if (button(right - 263, 96, 75, "Earlier", index > 0, lavender, ButtonStyle::quiet)) held_sample_ = --index;
-        if (button(right - 184, 96, 82, "Later", index + 1 < samples_.size(), lavender, ButtonStyle::quiet)) {
+        const bool nav_keys = input_focus_.field == TextField::none;
+        if (button(right - 263, 96, 75, "Earlier", index > 0, lavender, ButtonStyle::quiet) ||
+            (nav_keys && index > 0 && keyPressed(KEY_LEFT))) {
+            held_sample_ = --index;
+        }
+        if (button(right - 184, 96, 82, "Later", index + 1 < samples_.size(), lavender, ButtonStyle::quiet) ||
+            (nav_keys && index + 1 < samples_.size() && keyPressed(KEY_RIGHT))) {
             held_sample_ = ++index;
         }
         const auto& sample = samples_[index];
@@ -735,7 +783,7 @@ private:
             const std::span<const std::uint32_t> before = previous ? std::span(previous->registers) :
                                                                    std::span<const std::uint32_t>{};
             drawPeripheralView(x, 131, width, height - 216, device, sample.registers, before,
-                               register_scroll_, selected_register_);
+                               register_scroll_, selected_register_, nav_keys);
         }
     }
 
@@ -1108,8 +1156,10 @@ private:
         if (can_query_ != previous_query) can_scroll_ = 0.0F;
 
         const float wheel = CheckCollisionPointRec(GetMousePosition(), table) ? GetMouseWheelMove() : 0.0F;
-        const bool toggle_hold = button(x + width - 182, y, 74, held_can_log_ ? "Resume" : "Hold",
-                                        held_can_log_ || !live.empty(), peach);
+        const bool can_hold = held_can_log_ || !live.empty();
+        const bool toggle_hold =
+            button(x + width - 182, y, 74, held_can_log_ ? "Resume" : "Hold", can_hold, peach) ||
+            (can_hold && input_focus_.field == TextField::none && IsKeyPressed(KEY_H));
         if (toggle_hold && held_can_log_) { held_can_log_.reset(); can_scroll_ = 0.0F; }
         auto matching = fil::gui::filterCanLog(held_can_log_ ? *held_can_log_ : live,
                                               can_direction_, can_query_, decoder);
@@ -1264,8 +1314,10 @@ private:
             }
         }
 
-        if (button(right - 280, 96, 82, held_trace_ ? "Resume" : "Hold", !events_.empty(), peach,
-                   held_trace_ ? ButtonStyle::selected : ButtonStyle::quiet)) {
+        const bool can_hold = held_trace_ || !events_.empty();
+        if (button(right - 280, 96, 82, held_trace_ ? "Resume" : "Hold", can_hold, peach,
+                   held_trace_ ? ButtonStyle::selected : ButtonStyle::quiet) ||
+            (can_hold && input_focus_.field == TextField::none && IsKeyPressed(KEY_H))) {
             if (held_trace_) {
                 held_trace_.reset();
                 scroll_ = 0;
