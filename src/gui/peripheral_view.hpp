@@ -88,7 +88,7 @@ inline bool drawPeripheralView(int x, int y, int width, int height, const fil::c
     const int header_y = y + 46;
     const int first_row = y + 70;
     constexpr int row_height = 27;
-    const int inspector_height = std::clamp(height / 4, 120, 150);
+    constexpr int inspector_height = 120;
     const int inspector_top = y + height - inspector_height;
     const int table_bottom = inspector_top - 8;
     const int rows = std::max(0, (table_bottom - first_row) / row_height);

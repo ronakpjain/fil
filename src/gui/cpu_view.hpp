@@ -133,6 +133,13 @@ inline Color exceptionColor(std::uint32_t ipsr) {
 
 // Flat state key: a solid dot and an uppercase label in the state color. Width
 // is returned so callers can place the next key without measuring it twice.
+inline void drawHexWord(std::uint32_t value, int x, int y, int size, Color digits_color, bool strong = false) {
+    const std::string hex = wordHex(value);
+    const int prefix_w = textWidth("0x", size, strong);
+    text("0x", x, y, size, overlay, strong);
+    text(hex.substr(2), x + prefix_w, y, size, digits_color, strong);
+}
+
 inline int chip(int x, int y, const std::string& label, Color color) {
     constexpr int label_size = 13;
     const int pill_w = 26 + textWidth(label, label_size, true);
@@ -292,8 +299,11 @@ inline bool drawCpuView(int x, int y, int width, int height, const CpuSnapshot& 
         roundedFill(card, 4.0F, mantle);
         roundedOutline(card, 4.0F, 1.0F, changed ? Fade(peach, 0.55F) : Fade(surface, 0.70F));
         text(pointer_labels[index], cell_x + 10, pointer_y + 8, 13, changed ? peach : pointer_colors[index], true);
-        clippedText(hex, cell_x + 10 + label_column, pointer_y + 7, pointer_width - label_column - 16, 14,
-                    changed ? peach : foreground, true);
+        BeginScissorMode(cell_x + 10 + label_column, pointer_y, std::max(0, pointer_width - label_column - 16),
+                         pointer_height);
+        cpu_detail::drawHexWord(value, cell_x + 10 + label_column, pointer_y + 7, 14, changed ? peach : foreground,
+                                true);
+        EndScissorMode();
         if (changed) {
             const std::string was = "was " + cpu_detail::wordHex(prior);
             const int was_width = textWidth(was, 12);
@@ -311,9 +321,8 @@ inline bool drawCpuView(int x, int y, int width, int height, const CpuSnapshot& 
     if (previous != nullptr) {
         constexpr int legend_size = 14;
         const char* legend = "changed";
-        const int legend_width =
-            static_cast<int>(MeasureTextEx(label_font, legend, static_cast<float>(legend_size), 0).x);
-        DrawCircle(right - legend_width - 11, header_y + 11, 2.5F, peach);
+        const int legend_width = captionWidth(legend, legend_size);
+        DrawCircle(right - legend_width - 11, header_y + 9, 3.0F, peach);
         caption(legend, right - legend_width, header_y + 1, legend_size, muted);
     }
     const int underline_y = header_y + header_height;
@@ -335,8 +344,9 @@ inline bool drawCpuView(int x, int y, int width, int height, const CpuSnapshot& 
         const std::string hex = cpu_detail::wordHex(value);
         const int value_y = row_y + (row_height - 17) / 2;
         text("r" + std::to_string(index), cell_x, value_y + 2, 13, changed ? peach : muted);
-        clippedText(hex, cell_x + label_column, value_y, cell_width - label_column - 2, 14,
-                    changed ? peach : foreground, changed);
+        BeginScissorMode(cell_x + label_column, value_y, std::max(0, cell_width - label_column - 2), 18);
+        cpu_detail::drawHexWord(value, cell_x + label_column, value_y, 14, changed ? peach : foreground, changed);
+        EndScissorMode();
         if (changed) {
             const std::string was = "was " + cpu_detail::wordHex(previous->regs[slot]);
             const int was_width = textWidth(was, 12);
@@ -356,8 +366,7 @@ inline bool drawCpuView(int x, int y, int width, int height, const CpuSnapshot& 
     const bool xpsr_changed = previous != nullptr && previous->xpsr != current.xpsr;
     const int xpsr_x = left + 42;
     text("xPSR", left, footer_y + 3, 13, muted, true);
-    clippedText(xpsr, xpsr_x, footer_y, textWidth(xpsr, 14, xpsr_changed) + 2, 14, xpsr_changed ? peach : foreground,
-                xpsr_changed);
+    cpu_detail::drawHexWord(current.xpsr, xpsr_x, footer_y, 14, xpsr_changed ? peach : foreground, xpsr_changed);
 
     const std::string ipsr_text = "IPSR " + std::to_string(ipsr);
     const int ipsr_width = textWidth(ipsr_text, 13);

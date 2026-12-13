@@ -398,14 +398,16 @@ private:
                  bool hover) const {
         const int row_height = rowHeight(row.kind);
         const bool leaf = row.kind == RowKind::core_register || row.kind == RowKind::device_register;
-        const bool marked = (selected && !leaf) || active_leaf;
+        const bool marked = selected && !leaf;
         const int row_w = width - 6;
         if (hover) {
             roundedFill(rect(x, row_y + 1, row_w, row_height - 2), 4.0F, Fade(hover_surface, 0.30F));
         }
         if (marked) {
-            roundedFill(rect(x, row_y + 1, row_w, row_height - 2), 4.0F, Fade(peach, active_leaf ? 0.14F : 0.10F));
+            roundedFill(rect(x, row_y + 1, row_w, row_height - 2), 4.0F, Fade(peach, 0.10F));
             roundedFill(rect(x, row_y + (row_height - 12) / 2, 2, 12), 1.0F, peach);
+        } else if (active_leaf) {
+            roundedFill(rect(x + 20, row_y + 1, row_w - 20, row_height - 2), 4.0F, Fade(surface, 0.75F));
         }
 
         const Color chevron_ink = hover ? foreground : overlay;

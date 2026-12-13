@@ -201,7 +201,7 @@ public:
         const int clock_x = width - 20 - textWidth(clock, 13, true);
         int status_limit = clock_x - 24;
         if (hello_) {
-            const char* hints = "1–6 Tabs  ·  / Search  ·  I Sidebar  ·  Space Pause";
+            const char* hints = "1–6 Tabs    / Search    H Hold    Space Pause";
             const int hint_w = captionWidth(hints, 14);
             const int hint_x = clock_x - 26 - hint_w;
             if (hint_x > 32 + textWidth(status_, 13) + 28) {
@@ -832,17 +832,19 @@ private:
         caption("Function", x + 266, top - 2, 15, muted);
         const int instr_header_w = captionWidth("Instructions", 15);
         caption("Instructions", x + width - 4 - instr_header_w, top - 2, 15, muted);
-        const int rows = std::min(static_cast<int>(index + 1), (bottom - top - 22) / 21);
+        DrawLine(x, top + 18, x + width, top + 18, Fade(surface, 0.55F));
+        const int rows = std::min(static_cast<int>(index + 1), (bottom - top - 24) / 21);
         for (int row = 0; row < rows; ++row) {
             const auto slot = index - static_cast<std::size_t>(row);
             const auto& cpu = samples_[slot].cpu;
-            const int y = top + 22 + row * 21;
+            const int y = top + 23 + row * 21;
             const auto bounds = rect(x, y, width, 20);
             const bool hover = CheckCollisionPointRec(GetMousePosition(), bounds);
             if (hover && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) held_sample_ = slot;
             DrawRectangleRec(bounds, hover ? surface : row % 2 == 0 ? mantle : base);
             if (row == 0) DrawRectangle(x, y, 2, 20, peach);
-            text(cpu_detail::wordHex(cpu.regs[15]), x + 6, y + 4, 13, row ? lavender : peach, true);
+            cpu_detail::drawHexWord(cpu.regs[15] & cpu_detail::thumb_mask, x + 6, y + 4, 13, row ? lavender : peach,
+                                    true);
             clippedText(timeLabel(cpu.time_ns), x + 116, y + 4, 142, 13, muted);
             clippedText(cpu.symbol.empty() ? "—" : cpu.symbol, x + 266, y + 4, width - 404, 13, foreground);
             const auto instr = cpu_detail::grouped(cpu.instructions);
@@ -981,10 +983,10 @@ private:
                 const auto kind = static_cast<std::size_t>(pane);
                 const auto color = pane_colors[kind];
                 const auto bounds = rect(left, y, pane_width, pane_height);
-                DrawRectangleRec(bounds, Fade(color, 0.09F));
-                DrawRectangleLinesEx(bounds, 1, Fade(color, 0.45F));
-                const int label_x = left + (pane_width - textWidth(pane_titles[kind], 15, true)) / 2;
-                text(pane_titles[kind], label_x, y + pane_height / 2 - 8, 15, color, true);
+                roundedFill(bounds, 5.0F, Fade(color, 0.09F));
+                roundedOutline(bounds, 5.0F, 1.0F, Fade(color, 0.45F));
+                const int label_x = left + (pane_width - captionWidth(pane_titles[kind], 18)) / 2;
+                caption(pane_titles[kind], label_x, y + pane_height / 2 - 9, 18, color);
                 continue;
             }
             panel(left, y, pane_width, pane_height);
@@ -1212,14 +1214,11 @@ private:
         const std::string& bus, const fil::devices::Dbc* decoder,
         const std::deque<fil::gui::CanTraffic>& live, int x, int y, int width, Rectangle table, int visible_rows) {
         if (can_log_bus_ != bus) { can_log_bus_ = bus; held_can_log_.reset(); can_scroll_ = 0.0F; }
-        constexpr std::array names{"All", "TX", "RX"};
-        for (std::size_t index = 0; index < names.size(); ++index) {
-            const auto direction = static_cast<fil::gui::CanDirection>(index);
-            if (button(x + 12 + static_cast<int>(index) * 44, y, 40, names[index], true, muted,
-                       can_direction_ == direction ? ButtonStyle::selected : ButtonStyle::quiet)) {
-                can_direction_ = direction;
-                can_scroll_ = 0.0F;
-            }
+        constexpr std::array<const char*, 3> names{"All", "TX", "RX"};
+        std::size_t dir_index = static_cast<std::size_t>(can_direction_);
+        if (segmented(x + 12, y, 132, names, dir_index, peach, 28)) {
+            can_direction_ = static_cast<fil::gui::CanDirection>(dir_index);
+            can_scroll_ = 0.0F;
         }
         const auto previous_query = can_query_;
         textEntry(x + 151, y, width - 345, TextField::can_filter, input_focus_, can_query_,
@@ -1345,12 +1344,10 @@ private:
         panel(x, y, width, height);
         paneHeader(x, y, width, "CAN signals", lavender);
         constexpr std::array<unsigned, 3> ranges{1, 3, 10};
-        for (std::size_t index = 0; index < ranges.size(); ++index) {
-            const auto seconds = ranges[index];
-            if (button(x + width - 171 + static_cast<int>(index) * 54, y + 4, 50,
-                       std::to_string(seconds) + " s", true, lavender, signal_span_ == seconds ? ButtonStyle::selected : ButtonStyle::quiet)) {
-                signal_span_ = seconds;
-            }
+        constexpr std::array<const char*, 3> range_labels{"1 s", "3 s", "10 s"};
+        std::size_t span_index = signal_span_ == 1U ? 0U : signal_span_ == 3U ? 1U : 2U;
+        if (segmented(x + width - 170, y + 4, 156, range_labels, span_index, lavender, 28)) {
+            signal_span_ = ranges[span_index];
         }
         if (signal_plots_.empty()) {
             if (drawSignalEmpty(x, y, width, height)) workspace_ = Workspace::can;
@@ -1404,13 +1401,9 @@ private:
             scroll_ = 0;
         }
 
-        constexpr std::array filters{"All", "ADC", "GPIO", "CAN"};
-        for (std::size_t index = 0; index < filters.size(); ++index) {
-            if (button(x + static_cast<int>(index) * 67, 96, 63, filters[index], true, lavender,
-                       index == filter_ ? ButtonStyle::selected : ButtonStyle::quiet)) {
-                filter_ = index;
-                scroll_ = 0;
-            }
+        constexpr std::array<const char*, 4> filters{"All", "ADC", "GPIO", "CAN"};
+        if (segmented(x, 96, 260, filters, filter_, lavender, 28)) {
+            scroll_ = 0;
         }
 
         const bool can_hold = held_trace_ || !events_.empty();
@@ -1485,10 +1478,10 @@ private:
                 clippedText(cpu_detail::grouped(next->time_ns / 1000U), x + 10, y + 6,
                             source_x - x - 16, 13, muted);
                 clippedText(next->source, source_x, y + 6, type_x - source_x - 12, 13, foreground);
-                DrawCircle(type_x + 4, y + 11, 2.5F, category);
-                clippedText(next->type, type_x + 12, y + 6, fields_x - type_x - 18, 13, category, true);
+                DrawCircle(type_x + 4, y + 12, 3.0F, category);
+                clippedText(next->type, type_x + 13, y + 6, fields_x - type_x - 19, 13, category, true);
                 clippedText(label.empty() ? next->fields : label + " · " + next->fields,
-                            fields_x, y + 6, row_right - fields_x - 8, 13, label.empty() ? muted : mauve);
+                            fields_x, y + 6, row_right - fields_x - 12, 13, label.empty() ? muted : mauve);
             }
         }
         scrollbar(right - 4, first_y, rows * row_height, max_scroll - scroll_, max_scroll, rows, count);
