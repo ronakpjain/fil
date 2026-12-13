@@ -107,7 +107,7 @@ void appendText(std::vector<std::uint8_t>& payload, const std::string& value) {
     payload.insert(payload.end(), value.begin(), value.end());
 }
 
-std::string timeLabel(std::uint64_t ns) { return std::to_string(ns / 1000U) + " µs"; }
+std::string timeLabel(std::uint64_t ns) { return cpu_detail::grouped(ns / 1000U) + " µs"; }
 
 struct Event {
     std::uint64_t time_ns;
@@ -213,7 +213,7 @@ private:
                 if (samples_.empty() || shown_probe_.board != board_) return {};
                 const auto& sample = samples_[held_sample_.value_or(samples_.size() - 1)];
                 if (shown_probe_.cpu) return cpu_detail::wordHex(i == 16 ? sample.cpu.xpsr : sample.cpu.regs[i]);
-                return cpu_detail::wordHex(sample.registers[i]);
+                return peripheral_detail::hexWord(sample.registers[i], 8);
             };
             if (tree_.draw(18, 94, 311, height - 144, input_focus_, probe_.cpu, probe_.device, readValue)) {
                 input_focus_ = {};
@@ -487,11 +487,13 @@ private:
         const auto parsed = std::from_chars(adc_count_.data(), end, value);
         const bool valid_count = parsed.ec == std::errc{} && parsed.ptr == end && value <= 4095U;
         text("/ 4095", x + 265, 241, 13, valid_count ? muted : red);
-        DrawRectangle(x, 265, width, 3, surface);
+        const bool slider_hover = CheckCollisionPointRec(mouse, slider);
+        roundedFill(rect(x, 264, width, 4), 2.0F, surface);
         if (valid_count) {
             const int fill = static_cast<int>(value * static_cast<unsigned>(width - 16) / 4095U);
-            DrawRectangle(x + 8, 265, fill, 3, lavender);
-            DrawCircle(x + 8 + fill, 266, dragging_ ? 7.0F : 5.0F, lavender);
+            roundedFill(rect(x + 8, 264, fill, 4), 2.0F, lavender);
+            if (dragging_ || slider_hover) DrawCircle(x + 8 + fill, 266, 9.0F, Fade(lavender, 0.22F));
+            DrawCircle(x + 8 + fill, 266, dragging_ ? 6.5F : 5.0F, lavender);
         }
         const bool coarse = IsKeyDown(KEY_LEFT_SHIFT) || IsKeyDown(KEY_RIGHT_SHIFT);
         const unsigned step = coarse ? 100U : 1U;
@@ -690,8 +692,8 @@ private:
             const bool selected = workspace_ == workspace || (workspace_ == Workspace::dbc && workspace == Workspace::can);
             const auto bounds = rect(left, 51, stride, 38);
             const bool hover = CheckCollisionPointRec(GetMousePosition(), bounds);
-            if (hover) DrawRectangleRec(bounds, surface);
-            if (selected) DrawRectangle(left, 88, stride, 2, peach);
+            if (hover && !selected) roundedFill(rect(left + 2, 54, stride - 4, 32), 4.0F, Fade(hover_surface, 0.35F));
+            if (selected) DrawRectangle(left + 4, 87, stride - 8, 2, peach);
             text(std::to_string(index + 1), left + 6, 64, 13, selected ? peach : overlay);
             caption(tabs[index], left + 21, 61, 17, selected ? peach : hover ? foreground : muted);
             if ((hover && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) ||
@@ -763,7 +765,7 @@ private:
             times[i] = samples_[i].cpu.time_ns;
             changes[i] = samples_[i].changes;
         }
-        if (const auto scrub = drawSampleStrip(x, height - 81, width, std::span(times).first(samples_.size()),
+        if (const auto scrub = drawSampleStrip(x, height - 84, width, std::span(times).first(samples_.size()),
                                                std::span(changes).first(samples_.size()), index, scrubbing_)) {
             index = *scrub;
             held_sample_ = index;
@@ -784,16 +786,16 @@ private:
         clippedText((held_sample_ ? "HELD  " : "") + timestamp, stamp_x, 104, right - 275 - stamp_x, 13,
                     held_sample_ ? peach : muted);
         if (probe_.cpu) {
-            const int view_height = width < 690 ? 424 : 389;
+            const int view_height = width < 690 ? 392 : 352;
             if (drawCpuView(x, 131, width, view_height, sample.cpu, previous ? &previous->cpu : nullptr)) {
                 status_ = "Copied CPU snapshot";
                 failed_ = false;
             }
-            drawPcHistory(x + 14, 131 + view_height, width - 28, height - 85, index);
+            drawPcHistory(x + 14, 131 + view_height + 10, width - 28, height - 88, index);
         } else {
             const std::span<const std::uint32_t> before = previous ? std::span(previous->registers) :
                                                                    std::span<const std::uint32_t>{};
-            if (drawPeripheralView(x, 131, width, height - 216, device, sample.registers, before,
+            if (drawPeripheralView(x, 131, width, height - 219, device, sample.registers, before,
                                    register_scroll_, selected_register_, nav_keys) &&
                 selected_register_ < device.registers.size()) {
                 status_ = "Copied " + std::string(device.name) + "." +
@@ -804,23 +806,28 @@ private:
     }
 
     void drawPcHistory(int x, int top, int width, int bottom, std::size_t index) {
-        text("SAMPLED PC", x, top, 12, muted, true);
-        text("SIM TIME", x + 112, top, 12, muted, true);
-        text("FUNCTION", x + 258, top, 12, muted, true);
-        text("INSTRUCTIONS", x + width - 128, top, 12, muted, true);
-        const int rows = std::min(static_cast<int>(index + 1), (bottom - top - 20) / 21);
+        DrawLine(x, top - 8, x + width, top - 8, Fade(surface, 0.7F));
+        text("SAMPLED PC", x + 4, top, 12, muted, true);
+        text("SIM TIME", x + 116, top, 12, muted, true);
+        text("FUNCTION", x + 266, top, 12, muted, true);
+        const int instr_header_w = textWidth("INSTRUCTIONS", 12, true);
+        text("INSTRUCTIONS", x + width - 4 - instr_header_w, top, 12, muted, true);
+        const int rows = std::min(static_cast<int>(index + 1), (bottom - top - 22) / 21);
         for (int row = 0; row < rows; ++row) {
             const auto slot = index - static_cast<std::size_t>(row);
             const auto& cpu = samples_[slot].cpu;
-            const int y = top + 20 + row * 21;
+            const int y = top + 22 + row * 21;
             const auto bounds = rect(x, y, width, 20);
             const bool hover = CheckCollisionPointRec(GetMousePosition(), bounds);
             if (hover && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) held_sample_ = slot;
             DrawRectangleRec(bounds, hover ? surface : row % 2 == 0 ? mantle : base);
-            text(cpu_detail::wordHex(cpu.regs[15]), x + 4, y + 4, 13, row ? lavender : peach, true);
-            clippedText(timeLabel(cpu.time_ns), x + 112, y + 4, 138, 13, muted);
-            clippedText(cpu.symbol.empty() ? "—" : cpu.symbol, x + 258, y + 4, width - 395, 13, foreground);
-            clippedText(cpu_detail::grouped(cpu.instructions), x + width - 128, y + 4, 128, 13, teal);
+            if (row == 0) DrawRectangle(x, y, 2, 20, peach);
+            text(cpu_detail::wordHex(cpu.regs[15]), x + 6, y + 4, 13, row ? lavender : peach, true);
+            clippedText(timeLabel(cpu.time_ns), x + 116, y + 4, 142, 13, muted);
+            clippedText(cpu.symbol.empty() ? "—" : cpu.symbol, x + 266, y + 4, width - 404, 13, foreground);
+            const auto instr = cpu_detail::grouped(cpu.instructions);
+            const int instr_w = textWidth(instr, 13);
+            clippedText(instr, x + width - 4 - instr_w, y + 4, instr_w + 2, 13, teal);
         }
     }
 

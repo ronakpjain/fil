@@ -73,8 +73,8 @@ inline void roundedOutline(Rectangle bounds, float radius, float thickness, Colo
 
 inline void panel(int x, int y, int width, int height, Color fill = base) {
     const Rectangle bounds = rect(x, y, width, height);
-    DrawRectangleRec(bounds, fill);
-    DrawRectangleLinesEx(bounds, 1, surface);
+    roundedFill(bounds, 5.0F, fill);
+    roundedOutline(bounds, 5.0F, 1.0F, surface);
 }
 
 inline void paneHeader(int x, int y, int width, const char* title, Color category) {
@@ -109,7 +109,7 @@ inline bool button(int x, int y, int width, const std::string& label, bool enabl
         fill = pressed ? Fade(surface, 0.85F) : hover ? hover_surface : Fade(surface, 0.40F);
     }
 
-    if (fill.a != 0) roundedFill(bounds, 3, fill);
+    if (fill.a != 0) roundedFill(bounds, 4.0F, fill);
     const Color label_color = !enabled ? overlay : style == ButtonStyle::selected ? peach : ink;
     int size = std::min(17, height - 5);
     const auto measure = [&] { return static_cast<int>(MeasureTextEx(label_font, label.c_str(), float(size), 0).x); };

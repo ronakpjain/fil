@@ -147,8 +147,8 @@ inline void drawPlot(int left, int top, int width, int height, std::span<const f
             DrawLineV({plot_left, y}, {plot_right, y}, surface);
             const auto label = plotNumber(value, 4);
             const int label_width = std::min(46, textWidth(label, 13) + 2);
-            const int label_y = std::clamp(static_cast<int>(std::lround(y)) - 5, top,
-                                           std::max(top, top + height - 15));
+            const int label_max_y = std::max(top, static_cast<int>(plot_bottom) - 13);
+            const int label_y = std::clamp(static_cast<int>(std::lround(y)) - 6, top, label_max_y);
             if (previous_label_y == std::numeric_limits<int>::min()
                 || std::abs(label_y - previous_label_y) >= 14) {
                 clippedText(label, left - 5 - label_width, label_y, label_width, 13, muted);

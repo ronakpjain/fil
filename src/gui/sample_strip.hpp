@@ -16,18 +16,27 @@
 namespace fil::gui::ui {
 
 // Timestamps read in microseconds everywhere else in the console.
-inline std::string stripTimeText(std::uint64_t ns) { return std::to_string(ns / 1000U) + " µs"; }
+inline std::string stripTimeText(std::uint64_t ns) {
+    const std::string digits = std::to_string(ns / 1000U);
+    std::string out;
+    out.reserve(digits.size() + digits.size() / 3U + 4U);
+    for (std::size_t i = 0; i < digits.size(); ++i) {
+        if (i != 0U && (digits.size() - i) % 3U == 0U) out.push_back(',');
+        out.push_back(digits[i]);
+    }
+    return out + " µs";
+}
 
 // Returns the sample under the pointer while a scrub is active, otherwise
 // nullopt. `selected` stays untouched here; the caller owns the held index.
 inline std::optional<std::size_t> drawSampleStrip(int x, int y, int width, std::span<const std::uint64_t> times,
                                                   std::span<const unsigned> changes, std::size_t selected,
                                                   bool& dragging) {
-    constexpr int height = 32;
-    constexpr int inset = 5;
+    constexpr int height = 36;
+    constexpr int inset = 6;
     constexpr int bar_top = 4;
-    constexpr int baseline = 19;
-    constexpr int footer = 20;
+    constexpr int baseline = 20;
+    constexpr int footer = 22;
     constexpr int text_size = 12;
 
     if (width <= 0) {

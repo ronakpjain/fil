@@ -205,9 +205,9 @@ inline bool drawCpuView(int x, int y, int width, int height, const CpuSnapshot& 
         if (row_height >= 20 || columns >= 6) break;
         ++columns;
     }
-    row_height = std::clamp(row_height, 18, 38);
+    row_height = std::clamp(row_height, 18, 30);
     const int grid_height = rows * row_height + (rows - 1) * row_gap;
-    const int top = y + margin + std::clamp((available - fixed_height - grid_height) / 2, 0, 40);
+    const int top = y + 10;
 
     // Status and instruction delta.
     int status_x = left;
