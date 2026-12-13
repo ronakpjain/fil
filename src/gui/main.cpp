@@ -968,10 +968,10 @@ private:
         choices(x + width - 137, y + 4, 124, port, port_, 7);
         const auto snapshot = gpio_snapshot_ && gpio_snapshot_->target == GpioTarget{board_, port_}
             ? &*gpio_snapshot_ : nullptr;
-        const int columns = width >= 400 ? 8 : 4;
+        const int columns = width >= 535 && height < 340 ? 8 : 4;
         const int rows = 16 / columns;
         const int tile_width = (width - 28 - (columns - 1) * 5) / columns;
-        const int tile_height = std::min(33, (height - 85 - (rows - 1) * 4) / rows);
+        const int tile_height = std::min(90, (height - 85 - (rows - 1) * 4) / rows);
         for (std::size_t pin = 0; pin < 16; ++pin) {
             const auto bit = 1U << pin;
             const bool high = snapshot && (snapshot->levels & bit) != 0U;
@@ -981,13 +981,19 @@ private:
             const auto bounds = rect(tile_x, tile_y, tile_width, tile_height);
             const bool hover = CheckCollisionPointRec(GetMousePosition(), bounds);
             if (hover && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) { pin_ = pin; can_tab_ = false; input_focus_ = {}; }
-            const Color fill = hover ? hover_surface : high ? Fade(teal, 0.20F) : crust;
-            DrawRectangleRec(bounds, fill);
-            DrawRectangleLinesEx(bounds, 1.0F, pin_ == pin ? peach : surface);
-            if (snapshot) DrawCircle(tile_x + 9, tile_y + tile_height / 2, 3.0F, high ? teal : overlay);
-            else DrawCircleLines(tile_x + 9, tile_y + tile_height / 2, 3.0F, overlay);
+            const bool selected = pin_ == pin;
+            const Color fill = hover ? hover_surface : high ? Fade(teal, 0.15F) : selected ? Fade(peach, 0.1F) : crust;
+            DrawRectangleRounded(bounds, 0.22F, 5, fill);
+            DrawRectangleRoundedLines(bounds, 0.22F, 5, selected ? peach : high ? Fade(teal, 0.5F) : surface);
+            const int middle = tile_y + tile_height / 2;
+            if (high) DrawCircle(tile_x + 11, middle, 7, Fade(teal, 0.18F));
+            if (snapshot) DrawCircle(tile_x + 11, middle, 3.0F, high ? teal : overlay);
+            else DrawCircleLines(tile_x + 11, middle, 3.0F, overlay);
             const std::string name = std::string{'P', port.back()} + std::to_string(pin);
-            text(name, tile_x + 16, tile_y + (tile_height - 12) / 2, 12, snapshot ? foreground : overlay);
+            text(name, tile_x + 21, middle - 6, 12, selected ? peach : snapshot ? foreground : overlay, selected);
+            if (snapshot && tile_width >= 88) {
+                text(high ? "HI" : "LO", tile_x + tile_width - 25, middle - 6, 11, high ? teal : overlay, true);
+            }
             if (external) DrawRectangle(tile_x + tile_width - 8, tile_y + 5, 3, 3, peach);
         }
         std::string details = gpio_unavailable_ ? "GPIO snapshots unavailable on this server" : "Waiting for port state";
@@ -1020,13 +1026,19 @@ private:
         const auto& samples = history_.adc(source, channel_);
         const auto label = annotations_.get({network_name_, source, std::to_string(channel_)});
         const auto channel_label = label.empty() ? source + " · Ch " + std::to_string(channel_) : label;
-        DrawRectangle(x + 13, y + 53, 9, 2, lavender);
-        clippedText(channel_label, x + 29, y + 46, width - 125, 13, muted);
+        clippedText(channel_label, x + 14, y + 46, width - 119, 13, muted);
         const auto reading = samples.empty() ? std::string("—") : std::to_string(samples.back().value);
         text(reading, x + width - 14 - textWidth(reading, 21, true), y + 40, 21, lavender, true);
         const int left = x + 52;
         const int right = x + width - 16;
-        const int top = y + 67;
+        const int top = y + 79;
+        const int meter_width = width - 28;
+        DrawRectangle(x + 14, y + 65, meter_width, 4, surface);
+        if (!samples.empty()) {
+            const float ratio = std::clamp(static_cast<float>(samples.back().value) / 4095.0F, 0.0F, 1.0F);
+            const int fill = static_cast<int>(ratio * static_cast<float>(meter_width));
+            DrawRectangleGradientH(x + 14, y + 65, fill, 4, mauve, lavender);
+        }
         const int bottom = y + height - 29;
         std::vector<fil::gui::PlotPoint> points;
         points.reserve(samples.size());
