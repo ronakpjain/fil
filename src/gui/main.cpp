@@ -3,6 +3,7 @@
 #include "can_log.hpp"
 #include "connection.hpp"
 #include "csv.hpp"
+#include "masthead.hpp"
 #include "monitor.hpp"
 #include "plot_view.hpp"
 #include "signal_empty.hpp"
@@ -154,25 +155,16 @@ public:
         const int width = GetScreenWidth();
         const int height = GetScreenHeight();
         ClearBackground(crust);
-        panel(8, 5, width - 16, 38);
-        DrawRectangle(8, 12, 3, 24, peach);
-        text("  FIL", 22, 14, 16, peach, true);
-        DrawLine(94, 13, 94, 35, surface);
-        clippedText(network_, 110, 16, width - 530, 13, foreground, true);
-        if (button(width - 403, 10, 126, controls_ ? "Hide I/O  [I]" : "Show I/O  [I]", true, lavender,
-                   ButtonStyle::quiet) || (input_focus_.field == TextField::none && IsKeyPressed(KEY_I))) {
+        const std::string state = closed_ ? (failed_ ? "ERROR" : "ENDED")
+                                         : stopping_ ? "STOPPING" : hello_ ? "LIVE" : "CONNECTING";
+        const Color state_color = closed_ ? (failed_ ? red : overlay) : stopping_ || !hello_ ? peach : green;
+        const auto actions = drawMasthead(width, network_, state, state_color, controls_, active());
+        if (actions.toggle || (input_focus_.field == TextField::none && IsKeyPressed(KEY_I))) {
             controls_ = !controls_;
             input_focus_ = {};
             dragging_ = false;
         }
-        const std::string state = closed_ ? (failed_ ? "ERROR" : "ENDED")
-                                         : stopping_ ? "STOPPING" : hello_ ? "LIVE" : "CONNECTING";
-        const Color state_color = closed_ ? (failed_ ? red : overlay) : stopping_ || !hello_ ? peach : green;
-        const int state_x = width - 164 - textWidth(state, 13, true);
-        DrawCircle(state_x - 10, 23, 7, Fade(state_color, 0.15F));
-        DrawCircle(state_x - 10, 23, 3, state_color);
-        text(state, state_x, 16, 13, state_color, true);
-        if (button(width - 126, 9, 108, "  Stop", active(), red, ButtonStyle::quiet)) { stopping_ = request(MessageKind::stop, "Stop"); }
+        if (actions.stop) stopping_ = request(MessageKind::stop, "Stop");
         if (controls_) drawRail(height);
         const int left = controls_ ? rail_width + 16 : 8;
         panel(left, 48, width - left - 8, height - 88);
