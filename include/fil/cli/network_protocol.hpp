@@ -27,12 +27,18 @@ enum class MessageKind : std::uint8_t {
     stop = 0x04U,
     describe = 0x05U,
     gpio_read = 0x06U,
+    cpu_read = 0x07U,
+    pause = 0x08U,
+    resume = 0x09U,
+    peripheral_read = 0x0aU,
     hello = 0x80U,
     reply = 0x81U,
     trace = 0x82U,
     end = 0x83U,
     targets = 0x84U,
     gpio_state = 0x85U,
+    cpu_state = 0x86U,
+    peripheral_state = 0x87U,
 };
 
 /** @brief One decoded protocol frame. Unknown message kinds are preserved. */

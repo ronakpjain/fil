@@ -35,10 +35,18 @@ enum class ProtocolRequestOutcome {
     continue_session,
     stop_session,
     output_failed,
+    // Park every board at the boundary where the request was applied and keep
+    // servicing protocol requests without advancing simulation time.
+    pause_session,
+    // Leave a paused session; pacing resumes from the resume point rather than
+    // catching up to the wall clock.
+    resume_session,
 };
 
 // Request handling can emit traces synchronously. Read trace_output_failed
 // after applying the request, before attempting to write its reply.
+// Pause and resume are applied by the live loop at the slice boundary where
+// the reply was written, so the request handler never advances simulation time.
 [[nodiscard]] ProtocolRequestOutcome handleProtocolRequest(
     const network_protocol::Frame& request, sim::World& world, std::ostream& out, std::ostream& err, const bool& trace_output_failed );
 } // namespace fil::cli::detail

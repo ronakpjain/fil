@@ -177,6 +177,20 @@ std::uint16_t replyStatus(const fil::cli::network_protocol::Frame& frame) {
         | static_cast<std::uint16_t>(static_cast<std::uint16_t>(frame.payload[1U]) << 8U);
 }
 
+std::uint32_t protocolFieldU32(const std::vector<std::uint8_t>& bytes, const std::size_t offset) {
+    std::uint32_t value = 0U;
+    for (std::uint32_t index = 0U; index < 4U; ++index)
+        value |= static_cast<std::uint32_t>(bytes[offset + index]) << (index * 8U);
+    return value;
+}
+
+std::uint64_t protocolFieldU64(const std::vector<std::uint8_t>& bytes, const std::size_t offset) {
+    std::uint64_t value = 0U;
+    for (std::uint32_t index = 0U; index < 8U; ++index)
+        value |= static_cast<std::uint64_t>(bytes[offset + index]) << (index * 8U);
+    return value;
+}
+
 TEST(WorldTest, DebugHoldDoesNotStopPeersOrSharedEvents) {
     struct HoldCase {
         const char* label;
@@ -786,6 +800,137 @@ TEST(WorldTest, ServeNetworkReportsTimedCanQueueFullStatus) {
     EXPECT_EQ(statuses[1], 4U);
     EXPECT_EQ(statuses[2], 4U);
     EXPECT_EQ(statuses[3], 0U);
+}
+
+TEST(WorldTest, ServeNetworkReportsRegisterSnapshotsAndRejectsBadRequests) {
+    TempWorldConfigs files;
+    const auto network_path = files.writeNetwork(
+        {files.writeBoard("serve-cpu")}, {}, false, false);
+    const std::string path = network_path.string();
+    std::vector<std::uint8_t> requests;
+    std::vector<std::uint8_t> board_payload;
+    appendProtocolString(board_payload, "serve-cpu");
+    appendProtocolFrame(requests,
+        {fil::cli::network_protocol::MessageKind::cpu_read, 1U, std::move(board_payload)});
+    std::vector<std::uint8_t> missing_payload;
+    appendProtocolString(missing_payload, "missing-board");
+    appendProtocolFrame(requests,
+        {fil::cli::network_protocol::MessageKind::cpu_read, 2U, std::move(missing_payload)});
+    std::vector<std::uint8_t> malformed_payload;
+    appendProtocolString(malformed_payload, "serve-cpu");
+    malformed_payload.push_back(0U); // Trailing byte after the board name.
+    appendProtocolFrame(requests,
+        {fil::cli::network_protocol::MessageKind::cpu_read, 3U, std::move(malformed_payload)});
+    using Kind = fil::cli::network_protocol::MessageKind;
+    std::vector<std::uint8_t> device;
+    appendProtocolString(device, "serve-cpu");
+    appendProtocolFrame(requests, {Kind::peripheral_read, 4U, device});
+    auto unknown = device;
+    appendProtocolString(unknown, "GPIOZ");
+    appendProtocolFrame(requests, {Kind::peripheral_read, 5U, std::move(unknown)});
+    appendProtocolString(device, "GPIOA");
+    appendProtocolFrame(requests, {Kind::peripheral_read, 6U, device});
+    appendProtocolFrame(requests, {Kind::gpio_read, 7U, std::move(device)});
+    appendProtocolFrame(requests, {Kind::stop, 8U, {}});
+
+    ScopedStdinPipe input;
+    ASSERT_TRUE(input.redirect(requests));
+    const std::string_view args[]{"serve", path, "--no-wall-pacing"};
+    std::ostringstream out(std::ios::out | std::ios::binary);
+    std::ostringstream err;
+    EXPECT_EQ(fil::cli::run(args, out, err), fil::cli::ExitCode::success);
+
+    const auto frames = decodeFrames(bytesOf(out.str()));
+    ASSERT_EQ(frames.size(), 10U);
+    EXPECT_EQ(frames[0].kind, fil::cli::network_protocol::MessageKind::hello);
+    EXPECT_EQ(frames[1].kind, fil::cli::network_protocol::MessageKind::cpu_state);
+    EXPECT_EQ(frames[1].request_id, 1U);
+    const auto& snapshot = frames[1].payload;
+    ASSERT_GE(snapshot.size(), 87U);
+    // STOP ends the session before any slice runs, so the snapshot is reset state.
+    EXPECT_EQ(protocolFieldU64(snapshot, 0U), 0U);
+    EXPECT_EQ(protocolFieldU64(snapshot, 8U), 0U); // Nothing retired yet.
+    for (const std::size_t offset : {16U, 20U, 24U, 28U, 32U, 36U, 40U, 44U, 48U, 52U, 56U, 60U, 64U, 72U})
+        EXPECT_EQ(protocolFieldU32(snapshot, offset), 0U) << "offset " << offset;
+    EXPECT_NE(protocolFieldU32(snapshot, 68U), 0U) << "r13 is the initial MSP";
+    EXPECT_EQ(protocolFieldU32(snapshot, 76U), 0x08000008U) << "r15 is the reset PC";
+    EXPECT_EQ(protocolFieldU32(snapshot, 80U), 0x01000000U) << "xpsr has the Thumb bit";
+    EXPECT_EQ(snapshot[84U], 0U) << "reset state is not halted";
+    const std::size_t name_length = static_cast<std::size_t>(snapshot[85U])
+        | (static_cast<std::size_t>(snapshot[86U]) << 8U);
+    ASSERT_EQ(snapshot.size(), 87U + name_length);
+    EXPECT_EQ(std::string(snapshot.begin() + 87, snapshot.begin() + 87 + static_cast<std::ptrdiff_t>(name_length)),
+              "Reset_Handler");
+    EXPECT_EQ(frames[2].kind, fil::cli::network_protocol::MessageKind::reply);
+    EXPECT_EQ(replyStatus(frames[2]), 2U);
+    EXPECT_EQ(frames[3].kind, fil::cli::network_protocol::MessageKind::reply);
+    EXPECT_EQ(replyStatus(frames[3]), 1U);
+    EXPECT_EQ(replyStatus(frames[4]), 1U);
+    EXPECT_EQ(replyStatus(frames[5]), 2U);
+    ASSERT_EQ(frames[6].kind, Kind::peripheral_state);
+    EXPECT_EQ(frames[6].request_id, 6U);
+    const auto& words = frames[6].payload;
+    ASSERT_GE(words.size(), 18U);
+    EXPECT_EQ(words.size(), 10U + 8U * (words[8] + 256U * words[9]));
+    ASSERT_EQ(frames[7].kind, Kind::gpio_state);
+    EXPECT_EQ(protocolFieldU64(words, 0), protocolFieldU64(frames[7].payload, 0));
+    EXPECT_EQ(protocolFieldU32(words, 10), 0U); // MODER
+    EXPECT_EQ(protocolFieldU32(words, 14), protocolFieldU32(frames[7].payload, 8));
+    EXPECT_EQ(replyStatus(frames[8]), 0U);
+    EXPECT_EQ(frames[9].kind, Kind::end);
+    EXPECT_NE(err.str().find("request 2"), std::string::npos);
+    EXPECT_NE(err.str().find("CPU_READ names an unknown board"), std::string::npos);
+    EXPECT_NE(err.str().find("malformed CPU_READ payload"), std::string::npos);
+}
+
+TEST(WorldTest, ServeNetworkPauseKeepsSnapshotsAtOneTimeAndResumes) {
+    TempWorldConfigs files;
+    const auto network_path = files.writeNetwork(
+        {files.writeBoard("serve-pause")}, {}, false, false);
+    const std::string path = network_path.string();
+    std::vector<std::uint8_t> requests;
+    appendProtocolFrame(requests, {fil::cli::network_protocol::MessageKind::pause, 1U, {}});
+    std::vector<std::uint8_t> first_read;
+    appendProtocolString(first_read, "serve-pause");
+    appendProtocolFrame(requests,
+        {fil::cli::network_protocol::MessageKind::cpu_read, 2U, std::move(first_read)});
+    std::vector<std::uint8_t> second_read;
+    appendProtocolString(second_read, "serve-pause");
+    appendProtocolFrame(requests,
+        {fil::cli::network_protocol::MessageKind::cpu_read, 3U, std::move(second_read)});
+    appendProtocolFrame(requests, {fil::cli::network_protocol::MessageKind::resume, 4U, {}});
+    appendProtocolFrame(requests,
+        {fil::cli::network_protocol::MessageKind::pause, 5U, {0U}}); // Malformed: nonempty.
+    appendProtocolFrame(requests, {fil::cli::network_protocol::MessageKind::stop, 6U, {}});
+
+    ScopedStdinPipe input;
+    ASSERT_TRUE(input.redirect(requests));
+    const std::string_view args[]{"serve", path, "--no-wall-pacing"};
+    std::ostringstream out(std::ios::out | std::ios::binary);
+    std::ostringstream err;
+    EXPECT_EQ(fil::cli::run(args, out, err), fil::cli::ExitCode::success);
+
+    const auto frames = decodeFrames(bytesOf(out.str()));
+    ASSERT_EQ(frames.size(), 8U);
+    EXPECT_EQ(frames[1].kind, fil::cli::network_protocol::MessageKind::reply);
+    EXPECT_EQ(frames[1].request_id, 1U);
+    EXPECT_EQ(replyStatus(frames[1]), 0U);
+    ASSERT_EQ(frames[2].kind, fil::cli::network_protocol::MessageKind::cpu_state);
+    ASSERT_EQ(frames[3].kind, fil::cli::network_protocol::MessageKind::cpu_state);
+    EXPECT_EQ(protocolFieldU64(frames[2].payload, 0U), protocolFieldU64(frames[3].payload, 0U))
+        << "paused snapshots share one simulated time";
+    EXPECT_EQ(frames[2].payload, frames[3].payload) << "paused snapshots share one CPU state";
+    EXPECT_EQ(frames[4].kind, fil::cli::network_protocol::MessageKind::reply);
+    EXPECT_EQ(frames[4].request_id, 4U);
+    EXPECT_EQ(replyStatus(frames[4]), 0U);
+    EXPECT_EQ(frames[5].kind, fil::cli::network_protocol::MessageKind::reply);
+    EXPECT_EQ(frames[5].request_id, 5U);
+    EXPECT_EQ(replyStatus(frames[5]), 1U);
+    EXPECT_EQ(frames[6].kind, fil::cli::network_protocol::MessageKind::reply);
+    EXPECT_EQ(frames[6].request_id, 6U);
+    EXPECT_EQ(replyStatus(frames[6]), 0U);
+    EXPECT_EQ(frames[7].kind, fil::cli::network_protocol::MessageKind::end);
+    EXPECT_NE(err.str().find("PAUSE payload must be empty"), std::string::npos);
 }
 
 TEST(WorldTest, ServeNetworkStopsOnCleanUnlimitedStdioEof) {

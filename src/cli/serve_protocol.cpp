@@ -1,11 +1,14 @@
 #include "serve_protocol.hpp"
+#include "peripheral_catalog.hpp"
 #include "fil/common/little_endian.hpp"
 
 #include "fil/cli/network_protocol.hpp"
 #include "fil/devices/can_bus.hpp"
+#include "fil/elf/elf_loader.hpp"
 #include "fil/sim/board.hpp"
 #include "fil/sim/trace.hpp"
 #include "fil/sim/world.hpp"
+#include "fil/stm32g4/hrtim.hpp"
 #include "fil/stm32g4/stm32g4.hpp"
 
 #include <algorithm>
@@ -19,6 +22,29 @@
 
 namespace fil::cli::detail {
 namespace {
+/**
+ * @brief Resolves a catalog instance name to its live register-backed model.
+ *
+ * Only devices with a public Stm32G4 accessor are resolvable; models that the
+ * board keeps private (PWR, DMA/DMAMUX, IWDG/WWDG, timers, ADC common blocks)
+ * have no catalog entry and return nullptr here.
+ */
+stm32g4::RegisterPeripheral* findPeripheral(stm32g4::Stm32G4& chip, const std::string_view name) noexcept {
+    if (name == "RCC") return &chip.rcc();
+    if (name == "FLASH") return &chip.flash();
+    if (name == "CRC") return &chip.crc();
+    if (name == "SYSCFG") return &chip.syscfg();
+    if (name == "EXTI") return &chip.exti();
+    if (name == "HRTIM1") return &chip.hrtim();
+    if (name.starts_with("GPIO")) return chip.gpio(name);
+    if (name.starts_with("USART")) return chip.usart(name);
+    if (name.starts_with("SPI")) return chip.spi(name);
+    if (name.starts_with("I2C")) return chip.i2c(name);
+    if (name.starts_with("ADC")) return chip.adc(name);
+    if (name.starts_with("FDCAN")) return chip.fdcan(name);
+    return nullptr;
+}
+
 bool validUtf8(const std::string_view text) noexcept {
     std::size_t index = 0U;
     while (index < text.size()) {
@@ -142,6 +168,20 @@ bool writeProtocolReply(
     return writeProtocolFrame(out, network_protocol::MessageKind::reply, request_id,
                               std::move(payload));
 }
+
+/** @brief Nearest containing STT_FUNC name for a snapshot PC, or empty when unavailable. */
+std::string_view currentFunctionName(const elf::ElfImage& image, const std::uint32_t pc) noexcept {
+    const auto& symbols = image.symbols();
+    const auto iterator = std::upper_bound(symbols.begin(), symbols.end(), pc,
+        [](const std::uint32_t value, const elf::ElfSymbol& symbol) { return value < symbol.address; });
+    for (auto symbol = iterator; symbol != symbols.begin();) {
+        --symbol;
+        if (!symbol->function) continue;
+        if (symbol->size != 0U && pc - symbol->address >= symbol->size) return {};
+        return symbol->name;
+    }
+    return {};
+}
 } // namespace
 
 bool writeProtocolHello(
@@ -182,12 +222,13 @@ ProtocolRequestOutcome handleProtocolRequest(const network_protocol::Frame& requ
     using Kind = network_protocol::MessageKind;
     using Status = ProtocolReplyStatus;
     using Outcome = ProtocolRequestOutcome;
-    const auto reply = [&](Status status = Status::ok, std::string_view message = {}) {
+    const auto reply = [&](Status status = Status::ok, std::string_view message = {},
+                           const Outcome success = Outcome::continue_session) {
         if (status != Status::ok) err << "fil: serve request " << request.request_id << ": " << message << '\n';
         if (trace_output_failed ||
             !writeProtocolReply(out, request.request_id, status, world.eventLoop().now(), message))
             return Outcome::output_failed;
-        return status == Status::ok && request.kind == Kind::stop ? Outcome::stop_session : Outcome::continue_session;
+        return status == Status::ok ? success : Outcome::continue_session;
     };
     const auto send = [&](Kind kind, BinaryPayloadWriter payload) {
         return !trace_output_failed && writeProtocolFrame(out, kind, request.request_id, std::move(payload))
@@ -264,9 +305,58 @@ ProtocolRequestOutcome handleProtocolRequest(const network_protocol::Frame& requ
         snapshot.number<std::uint16_t>(state.external_mask);
         return send(Kind::gpio_state, std::move(snapshot));
     }
+    case Kind::peripheral_read: {
+        std::string board_name, device_name;
+        if (!payload.string(board_name) || !payload.string(device_name) || !payload.finished())
+            return reply(Status::invalid_request, "malformed PERIPHERAL_READ payload");
+        auto* board = world.board(board_name);
+        if (!board) return reply(Status::unknown_target, "PERIPHERAL_READ names an unknown board");
+        const auto info = std::ranges::find(peripheralCatalog, device_name, &PeripheralInfo::name);
+        const auto* device = findPeripheral(board->peripherals(), device_name);
+        if (info == peripheralCatalog.end() || !device)
+            return reply(Status::unknown_target, "PERIPHERAL_READ names an unknown peripheral");
+        BinaryPayloadWriter state;
+        state.number<std::uint64_t>(world.eventLoop().now());
+        state.number(static_cast<std::uint16_t>(info->registers.size()));
+        for (const auto& reg : info->registers) {
+            state.number(reg.offset);
+            state.number(device->peekRegister(reg.offset));
+        }
+        return send(Kind::peripheral_state, std::move(state));
+    }
+    case Kind::cpu_read: {
+        std::string board_name;
+        if (!payload.string(board_name) || !payload.finished())
+            return reply(Status::invalid_request, "malformed CPU_READ payload");
+        auto* board = world.board(board_name);
+        if (!board) return reply(Status::unknown_target, "CPU_READ names an unknown board");
+        cpu::DiagnosticSnapshot snapshot;
+        board->cpu().captureDiagnostic(snapshot);
+        BinaryPayloadWriter state;
+        state.number<std::uint64_t>(world.eventLoop().now());
+        state.number<std::uint64_t>(board->retiredInstructions());
+        for (const std::uint32_t reg : snapshot.registers) state.number(reg);
+        state.number(snapshot.xpsr);
+        // The wire flag is the architectural halted state (lockup, BKPT, or a
+        // fault); the model has no sleep state because WFI/WFE are nops.
+        state.number(static_cast<std::uint8_t>(board->cpu().state().halted ? 1U : 0U));
+        const std::string_view function = currentFunctionName(board->image(), snapshot.next_pc);
+        // A name that cannot fit in one frame is reported as unavailable.
+        state.string(function.size() + 87U <= network_protocol::maximum_payload_size && validUtf8(function)
+                         ? function : std::string_view{});
+        return send(Kind::cpu_state, std::move(state));
+    }
     case Kind::stop:
         if (!payload.finished()) return reply(Status::invalid_request, "STOP payload must be empty");
-        return reply();
+        return reply(Status::ok, {}, Outcome::stop_session);
+    case Kind::pause:
+    case Kind::resume: {
+        const bool pause = request.kind == Kind::pause;
+        if (!payload.finished())
+            return reply(Status::invalid_request,
+                         pause ? "PAUSE payload must be empty" : "RESUME payload must be empty");
+        return reply(Status::ok, {}, pause ? Outcome::pause_session : Outcome::resume_session);
+    }
     case Kind::describe: {
         if (!payload.finished()) return reply(Status::invalid_request, "DESCRIBE payload must be empty");
         BinaryPayloadWriter targets;

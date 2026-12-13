@@ -4,7 +4,9 @@
 input and output or TCP; a board config is accepted as a one-board network.
 Version 2 adds an
 explicit queue-full reply status; clients must reject unsupported versions
-rather than interpreting it as another status. It is the binary counterpart to
+rather than interpreting it as another status. This revision of version 2 also
+adds read-only CPU snapshots and pause/resume; earlier version 2 servers report
+those requests as unsupported. It is the binary counterpart to
 human-facing [`watch`](watch_network.md): both run the same paced, sliced network
 monitor and support CAN, ADC, GPIO, and stop controls, but `serve` emits
 only protocol frames on the selected transport. Diagnostics and rejected-request explanations go
@@ -75,6 +77,10 @@ reply.
 | `0x04` | `STOP` | Empty |
 | `0x05` | `DESCRIBE` | Empty |
 | `0x06` | `GPIO_READ` | board string; GPIO port string |
+| `0x07` | `CPU_READ` | board string |
+| `0x08` | `PAUSE` | Empty |
+| `0x09` | `RESUME` | Empty |
+| `0x0a` | `PERIPHERAL_READ` | board string; peripheral name string |
 
 `CAN_INJECT` flag bit 0 selects an extended identifier, bit 1 selects CAN-FD,
 and bit 2 enables bit-rate switching; all other bits must be zero. Standard IDs
@@ -104,6 +110,28 @@ Earlier version 2 servers return the unsupported-message status for this request
 MMIO. Success produces `GPIO_STATE` rather than `REPLY`; earlier version 2
 servers report unsupported message.
 
+`CPU_READ` samples one board's CPU at a slice boundary without performing
+firmware MMIO and without advancing time. Success produces `CPU_STATE` rather
+than `REPLY`. An unknown board is status `2`; any payload other than exactly one
+board string is status `1`. Earlier version 2 servers report unsupported
+message.
+
+`PAUSE` and `RESUME` accept an empty payload and idempotently stop and restart
+time advancement for all boards at a slice boundary; pausing an already paused
+session or resuming an already running one succeeds without changing state.
+While paused the service still drains requests, so `CPU_READ` snapshots and the
+control requests above remain serviced, and repeated snapshots report the same
+`time_ns`. Inputs may still cause synchronous trace frames. Pause state is
+independent of `--duration`: a paused session still ends on `STOP`, clean input
+EOF, or a runtime failure. A nonempty payload is status `1`; earlier version 2
+servers report unsupported message.
+
+`PERIPHERAL_READ` samples the named device (for example `GPIOA`) using the
+[register catalog](../src/cli/peripheral_catalog.hpp). It returns stored words,
+not firmware reads: this does not pop FIFOs, clear flags, or compute live
+counter values. Offsets are bytes from the device base. Unknown targets return
+status `2`; older servers may return `3` (unsupported).
+
 ## Server frames
 
 | Kind | Name | Request ID | Payload |
@@ -114,6 +142,19 @@ servers report unsupported message.
 | `0x83` | `END` | `0` | `u64 final_time_ns`; `u8 reason`; `u8 process_exit_code`; diagnostic string |
 | `0x84` | `TARGETS` | Matching request ID | `u32 board_count`; board-name strings; `u32 can_bus_count`; CAN bus-name strings |
 | `0x85` | `GPIO_STATE` | Matching request ID | `u64 time_ns`; `u32 MODER`; `u16 effective input levels`; `u16 output latch`; `u16 external drive mask` |
+| `0x86` | `CPU_STATE` | Matching request ID | `u64 time_ns`; `u64 retired instructions`; `u32 r0`..`u32 r15`; `u32 xpsr`; `u8 halted`; current-function string |
+| `0x87` | `PERIPHERAL_STATE` | Matching request ID | `u64 time_ns`; `u16 count`; `count` pairs of `u32 offset`, `u32 value` |
+
+`CPU_STATE` `r15` is the next instruction address, `r14` is LR, and `r13` is the
+active stack pointer (MSP in handler mode or while `CONTROL.SPSEL` is clear,
+otherwise PSP). `xpsr` is the raw application PSR. `halted` is `1` only when the
+CPU is in its architectural halted state (lockup, `BKPT`, or an architectural
+fault) and `0` otherwise; it is not a sleep indicator. The model has no sleep
+state: `WFI` and `WFE` execute as ordinary instructions. `retired instructions`
+is the cumulative count of instructions the board retired since it was loaded,
+including every run of the session. The final string is the nearest containing
+`STT_FUNC` symbol name for `r15`, or empty when the ELF provides no such symbol
+for that address (stripped firmware, or `r15` outside a sized function).
 
 Reply status values are `0` success, `1` invalid request/payload, `2` unknown bus,
 board, or peripheral, `3` unsupported message kind, and `4` queue full. For a
@@ -164,7 +205,10 @@ the interactive text syntax and live-monitor behavior, see
 `src/cli/live_network.cpp` appends bytes to the frame decoder, drains complete
 requests in order, and checks for a partial frame at EOF.
 `src/cli/serve_protocol.cpp` owns message payloads and applies decoded requests to
-`World`; it does not advance simulation time. A device call can emit a trace
+`World`; it does not advance simulation time. `CPU_READ` only copies registers,
+the halt flag, the retirement count, and a symbol name. `PAUSE` and `RESUME`
+only acknowledge; the live loop is responsible for stopping and restarting
+board advancement. A device call can emit a trace
 synchronously, so the request handler checks for a trace write failure before it
 attempts the reply. A successful `STOP` reply returns control to the live loop,
 which ends the session and writes `END`.

@@ -229,9 +229,29 @@ void printLiveTraceRecord(std::ostream& out, const sim::TraceRecord& record,
     const std::uint64_t slice_ns = refresh_ns;
     bool stdin_eof = false;
     bool stop_requested = false;
+    bool paused = false;
+    std::uint64_t wall_paused_ns = 0U;
+    std::optional<std::chrono::steady_clock::time_point> pause_started_at;
+    const auto enterPause = [&]() {
+        if (paused) return;
+        paused = true;
+        pause_started_at = std::chrono::steady_clock::now();
+    };
+    const auto leavePause = [&]() {
+        if (!paused) return;
+        paused = false;
+        if (pause_started_at) {
+            wall_paused_ns += static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
+                std::chrono::steady_clock::now() - *pause_started_at).count());
+            pause_started_at.reset();
+        }
+    };
     auto wall_elapsed_ns = [&]() -> std::uint64_t {
-        return static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
+        // Paused time is excluded so resuming never fast-forwards to catch up
+        // with the wall clock.
+        const auto elapsed = static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
             std::chrono::steady_clock::now() - wall_start ).count());
+        return elapsed > wall_paused_ns ? elapsed - wall_paused_ns : 0U;
     };
     bool duration_reached = false;
     ProtocolEndReason end_reason = ProtocolEndReason::stop_request;
@@ -278,6 +298,8 @@ void printLiveTraceRecord(std::ostream& out, const sim::TraceRecord& record,
                 break;
             case ProtocolRequestOutcome::output_failed: err << "fil: serve failed to write protocol reply\n";
                 return false;
+            case ProtocolRequestOutcome::pause_session: enterPause(); break;
+            case ProtocolRequestOutcome::resume_session: leavePause(); break;
             }
         }
         return true;
@@ -311,11 +333,47 @@ void printLiveTraceRecord(std::ostream& out, const sim::TraceRecord& record,
                 window_controls_ok = closeProtocolInput();
             } else if ((input.revents & (POLLIN | POLLHUP)) != 0) { window_controls_ok = readProtocolInput(); }
         }
-        return window_controls_ok && !stop_requested;
+        // A pause request also yields this run; every lane is parked at the
+        // control boundary and the loop services requests without advancing.
+        return window_controls_ok && !stop_requested && !paused;
     };
     while (!stop_requested) {
         const sim::SimTimeNs elapsed = world->eventLoop().now() - started_at;
         if (duration_ns && elapsed >= *duration_ns) { duration_reached = true; break; }
+        if (paused) {
+            // Every board is parked at the boundary where the pause request was
+            // applied. Keep servicing protocol requests, but block on the
+            // control channel so a paused session neither advances nor spins.
+            pollfd control{input_fd, POLLIN, 0};
+            const std::int32_t ready = ::poll(&control, 1, -1);
+            if (ready < 0) {
+                if (errno == EINTR) continue;
+                if (!expectations.empty()) expectation_evaluator.finish(world->eventLoop().now());
+                err << "fil: failed to poll serve protocol input\n";
+                return ExitCode::runtime_error;
+            }
+            if ((control.revents & (POLLERR | POLLNVAL)) != 0 && (control.revents & (POLLIN | POLLHUP)) == 0) {
+                if (!closeProtocolInput()) {
+                    if (!expectations.empty()) expectation_evaluator.finish(world->eventLoop().now());
+                    return ExitCode::runtime_error;
+                }
+            } else if ((control.revents & (POLLIN | POLLHUP)) != 0 && !readProtocolInput()) {
+                if (!expectations.empty()) expectation_evaluator.finish(world->eventLoop().now());
+                return ExitCode::runtime_error;
+            }
+            if (protocol_output_failed) {
+                if (!expectations.empty()) expectation_evaluator.finish(world->eventLoop().now());
+                err << "fil: serve failed to write protocol trace\n";
+                return ExitCode::runtime_error;
+            }
+            // A paused session cannot be resumed once its control channel
+            // closes, so clean EOF ends it even when --duration is set.
+            if (stdin_eof) {
+                end_reason = ProtocolEndReason::input_eof;
+                stop_requested = true;
+            }
+            continue;
+        }
  auto options = run_options;
         // Control checks stay at refresh boundaries inside the independent
         // scheduler, amortizing domain setup over a longer host invocation.
@@ -347,6 +405,9 @@ void printLiveTraceRecord(std::ostream& out, const sim::TraceRecord& record,
             end_reason = ProtocolEndReason::all_boards_stopped;
             break;
         }
+        // A pause request found inside a cross-board control window yielded the
+        // run at that boundary; the next iteration parks and services input.
+        if (paused) continue;
 
         // Pace simulation time to wall-clock time so live consumers observe
         // real rates. Each iteration re-syncs to the absolute sim-vs-wall
@@ -429,6 +490,7 @@ void printLiveTraceRecord(std::ostream& out, const sim::TraceRecord& record,
             static_cast<void>( bus->inject(injection.value().frame, world->eventLoop().now()) );
         }
     }
+    leavePause();
     if (!expectations.empty()) expectation_evaluator.finish(world->eventLoop().now());
     if (duration_reached) end_reason = ProtocolEndReason::duration_reached;
     else if (stdin_eof && !stop_requested) end_reason = ProtocolEndReason::input_eof;
@@ -436,10 +498,11 @@ void printLiveTraceRecord(std::ostream& out, const sim::TraceRecord& record,
     // Total-duration exactness: the per-slice sleeps keep phase within a
     // fraction of a slice, but the last sleep's wake jitter is never
     // corrected inside the loop. Sync once to the absolute deadline so the
-    // run's wall time equals its simulated time. Early exits (quit, halted
-    // boards, EOF without a duration) return immediately.
+    // run's wall time equals its simulated time plus any time spent paused.
+    // Early exits (quit, halted boards, EOF without a duration) return
+    // immediately.
     if (wall_pacing && duration_reached && !stop_requested) {
-        std::this_thread::sleep_until(wall_start + std::chrono::nanoseconds(*duration_ns));
+        std::this_thread::sleep_until(wall_start + std::chrono::nanoseconds(*duration_ns + wall_paused_ns));
     }
     return finishProtocol(end_reason, ExitCode::success);
 }
