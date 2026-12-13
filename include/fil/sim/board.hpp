@@ -131,6 +131,14 @@ public:
     [[nodiscard]] stm32g4::Stm32G4& peripherals() noexcept { return *peripherals_; }
     [[nodiscard]] const config::BoardConfig& config() const noexcept { return config_; }
 
+    /**
+     * @brief Instructions committed for this board across World runs since load.
+     *
+     * Charged by the scheduler where a committed slice enters the per-board run
+     * totals. Inspect at a scheduler boundary, e.g. in a window callback.
+     */
+    [[nodiscard]] std::uint64_t retiredInstructions() const noexcept { return retired_instructions_; }
+
 private:
     friend class World;
 
@@ -209,6 +217,8 @@ private:
     static void stopAtWatchpoint(BoardRunResult& result, const WatchpointStop& hit);
     [[nodiscard]] std::optional<ProvenLoop> detectSpin(const cpu::FastStepResult& step, const BoardRunResult& run,
                                                        SpinProgress& progress, std::uint64_t threshold);
+    /** @brief Adds one committed instruction batch to the cumulative retirement count. */
+    void addRetiredInstructions(std::uint64_t instructions) noexcept;
     void invalidateLoopObservations() noexcept;
     [[nodiscard]] BoardRunResult cpuFailure(const cpu::RunResult& result) const;
     [[nodiscard]] BoardRunResult cpuFailure(const cpu::FastStepResult& result) const;
@@ -228,6 +238,7 @@ private:
     std::unique_ptr<cpu::CortexM4> cpu_;
     std::unique_ptr<cortexm::ExceptionController> exceptions_;
     std::uint64_t time_fraction_{0};
+    std::uint64_t retired_instructions_{0};
     bool data_bus_timing_enabled_{false};
     bool owner_slice_active_{false};
     std::uint32_t last_fetch_end_{0};

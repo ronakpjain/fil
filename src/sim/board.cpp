@@ -377,6 +377,10 @@ std::optional<Board::ProvenLoop> Board::detectSpin(
     return std::nullopt;
 }
 
+void Board::addRetiredInstructions(const std::uint64_t instructions) noexcept {
+    retired_instructions_ = saturatingAdd(retired_instructions_, instructions);
+}
+
 void Board::invalidateLoopObservations() noexcept {
     ++loop_observation_generation_;
     if (loop_observation_generation_ == 0U) { loop_observations_.reset(); loop_observation_generation_ = 1U; }

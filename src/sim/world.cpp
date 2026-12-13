@@ -269,6 +269,7 @@ Result<WorldRunResult> World::runIndependent(const WorldRunOptions& options) {
             slice.watchpoints = options.debug_run->watchpoints;
         }
         auto result = board.runOwnerSlice(slice);
+        board.addRetiredInstructions(result.instructions);
         accumulate(output.boards[i], result);
         ++lane_dispatches[i];
         if (result.reason != BoardStopReason::time_budget) {
@@ -462,6 +463,7 @@ Result<WorldRunResult> World::run(const WorldRunOptions& options) {
         auto& out = output.boards[i];
         const auto& res = state.step.cpu_result;
         state.in_flight = false;
+        board.addRetiredInstructions(res.instructions);
         out.result.instructions = saturatingAdd(out.result.instructions, res.instructions);
         out.result.cycles = saturatingAdd(out.result.cycles, res.cycles);
         out.result.time_ns = at;
@@ -578,6 +580,7 @@ Result<WorldRunResult> World::run(const WorldRunOptions& options) {
                         const auto native = board.runNativeSpan(rem_ins, states[i].ready_time_ns, horizon);
                         if (native) {
                             advanced_any = true;
+                            board.addRetiredInstructions(native->instructions);
                             out.result.instructions = saturatingAdd(out.result.instructions, native->instructions);
                             out.result.cycles = saturatingAdd(out.result.cycles, native->cycles);
                             output.dispatches = saturatingAdd(output.dispatches, 1U);

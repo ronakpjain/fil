@@ -368,6 +368,29 @@ TEST(WorldTimeTest, LockstepRequiresAProvenPureBlock) {
                           std::array{"single-alpha", "single-beta"});
 }
 
+TEST(WorldTimeTest, InspectorCountsCommittedInstructionsAcrossSlices) {
+    TempWorldTimeConfigs files;
+    auto world = fil::sim::World::load(files.namedNetwork({"alpha", "beta"}));
+    ASSERT_TRUE(world);
+    ASSERT_TRUE(installIdleLoop(*world.value(), "alpha", 1U));
+    ASSERT_TRUE(installIdleLoop(*world.value(), "beta", 5U));
+    auto options = runOptions(10'000U);
+    options.max_instructions_per_board = 1'000'000U;
+    std::array<std::uint64_t, 2> totals{};
+    for (const auto window : {0U, 1'000U, 0U}) {
+        options.cross_board_window_ns = window;
+        const auto slice = world.value()->run(options);
+        ASSERT_TRUE(slice);
+        ASSERT_EQ(slice.value().boards.size(), totals.size());
+        for (std::size_t i = 0; i < totals.size(); ++i) {
+            const auto count = slice.value().boards[i].result.instructions;
+            ASSERT_GT(count, 0U);
+            totals[i] += count;
+            EXPECT_EQ(world.value()->board(i == 0 ? "alpha" : "beta")->retiredInstructions(), totals[i]);
+        }
+    }
+}
+
 TEST(WorldTimeTest, SharedEventsKeepTheirExactDeadlines) {
     TempWorldTimeConfigs files;
     auto world = fil::sim::World::load(files.namedNetwork({"alpha", "beta"}));
