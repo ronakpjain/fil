@@ -146,12 +146,12 @@ inline void drawPlot(int left, int top, int width, int height, std::span<const f
             const float y = map_value(value);
             DrawLineV({plot_left, y}, {plot_right, y}, surface);
             const auto label = plotNumber(value, 4);
-            const int label_width = std::min(50, textWidth(label, 11));
+            const int label_width = std::min(46, textWidth(label, 13) + 2);
             const int label_y = std::clamp(static_cast<int>(std::lround(y)) - 5, top,
                                            std::max(top, top + height - 15));
             if (previous_label_y == std::numeric_limits<int>::min()
                 || std::abs(label_y - previous_label_y) >= 14) {
-                clippedText(label, left - 5 - label_width, label_y, label_width, 11, muted);
+                clippedText(label, left - 5 - label_width, label_y, label_width, 13, muted);
                 previous_label_y = label_y;
             }
         }
@@ -182,11 +182,10 @@ inline void drawPlot(int left, int top, int width, int height, std::span<const f
             if (!time_axis) continue;
             const bool now = index == 0;
             const auto label = now ? std::string("now") : "-" + plotNumber(remaining, 3) + "s";
-            const int label_width = std::min(width - 4, textWidth(label, 10) + 2);
+            const int label_width = std::min(width - 4, textWidth(label, 12) + 2);
             const int label_x = std::clamp(static_cast<int>(std::lround(x)) - label_width / 2,
                                            left + 2, std::max(left + 2, left + width - label_width - 2));
-            clippedText(label, label_x, static_cast<int>(plot_bottom) + 3, label_width, 10,
-                            now ? Fade(foreground, 0.65F) : overlay);
+            clippedText(label, label_x, static_cast<int>(plot_bottom) + 3, label_width, 12, muted);
         }
     }
 
@@ -331,9 +330,9 @@ inline void drawPlot(int left, int top, int width, int height, std::span<const f
         readout = "Last " + std::to_string(seconds) + " s";
         if (!unit.empty()) readout += "  ·  " + unit;
         if (stats.valid) {
-            if (width < 360) {
-                readout += "  ·  " + plotNumber(stats.minimum, 4) + "…" + plotNumber(stats.maximum, 4)
-                    + "  ·  avg " + plotNumber(stats.mean, 4);
+            if (width < 440) {
+                readout = std::to_string(seconds) + " s   " + plotNumber(stats.minimum, 4) + "–"
+                    + plotNumber(stats.maximum, 4) + "   avg " + plotNumber(stats.mean, 4);
             } else {
                 readout += "  ·  min " + plotNumber(stats.minimum, 4)
                     + "  ·  max " + plotNumber(stats.maximum, 4)
@@ -344,6 +343,6 @@ inline void drawPlot(int left, int top, int width, int height, std::span<const f
             readout += "  ·  no samples";
         }
     }
-    clippedText(readout, left, top + height + 8, width, 11, readout_color);
+    clippedText(readout, left, top + height + 7, width, 13, readout_color);
 }
 } // namespace fil::gui::ui

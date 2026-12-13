@@ -955,7 +955,7 @@ private:
     }
 
     void drawAdcPane(int x, int y, int width, int height) {
-        paneHeader(x, y, width, "ADC", lavender);
+        paneHeader(x, y, width, width < 389 ? "ADC" : "ADC waveform", lavender);
         const auto previous_adc = adc_;
         const auto previous_channel = channel_;
         const int instance_width = width < 300 ? 112 : 124;
@@ -991,7 +991,7 @@ private:
 
     void drawCanPane(int x, int y, int width, int height, bool inspector = false) {
         if (inspector) panel(x, y, width, height);
-        paneHeader(x, y, width, inspector ? "CAN bus monitor" : "CAN", peach);
+        paneHeader(x, y, width, inspector ? "CAN bus monitor" : "CAN traffic", peach);
         choices(x + width - 159, y + 4, 145,
                 buses_.empty() ? "No bus" : buses_[bus_], bus_, buses_.size());
         const std::string bus = buses_.empty() ? "" : buses_[bus_];
@@ -1004,7 +1004,8 @@ private:
         const int first_row = head + 19;
         const int rows = std::max(0, (footer - first_row - 3) / row_height);
         const bool show_length = width >= 430;
-        const int id_x = x + (inspector ? 144 : 54);
+        const bool show_time = inspector || width >= 745;
+        const int id_x = x + (show_time ? 151 : 54);
         const int length_x = id_x + 91;
         const int data_x = show_length ? length_x + 47 : id_x + 81;
         const int data_width = x + width - data_x - 15;
@@ -1021,12 +1022,12 @@ private:
         }
         const auto count = inspector ? filtered.size() : live.size();
 
-        text("DIR", x + 17, head, 11, overlay, true);
-        if (inspector) text("TIME (ms)", x + 55, head, 11, overlay, true);
-        text("ID", id_x, head, 11, overlay, true);
-        if (show_length) text("BYTES", length_x, head, 11, overlay, true);
-        text(decoder ? "MESSAGE / DATA" : "DATA", data_x, head, 11, overlay, true);
-        if (split_data) text("RAW BYTES", payload_x, head, 11, overlay, true);
+        caption("Dir", x + 17, head - 3, 15, muted);
+        if (show_time) caption("Time (ms)", x + 55, head - 3, 15, muted);
+        caption("ID", id_x, head - 3, 15, muted);
+        if (show_length) caption("Bytes", length_x, head - 3, 15, muted);
+        caption(decoder ? "Message / data" : "Data", data_x, head - 3, 15, muted);
+        if (split_data) caption("Raw bytes", payload_x, head - 3, 15, muted);
         DrawLine(x + 12, first_row - 4, x + width - 12, first_row - 4, surface);
         if (count == 0U) {
             const bool empty = inspector && held_can_log_ ? held_can_log_->empty() : live.empty();
@@ -1039,20 +1040,20 @@ private:
             const auto bounds = rect(x + 12, line, width - 24, row_height - 1);
             const bool hover = CheckCollisionPointRec(mouse, bounds);
             const bool selected = inspected_can_ && inspected_can_->first == bus && inspected_can_->second.sequence == frame.sequence;
-            DrawRectangleRec(bounds, hover || selected ? surface : row % 2 == 0 ? crust : base);
+            DrawRectangleRec(bounds, hover || selected ? surface : row % 2 == 0 ? mantle : base);
             if (selected) DrawRectangle(x + 12, line, 2, row_height - 1, peach);
             const auto direction_color = frame.transmit ? peach : teal;
             DrawRectangle(x + 15, line + 3, 25, 15, Fade(direction_color, 0.15F));
             text(frame.transmit ? "TX" : "RX", x + 20, line + 4, 12, direction_color, true);
-            if (inspector) {
+            if (show_time) {
                 const auto micros = frame.time_ns / 1000U;
                 const auto fractional = std::to_string(1000U + micros % 1000U).substr(1);
                 clippedText(std::to_string(micros / 1000U) + "." + fractional,
-                            x + 55, line + 5, id_x - x - 63, 12, muted);
+                            x + 55, line + 4, id_x - x - 63, 14, muted);
             }
             clippedText(frame.id, id_x, line + 5, (show_length ? length_x : data_x) - id_x - 6,
-                        12, foreground, true);
-            if (show_length) text(frame.length, length_x, line + 5, 12, frame.fd ? lavender : muted);
+                        14, foreground, true);
+            if (show_length) text(frame.length, length_x, line + 4, 14, frame.fd ? lavender : muted);
             const auto decoded = decoders_.decode(bus, frame);
             std::string data = frame.data.empty() ? "—" : frame.data;
             if (decoded) {
@@ -1063,10 +1064,10 @@ private:
                 }
             }
             if (split_data && decoded) {
-                clippedText(frame.data, payload_x, line + 5, payload_width, 12, muted);
+                clippedText(frame.data, payload_x, line + 4, payload_width, 14, muted);
             }
-            clippedText(data, data_x, line + 5, split_data && decoded ? payload_x - data_x - 8 : data_width,
-                        12, decoded ? lavender : foreground, decoded.has_value());
+            clippedText(data, data_x, line + 4, split_data && decoded ? payload_x - data_x - 8 : data_width,
+                        14, decoded ? lavender : foreground, decoded.has_value());
             if (hover && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
                 inspected_can_ = std::pair{bus, frame};
                 signal_scroll_ = 0;

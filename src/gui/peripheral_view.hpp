@@ -96,7 +96,7 @@ inline void drawPeripheralView(int x, int y, int width, int height, const fil::c
     const int right = x + width - 14;
     const int header_y = y + 46;
     const int first_row = y + 70;
-    constexpr int row_height = 24;
+    constexpr int row_height = 27;
     const int inspector_height = std::clamp(height / 4, 120, 150);
     const int inspector_top = y + height - inspector_height;
     const int table_bottom = inspector_top - 8;
@@ -106,21 +106,24 @@ inline void drawPeripheralView(int x, int y, int width, int height, const fil::c
 
     // Columns from the right: a 32-bit map, the value, the offset, and all the
     // remaining width for register names. Three 2 px gutters separate bit bytes.
-    constexpr int lane_gap = 2;
-    const int lane_width = std::clamp((right - left) / 5, 74, 102);
+    constexpr int lane_gap = 5;
+    const int lane_width = std::clamp((right - left) / 2, 160, 530);
     const int lane_cell = std::max(1, (lane_width - 3 * lane_gap) / 32);
     const int lane_used = lane_cell * 32 + 3 * lane_gap;
     const int lane_x = right - lane_used;
-    constexpr int value_width = 84;
+    constexpr int value_width = 88;
     const int value_x = lane_x - 20 - value_width;
     const int offset_x = value_x - 80;
     const int name_x = left + 10;
-    const int digit_width = textWidth("0", 13);
+    const int digit_width = textWidth("0", 15);
 
-    text("REGISTER (" + std::to_string(count) + ")", name_x, header_y, 11, overlay, true);
-    text("OFFSET", offset_x, header_y, 11, overlay, true);
-    text("VALUE", value_x, header_y, 11, overlay, true);
-    text("CHANGED BITS", lane_x, header_y, 11, overlay, true);
+    caption("Register", name_x, header_y, 16, muted);
+    caption("Offset", offset_x, header_y, 16, muted);
+    caption("Value", value_x, header_y, 16, muted);
+    for (int byte = 0; byte < 4; ++byte) {
+        const auto bits = std::to_string(31 - byte * 8) + "–" + std::to_string(24 - byte * 8);
+        caption(bits.c_str(), lane_x + byte * (lane_cell * 8 + lane_gap), header_y, 15, muted);
+    }
     DrawLine(left, header_y + 19, right, header_y + 19, surface);
 
     const auto mouse = GetMousePosition();
@@ -151,22 +154,22 @@ inline void drawPeripheralView(int x, int y, int width, int height, const fil::c
         const std::uint32_t value = known ? values[slot] : 0U;
         const std::uint32_t changed = known && slot < previous.size() ? value ^ previous[slot] : 0U;
 
-        clippedText(std::string(reg.name), name_x, row_y + 5, offset_x - name_x - 12, 13,
+        clippedText(std::string(reg.name), name_x, row_y + 6, offset_x - name_x - 8, 15,
                     is_selected ? peach : foreground, is_selected);
 
         text(peripheral_detail::hexWord(reg.offset, peripheral_detail::offsetDigits(reg.offset)), offset_x, row_y + 6,
-             12, muted);
+             14, muted);
 
         // Hex digits that cover a changed bit switch to peach and bold, so a
         // row answers "what moved?" before the bit map spells out which bits.
         int digit_x = value_x;
-        text("0x", digit_x, row_y + 5, 13, overlay);
-        digit_x += textWidth("0x", 13);
+        text("0x", digit_x, row_y + 6, 15, overlay);
+        digit_x += textWidth("0x", 15);
         for (int nibble = 7; nibble >= 0; --nibble) {
             const auto shift = static_cast<unsigned>(nibble) * 4U;
             const bool hot = changed != 0U && ((changed >> shift) & 0xFU) != 0U;
             const char digit = known ? peripheral_detail::hex_digits[(value >> shift) & 0xFU] : '-';
-            text(std::string(1U, digit), digit_x, row_y + 5, 13, !known ? overlay : hot ? peach : foreground, hot);
+            text(std::string(1U, digit), digit_x, row_y + 6, 15, !known ? overlay : hot ? peach : foreground, hot);
             digit_x += digit_width;
         }
 
@@ -184,7 +187,7 @@ inline void drawPeripheralView(int x, int y, int width, int height, const fil::c
                 bar = peach;
             else if (set)
                 bar = Fade(lavender, 0.55F);
-            DrawRectangle(cell_x, row_y + 17, std::max(1, lane_cell - 1), 3, bar);
+            DrawRectangle(cell_x, row_y + 8, std::max(1, lane_cell - 2), 10, bar);
         }
 
         if (hovered && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) selected = slot;
