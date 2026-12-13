@@ -1,4 +1,5 @@
 #include "can_log.hpp"
+#include "csv.hpp"
 
 #include "fil/devices/dbc.hpp"
 
@@ -25,12 +26,6 @@ std::optional<std::uint32_t> hexId(std::string_view text) {
     return id;
 }
 
-void appendCsvField(std::string& output, std::string_view field) {
-    if (field.find_first_of(",\"\r\n") == std::string_view::npos) { output += field; return; }
-    output += '"';
-    for (const char character : field) { if (character == '"') output += '"'; output += character; }
-    output += '"';
-}
 } // namespace
  std::vector<const CanTraffic*> filterCanLog(
     const std::deque<CanTraffic>& frames, CanDirection direction, std::string_view query, const devices::Dbc* decoder) {
@@ -68,8 +63,7 @@ void appendCsvField(std::string& output, std::string_view field) {
             frame->payload ? (frame->payload->extended ? "true" : "false") : "", frame->fd ? "true" : "false", frame->data,
             decoded ? std::string_view(decoded->name) : std::string_view{}, signals
         };
-        for (std::size_t index = 0; index < fields.size(); ++index) { if (index != 0U) csv += ','; appendCsvField(csv, fields[index]); }
-        csv += "\r\n";
+        appendCsvRow(csv, fields);
     }
     return csv;
 }

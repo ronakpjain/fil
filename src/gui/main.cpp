@@ -2,6 +2,7 @@
 #include "can_decoders.hpp"
 #include "can_log.hpp"
 #include "connection.hpp"
+#include "csv.hpp"
 #include "monitor.hpp"
 #include "signal_plot.hpp"
 
@@ -611,7 +612,7 @@ private:
                 }
             }
             if (events_.size() == 512U) events_.pop_front();
-            if (scroll_ >= 1.0F && matchesFilter(event)) scroll_ += 1.0F;
+            if (!held_trace_ && scroll_ >= 1.0F && matchesFilter(event)) scroll_ += 1.0F;
             events_.push_back(std::move(event));
             break;
         }
@@ -1288,6 +1289,7 @@ private:
         const int right = width - 16;
         if (button(right - 91, 96, 91, " Clear", !events_.empty(), muted, ButtonStyle::quiet)) {
             events_.clear();
+            held_trace_.reset();
             selected_.reset();
             scroll_ = 0;
         }
@@ -1301,6 +1303,16 @@ private:
             }
         }
 
+        if (button(right - 280, 96, 82, held_trace_ ? "Resume" : "Hold", !events_.empty(), peach,
+                   held_trace_ ? ButtonStyle::selected : ButtonStyle::quiet)) {
+            if (held_trace_) {
+                held_trace_.reset();
+                scroll_ = 0;
+            } else {
+                held_trace_ = events_;
+            }
+        }
+        const auto& trace = held_trace_ ? *held_trace_ : events_;
         constexpr int header_y = 130;
         constexpr int first_y = 160;
         constexpr int row_height = 23;
@@ -1316,13 +1328,24 @@ private:
         text("DETAILS", fields_x, header_y + 8, 12, muted, true);
 
         const auto count = static_cast<int>(std::ranges::count_if(
-            events_, [this](const Event& event) { return matchesFilter(event); }));
+            trace, [this](const Event& event) { return matchesFilter(event); }));
+        if (button(right - 193, 96, 97, "Copy CSV", count > 0, teal, ButtonStyle::quiet)) {
+            std::string csv = "time_ns,source,event,label,details\r\n";
+            for (const auto& event : trace) {
+                if (!matchesFilter(event)) continue;
+                const auto time = std::to_string(event.time_ns);
+                const auto label = eventLabel(event);
+                fil::gui::appendCsvRow(csv, std::array<std::string_view, 5>{
+                    time, event.source, event.type, label, event.fields});
+            }
+            SetClipboardText(csv.c_str());
+        }
         const auto mouse = GetMousePosition();
         if (CheckCollisionPointRec(mouse, rect(x, first_y, right - x, details_y - first_y))) { scroll_ += GetMouseWheelMove() * 2.0F; }
         scroll_ = std::clamp(scroll_, 0.0F, static_cast<float>(std::max(0, count - rows)));
         const int scroll_rows = static_cast<int>(scroll_);
         int position = std::min(count, rows + scroll_rows);
-        for (auto next = events_.rbegin(); next != events_.rend(); ++next) {
+        for (auto next = trace.rbegin(); next != trace.rend(); ++next) {
             if (!matchesFilter(*next)) continue;
             --position;
             if (position < 0) break;
@@ -1366,10 +1389,11 @@ private:
                 SetClipboardText((title + "\n" + selected_->fields).c_str());
             }
         } else { text("Select an event to inspect its payload", x + 10, details_y + 17, 13, overlay); }
-        text(std::to_string(count) + " / " + std::to_string(events_.size()) + " events",
+        text(std::to_string(count) + " / " + std::to_string(trace.size()) + " events",
              x + 10, height - 80, 12, muted);
-        const std::string follow = scroll_rows == 0 ? "Following latest" : "Scroll down to follow";
-        text(follow, right - textWidth(follow, 12) - 8, height - 80, 12, scroll_rows == 0 ? teal : peach);
+        const bool following = !held_trace_ && scroll_rows == 0;
+        const std::string follow = held_trace_ ? "Held snapshot" : following ? "Following latest" : "Scroll down to follow";
+        text(follow, right - textWidth(follow, 12) - 8, height - 80, 12, following ? teal : peach);
     }
 
     bool matchesFilter(const Event& event) const {
@@ -1399,6 +1423,7 @@ private:
     std::vector<std::string> boards_;
     std::vector<std::string> buses_;
     std::deque<Event> events_;
+    std::optional<std::deque<Event>> held_trace_;
     std::optional<Event> selected_;
     Workspace workspace_{Workspace::monitor};
     PaneLayout layout_{PaneLayout::load()};

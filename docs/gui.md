@@ -81,7 +81,11 @@ for a wider view. These shortcuts are inactive while editing a text field.
   indicate delivery or receiver acknowledgment. CAN FD requires a bus configured
   for immediate delivery.
 - **Trace tab:** Choose All, ADC, GPIO, or CAN. Select a row to inspect it or
-  copy its details. Scroll within the pane to review the most recent 512 events. Trace types must
+  copy its details. **Hold** captures the most recent 512 events for scrolling
+  and filtering while new events keep arriving. **Resume** returns to live data.
+  **Copy CSV** exports all matching events in chronological order, including
+  nanosecond timestamps, labels, and payloads. **Clear** clears both the snapshot
+  and the live trace. Trace types must
   be enabled on the server; only `can_tx` is enabled by default. ADC samples
   appear when firmware converts, and GPIO output events report changes to the
   firmware's output data register.
