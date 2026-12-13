@@ -38,8 +38,10 @@ over the connection. Restart `fil serve` for another session.
 
 ## Controls
 
-Use **1–6** to switch workspaces and **I** to hide or restore the sidebar
-for a wider view. These shortcuts are inactive while editing a text field.
+Use **1–6** to switch workspaces, **I** to hide or restore the sidebar, **/** to
+focus search on Trace, CAN, or Inspect, and **H** to toggle Hold/Resume on those
+tabs. These shortcuts are inactive while editing a text field. Mouse-wheel
+scrolling cycles any hovered selector picker.
 
 - **Pause / Resume** (Space): Pause the entire simulated network at a control
   boundary. Simulated time stays fixed while you inspect registers or change
@@ -48,13 +50,17 @@ for a wider view. These shortcuts are inactive while editing a text field.
 - **Inspect** (6): Select a board and choose the CPU or a peripheral from the
   sidebar. Search by device or register name. The CPU view shows the sampled
   program counter, stack pointer, link register, general registers and xPSR.
-  Select a row in **Sampled PC** to inspect an earlier sample. The function
+  Select a row in **Sampled PC** to inspect an earlier sample, or **Copy** to
+  copy the CPU register snapshot. The function
   name comes from the firmware ELF when symbols are available.
   Peripheral values come from stored register state without triggering read
   effects. Hardware-computed reads can differ from the stored value.
+  Use **Up**/**Down** to step through peripheral registers and hover any bit cell
+  to inspect its bitmask and previous state.
   The inspector samples the selected target up to ten times per wall-clock
-  second. The timeline shows changes between the last 128 samples. Use **Hold**,
-  **Earlier**, **Later**, or drag along the timeline to review them. **Latest**
+  second. The timeline shows changes between the last 128 samples. Use **Hold**
+  (**H**), **Earlier**/**Later** (**Left**/**Right**), or drag along the timeline
+  to review them. **Latest**
   returns to live sampling. Reviewing samples does not rewind or stop the CPU.
   Switching targets clears the sample history. Sampling can miss brief changes.
   [CPU view](images/cpu-inspector.webp) · [Peripheral view](images/register-inspector.webp)
@@ -75,7 +81,8 @@ for a wider view. These shortcuts are inactive while editing a text field.
 - **CAN pane:** Select a bus to see recent TX and RX frames. A matching DBC
   shows the message name and a signal preview, with raw bytes alongside them
   when space permits. Click a row to inspect the raw
-  payload and decoded signals in the **CAN** tab, where **Copy** copies both.
+  payload and decoded signals in the **CAN** tab, where **Copy** copies both and
+  **Reuse** loads the frame into the CAN inject controls.
 - **CAN tab:** Search the last 512 frames per bus by ID, message name, or source,
   and narrow to TX or RX. **Hold** freezes the visible log while the simulator
   keeps running. Scrolling into older frames also holds the log; **Resume**
@@ -89,11 +96,13 @@ for a wider view. These shortcuts are inactive while editing a text field.
   chart to inspect the nearest point. The footer summarizes the plotted points;
   on dense CAN traces these represent the retained envelope, not every frame.
 - **ADC:** Select a board, ADC instance, and channel. Type a raw count from
-  0 to 4095, or use the slider and step buttons. Press Enter in the count
+  0 to 4095, or use the slider and step buttons (hold **Shift** or press
+  **Up**/**Down** in the field for ±100/±1 steps). Press Enter in the count
   field or select **Apply ADC input**.
   The value is an input for future firmware conversions.
 - **GPIO:** Select a board, port, and pin. **Low** and **High** drive the external
-  input; **Release** removes the external drive.
+  input; **Release** removes the external drive. The active drive state is
+  highlighted when port snapshots are available.
 - **Labels:** Type an annotation under the selected ADC channel or GPIO pin and
   select **Save** or press Enter. Save an empty field to remove a label. Labels
   appear on matching trace events and are remembered by network name, board,
@@ -101,6 +110,7 @@ for a wider view. These shortcuts are inactive while editing a text field.
   `$XDG_CONFIG_HOME/fil/annotations` or `~/.config/fil/annotations`.
 - **CAN:** Select a virtual bus, frame format, and hexadecimal ID. Enter
   hexadecimal data bytes with or without spaces (or leave the data field empty).
+  Press **Tab** to move between ID and data, and **Enter** to inject.
   An accepted injection means the virtual bus accepted the frame; it does not
   indicate delivery or receiver acknowledgment. CAN FD requires a bus configured
   for immediate delivery.
