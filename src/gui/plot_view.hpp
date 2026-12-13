@@ -252,8 +252,8 @@ inline void drawPlot(int left, int top, int width, int height, std::span<const f
         std::vector<Vector2> area;
         area.reserve(samples.size() * 2U);
         for (const auto& sample : samples) {
-            area.push_back({sample.position.x, plot_bottom});
             area.push_back(sample.position);
+            area.push_back({sample.position.x, plot_bottom});
         }
         DrawTriangleStrip(area.data(), static_cast<int>(area.size()), Fade(color, 0.10F));
         for (std::size_t index = 1; index < samples.size(); ++index) {

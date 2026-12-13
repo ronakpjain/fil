@@ -66,7 +66,9 @@ for a wider view. These shortcuts are inactive while editing a text field.
   signal. Up to four signals share a simulated-time cursor and a 1-, 3-, or
   10-second window, each with its own scale and units. The plot backfills recent
   frames, then tracks that bus, source, and direction live. Plots are per
-  session; changing a bus's decoder clears its plots.
+  session; changing a bus's decoder clears its plots. Hover over an ADC or CAN
+  chart to inspect the nearest point. The footer summarizes the plotted points;
+  on dense CAN traces these represent the retained envelope, not every frame.
 - **ADC:** Select a board, ADC instance, and channel. Type a raw count from
   0 to 4095, or use the slider and step buttons. Press Enter in the count
   field or select **Apply ADC input**.
