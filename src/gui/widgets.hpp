@@ -136,7 +136,7 @@ inline void choices(int x, int y, int width, const std::string& label, std::size
     if (button(x + width - 24, y, 24, "›", count > 1U, lavender, ButtonStyle::quiet)) { index = (index + 1U) % count; }
 }
 
-enum class TextField { none, can_id, can_data, adc_label, gpio_label, dbc_path, can_filter, adc_count };
+enum class TextField { none, can_id, can_data, adc_label, gpio_label, dbc_path, can_filter, adc_count, trace_search };
 
 struct TextFocus {
     TextField field{TextField::none};

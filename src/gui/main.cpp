@@ -5,6 +5,7 @@
 #include "csv.hpp"
 #include "monitor.hpp"
 #include "signal_plot.hpp"
+#include "trace_search.hpp"
 #include "widgets.hpp"
 
 #include "fil/config/config.hpp"
@@ -1144,8 +1145,13 @@ private:
             }
         }
         const auto& trace = held_trace_ ? *held_trace_ : events_;
-        constexpr int header_y = 130;
-        constexpr int first_y = 160;
+        const bool narrow = right - x < 780;
+        const auto previous_query = trace_query_;
+        textEntry(narrow ? x : x + 274, narrow ? 130 : 96, narrow ? right - x : right - x - 562,
+                  TextField::trace_search, input_focus_, trace_query_, 128U, "Search trace");
+        if (previous_query != trace_query_) scroll_ = 0;
+        const int header_y = narrow ? 164 : 130;
+        const int first_y = header_y + 30;
         constexpr int row_height = 23;
         const int details_y = height - 124;
         const int rows = (details_y - first_y - 10) / row_height;
@@ -1229,7 +1235,9 @@ private:
 
     bool matchesFilter(const Event& event) const {
         constexpr std::array prefixes{"", "adc_", "gpio_", "can_"};
-        return event.type.starts_with(prefixes[filter_]);
+        if (trace_query_.empty()) return fil::gui::traceMatchesCategory(event.type, prefixes[filter_]);
+        return fil::gui::traceMatches({event.source, event.type, eventLabel(event), event.fields},
+                                      prefixes[filter_], trace_query_);
     }
 
     std::string eventLabel(const Event& event) const { return event.annotation ? annotations_.get(*event.annotation) : ""; }
@@ -1255,6 +1263,7 @@ private:
     std::vector<std::string> buses_;
     std::deque<Event> events_;
     std::optional<std::deque<Event>> held_trace_;
+    std::string trace_query_;
     std::optional<Event> selected_;
     Workspace workspace_{Workspace::monitor};
     PaneLayout layout_{PaneLayout::load()};
