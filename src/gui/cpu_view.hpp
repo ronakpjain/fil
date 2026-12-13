@@ -152,11 +152,11 @@ inline void flagPill(int x, int y, char letter, bool active, bool changed) {
 
 } // namespace cpu_detail
 
-inline void drawCpuView(int x, int y, int width, int height, const CpuSnapshot& current, const CpuSnapshot* previous) {
-    if (width <= 0 || height <= 0) return;
+inline bool drawCpuView(int x, int y, int width, int height, const CpuSnapshot& current, const CpuSnapshot* previous) {
+    if (width <= 0 || height <= 0) return false;
     constexpr int margin = 14;
     const int inner = width - 2 * margin;
-    if (inner < 240 || height < 320) return;
+    if (inner < 240 || height < 320) return false;
     const int left = x + margin;
     const int right = left + inner;
 
@@ -242,13 +242,28 @@ inline void drawCpuView(int x, int y, int width, int height, const CpuSnapshot& 
     const int function_y = rule1_y + rule_height + function_gap;
     caption(function_label, left, function_y + 6, function_label_size, muted);
     const int symbol_x = left + function_label_width + 16;
-    const int symbol_width = right - symbol_x;
+    constexpr int copy_width = 64;
+    const int symbol_width = std::max(0, right - symbol_x - copy_width - 8);
     if (current.symbol.empty()) {
         clippedText("No symbol available", symbol_x, function_y + 4, symbol_width, 15, overlay);
     } else {
         int symbol_size = 19;
         while (symbol_size > 13 && textWidth(current.symbol, symbol_size, true) > symbol_width) --symbol_size;
         clippedText(current.symbol, symbol_x, function_y + 1, symbol_width, symbol_size, foreground, true);
+    }
+    bool copied = false;
+    if (button(right - copy_width, function_y, copy_width, "Copy", true, muted, ButtonStyle::quiet, 24)) {
+        std::string summary = "PC " + cpu_detail::wordHex(current.regs[15] & cpu_detail::thumb_mask) +
+                              "  SP " + cpu_detail::wordHex(current.regs[13]) +
+                              "  LR " + cpu_detail::wordHex(current.regs[14]) +
+                              "  xPSR " + cpu_detail::wordHex(current.xpsr);
+        if (!current.symbol.empty()) summary += "  (" + current.symbol + ")";
+        for (std::size_t i = 0; i < 13U; ++i) {
+            summary += (i % 4U == 0U ? "\n" : "  ");
+            summary += "r" + std::to_string(i) + (i < 10U ? "  " : " ") + cpu_detail::wordHex(current.regs[i]);
+        }
+        SetClipboardText(summary.c_str());
+        copied = true;
     }
 
     // PC, SP, and LR.
@@ -366,6 +381,7 @@ inline void drawCpuView(int x, int y, int width, int height, const CpuSnapshot& 
         }
     }
     text(ipsr_text, right - ipsr_width, footer_y + 3, 13, muted);
+    return copied;
 }
 
 } // namespace fil::gui::ui

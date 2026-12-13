@@ -62,10 +62,10 @@ inline std::string changedBitList(std::uint32_t changed) {
 // values and previous are indexed in register order. previous may be empty, and
 // either snapshot may lag the catalog; unknown rows read as dashes and have no
 // change highlights. scroll and selected persist across frames for the caller.
-inline void drawPeripheralView(int x, int y, int width, int height, const fil::cli::detail::PeripheralInfo& device,
+inline bool drawPeripheralView(int x, int y, int width, int height, const fil::cli::detail::PeripheralInfo& device,
                                std::span<const std::uint32_t> values, std::span<const std::uint32_t> previous,
                                float& scroll, std::size_t& selected, bool keyboard_nav = false) {
-    if (width <= 0 || height <= 0) return;
+    if (width <= 0 || height <= 0) return false;
     panel(x, y, width, height);
     paneHeader(x, y, width, "Peripheral registers", lavender);
 
@@ -75,11 +75,11 @@ inline void drawPeripheralView(int x, int y, int width, int height, const fil::c
         selected = 0U;
         const std::string message = "No registers described for this peripheral";
         text(message, x + (width - textWidth(message, 13)) / 2, middle - 7, 13, overlay);
-        return;
+        return false;
     }
     if (width < 480 || height < 360) {
         text("Widen this pane to inspect registers", x + 16, y + 48, 13, overlay);
-        return;
+        return false;
     }
     if (selected >= device.registers.size()) selected = 0U;
 
@@ -217,15 +217,44 @@ inline void drawPeripheralView(int x, int y, int width, int height, const fil::c
     text(peripheral_detail::hexWord(reg.offset, peripheral_detail::offsetDigits(reg.offset)), left + name_span + 12,
          title_y + 1, 12, overlay);
 
-    std::string meta = "value " + (known ? peripheral_detail::hexWord(value, 8) : std::string("—"));
-    if (selected < previous.size()) meta += "    previous " + peripheral_detail::hexWord(previous[selected], 8);
-    if (changed != 0U) {
-        meta += "    changed " + peripheral_detail::changedBitList(changed);
-    } else if (known && selected < previous.size()) {
-        meta += "    unchanged";
+    const int grid_top = inspector_top + 56;
+    constexpr int cell_height = 22;
+    const int cell_width = (right - left) / 16;
+    const int grid_width = cell_width * 16;
+    const int grid_x = left + (right - left - grid_width) / 2;
+    int hovered_bit = -1;
+    for (int row = 0; row < 2; ++row) {
+        for (int column = 0; column < 16; ++column) {
+            const int cell_x = grid_x + column * cell_width;
+            const int cell_y = grid_top + row * (cell_height + 4);
+            if (CheckCollisionPointRec(mouse, rect(cell_x, cell_y, cell_width - 2, cell_height))) {
+                hovered_bit = row == 0 ? 31 - column : 15 - column;
+            }
+        }
     }
-    clippedText(meta, left, title_y + 22, right - left - copy_width - 18, 12, muted);
 
+    std::string meta;
+    Color meta_color = muted;
+    if (hovered_bit >= 0) {
+        const std::uint32_t mask = std::uint32_t{1U} << static_cast<unsigned>(hovered_bit);
+        const bool bit_set = known && (value & mask) != 0U;
+        const bool bit_hot = changed != 0U && (changed & mask) != 0U;
+        meta = "bit " + std::to_string(hovered_bit) + "    mask " + peripheral_detail::hexWord(mask, 8) + "    value " +
+               (!known ? "—" : bit_set ? "1" : "0");
+        if (bit_hot) meta += std::string("  (was ") + (bit_set ? "0)" : "1)");
+        meta_color = bit_hot ? peach : bit_set ? lavender : foreground;
+    } else {
+        meta = "value " + (known ? peripheral_detail::hexWord(value, 8) : std::string("—"));
+        if (selected < previous.size()) meta += "    previous " + peripheral_detail::hexWord(previous[selected], 8);
+        if (changed != 0U) {
+            meta += "    changed " + peripheral_detail::changedBitList(changed);
+        } else if (known && selected < previous.size()) {
+            meta += "    unchanged";
+        }
+    }
+    clippedText(meta, left, title_y + 22, right - left - copy_width - 18, 12, meta_color);
+
+    bool copied = false;
     if (button(right - copy_width, inspector_top + 8, copy_width, "Copy", true, muted, ButtonStyle::quiet)) {
         std::string summary(device.name);
         if (!summary.empty()) summary += '.';
@@ -237,15 +266,10 @@ inline void drawPeripheralView(int x, int y, int width, int height, const fil::c
         }
         summary += "\nchanged bits: " + (changed != 0U ? peripheral_detail::changedBitList(changed) : "none");
         SetClipboardText(summary.c_str());
+        copied = true;
     }
 
-    // Bit inspector: two rows of sixteen cells, MSB first, each with the bit
-    // number and its latched state. Changed cells invert to a solid peach plate.
-    const int grid_top = inspector_top + 56;
-    constexpr int cell_height = 22;
-    const int cell_width = (right - left) / 16;
-    const int grid_width = cell_width * 16;
-    const int grid_x = left + (right - left - grid_width) / 2;
+    // Two rows of sixteen bit cells, MSB first.
     for (int row = 0; row < 2; ++row) {
         for (int column = 0; column < 16; ++column) {
             const int bit = row == 0 ? 31 - column : 15 - column;
@@ -254,8 +278,8 @@ inline void drawPeripheralView(int x, int y, int width, int height, const fil::c
             const auto cell = rect(cell_x, cell_y, cell_width - 2, cell_height);
             const bool set = known && ((value >> bit) & 1U) != 0U;
             const bool hot = changed != 0U && ((changed >> bit) & 1U) != 0U;
-            DrawRectangleRec(cell, hot ? Fade(peach, 0.92F) : set ? Fade(lavender, 0.30F) : Fade(mantle, 0.9F));
-            if (CheckCollisionPointRec(mouse, cell)) DrawRectangleLinesEx(cell, 1.0F, Fade(foreground, 0.35F));
+            roundedFill(cell, 2.5F, hot ? Fade(peach, 0.92F) : set ? Fade(lavender, 0.30F) : Fade(mantle, 0.9F));
+            if (bit == hovered_bit) roundedOutline(cell, 2.5F, 1.0F, Fade(foreground, 0.45F));
 
             const Color ink = hot ? crust : set ? lavender : overlay;
             text(std::to_string(bit), cell_x + 4, cell_y + 5, 12, ink, hot || set);
@@ -270,6 +294,7 @@ inline void drawPeripheralView(int x, int y, int width, int height, const fil::c
             }
         }
     }
+    return copied;
 }
 
 } // namespace fil::gui::ui

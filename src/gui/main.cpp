@@ -785,13 +785,21 @@ private:
                     held_sample_ ? peach : muted);
         if (probe_.cpu) {
             const int view_height = width < 690 ? 424 : 389;
-            drawCpuView(x, 131, width, view_height, sample.cpu, previous ? &previous->cpu : nullptr);
+            if (drawCpuView(x, 131, width, view_height, sample.cpu, previous ? &previous->cpu : nullptr)) {
+                status_ = "Copied CPU snapshot";
+                failed_ = false;
+            }
             drawPcHistory(x + 14, 131 + view_height, width - 28, height - 85, index);
         } else {
             const std::span<const std::uint32_t> before = previous ? std::span(previous->registers) :
                                                                    std::span<const std::uint32_t>{};
-            drawPeripheralView(x, 131, width, height - 216, device, sample.registers, before,
-                               register_scroll_, selected_register_, nav_keys);
+            if (drawPeripheralView(x, 131, width, height - 216, device, sample.registers, before,
+                                   register_scroll_, selected_register_, nav_keys) &&
+                selected_register_ < device.registers.size()) {
+                status_ = "Copied " + std::string(device.name) + "." +
+                          std::string(device.registers[selected_register_].name);
+                failed_ = false;
+            }
         }
     }
 
@@ -1382,6 +1390,8 @@ private:
                     time, event.source, event.type, label, event.fields});
             }
             SetClipboardText(csv.c_str());
+            status_ = "Copied " + std::to_string(count) + " trace events as CSV";
+            failed_ = false;
         }
         const auto mouse = GetMousePosition();
         if (CheckCollisionPointRec(mouse, rect(x, first_y, right - x, details_y - first_y))) { scroll_ += GetMouseWheelMove() * 2.0F; }
@@ -1430,6 +1440,8 @@ private:
             clippedText(selected_->fields, x + 10, details_y + 40, right - x - 20, 13, foreground);
             if (button(right - 74, details_y + 5, 74, "Copy", true, muted, ButtonStyle::quiet)) {
                 SetClipboardText((title + "\n" + selected_->fields).c_str());
+                status_ = "Copied trace event " + selected_->source + " " + selected_->type;
+                failed_ = false;
             }
         } else { text("Select an event to inspect its payload", x + 10, details_y + 17, 13, overlay); }
         text(std::to_string(count) + " / " + std::to_string(trace.size()) + " events",
