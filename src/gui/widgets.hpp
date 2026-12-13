@@ -173,7 +173,9 @@ inline void choices(int x, int y, int width, const std::string& label, std::size
     roundedOutline(bounds, radius, 1.0F, hover ? Fade(foreground, 0.22F) : Fade(surface, 0.45F));
 }
 
-enum class TextField { none, can_id, can_data, adc_label, gpio_label, dbc_path, can_filter, adc_count, trace_search };
+enum class TextField {
+    none, can_id, can_data, adc_label, gpio_label, dbc_path, can_filter, adc_count, trace_search, device_search
+};
 
 struct TextFocus {
     TextField field{TextField::none};

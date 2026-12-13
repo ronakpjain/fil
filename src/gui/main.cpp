@@ -2,11 +2,15 @@
 #include "can_decoders.hpp"
 #include "can_log.hpp"
 #include "connection.hpp"
+#include "cpu_view.hpp"
 #include "csv.hpp"
+#include "device_tree.hpp"
 #include "masthead.hpp"
 #include "monitor.hpp"
+#include "peripheral_view.hpp"
 #include "pin_tile.hpp"
 #include "plot_view.hpp"
+#include "sample_strip.hpp"
 #include "signal_empty.hpp"
 #include "signal_plot.hpp"
 #include "trace_search.hpp"
@@ -134,7 +138,21 @@ struct GpioSnapshot {
     std::uint16_t external;
 };
 
-enum class Workspace { monitor, trace, can, signals, layout, dbc };
+enum class Workspace { monitor, trace, can, signals, layout, inspect, dbc };
+using fil::cli::detail::peripheralCatalog;
+
+struct ProbeTarget {
+    std::size_t board{};
+    bool cpu{true};
+    std::size_t device{};
+    bool operator==(const ProbeTarget&) const = default;
+};
+
+struct ProbeSample {
+    CpuSnapshot cpu{};
+    std::vector<std::uint32_t> registers;
+    unsigned changes{};
+};
 constexpr std::array pane_titles{"GPIO", "ADC", "CAN"};
 constexpr std::array pane_colors{teal, lavender, peach};
 
@@ -146,6 +164,7 @@ public:
         if (closed_) return;
         try {
             pollGpio();
+            pollInspector();
             const bool connected = connection_.update([this](const Frame& frame) { receive(frame); });
             if (!connected && !closed_) { closed_ = true; status_ = "Connection closed before END"; failed_ = true; }
         } catch (const std::exception& error) { closed_ = true; status_ = error.what(); failed_ = true; }
@@ -157,13 +176,20 @@ public:
         const int height = GetScreenHeight();
         ClearBackground(crust);
         const std::string state = closed_ ? (failed_ ? "ERROR" : "ENDED")
-                                         : stopping_ ? "STOPPING" : hello_ ? "LIVE" : "CONNECTING";
-        const Color state_color = closed_ ? (failed_ ? red : overlay) : stopping_ || !hello_ ? peach : green;
-        const auto actions = drawMasthead(width, network_, state, state_color, controls_, active());
+                                         : stopping_ ? "STOPPING" : paused_ ? "PAUSED" : hello_ ? "LIVE" : "CONNECTING";
+        const Color state_color = closed_ ? (failed_ ? red : overlay) : stopping_ || !hello_ || paused_ ? peach : green;
+        const auto actions = drawMasthead(width, network_, state, state_color, controls_, active(), paused_,
+                                          pause_request_ != 0U);
         if (actions.toggle || (input_focus_.field == TextField::none && IsKeyPressed(KEY_I))) {
             controls_ = !controls_;
             input_focus_ = {};
             dragging_ = false;
+        }
+        const bool shortcut = active() && !pause_request_ && input_focus_.field == TextField::none &&
+                              IsKeyPressed(KEY_SPACE);
+        if ((actions.pause || shortcut) &&
+            request(paused_ ? MessageKind::resume : MessageKind::pause, paused_ ? "Resume" : "Pause")) {
+            pause_request_ = request_id_;
         }
         if (actions.stop) stopping_ = request(MessageKind::stop, "Stop");
         if (controls_) drawRail(height);
@@ -181,6 +207,20 @@ public:
 private:
     void drawRail(int height) {
         panel(8, 48, rail_width, height - 88);
+        if (workspace_ == Workspace::inspect) {
+            text("TARGET", 18, 62, 12, muted, true);
+            choices(79, 55, 250, boards_.empty() ? "No board" : boards_[board_], board_, boards_.size());
+            const auto readValue = [&](std::size_t i) -> std::string {
+                if (samples_.empty() || shown_probe_.board != board_) return {};
+                const auto& sample = samples_[held_sample_.value_or(samples_.size() - 1)];
+                if (shown_probe_.cpu) return cpu_detail::wordHex(i == 16 ? sample.cpu.xpsr : sample.cpu.regs[i]);
+                return cpu_detail::wordHex(sample.registers[i]);
+            };
+            if (tree_.draw(18, 94, 311, height - 144, input_focus_, probe_.cpu, probe_.device, readValue)) {
+                input_focus_ = {};
+            }
+            return;
+        }
         text("  I/O CONTROLS", 18, 59, 13, muted, true);
         if (button(18, 81, 152, "ADC / GPIO", true, foreground,
                    can_tab_ ? ButtonStyle::quiet : ButtonStyle::selected)) {
@@ -201,12 +241,65 @@ private:
 
     std::uint32_t nextRequestId() {
         do { ++request_id_; }
-        while (request_id_ == 0U || request_id_ == gpio_request_ || outstanding_.contains(request_id_));
+        while (!request_id_ || request_id_ == gpio_request_ || request_id_ == probe_request_ ||
+               outstanding_.contains(request_id_));
         return request_id_;
     }
 
     std::string portName() const { return std::string("GPIO") + "ABCDEFG"[port_]; }
     std::string adcName() const { return "ADC" + std::to_string(adc_ + 1U); }
+
+    void pollInspector() {
+        if (!active() || boards_.empty() || workspace_ != Workspace::inspect || probe_request_ ||
+            pause_request_ || held_sample_ || !probe_error_.empty() || GetTime() < next_probe_) return;
+        if (paused_ && !samples_.empty() && samples_.back().cpu.time_ns == latest_time_ns_) return;
+        std::vector<std::uint8_t> payload;
+        appendText(payload, boards_[probe_.board]);
+        if (!probe_.cpu) appendText(payload, std::string(peripheralCatalog[probe_.device].name));
+        sent_probe_ = probe_;
+        probe_request_ = nextRequestId();
+        connection_.send({probe_.cpu ? MessageKind::cpu_read : MessageKind::peripheral_read,
+                          probe_request_, std::move(payload)});
+        next_probe_ = GetTime() + 0.1;
+    }
+
+    void receiveSample(const Frame& frame, Payload& payload) {
+        if (!probe_request_ || frame.request_id != probe_request_ ||
+            sent_probe_.cpu != (frame.kind == MessageKind::cpu_state)) {
+            throw std::runtime_error("Unexpected inspector sample");
+        }
+        probe_request_ = 0;
+        ProbeSample sample;
+        auto& cpu = sample.cpu;
+        cpu.time_ns = payload.number(8);
+        latest_time_ns_ = std::max(latest_time_ns_, cpu.time_ns);
+        if (sent_probe_.cpu) {
+            cpu.instructions = payload.number(8);
+            for (auto& reg : cpu.regs) reg = static_cast<std::uint32_t>(payload.number(4));
+            cpu.xpsr = static_cast<std::uint32_t>(payload.number(4));
+            cpu.halted = payload.number(1) != 0;
+            cpu.symbol = payload.text();
+        } else {
+            const auto count = payload.number(2);
+            const auto registers = peripheralCatalog[sent_probe_.device].registers;
+            if (count != registers.size()) throw std::runtime_error("Peripheral register count mismatch");
+            for (const auto& reg : registers) {
+                if (payload.number(4) != reg.offset) throw std::runtime_error("Peripheral offset mismatch");
+                sample.registers.push_back(static_cast<std::uint32_t>(payload.number(4)));
+            }
+        }
+        if (sent_probe_ != probe_ || held_sample_) return;
+        if (!samples_.empty()) {
+            const auto& before = samples_.back();
+            const auto countChanges = [&](const auto& now, const auto& previous) {
+                for (std::size_t i = 0; i < now.size(); ++i) sample.changes += now[i] != previous[i];
+            };
+            if (probe_.cpu) countChanges(cpu.regs, before.cpu.regs);
+            else countChanges(sample.registers, before.registers);
+        }
+        if (samples_.size() == 128) samples_.pop_front();
+        samples_.push_back(std::move(sample));
+    }
 
     void pollGpio() {
         const auto target = GpioTarget{board_, port_};
@@ -267,16 +360,36 @@ private:
             const auto when = payload.number(8);
             latest_time_ns_ = std::max(latest_time_ns_, when);
             const auto message = payload.text();
+            if (probe_request_ && frame.request_id == probe_request_) {
+                probe_request_ = 0;
+                if (sent_probe_ == probe_) {
+                    probe_error_ = result == 3 ? "Inspector unsupported. Update fil serve." : message;
+                    if (probe_error_.empty()) probe_error_ = "Snapshot unavailable";
+                }
+                break;
+            }
             if (frame.request_id == gpio_request_ && gpio_request_ != 0U) { gpio_request_ = 0U; gpio_unavailable_ = true; break; }
             const auto request = outstanding_.find(frame.request_id);
             if (request == outstanding_.end()) throw std::runtime_error("Unexpected REPLY");
             failed_ = result != 0U;
+            if (frame.request_id == pause_request_) {
+                pause_request_ = 0;
+                if (!failed_) {
+                    paused_ = !paused_;
+                    held_sample_.reset();
+                    next_probe_ = 0;
+                }
+            }
             status_ = request->second + (failed_ ? ": " + (message.empty() ? std::to_string(result) : message) : " accepted at " + timeLabel(when));
             if (frame.request_id == describe_id_) describe_id_ = 0U;
             if (request->second == "Stop" && failed_) stopping_ = false;
             outstanding_.erase(request);
             break;
         }
+        case MessageKind::cpu_state:
+        case MessageKind::peripheral_state:
+            receiveSample(frame, payload);
+            break;
         case MessageKind::gpio_state:
             if (gpio_request_ == 0U || frame.request_id != gpio_request_) { throw std::runtime_error("Unexpected GPIO_STATE"); }
             latest_time_ns_ = std::max(latest_time_ns_, payload.number(8));
@@ -532,11 +645,11 @@ private:
 
     void drawWorkspace(int x, int width, int height) {
         const int available = width - x - 16;
-        const int stride = std::min(144, available / 5);
-        constexpr std::array tabs{"Dashboard", "Trace", "CAN", "Signals", "Layout"};
+        constexpr std::array tabs{"Dashboard", "Trace", "CAN", "Signals", "Layout", "Inspect"};
+        const int stride = std::min(144, available / static_cast<int>(tabs.size()));
         for (std::size_t index = 0; index < tabs.size(); ++index) {
             const auto workspace = static_cast<Workspace>(index);
-            const auto label = std::to_string(index + 1) + "  " + tabs[index];
+            const auto label = std::to_string(index + 1) + (stride < 112 ? " " : "  ") + tabs[index];
             if (button(x + static_cast<int>(index) * stride, 55, stride - 5, label, true, foreground,
                        (workspace_ == workspace || (workspace_ == Workspace::dbc && workspace == Workspace::can))
                            ? ButtonStyle::selected : ButtonStyle::quiet) ||
@@ -547,11 +660,100 @@ private:
         }
         DrawLine(x, 89, x + available, 89, surface);
         if (workspace_ == Workspace::trace) drawEvents(x, width, height);
+        else if (workspace_ == Workspace::inspect) drawInspector(x, available, height);
         else if (workspace_ == Workspace::layout) drawLayout(x, available);
         else if (workspace_ == Workspace::dbc) drawDecoderSettings(x, available);
         else if (workspace_ == Workspace::can) drawCanPane(x, 96, available, height - 147, true);
         else if (workspace_ == Workspace::signals) drawSignals(x, 96, available, height - 147);
         else drawMonitor(x, 96, available, height - 146);
+    }
+
+    void drawInspector(int x, int width, int height) {
+        probe_.board = board_;
+        if (probe_ != shown_probe_) {
+            shown_probe_ = probe_;
+            samples_.clear();
+            held_sample_.reset();
+            probe_error_.clear();
+            selected_register_ = 0;
+            register_scroll_ = 0;
+            next_probe_ = 0;
+        }
+        if (tree_.picked_register) {
+            selected_register_ = *tree_.picked_register;
+            register_scroll_ = static_cast<float>(selected_register_);
+            tree_.picked_register.reset();
+        }
+        const auto& device = peripheralCatalog[probe_.device];
+        const auto title = probe_.cpu ? std::string{"CPU"} : std::string(device.name);
+        if (button(x, 96, 120, title + (controls_ ? "  ‹" : "  ›"), true, peach, ButtonStyle::quiet)) {
+            controls_ = !controls_;
+            input_focus_ = {};
+        }
+        const int right = x + width;
+        const bool ready = !samples_.empty();
+        if (button(right - 93, 96, 93, held_sample_ ? "Latest" : "Hold", ready, peach,
+                   held_sample_ ? ButtonStyle::selected : ButtonStyle::quiet)) {
+            if (held_sample_) held_sample_.reset();
+            else held_sample_ = samples_.size() - 1;
+        }
+        if (!ready) {
+            const auto message = !probe_error_.empty() ? probe_error_ : closed_ ? "Session ended" :
+                                 boards_.empty() ? "No board discovered" : "Waiting for first sample";
+            clippedText(message, x + 8, 155, width - 16, 14, muted);
+            return;
+        }
+        auto index = held_sample_.value_or(samples_.size() - 1);
+        std::array<std::uint64_t, 128> times;
+        std::array<unsigned, 128> changes;
+        for (std::size_t i = 0; i < samples_.size(); ++i) {
+            times[i] = samples_[i].cpu.time_ns;
+            changes[i] = samples_[i].changes;
+        }
+        if (const auto scrub = drawSampleStrip(x, height - 81, width, std::span(times).first(samples_.size()),
+                                               std::span(changes).first(samples_.size()), index, scrubbing_)) {
+            index = *scrub;
+            held_sample_ = index;
+        }
+        if (button(right - 263, 96, 75, "Earlier", index > 0, lavender, ButtonStyle::quiet)) held_sample_ = --index;
+        if (button(right - 184, 96, 82, "Later", index + 1 < samples_.size(), lavender, ButtonStyle::quiet)) {
+            held_sample_ = ++index;
+        }
+        const auto& sample = samples_[index];
+        const auto* previous = index ? &samples_[index - 1] : nullptr;
+        const auto timestamp = timeLabel(sample.cpu.time_ns);
+        clippedText((held_sample_ ? "HELD  " : "") + timestamp, x + 125, 104, width - 395, 13, muted);
+        if (probe_.cpu) {
+            const int view_height = width < 690 ? 424 : 389;
+            drawCpuView(x, 131, width, view_height, sample.cpu, previous ? &previous->cpu : nullptr);
+            drawPcHistory(x + 14, 131 + view_height, width - 28, height - 85, index);
+        } else {
+            const std::span<const std::uint32_t> before = previous ? std::span(previous->registers) :
+                                                                   std::span<const std::uint32_t>{};
+            drawPeripheralView(x, 131, width, height - 216, device, sample.registers, before,
+                               register_scroll_, selected_register_);
+        }
+    }
+
+    void drawPcHistory(int x, int top, int width, int bottom, std::size_t index) {
+        text("SAMPLED PC", x, top, 12, muted, true);
+        text("SIM TIME", x + 112, top, 12, muted, true);
+        text("FUNCTION", x + 258, top, 12, muted, true);
+        text("INSTRUCTIONS", x + width - 128, top, 12, muted, true);
+        const int rows = std::min(static_cast<int>(index + 1), (bottom - top - 20) / 21);
+        for (int row = 0; row < rows; ++row) {
+            const auto slot = index - static_cast<std::size_t>(row);
+            const auto& cpu = samples_[slot].cpu;
+            const int y = top + 20 + row * 21;
+            const auto bounds = rect(x, y, width, 20);
+            const bool hover = CheckCollisionPointRec(GetMousePosition(), bounds);
+            if (hover && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) held_sample_ = slot;
+            DrawRectangleRec(bounds, hover ? surface : row % 2 == 0 ? mantle : base);
+            text(cpu_detail::wordHex(cpu.regs[15]), x + 4, y + 4, 13, row ? lavender : peach, true);
+            clippedText(timeLabel(cpu.time_ns), x + 112, y + 4, 138, 13, muted);
+            clippedText(cpu.symbol.empty() ? "—" : cpu.symbol, x + 258, y + 4, width - 395, 13, foreground);
+            clippedText(cpu_detail::grouped(cpu.instructions), x + width - 128, y + 4, 128, 13, teal);
+        }
     }
 
     void configureDecoder(const std::string& bus, const std::string& file) {
@@ -1146,6 +1348,8 @@ private:
     fil::gui::CanDecoderPaths default_decoders_;
     bool hello_{false};
     bool stopping_{false};
+    bool paused_{false};
+    std::uint32_t pause_request_{0};
     bool closed_{false};
     bool failed_{false};
     bool dragging_{false};
@@ -1182,6 +1386,16 @@ private:
     unsigned signal_span_{3U};
     std::uint64_t latest_time_ns_{0U};
     std::uint32_t gpio_request_{0U};
+    DeviceTree tree_;
+    ProbeTarget probe_, shown_probe_, sent_probe_;
+    std::uint32_t probe_request_{};
+    double next_probe_{};
+    std::string probe_error_;
+    std::deque<ProbeSample> samples_;
+    std::optional<std::size_t> held_sample_;
+    bool scrubbing_{};
+    std::size_t selected_register_{};
+    float register_scroll_{};
     GpioTarget gpio_target_{};
     std::optional<GpioSnapshot> gpio_snapshot_;
     double next_gpio_poll_{0.0};

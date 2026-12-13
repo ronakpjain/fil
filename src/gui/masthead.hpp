@@ -20,6 +20,7 @@ namespace fil::gui::ui {
 
 struct MastheadActions {
     bool toggle = false;
+    bool pause = false;
     bool stop = false;
 };
 
@@ -153,7 +154,7 @@ inline void statePill(int x, int y, int height, const std::string& state, Color 
 // Draws the 38 px masthead band at y = 5. Fits every width >= 980; the network
 // block is scissored so long names never collide with the controls.
 inline MastheadActions drawMasthead(int width, const std::string& network, const std::string& state,
-                                    Color state_color, bool controls, bool active) {
+                                    Color state_color, bool controls, bool active, bool paused, bool pending) {
     using namespace masthead_detail;
 
     panel(8, 5, width - 16, 38);
@@ -161,7 +162,7 @@ inline MastheadActions drawMasthead(int width, const std::string& network, const
     // precise, instrument-panel highlight.
     DrawRectangleGradientH(9, 6, width - 18, 1, Fade(peach, 0.55F), Fade(teal, 0.02F));
 
-    waveformMark(18, 13, active);
+    waveformMark(18, 13, active && !paused);
     const float word_end = drawTracked("FIL", 55.0F, 11.0F, 18, 1.6F, foreground);
     DrawRectangle(static_cast<int>(word_end + 4.0F), 27, 3, 3, peach);
 
@@ -169,13 +170,14 @@ inline MastheadActions drawMasthead(int width, const std::string& network, const
     DrawLine(divider_x, 13, divider_x, 35, surface);
 
     const int right_edge = width - 14;
-    const std::string toggle_label = controls ? "Hide I/O" : "Show I/O";
+    const std::string toggle_label = controls ? "Hide sidebar" : "Show sidebar";
     const int toggle_width = 70 + textWidth(toggle_label, 12, true);
     const int stop_width = 25 + textWidth("Stop", 12, true) + 12;
     const int pill_width = 23 + textWidth(state, 11, true) + 12;
 
     const int stop_x = right_edge - stop_width;
-    const int pill_x = stop_x - 10 - pill_width;
+    const int pause_x = stop_x - 94;
+    const int pill_x = pause_x - 10 - pill_width;
     const int toggle_x = pill_x - 10 - toggle_width;
 
     // Network identity: an eyebrow plus the name in bold, with the board/bus
@@ -203,11 +205,13 @@ inline MastheadActions drawMasthead(int width, const std::string& network, const
         EndScissorMode();
     }
 
-    statePill(pill_x, 10, 27, state, state_color, active);
+    statePill(pill_x, 10, 27, state, state_color, active && !paused);
     const bool toggle = controlsToggle(toggle_x, 10, toggle_width, 27, toggle_label);
-    const bool stop = stopControl(stop_x, 10, stop_width, 27);
+    const bool pause = button(pause_x, 10, 86, paused ? "Resume" : "Pause", active && !pending,
+                              paused ? green : peach, ButtonStyle::primary, 27);
+    const bool stop = stopControl(stop_x, 10, stop_width, 27) && active;
 
-    return MastheadActions{toggle, stop};
+    return MastheadActions{toggle, pause, stop};
 }
 
 } // namespace fil::gui::ui
