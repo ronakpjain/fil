@@ -37,8 +37,26 @@ over the connection. Restart `fil serve` for another session.
 
 ## Controls
 
-Use **1–5** to switch workspaces and **I** to hide or restore the I/O controls
+Use **1–6** to switch workspaces and **I** to hide or restore the sidebar
 for a wider view. These shortcuts are inactive while editing a text field.
+
+- **Pause / Resume** (Space): Pause the entire simulated network at a control
+  boundary. Simulated time stays fixed while you inspect registers or change
+  inputs. Resume continues from that point. The status changes to **PAUSED**
+  when the server acknowledges the request.
+- **Inspect** (6): Select a board and choose the CPU or a peripheral from the
+  sidebar. Search by device or register name. The CPU view shows the sampled
+  program counter, stack pointer, link register, general registers and xPSR.
+  Select a row in **Sampled PC** to inspect an earlier sample. The function
+  name comes from the firmware ELF when symbols are available.
+  Peripheral values come from stored register state without triggering read
+  effects. Hardware-computed reads can differ from the stored value.
+  The inspector samples the selected target up to ten times per wall-clock
+  second. The timeline shows changes between the last 128 samples. Use **Hold**,
+  **Earlier**, **Later**, or drag along the timeline to review them. **Latest**
+  returns to live sampling. Reviewing samples does not rewind or stop the CPU.
+  Switching targets clears the sample history. Sampling can miss brief changes.
+  [CPU view](images/cpu-inspector.webp) · [Peripheral view](images/register-inspector.webp)
 
 - **Dashboard:** See live GPIO, ADC, and CAN panes alongside the input controls.
   Use **Layout** to show, hide, or reorder panes and switch between grid and
