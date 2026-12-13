@@ -422,6 +422,7 @@ struct GpioSnapshot {
 
 enum class Workspace { monitor, trace, can, signals, layout, dbc };
 constexpr std::array pane_titles{"GPIO", "ADC", "CAN"};
+constexpr std::array pane_colors{teal, lavender, peach};
 
 class Dashboard {
 public:
@@ -845,7 +846,7 @@ private:
         else if (workspace_ == Workspace::dbc) drawDecoderSettings(x, available);
         else if (workspace_ == Workspace::can) drawCanPane(x, 96, available, height - 147, true);
         else if (workspace_ == Workspace::signals) drawSignals(x, 96, available, height - 147);
-        else drawMonitor(x, available, height);
+        else drawMonitor(x, 96, available, height - 146);
     }
 
     void configureDecoder(const std::string& bus, const std::string& file) {
@@ -895,8 +896,9 @@ private:
     }
 
     void drawLayout(int x, int width) {
-        text("Workspace layout", x, 160, 20, foreground, true);
-        text("Choose which panes to show and set their order.", x, 192, 14, muted);
+        text("Workspace layout", x, 116, 20, foreground, true);
+        text("Choose which panes to show and set their order.", x, 148, 14, muted);
+        text("ARRANGEMENT", x, 199, 12, muted, true);
         if (button(x, 225, 111, "Grid", true, teal,
                    layout_.stacked ? ButtonStyle::quiet : ButtonStyle::selected)) {
             layout_.stacked = false;
@@ -912,8 +914,9 @@ private:
         for (std::size_t index = 0; index < layout_.order.size(); ++index) {
             auto& entry = layout_.order[index];
             const int y = 278 + static_cast<int>(index) * 52;
-            DrawRectangleRounded(rect(x, y, width, 46), 0.22F, 6, base);
-            text(pane_titles[static_cast<std::size_t>(entry.kind)], x + 14, y + 13, 17, foreground, true);
+            const auto kind = static_cast<std::size_t>(entry.kind);
+            DrawRectangleRounded(rect(x, y, width, 46), 0.22F, 6, mantle);
+            text(pane_titles[kind], x + 14, y + 13, 17, entry.visible ? pane_colors[kind] : overlay, true);
             if (button(x + width - 191, y + 6, 87, entry.visible ? "Shown" : "Hidden", true,
                        entry.visible ? green : muted)) {
                 entry.visible = !entry.visible;
@@ -923,21 +926,24 @@ private:
             const bool move_down = button(x + width - 48, y + 6, 37, "↓", index + 1U < layout_.order.size());
             if (move_up || move_down) { std::swap(entry, layout_.order[move_up ? index - 1U : index + 1U]); saveLayout(); break; }
         }
+        text("PREVIEW", x, 456, 12, muted, true);
+        if (button(x + width - 157, 447, 157, "Open dashboard", true, peach, ButtonStyle::quiet)) {
+            workspace_ = Workspace::monitor;
+        }
+        drawMonitor(x, 484, width, std::min(320, GetScreenHeight() - 546), true);
     }
 
-    void drawMonitor(int x, int width, int height) {
+    void drawMonitor(int x, int top, int width, int usable, bool preview = false) {
         std::array<PaneKind, 3> visible{};
         int count = 0;
         for (const auto& pane : layout_.order) { if (pane.visible) visible[static_cast<std::size_t>(count++)] = pane.kind; }
         if (count == 0) {
-            text("No panes shown", x + 14, 174, 18, foreground, true);
-            text("Open Layout to show GPIO, ADC, or CAN.", x + 14, 207, 14, muted);
+            text("No panes shown", x + 14, top + 78, 18, foreground, true);
+            if (!preview && button(x + 14, top + 111, 135, "Open layout", true, peach)) workspace_ = Workspace::layout;
             return;
         }
 
-        constexpr int top = 96;
         constexpr int gap = 6;
-        const int usable = height - 50 - top;
         const bool stacked = layout_.stacked || count == 1;
         for (int index = 0; index < count; ++index) {
             int left = x;
@@ -956,8 +962,19 @@ private:
                 left += column * (first_width + gap);
                 if (full) y += pane_height + gap;
             }
+            const auto pane = visible[static_cast<std::size_t>(index)];
+            if (preview) {
+                const auto kind = static_cast<std::size_t>(pane);
+                const auto color = pane_colors[kind];
+                const auto bounds = rect(left, y, pane_width, pane_height);
+                DrawRectangleRec(bounds, Fade(color, 0.09F));
+                DrawRectangleLinesEx(bounds, 1, Fade(color, 0.45F));
+                const int label_x = left + (pane_width - textWidth(pane_titles[kind], 15, true)) / 2;
+                text(pane_titles[kind], label_x, y + pane_height / 2 - 8, 15, color, true);
+                continue;
+            }
             panel(left, y, pane_width, pane_height);
-            switch (visible[static_cast<std::size_t>(index)]) {
+            switch (pane) {
             case PaneKind::gpio: drawGpioPane(left, y, pane_width, pane_height); break;
             case PaneKind::adc: drawAdcPane(left, y, pane_width, pane_height); break;
             case PaneKind::can: drawCanPane(left, y, pane_width, pane_height); break;
