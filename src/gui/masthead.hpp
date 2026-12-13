@@ -54,7 +54,7 @@ inline void waveMark(int x, int y, bool active) {
 // controls.
 inline void networkLine(int x, int limit, const std::string& value) {
     constexpr std::string_view separator{"  \xC2\xB7  "};
-    constexpr int size = 12;
+    constexpr int size = 14;
     constexpr int ink_y = 17;
     if (value.empty()) {
         text("no link", x, ink_y, size, overlay);
@@ -70,7 +70,7 @@ inline void networkLine(int x, int limit, const std::string& value) {
         const std::string segment = value.substr(start, end - start);
         if (!lead) {
             DrawCircleV({cursor + 4.0F, static_cast<float>(baseline)}, 1.4F, Fade(muted, 0.85F));
-            cursor += 12.0F;
+            cursor += 16.0F;
         }
         text(segment, static_cast<int>(cursor), ink_y, size, lead ? foreground : muted, lead);
         cursor += static_cast<float>(textWidth(segment, size, lead));
@@ -85,7 +85,7 @@ inline void networkLine(int x, int limit, const std::string& value) {
 // the caller's state color.
 inline void stateLabel(int x, const std::string& state, Color state_color) {
     DrawCircleV({static_cast<float>(x + 4), static_cast<float>(baseline)}, 3.0F, state_color);
-    text(state, x + 13, 17, 12, state_color, true);
+    text(state, x + 13, 17, 14, state_color, true);
 }
 
 } // namespace masthead_detail
@@ -113,7 +113,7 @@ inline MastheadActions drawMasthead(int width, const std::string& network, const
     const int stop_x = right_edge - stop_width;
     const int pause_x = stop_x - 94;
     constexpr int pause_width = 86;
-    const int state_x = pause_x - 16 - (14 + textWidth(state, 12, true));
+    const int state_x = pause_x - 16 - (14 + textWidth(state, 14, true));
     const int toggle_x = state_x - 14 - toggle_width;
 
     networkLine(network_x, toggle_x - 18, network);

@@ -180,7 +180,7 @@ inline void drawPeripheralView(int x, int y, int width, int height, const fil::c
             const int cell_x = lane_x + cell * lane_cell + (cell / 8) * lane_gap;
             const bool set = known && ((value >> bit) & 1U) != 0U;
             const bool hot = changed != 0U && ((changed >> bit) & 1U) != 0U;
-            Color bar = Fade(surface, 0.65F);
+            Color bar = is_selected || hovered ? mantle : Fade(surface, 0.65F);
             if (!known)
                 bar = Fade(surface, 0.35F);
             else if (hot)
@@ -244,7 +244,7 @@ inline void drawPeripheralView(int x, int y, int width, int height, const fil::c
     // number and its latched state. Changed cells invert to a solid peach plate.
     const int grid_top = inspector_top + 56;
     constexpr int cell_height = 22;
-    const int cell_width = std::min(38, (right - left - 8) / 16);
+    const int cell_width = (right - left) / 16;
     const int grid_width = cell_width * 16;
     const int grid_x = left + (right - left - grid_width) / 2;
     for (int row = 0; row < 2; ++row) {
@@ -259,7 +259,7 @@ inline void drawPeripheralView(int x, int y, int width, int height, const fil::c
             if (CheckCollisionPointRec(mouse, cell)) DrawRectangleLinesEx(cell, 1.0F, Fade(foreground, 0.35F));
 
             const Color ink = hot ? crust : set ? lavender : overlay;
-            text(std::to_string(bit), cell_x + 4, cell_y + 6, 10, ink, hot || set);
+            text(std::to_string(bit), cell_x + 4, cell_y + 5, 12, ink, hot || set);
             if (cell_width >= 30) {
                 const std::string state = !known ? "—" : set ? "1" : "0";
                 Color state_ink = Fade(overlay, 0.7F);
@@ -267,7 +267,7 @@ inline void drawPeripheralView(int x, int y, int width, int height, const fil::c
                     state_ink = crust;
                 else if (set)
                     state_ink = Fade(lavender, 0.8F);
-                text(state, cell_x + cell_width - 2 - textWidth(state, 10, hot), cell_y + 6, 10, state_ink, hot);
+                text(state, cell_x + cell_width - 6 - textWidth(state, 12, hot), cell_y + 5, 12, state_ink, hot);
             }
         }
     }

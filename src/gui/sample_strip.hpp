@@ -31,7 +31,7 @@ inline std::optional<std::size_t> drawSampleStrip(int x, int y, int width, std::
     constexpr int bar_top = 4;
     constexpr int baseline = 19;
     constexpr int footer = 20;
-    constexpr int text_size = 10;
+    constexpr int text_size = 12;
 
     if (width <= 0) {
         dragging = false;

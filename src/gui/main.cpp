@@ -207,7 +207,7 @@ private:
     void drawRail(int height) {
         panel(8, 48, rail_width, height - 88);
         if (workspace_ == Workspace::inspect) {
-            text("TARGET", 18, 62, 12, muted, true);
+            caption("Target", 18, 60, 17, muted);
             choices(79, 55, 250, boards_.empty() ? "No board" : boards_[board_], board_, boards_.size());
             const auto readValue = [&](std::size_t i) -> std::string {
                 if (samples_.empty() || shown_probe_.board != board_) return {};

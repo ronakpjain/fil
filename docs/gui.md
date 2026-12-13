@@ -63,8 +63,8 @@ for a wider view. These shortcuts are inactive while editing a text field.
   Use **Layout** to show, hide, or reorder panes and switch between grid and
   stacked layouts. The preview updates as you make changes. The choices are
   restored next time you open the console.
-- **GPIO pane:** Select a port to see its 16 pins. A lit LED means the effective
-  pin level is high; a small marker means it is externally driven. Click a pin
+- **GPIO pane:** Select a port to see its 16 pins. A teal dot means the effective
+  pin level is high; a peach ring means it is externally driven. Click a pin
   to select it for the GPIO controls and inspect its mode and latch. Port state
   is sampled about four times a second; use **Trace** for transitions between
   samples.
