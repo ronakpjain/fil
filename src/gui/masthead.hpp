@@ -16,8 +16,9 @@ namespace fil::gui::ui {
 
 struct MastheadActions {
     bool toggle = false;
+    bool step = false;
     bool pause = false;
-    bool stop = false;
+    bool reset = false;
 };
 
 namespace masthead_detail {
@@ -87,7 +88,7 @@ inline void stateLabel(int x, const std::string& state, Color state_color) {
 } // namespace masthead_detail
 
 inline MastheadActions drawMasthead(int width, const std::string& network, const std::string& state, Color state_color,
-                                    bool controls, bool active, bool paused, bool pending) {
+                                    bool controls, bool active, bool paused, bool can_reset) {
     using namespace masthead_detail;
 
     panel(8, bar_y, width - 16, bar_height);
@@ -101,13 +102,15 @@ inline MastheadActions drawMasthead(int width, const std::string& network, const
 
     const std::string toggle_label = controls ? "Hide sidebar" : "Show sidebar";
     const int toggle_width = 24 + textWidth(toggle_label, 13, true);
-    const int stop_width = 26 + textWidth("Stop", 13, true);
+    const int reset_width = 24 + textWidth("Reset", 13, true);
+    constexpr int pause_width = 86;
+    constexpr int step_width = 62;
 
     const int right_edge = width - 14;
-    const int stop_x = right_edge - stop_width;
-    const int pause_x = stop_x - 94;
-    constexpr int pause_width = 86;
-    const int state_x = pause_x - 12 - stateWidth(state);
+    const int reset_x = right_edge - reset_width;
+    const int pause_x = reset_x - 8 - pause_width;
+    const int step_x = pause_x - 8 - step_width;
+    const int state_x = step_x - 12 - stateWidth(state);
     const int divider_x = state_x - 12;
     const int toggle_x = divider_x - 12 - toggle_width;
 
@@ -117,11 +120,14 @@ inline MastheadActions drawMasthead(int width, const std::string& network, const
 
     const bool toggle =
         button(toggle_x, control_y, toggle_width, toggle_label, true, muted, ButtonStyle::quiet, control_height);
-    const bool pause = button(pause_x, control_y, pause_width, paused ? "Resume" : "Pause", active && !pending,
+    const bool step =
+        button(step_x, control_y, step_width, "Step", active, lavender, ButtonStyle::normal, control_height);
+    const bool pause = button(pause_x, control_y, pause_width, paused ? "Resume" : "Pause", active,
                               paused ? green : peach, ButtonStyle::primary, control_height);
-    const bool stop = button(stop_x, control_y, stop_width, "Stop", active, red, ButtonStyle::primary, control_height);
+    const bool reset =
+        button(reset_x, control_y, reset_width, "Reset", can_reset, red, ButtonStyle::primary, control_height);
 
-    return MastheadActions{toggle, pause, stop};
+    return MastheadActions{toggle, step, pause, reset};
 }
 
 } // namespace fil::gui::ui

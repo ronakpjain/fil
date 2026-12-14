@@ -1,8 +1,8 @@
 #include "annotations.hpp"
 #include "can_decoders.hpp"
 #include "can_log.hpp"
-#include "connection.hpp"
 #include "cpu_view.hpp"
+#include "cpu_viz.hpp"
 #include "csv.hpp"
 #include "device_tree.hpp"
 #include "masthead.hpp"
@@ -12,6 +12,7 @@
 #include "sample_strip.hpp"
 #include "signal_empty.hpp"
 #include "signal_plot.hpp"
+#include "sim_engine.hpp"
 #include "trace_search.hpp"
 #include "widgets.hpp"
 
@@ -26,9 +27,9 @@
 #include <cmath>
 #include <cstdint>
 #include <deque>
+#include <filesystem>
 #include <iostream>
 #include <limits>
-#include <map>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -38,17 +39,16 @@
 using namespace fil::gui::ui;
 
 namespace {
-using fil::cli::network_protocol::Frame;
-using fil::cli::network_protocol::MessageKind;
-using fil::gui::Connection;
 using fil::gui::AnnotationKey;
 using fil::gui::PaneKind;
 using fil::gui::PaneLayout;
+using fil::gui::SimEngine;
+using fil::gui::SimSpeed;
 
 constexpr int rail_width = 332;
 
 Font loadUiFont(const char* filename) {
-    std::vector<int> codepoints{0xf011, 0xf120, 0xf12d, 0xf1de};
+    std::vector<int> codepoints{0xf011, 0xf120, 0xf12d, 0xf1de, 0x25b8};
     // Latin, Greek, Cyrillic, and UI punctuation (including arrows and units).
     for (const auto& [first, last] : std::array{
              std::pair{32, 591}, std::pair{0x0370, 0x052f}, std::pair{0x2000, 0x2070}, std::pair{0x2190, 0x2199}}) {
@@ -58,53 +58,6 @@ Font loadUiFont(const char* filename) {
     const Font font = LoadFontEx(path.c_str(), 28, codepoints.data(), static_cast<int>(codepoints.size()));
     SetTextureFilter(font.texture, TEXTURE_FILTER_BILINEAR);
     return font;
-}
-
-class Payload {
-public:
-    explicit Payload(std::span<const std::uint8_t> bytes) : bytes_(bytes) {}
-
-    std::uint64_t number(std::size_t size) {
-        const auto bytes = take(size);
-        std::uint64_t value = 0U;
-        for (std::size_t index = 0U; index < size; ++index) { value |= static_cast<std::uint64_t>(bytes[index]) << (index * 8U); }
-        return value;
-    }
-
-    std::string text() {
-        const auto length = number(2);
-        const auto bytes = take(static_cast<std::size_t>(length));
-        return {bytes.begin(), bytes.end()};
-    }
-
-    std::vector<std::string> names() {
-        const auto count = number(4);
-        if (count > bytes_.size() / 2U) throw std::runtime_error("Invalid target count");
-        std::vector<std::string> result;
-        for (std::uint64_t index = 0; index < count; ++index) result.push_back(text());
-        return result;
-    }
-
-    void finish() const { if (!bytes_.empty()) throw std::runtime_error("Unexpected bytes in server payload"); }
-
-private:
-    std::span<const std::uint8_t> take(std::size_t count) {
-        if (count > bytes_.size()) throw std::runtime_error("Truncated server payload");
-        const auto result = bytes_.first(count);
-        bytes_ = bytes_.subspan(count);
-        return result;
-    }
-
-    std::span<const std::uint8_t> bytes_;
-};
-
-void appendNumber(std::vector<std::uint8_t>& payload, std::uint32_t value, std::size_t size) {
-    for (std::size_t index = 0; index < size; ++index) { payload.push_back(static_cast<std::uint8_t>(value & 0xffU)); value >>= 8U; }
-}
-
-void appendText(std::vector<std::uint8_t>& payload, const std::string& value) {
-    appendNumber(payload, static_cast<std::uint32_t>(value.size()), 2);
-    payload.insert(payload.end(), value.begin(), value.end());
 }
 
 std::string timeLabel(std::uint64_t ns) { return cpu_detail::grouped(ns / 1000U) + " µs"; }
@@ -137,7 +90,7 @@ struct GpioSnapshot {
     std::uint16_t external;
 };
 
-enum class Workspace { monitor, trace, can, signals, layout, inspect, dbc };
+enum class Workspace { cpus, monitor, trace, can, signals, inspect, layout, dbc };
 using fil::cli::detail::peripheralCatalog;
 
 struct ProbeTarget {
@@ -147,84 +100,257 @@ struct ProbeTarget {
     bool operator==(const ProbeTarget&) const = default;
 };
 
-struct ProbeSample {
-    CpuSnapshot cpu{};
+struct PeripheralSample {
+    std::uint64_t time_ns{};
     std::vector<std::uint32_t> registers;
     unsigned changes{};
 };
+
 constexpr std::array pane_titles{"GPIO", "ADC", "CAN"};
 constexpr std::array pane_colors{teal, lavender, peach};
 
+CpuSnapshot toLegacyCpuSnapshot(const fil::gui::FullCpuSnapshot& full) {
+    return CpuSnapshot{full.time_ns, full.instructions, full.regs, full.xpsr, full.halted, full.symbol};
+}
+
 class Dashboard {
 public:
-    Dashboard(Connection& connection, fil::gui::CanDecoderPaths default_decoders) : connection_(connection), default_decoders_(std::move(default_decoders)) {}
+    Dashboard(SimEngine& engine, fil::gui::CanDecoderPaths default_decoders)
+        : engine_(engine), default_decoders_(std::move(default_decoders)) {}
 
-    void update() {
-        if (closed_) return;
+    void onEngineLoaded() {
+        network_name_ = engine_.networkName();
+        const auto boards = engine_.boards().size();
+        const auto buses = engine_.buses().size();
+        network_ = network_name_ + "  ·  " + std::to_string(boards) +
+                   (boards == 1U ? " CPU  ·  " : " CPUs  ·  ") + std::to_string(buses) +
+                   (buses == 1U ? " CAN bus" : " CAN buses");
+        if (board_ >= boards) board_ = 0U;
+        if (bus_ >= buses) bus_ = 0U;
+        latest_time_ns_ = engine_.simTimeNs();
+        status_ = "Running in-process (" + engine_.configPath().filename().string() + ")";
+        failed_ = false;
         try {
-            pollGpio();
-            pollInspector();
-            const bool connected = connection_.update([this](const Frame& frame) { receive(frame); });
-            if (!connected && !closed_) { closed_ = true; status_ = "Connection closed before END"; failed_ = true; }
-        } catch (const std::exception& error) { closed_ = true; status_ = error.what(); failed_ = true; }
-        if (closed_) connection_.close();
+            decoders_.restore(network_name_, default_decoders_);
+        } catch (const std::exception& error) {
+            status_ = error.what();
+            failed_ = true;
+        }
+        refreshDirectSnapshots();
     }
 
-    void draw() {
-        const int width = GetScreenWidth();
-        const int height = GetScreenHeight();
+    void observeTrace(const fil::sim::TraceRecord& record) {
+        Event event{record.time_ns, record.sequence, record.source, record.type, {}, {}};
+        latest_time_ns_ = std::max(latest_time_ns_, event.time_ns);
+        fil::gui::TraceFields monitor_fields;
+        const bool monitor_event = event.type == "adc_sample" || event.type == "can_tx" || event.type == "can_rx";
+        for (const auto& [key, value] : record.fields) {
+            if ((event.type == "adc_sample" && key == "channel") ||
+                ((event.type == "gpio_input" || event.type == "gpio_output") && key == "pin")) {
+                event.annotation = AnnotationKey{network_name_, event.source, value};
+            }
+            if (!event.fields.empty()) event.fields += "  ";
+            event.fields += key + "=" + value;
+            if (monitor_event) monitor_fields.emplace_back(key, value);
+        }
+        if (monitor_event) {
+            if (const auto* logged = history_.observe(event.time_ns, event.sequence, event.source, event.type,
+                                                      monitor_fields);
+                logged != nullptr && !signal_plots_.empty()) {
+                if (const auto* decoder = decoders_.database(logged->bus)) {
+                    for (auto& plot : signal_plots_) plot.observe(*logged, *decoder);
+                }
+            }
+            if (event.type == "adc_sample" && !adc_chosen_ && !engine_.boards().empty() &&
+                event.source == engine_.boards()[board_] + "." + adcName() && event.annotation) {
+                const auto channel = fil::config::parseUnsigned((*event.annotation)[2]);
+                if (channel && channel.value() < 20U) {
+                    channel_ = static_cast<std::size_t>(channel.value());
+                    adc_chosen_ = true;
+                }
+            }
+        }
+        if (events_.size() == 512U) events_.pop_front();
+        if (!held_trace_ && scroll_ >= 1.0F && matchesFilter(event)) scroll_ += 1.0F;
+        events_.push_back(std::move(event));
+    }
+
+    void update(double dt_seconds) {
+        engine_.tick(dt_seconds);
+        latest_time_ns_ = std::max(latest_time_ns_, engine_.simTimeNs());
+        if (engine_.ended() && !reported_end_) {
+            reported_end_ = true;
+            failed_ = engine_.failed();
+            status_ = engine_.endMessage().empty() ? "Simulation ended" : engine_.endMessage();
+        }
+        refreshDirectSnapshots();
+    }
+
+    void resetSimulation() {
+        events_.clear();
+        held_trace_.reset();
+        selected_.reset();
+        history_ = {};
+        inspected_can_.reset();
+        held_can_log_.reset();
+        signal_plots_.clear();
+        periph_samples_.clear();
+        held_sample_.reset();
+        cpu_viz_.held_sample.reset();
+        reported_end_ = false;
+        const auto res = engine_.reset();
+        if (!res) {
+            status_ = fil::formatError(res.error());
+            failed_ = true;
+            return;
+        }
+        onEngineLoaded();
+        status_ = "Simulation reset";
+        failed_ = false;
+    }
+
+    void setWorkspace(Workspace ws) { workspace_ = ws; }
+    void setCpuSubView(CpuSubView sv) { cpu_viz_.subview = sv; }
+    void setBoard(std::size_t idx) {
+        if (idx < engine_.boards().size()) board_ = idx;
+    }
+
+    void draw() { drawAt(GetScreenWidth(), GetScreenHeight()); }
+
+    void drawAt(int width, int height) {
         ClearBackground(mantle);
-        const std::string state = closed_ ? (failed_ ? "ERROR" : "ENDED")
-                                         : stopping_ ? "STOPPING" : paused_ ? "PAUSED" : hello_ ? "LIVE" : "CONNECTING";
-        const Color state_color = closed_ ? (failed_ ? red : overlay) : stopping_ || !hello_ || paused_ ? peach : green;
-        const auto actions = drawMasthead(width, network_, state, state_color, controls_, active(), paused_,
-                                          pause_request_ != 0U);
+        const bool alive = engine_.loaded() && !engine_.ended();
+        const std::string state = engine_.ended() ? (engine_.failed() ? "ERROR" : "ENDED")
+                                                  : engine_.paused() ? "PAUSED" : "LIVE";
+        const Color state_color = engine_.ended() ? (engine_.failed() ? red : overlay)
+                                                  : engine_.paused() ? peach : green;
+        const auto actions =
+            drawMasthead(width, network_, state, state_color, controls_, alive, engine_.paused(), engine_.loaded());
         if (actions.toggle || (input_focus_.field == TextField::none && IsKeyPressed(KEY_I))) {
             controls_ = !controls_;
             input_focus_ = {};
             dragging_ = false;
         }
-        const bool shortcut = active() && !pause_request_ && input_focus_.field == TextField::none &&
-                              IsKeyPressed(KEY_SPACE);
-        if ((actions.pause || shortcut) &&
-            request(paused_ ? MessageKind::resume : MessageKind::pause, paused_ ? "Resume" : "Pause")) {
-            pause_request_ = request_id_;
+        const bool free_keys = input_focus_.field == TextField::none;
+        if (alive && (actions.pause || (free_keys && IsKeyPressed(KEY_SPACE)))) {
+            engine_.setPaused(!engine_.paused());
+            if (!engine_.paused()) {
+                cpu_viz_.held_sample.reset();
+                held_sample_.reset();
+            } else {
+                engine_.sampleAllBoards();
+            }
+            status_ = engine_.paused() ? "Paused at " + timeLabel(engine_.simTimeNs()) : "Resumed";
+            failed_ = false;
         }
-        if (actions.stop) stopping_ = request(MessageKind::stop, "Stop");
+        if (alive && (actions.step || (free_keys && IsKeyPressed(KEY_S)))) {
+            const bool coarse = IsKeyDown(KEY_LEFT_SHIFT) || IsKeyDown(KEY_RIGHT_SHIFT);
+            const std::uint64_t n = coarse ? 100U : 1U;
+            engine_.stepInstructions(n, board_);
+            cpu_viz_.held_sample.reset();
+            held_sample_.reset();
+            refreshDirectSnapshots();
+            status_ = "Stepped " + std::to_string(n) + (n == 1U ? " instruction" : " instructions") + " on " +
+                      (board_ < engine_.boards().size() ? engine_.boards()[board_] : "CPU");
+            failed_ = false;
+        }
+        if (engine_.loaded() && (actions.reset || (free_keys && IsKeyPressed(KEY_R)))) {
+            resetSimulation();
+        }
+
         if (controls_) drawRail(height);
         const int left = controls_ ? rail_width + 16 : 8;
         panel(left, 48, width - left - 8, height - 88);
         drawWorkspace(left + 8, width, height);
+
         panel(8, height - 34, width - 16, 30, base);
         DrawCircle(20, height - 19, 3, failed_ ? red : teal);
-        const auto clock = hello_ ? "SIM  " + timeLabel(latest_time_ns_) : std::string{};
+        const auto clock = "SIM  " + timeLabel(latest_time_ns_);
         const int clock_x = width - 20 - textWidth(clock, 13, true);
         int status_limit = clock_x - 24;
-        if (hello_) {
-            const char* hints = "1–6 Tabs    / Search    H Hold    Space Pause";
-            const int hint_w = captionWidth(hints, 14);
-            const int hint_x = clock_x - 26 - hint_w;
-            if (hint_x > 32 + textWidth(status_, 13) + 28) {
-                caption(hints, hint_x, height - 26, 14, Fade(overlay, 0.78F));
-                DrawLine(clock_x - 13, height - 26, clock_x - 13, height - 12, surface);
-                status_limit = hint_x - 18;
-            }
+        const char* hints = "1–6 Tabs   Space Pause   S Step   R Reset   H Hold";
+        const int hint_w = captionWidth(hints, 14);
+        const int hint_x = clock_x - 26 - hint_w;
+        if (hint_x > 32 + textWidth(status_, 13) + 28) {
+            caption(hints, hint_x, height - 26, 14, Fade(overlay, 0.78F));
+            DrawLine(clock_x - 13, height - 26, clock_x - 13, height - 12, surface);
+            status_limit = hint_x - 18;
         }
         clippedText(status_, 32, height - 26, std::max(0, status_limit - 32), 13, failed_ ? red : foreground);
         text(clock, clock_x, height - 26, 13, teal, true);
     }
 
 private:
+    void refreshDirectSnapshots() {
+        if (!engine_.loaded() || engine_.boards().empty()) return;
+        // Direct GPIO read (zero latency, side-effect-free).
+        if (const auto gpio = engine_.readGpio(board_, port_)) {
+            gpio_snapshot_ = GpioSnapshot{{board_, port_}, gpio->modes, gpio->levels, gpio->outputs, gpio->external};
+        }
+        // Sample active peripheral on Inspect tab when time advances or first load.
+        if (workspace_ == Workspace::inspect && !probe_.cpu && !held_sample_) {
+            const std::uint64_t now = engine_.simTimeNs();
+            if (periph_samples_.empty() || periph_samples_.back().time_ns != now) {
+                auto regs = engine_.readPeripheral(probe_.board, probe_.device);
+                unsigned changes = 0U;
+                if (!periph_samples_.empty() && periph_samples_.back().registers.size() == regs.size()) {
+                    for (std::size_t i = 0U; i < regs.size(); ++i) {
+                        changes += regs[i] != periph_samples_.back().registers[i] ? 1U : 0U;
+                    }
+                }
+                if (periph_samples_.size() == 128U) periph_samples_.pop_front();
+                periph_samples_.push_back(PeripheralSample{now, std::move(regs), changes});
+            }
+        }
+    }
+
     void drawRail(int height) {
         panel(8, 48, rail_width, height - 88);
+        if (workspace_ == Workspace::cpus) {
+            const auto act = drawCpuFleetRail(8, 48, rail_width, height - 88, engine_, board_, cpu_viz_.fleet_scroll);
+            if (act.set_speed) {
+                engine_.setSpeed(*act.set_speed);
+                if (engine_.paused()) engine_.setPaused(false);
+            }
+            if (act.step_instructions > 0U) {
+                engine_.stepInstructions(act.step_instructions, board_);
+                cpu_viz_.held_sample.reset();
+                refreshDirectSnapshots();
+                status_ = "Stepped " + std::to_string(act.step_instructions) +
+                          (act.step_instructions == 1U ? " instruction" : " instructions");
+                failed_ = false;
+            }
+            if (act.step_time_ns > 0U) {
+                engine_.stepTimeNs(act.step_time_ns);
+                cpu_viz_.held_sample.reset();
+                refreshDirectSnapshots();
+                status_ = "Advanced " + timeLabel(act.step_time_ns);
+                failed_ = false;
+            }
+            if (act.reset) resetSimulation();
+            if (act.selected_changed) {
+                cpu_viz_.held_sample.reset();
+                held_sample_.reset();
+                refreshDirectSnapshots();
+            }
+            return;
+        }
         if (workspace_ == Workspace::inspect) {
+            const auto& boards = engine_.boards();
             caption("Target", 18, 60, 17, muted);
-            choices(79, 55, 250, boards_.empty() ? "No board" : boards_[board_], board_, boards_.size());
+            choices(79, 55, 250, boards.empty() ? "No board" : boards[board_], board_, boards.size());
             const auto readValue = [&](std::size_t i) -> std::string {
-                if (samples_.empty() || shown_probe_.board != board_) return {};
-                const auto& sample = samples_[held_sample_.value_or(samples_.size() - 1)];
-                if (shown_probe_.cpu) return cpu_detail::wordHex(i == 16 ? sample.cpu.xpsr : sample.cpu.regs[i]);
-                return peripheral_detail::hexWord(sample.registers[i], 8);
+                if (shown_probe_.board != board_) return {};
+                if (shown_probe_.cpu) {
+                    const auto& hist = engine_.cpuHistory(board_);
+                    if (hist.empty()) return {};
+                    const auto& sample = hist[std::min(held_sample_.value_or(hist.size() - 1U), hist.size() - 1U)];
+                    return cpu_detail::wordHex(i == 16U ? sample.xpsr : sample.regs[i]);
+                }
+                if (periph_samples_.empty()) return {};
+                const auto& sample = periph_samples_[std::min(held_sample_.value_or(periph_samples_.size() - 1U),
+                                                              periph_samples_.size() - 1U)];
+                return i < sample.registers.size() ? peripheral_detail::hexWord(sample.registers[i], 8) : std::string{};
             };
             const std::optional<std::size_t> active_reg =
                 !probe_.cpu ? std::optional<std::size_t>{selected_register_} : std::nullopt;
@@ -245,232 +371,18 @@ private:
         drawControlSummary();
     }
 
-    bool active() const { return hello_ && !closed_ && !stopping_; }
-
-    std::uint32_t nextRequestId() {
-        do { ++request_id_; }
-        while (!request_id_ || request_id_ == gpio_request_ || request_id_ == probe_request_ ||
-               outstanding_.contains(request_id_));
-        return request_id_;
-    }
-
+    bool active() const { return engine_.loaded() && !engine_.ended(); }
     std::string portName() const { return std::string("GPIO") + "ABCDEFG"[port_]; }
     std::string adcName() const { return "ADC" + std::to_string(adc_ + 1U); }
-
-    void pollInspector() {
-        if (!active() || boards_.empty() || workspace_ != Workspace::inspect || probe_request_ ||
-            pause_request_ || held_sample_ || !probe_error_.empty() || GetTime() < next_probe_) return;
-        if (paused_ && !samples_.empty() && samples_.back().cpu.time_ns == latest_time_ns_) return;
-        std::vector<std::uint8_t> payload;
-        appendText(payload, boards_[probe_.board]);
-        if (!probe_.cpu) appendText(payload, std::string(peripheralCatalog[probe_.device].name));
-        sent_probe_ = probe_;
-        probe_request_ = nextRequestId();
-        connection_.send({probe_.cpu ? MessageKind::cpu_read : MessageKind::peripheral_read,
-                          probe_request_, std::move(payload)});
-        next_probe_ = GetTime() + 0.1;
-    }
-
-    void receiveSample(const Frame& frame, Payload& payload) {
-        if (!probe_request_ || frame.request_id != probe_request_ ||
-            sent_probe_.cpu != (frame.kind == MessageKind::cpu_state)) {
-            throw std::runtime_error("Unexpected inspector sample");
-        }
-        probe_request_ = 0;
-        ProbeSample sample;
-        auto& cpu = sample.cpu;
-        cpu.time_ns = payload.number(8);
-        latest_time_ns_ = std::max(latest_time_ns_, cpu.time_ns);
-        if (sent_probe_.cpu) {
-            cpu.instructions = payload.number(8);
-            for (auto& reg : cpu.regs) reg = static_cast<std::uint32_t>(payload.number(4));
-            cpu.xpsr = static_cast<std::uint32_t>(payload.number(4));
-            cpu.halted = payload.number(1) != 0;
-            cpu.symbol = payload.text();
-        } else {
-            const auto count = payload.number(2);
-            const auto registers = peripheralCatalog[sent_probe_.device].registers;
-            if (count != registers.size()) throw std::runtime_error("Peripheral register count mismatch");
-            for (const auto& reg : registers) {
-                if (payload.number(4) != reg.offset) throw std::runtime_error("Peripheral offset mismatch");
-                sample.registers.push_back(static_cast<std::uint32_t>(payload.number(4)));
-            }
-        }
-        if (sent_probe_ != probe_ || held_sample_) return;
-        if (!samples_.empty()) {
-            const auto& before = samples_.back();
-            const auto countChanges = [&](const auto& now, const auto& previous) {
-                for (std::size_t i = 0; i < now.size(); ++i) sample.changes += now[i] != previous[i];
-            };
-            if (probe_.cpu) countChanges(cpu.regs, before.cpu.regs);
-            else countChanges(sample.registers, before.registers);
-        }
-        if (samples_.size() == 128) samples_.pop_front();
-        samples_.push_back(std::move(sample));
-    }
-
-    void pollGpio() {
-        const auto target = GpioTarget{board_, port_};
-        const auto now = GetTime();
-        if (!active() || boards_.empty() || gpio_unavailable_ || gpio_request_ != 0U || workspace_ != Workspace::monitor || !layout_.shows(PaneKind::gpio)
-            || (gpio_snapshot_ && gpio_snapshot_->target == target && now < next_gpio_poll_)) return;
-
-        std::vector<std::uint8_t> payload;
-        appendText(payload, boards_[board_]);
-        appendText(payload, portName());
-        const auto id = nextRequestId();
-        connection_.send(Frame{MessageKind::gpio_read, id, std::move(payload)});
-        gpio_request_ = id;
-        gpio_target_ = target;
-        next_gpio_poll_ = now + 0.25;
-    }
-
-    bool request(MessageKind kind, std::string label, std::vector<std::uint8_t> payload = {}) {
-        try {
-            if (outstanding_.size() >= 64U) throw std::runtime_error("Waiting for server replies");
-            const auto id = nextRequestId();
-            connection_.send(Frame{kind, id, std::move(payload)});
-            status_ = label + " sent; waiting for server";
-            failed_ = false;
-            outstanding_.emplace(id, std::move(label));
-            return true;
-        } catch (const std::exception& error) { status_ = error.what(); failed_ = true; return false; }
-    }
-
-    void receive(const Frame& frame) {
-        Payload payload(frame.payload);
-        switch (frame.kind) {
-        case MessageKind::hello: {
-            if (hello_ || frame.request_id != 0U) throw std::runtime_error("Unexpected HELLO");
-            network_name_ = payload.text();
-            const auto boards = payload.number(4);
-            const auto buses = payload.number(4);
-            network_ = network_name_ + "  ·  " + std::to_string(boards)
-                + (boards == 1U ? " board  ·  " : " boards  ·  ") + std::to_string(buses)
-                + (buses == 1U ? " CAN bus" : " CAN buses");
-            hello_ = true;
-            if (request(MessageKind::describe, "Discover targets")) describe_id_ = request_id_;
-            break;
-        }
-        case MessageKind::targets:
-            if (describe_id_ == 0U || frame.request_id != describe_id_) { throw std::runtime_error("Unexpected TARGETS"); }
-            boards_ = payload.names();
-            buses_ = payload.names();
-            outstanding_.erase(describe_id_);
-            describe_id_ = 0U;
-            status_ = "Connected";
-            try {
-                decoders_.restore(network_name_, std::move(default_decoders_));
-            } catch (const std::exception& error) { status_ = error.what(); failed_ = true; }
-            break;
-        case MessageKind::reply: {
-            const auto result = payload.number(2);
-            const auto when = payload.number(8);
-            latest_time_ns_ = std::max(latest_time_ns_, when);
-            const auto message = payload.text();
-            if (probe_request_ && frame.request_id == probe_request_) {
-                probe_request_ = 0;
-                if (sent_probe_ == probe_) {
-                    probe_error_ = result == 3 ? "Inspector unsupported. Update fil serve." : message;
-                    if (probe_error_.empty()) probe_error_ = "Snapshot unavailable";
-                }
-                break;
-            }
-            if (frame.request_id == gpio_request_ && gpio_request_ != 0U) { gpio_request_ = 0U; gpio_unavailable_ = true; break; }
-            const auto request = outstanding_.find(frame.request_id);
-            if (request == outstanding_.end()) throw std::runtime_error("Unexpected REPLY");
-            failed_ = result != 0U;
-            if (frame.request_id == pause_request_) {
-                pause_request_ = 0;
-                if (!failed_) {
-                    paused_ = !paused_;
-                    held_sample_.reset();
-                    next_probe_ = 0;
-                }
-            }
-            status_ = request->second + (failed_ ? ": " + (message.empty() ? std::to_string(result) : message) : " accepted at " + timeLabel(when));
-            if (frame.request_id == describe_id_) describe_id_ = 0U;
-            if (request->second == "Stop" && failed_) stopping_ = false;
-            outstanding_.erase(request);
-            break;
-        }
-        case MessageKind::cpu_state:
-        case MessageKind::peripheral_state:
-            receiveSample(frame, payload);
-            break;
-        case MessageKind::gpio_state:
-            if (gpio_request_ == 0U || frame.request_id != gpio_request_) { throw std::runtime_error("Unexpected GPIO_STATE"); }
-            latest_time_ns_ = std::max(latest_time_ns_, payload.number(8));
-            gpio_snapshot_ = GpioSnapshot{
-                gpio_target_, static_cast<std::uint32_t>(payload.number(4)),
-                static_cast<std::uint16_t>(payload.number(2)),
-                static_cast<std::uint16_t>(payload.number(2)),
-                static_cast<std::uint16_t>(payload.number(2))
-            };
-            gpio_request_ = 0U;
-            break;
-        case MessageKind::trace: {
-            Event event{payload.number(8), payload.number(8), payload.text(), payload.text(), {}, {}};
-            latest_time_ns_ = std::max(latest_time_ns_, event.time_ns);
-            fil::gui::TraceFields monitor_fields;
-            const bool monitor_event = event.type == "adc_sample" || event.type == "can_tx" || event.type == "can_rx";
-            const auto count = payload.number(2);
-            for (std::uint64_t index = 0; index < count; ++index) {
-                const auto key = payload.text();
-                const auto value = payload.text();
-                if ((event.type == "adc_sample" && key == "channel") || ((event.type == "gpio_input" || event.type == "gpio_output") && key == "pin")) {
-                    event.annotation = AnnotationKey{network_name_, event.source, value};
-                }
-                if (!event.fields.empty()) event.fields += "  ";
-                event.fields += key + "=" + value;
-                if (monitor_event) monitor_fields.emplace_back(key, value);
-            }
-            if (monitor_event) {
-                if (const auto* logged = history_.observe(
-                        event.time_ns, event.sequence, event.source, event.type, monitor_fields);
-                    logged != nullptr && !signal_plots_.empty()) {
-                    if (const auto* decoder = decoders_.database(logged->bus)) {
-                        for (auto& plot : signal_plots_) plot.observe(*logged, *decoder);
-                    }
-                }
-                if (event.type == "adc_sample" && !adc_chosen_ && !boards_.empty() && event.source == boards_[board_] + "." + adcName() && event.annotation) {
-                    const auto channel = fil::config::parseUnsigned((*event.annotation)[2]);
-                    if (channel && channel.value() < 20U) { channel_ = static_cast<std::size_t>(channel.value()); adc_chosen_ = true; }
-                }
-            }
-            if (events_.size() == 512U) events_.pop_front();
-            if (!held_trace_ && scroll_ >= 1.0F && matchesFilter(event)) scroll_ += 1.0F;
-            events_.push_back(std::move(event));
-            break;
-        }
-        case MessageKind::end: {
-            constexpr std::array reasons{"Stopped by client", "Input closed", "Duration reached",
-                                         "All boards stopped", "Runtime failure"};
-            const auto when = payload.number(8);
-            latest_time_ns_ = std::max(latest_time_ns_, when);
-            const auto reason = payload.number(1);
-            const auto code = payload.number(1);
-            const auto message = payload.text();
-            closed_ = true;
-            failed_ = code != 0U;
-            status_ = reason < reasons.size() ? reasons[reason] : "Session ended";
-            status_ += " at " + timeLabel(when);
-            if (!message.empty()) status_ += "  " + message;
-            break;
-        }
-        default:
-            throw std::runtime_error("Unexpected message from server");
-        }
-        payload.finish();
-    }
 
     void drawInputs() {
         constexpr int x = 18;
         constexpr int width = 311;
-        const bool have_board = !boards_.empty();
-        const std::string board = have_board ? boards_[board_] : "No board discovered";
+        const auto& boards = engine_.boards();
+        const bool have_board = !boards.empty();
+        const std::string board = have_board ? boards[board_] : "No board discovered";
         caption("Board", x, 130, 17, muted);
-        choices(x + 62, 125, width - 62, board, board_, boards_.size());
+        choices(x + 62, 125, width - 62, board, board_, boards.size());
 
         DrawRectangle(x, 166, width, 1, surface);
         caption("Analog input", x, 174, 18, lavender);
@@ -486,7 +398,7 @@ private:
         constexpr int track_inset = 6;
         const int track_w = width - track_inset * 2;
         const auto mouse = GetMousePosition();
-        if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && CheckCollisionPointRec(mouse, slider)) { dragging_ = true; }
+        if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && CheckCollisionPointRec(mouse, slider)) dragging_ = true;
         if (IsMouseButtonUp(MOUSE_BUTTON_LEFT)) dragging_ = false;
         if (dragging_) {
             const float fraction =
@@ -528,18 +440,18 @@ private:
             adc_count_ = std::to_string(value);
         }
         const bool can_apply = active() && have_board && valid_count;
-        if (button(x + 94, 285, 217, "Apply ADC input", can_apply, lavender, ButtonStyle::primary)
-            || (can_apply && input_focus_.field == TextField::adc_count && enterPressed())) {
-            std::vector<std::uint8_t> payload;
-            appendText(payload, boards_[board_]);
-            appendText(payload, adc);
-            appendNumber(payload, static_cast<std::uint32_t>(channel_), 1);
-            appendNumber(payload, value, 2);
-            request(MessageKind::adc_set, adc + " channel " + std::to_string(channel_)
-                + " = " + std::to_string(value), std::move(payload));
+        if (button(x + 94, 285, 217, "Apply ADC input", can_apply, lavender, ButtonStyle::primary) ||
+            (can_apply && input_focus_.field == TextField::adc_count && enterPressed())) {
+            const auto res = engine_.setAdc(board_, adc_, static_cast<std::uint8_t>(channel_),
+                                            static_cast<std::uint16_t>(value));
+            failed_ = !res;
+            status_ = res ? (adc + " channel " + std::to_string(channel_) + " = " + std::to_string(value))
+                          : fil::formatError(res.error());
         }
 
-        if (have_board) { drawAnnotation(x, 321, TextField::adc_label, adc_label_, boards_[board_] + "." + adc, channel_); }
+        if (have_board) {
+            drawAnnotation(x, 321, TextField::adc_label, adc_label_, boards[board_] + "." + adc, channel_);
+        }
 
         DrawRectangle(x, 365, width, 1, surface);
         caption("GPIO drive", x, 373, 18, teal);
@@ -560,16 +472,16 @@ private:
                                         is_active ? ButtonStyle::primary : ButtonStyle::normal);
             if (is_active) roundedOutline(rect(bx, 436, 99, 28), 4.0F, 1.0F, Fade(colors[action], 0.50F));
             if (!clicked) continue;
-            std::vector<std::uint8_t> payload;
-            appendText(payload, boards_[board_]);
-            appendText(payload, port);
-            appendNumber(payload, static_cast<std::uint32_t>(pin_), 1);
-            appendNumber(payload, action, 1);
-            request(MessageKind::gpio_set, port + " pin " + std::to_string(pin_)
-                + " " + actions[action], std::move(payload));
-            next_gpio_poll_ = 0.0;
+            const auto res = engine_.setGpio(board_, port_, static_cast<std::uint8_t>(pin_),
+                                             static_cast<std::uint8_t>(action));
+            failed_ = !res;
+            status_ = res ? (port + " pin " + std::to_string(pin_) + " " + actions[action])
+                          : fil::formatError(res.error());
+            refreshDirectSnapshots();
         }
-        if (have_board) { drawAnnotation(x, 472, TextField::gpio_label, gpio_label_, boards_[board_] + "." + port, pin_); }
+        if (have_board) {
+            drawAnnotation(x, 472, TextField::gpio_label, gpio_label_, boards[board_] + "." + port, pin_);
+        }
     }
 
     void drawAnnotation(int x, int y, TextField field, LabelEditor& editor, const std::string& source,
@@ -589,15 +501,19 @@ private:
                 status_ = editor.draft.empty() ? "Label cleared" : "Label saved: " + editor.draft;
                 failed_ = false;
                 input_focus_ = {};
-            } catch (const std::exception& error) { status_ = error.what(); failed_ = true; }
+            } catch (const std::exception& error) {
+                status_ = error.what();
+                failed_ = true;
+            }
         }
     }
 
     void drawCan() {
         constexpr int x = 18;
         constexpr int width = 311;
+        const auto& buses = engine_.buses();
         caption("Virtual CAN bus", x, 126, 16, muted);
-        choices(x, 149, width, buses_.empty() ? "No bus configured" : buses_[bus_], bus_, buses_.size());
+        choices(x, 149, width, buses.empty() ? "No bus configured" : buses[bus_], bus_, buses.size());
         DrawRectangle(x, 189, width, 1, surface);
         constexpr std::array formats{"Classic / 11-bit", "Classic / 29-bit",
                                      "CAN FD / 11-bit", "CAN FD / 29-bit"};
@@ -619,7 +535,7 @@ private:
                 input_focus_ = {TextField::can_id, can_id_.size(), 0U, 0};
             }
         }
-        const bool can_inject = active() && !buses_.empty();
+        const bool can_inject = active() && !buses.empty();
         const bool submit = can_inject &&
                             (input_focus_.field == TextField::can_id || input_focus_.field == TextField::can_data) &&
                             enterPressed();
@@ -633,8 +549,10 @@ private:
         constexpr int width = 311;
         DrawRectangle(x, 516, width, 1, surface);
         caption("Live signals", x, 526, 18, foreground);
-        if (boards_.empty()) return;
-        const auto& board = boards_[board_];
+        const auto& boards = engine_.boards();
+        const auto& buses = engine_.buses();
+        if (boards.empty()) return;
+        const auto& board = boards[board_];
         const auto adc = adcName() + "." + std::to_string(channel_);
         const auto& samples = history_.adc(board + "." + adcName(), channel_);
         const auto metric = [](int y, const std::string& name, const std::string& value, Color color) {
@@ -647,10 +565,10 @@ private:
         const bool current = gpio_snapshot_ && gpio_snapshot_->target == GpioTarget{board_, port_};
         const std::string level = !current ? "—" : (gpio_snapshot_->levels & (1U << pin_)) ? "High" : "Low";
         metric(583, gpio, level, teal);
-        if (!buses_.empty() && decoders_.loaded(buses_[bus_])) {
+        if (!buses.empty() && decoders_.loaded(buses[bus_])) {
             DrawLine(x, 611, x + width, 611, surface);
             caption("Decoder", x, 622, 16, muted);
-            const auto name = decoders_.path(buses_[bus_]).filename().string();
+            const auto name = decoders_.path(buses[bus_]).filename().string();
             const int name_w = std::min(width - 78, textWidth(name, 13) + 2);
             clippedText(name, x + width - name_w, 624, name_w, 13, peach);
         }
@@ -687,27 +605,27 @@ private:
             const auto valid = validate(frame);
             if (!valid) throw std::runtime_error(valid.error().message);
 
-            std::vector<std::uint8_t> payload;
-            appendText(payload, buses_[bus_]);
-            appendNumber(payload, frame.id, 4);
-            appendNumber(payload, (frame.extended ? 1U : 0U) | (frame.fd ? 2U : 0U)
-                | (frame.brs ? 4U : 0U), 1);
-            appendNumber(payload, static_cast<std::uint32_t>(length), 1);
-            payload.insert(payload.end(), frame.data.begin(),
-                           frame.data.begin() + static_cast<std::ptrdiff_t>(length));
-            request(MessageKind::can_inject, "CAN 0x" + std::string(id), std::move(payload));
-        } catch (const std::exception& error) { status_ = error.what(); failed_ = true; }
+            const auto res = engine_.injectCan(bus_, frame);
+            failed_ = !res;
+            status_ = res ? ("CAN 0x" + std::string(id) + " injected at " + timeLabel(engine_.simTimeNs()))
+                          : fil::formatError(res.error());
+        } catch (const std::exception& error) {
+            status_ = error.what();
+            failed_ = true;
+        }
     }
 
     void drawWorkspace(int x, int width, int height) {
         const int available = width - x - 16;
-        constexpr std::array tabs{"Dashboard", "Trace", "CAN", "Signals", "Layout", "Inspect"};
+        constexpr std::array tabs{"CPUs", "Dashboard", "Trace", "CAN", "Signals", "Inspect"};
         const int stride = std::min(121, available / static_cast<int>(tabs.size()));
         DrawLine(x, 89, x + available, 89, surface);
         for (std::size_t index = 0; index < tabs.size(); ++index) {
             const auto workspace = static_cast<Workspace>(index);
             const int left = x + static_cast<int>(index) * stride;
-            const bool selected = workspace_ == workspace || (workspace_ == Workspace::dbc && workspace == Workspace::can);
+            const bool selected = workspace_ == workspace ||
+                                  (workspace_ == Workspace::layout && workspace == Workspace::monitor) ||
+                                  (workspace_ == Workspace::dbc && workspace == Workspace::can);
             const auto bounds = rect(left, 51, stride, 38);
             const bool hover = CheckCollisionPointRec(GetMousePosition(), bounds);
             if (hover && !selected) roundedFill(rect(left + 2, 54, stride - 4, 32), 4.0F, Fade(hover_surface, 0.35F));
@@ -717,6 +635,12 @@ private:
             if ((hover && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) ||
                 (input_focus_.field == TextField::none && IsKeyPressed(KEY_ONE + static_cast<int>(index)))) {
                 workspace_ = workspace;
+                input_focus_ = {};
+            }
+        }
+        if (workspace_ == Workspace::monitor) {
+            if (button(x + available - 86, 56, 86, "Layout…", true, muted, ButtonStyle::quiet, 26)) {
+                workspace_ = Workspace::layout;
                 input_focus_ = {};
             }
         }
@@ -731,7 +655,13 @@ private:
                 input_focus_ = {TextField::device_search, tree_.query.size(), 0U, 0};
             }
         }
-        if (workspace_ == Workspace::trace) drawEvents(x, width, height);
+        const bool nav_keys = input_focus_.field == TextField::none;
+        if (workspace_ == Workspace::cpus) {
+            if (drawCpuVizWorkspace(x, available, height, engine_, board_, cpu_viz_, nav_keys)) {
+                status_ = "Copied CPU snapshot";
+                failed_ = false;
+            }
+        } else if (workspace_ == Workspace::trace) drawEvents(x, width, height);
         else if (workspace_ == Workspace::inspect) drawInspector(x, available, height);
         else if (workspace_ == Workspace::layout) drawLayout(x, available);
         else if (workspace_ == Workspace::dbc) drawDecoderSettings(x, available);
@@ -744,12 +674,11 @@ private:
         probe_.board = board_;
         if (probe_ != shown_probe_) {
             shown_probe_ = probe_;
-            samples_.clear();
+            periph_samples_.clear();
             held_sample_.reset();
-            probe_error_.clear();
             selected_register_ = 0;
             register_scroll_ = 0;
-            next_probe_ = 0;
+            refreshDirectSnapshots();
         }
         if (tree_.picked_register) {
             selected_register_ = *tree_.picked_register;
@@ -761,30 +690,33 @@ private:
         const int title_width = textWidth(title, 15, true);
         text(title, x + 4, 102, 15, peach, true);
         const int right = x + width;
-        const bool ready = !samples_.empty();
+
+        const auto& cpu_hist = engine_.cpuHistory(board_);
+        const std::size_t sample_count = probe_.cpu ? cpu_hist.size() : periph_samples_.size();
+        const bool ready = sample_count > 0U;
         const bool toggle_hold =
             button(right - 93, 96, 93, held_sample_ ? "Latest" : "Hold", ready, peach,
                    held_sample_ ? ButtonStyle::selected : ButtonStyle::quiet) ||
             (ready && input_focus_.field == TextField::none && IsKeyPressed(KEY_H));
         if (toggle_hold) {
             if (held_sample_) held_sample_.reset();
-            else held_sample_ = samples_.size() - 1;
+            else held_sample_ = sample_count - 1U;
         }
         if (!ready) {
-            const auto message = !probe_error_.empty() ? probe_error_ : closed_ ? "Session ended" :
-                                 boards_.empty() ? "No board discovered" : "Waiting for first sample";
-            clippedText(message, x + 8, 155, width - 16, 14, muted);
+            clippedText(engine_.boards().empty() ? "No board discovered" : "Waiting for first sample",
+                        x + 8, 155, width - 16, 14, muted);
             return;
         }
-        auto index = held_sample_.value_or(samples_.size() - 1);
-        std::array<std::uint64_t, 128> times;
-        std::array<unsigned, 128> changes;
-        for (std::size_t i = 0; i < samples_.size(); ++i) {
-            times[i] = samples_[i].cpu.time_ns;
-            changes[i] = samples_[i].changes;
+        auto index = std::min(held_sample_.value_or(sample_count - 1U), sample_count - 1U);
+        std::array<std::uint64_t, 128> times{};
+        std::array<unsigned, 128> changes{};
+        const std::size_t strip_n = std::min<std::size_t>(sample_count, 128U);
+        for (std::size_t i = 0; i < strip_n; ++i) {
+            times[i] = probe_.cpu ? cpu_hist[i].time_ns : periph_samples_[i].time_ns;
+            changes[i] = probe_.cpu ? cpu_hist[i].changes : periph_samples_[i].changes;
         }
-        if (const auto scrub = drawSampleStrip(x, height - 84, width, std::span(times).first(samples_.size()),
-                                               std::span(changes).first(samples_.size()), index, scrubbing_)) {
+        if (const auto scrub = drawSampleStrip(x, height - 84, width, std::span(times).first(strip_n),
+                                               std::span(changes).first(strip_n), index, scrubbing_)) {
             index = *scrub;
             held_sample_ = index;
         }
@@ -793,13 +725,12 @@ private:
             (nav_keys && index > 0 && keyPressed(KEY_LEFT))) {
             held_sample_ = --index;
         }
-        if (button(right - 184, 96, 82, "Later", index + 1 < samples_.size(), lavender, ButtonStyle::quiet) ||
-            (nav_keys && index + 1 < samples_.size() && keyPressed(KEY_RIGHT))) {
+        if (button(right - 184, 96, 82, "Later", index + 1 < sample_count, lavender, ButtonStyle::quiet) ||
+            (nav_keys && index + 1 < sample_count && keyPressed(KEY_RIGHT))) {
             held_sample_ = ++index;
         }
-        const auto& sample = samples_[index];
-        const auto* previous = index ? &samples_[index - 1] : nullptr;
-        const auto timestamp = timeLabel(sample.cpu.time_ns);
+        const std::uint64_t stamp_ns = probe_.cpu ? cpu_hist[index].time_ns : periph_samples_[index].time_ns;
+        const auto timestamp = timeLabel(stamp_ns);
         const int stamp_x = x + title_width + 20;
         clippedText((held_sample_ ? "HELD  " : "") + timestamp, stamp_x, 104, right - 275 - stamp_x, 13,
                     held_sample_ ? peach : muted);
@@ -807,15 +738,20 @@ private:
             const int panel_h = height - 219;
             panel(x, 131, width, panel_h);
             const int view_height = width < 690 ? 388 : 348;
-            if (drawCpuView(x, 131, width, view_height, sample.cpu, previous ? &previous->cpu : nullptr)) {
+            const CpuSnapshot cur = toLegacyCpuSnapshot(cpu_hist[index]);
+            const std::optional<CpuSnapshot> prior =
+                index > 0U ? std::optional<CpuSnapshot>{toLegacyCpuSnapshot(cpu_hist[index - 1U])} : std::nullopt;
+            if (drawCpuView(x, 131, width, view_height, cur, prior ? &*prior : nullptr)) {
                 status_ = "Copied CPU snapshot";
                 failed_ = false;
             }
-            drawPcHistory(x + 14, 131 + view_height + 6, width - 28, 131 + panel_h - 8, index);
+            drawPcHistory(x + 14, 131 + view_height + 6, width - 28, 131 + panel_h - 8, cpu_hist, index);
         } else {
-            const std::span<const std::uint32_t> before = previous ? std::span(previous->registers) :
-                                                                   std::span<const std::uint32_t>{};
-            if (drawPeripheralView(x, 131, width, height - 219, device, sample.registers, before,
+            const auto& cur_regs = periph_samples_[index].registers;
+            const std::span<const std::uint32_t> before =
+                index > 0U ? std::span<const std::uint32_t>(periph_samples_[index - 1U].registers)
+                           : std::span<const std::uint32_t>{};
+            if (drawPeripheralView(x, 131, width, height - 219, device, cur_regs, before,
                                    register_scroll_, selected_register_, nav_keys) &&
                 selected_register_ < device.registers.size()) {
                 status_ = "Copied " + std::string(device.name) + "." +
@@ -825,7 +761,8 @@ private:
         }
     }
 
-    void drawPcHistory(int x, int top, int width, int bottom, std::size_t index) {
+    void drawPcHistory(int x, int top, int width, int bottom,
+                       const std::deque<fil::gui::FullCpuSnapshot>& history, std::size_t index) {
         DrawLine(x, top - 8, x + width, top - 8, Fade(surface, 0.7F));
         caption("Sampled PC", x + 4, top - 2, 15, muted);
         caption("Sim time", x + 116, top - 2, 15, muted);
@@ -836,7 +773,7 @@ private:
         const int rows = std::min(static_cast<int>(index + 1), (bottom - top - 24) / 21);
         for (int row = 0; row < rows; ++row) {
             const auto slot = index - static_cast<std::size_t>(row);
-            const auto& cpu = samples_[slot].cpu;
+            const auto& cpu = history[slot];
             const int y = top + 23 + row * 21;
             const auto bounds = rect(x, y, width, 20);
             const bool hover = CheckCollisionPointRec(GetMousePosition(), bounds);
@@ -861,7 +798,10 @@ private:
             status_ = file.empty() ? "Showing raw CAN frames on " + bus : "Loaded DBC for " + bus;
             failed_ = false;
             input_focus_ = {};
-        } catch (const std::exception& error) { status_ = error.what(); failed_ = true; }
+        } catch (const std::exception& error) {
+            status_ = error.what();
+            failed_ = true;
+        }
     }
 
     void drawDecoderSettings(int x, int width) {
@@ -871,16 +811,18 @@ private:
             workspace_ = Workspace::can;
             input_focus_ = {};
         }
-        if (buses_.empty()) { caption("No CAN buses in this session", x, 186, 16, muted); return; }
+        const auto& buses = engine_.buses();
+        if (buses.empty()) { caption("No CAN buses in this session", x, 186, 16, muted); return; }
         caption("Bus", x, 188, 16, muted);
-        choices(x + 48, 183, 210, buses_[bus_], bus_, buses_.size());
-        const auto& bus = buses_[bus_];
+        choices(x + 48, 183, 210, buses[bus_], bus_, buses.size());
+        const auto& bus = buses[bus_];
         if (dbc_bus_ != bus_) { dbc_bus_ = bus_; dbc_path_ = decoders_.path(bus).string(); input_focus_ = {}; }
         caption("DBC file", x, 232, 16, muted);
         textEntry(x, 256, width - 97, TextField::dbc_path, input_focus_, dbc_path_, 4096U, "Path to a .dbc file",
                   false, true);
-        if ((button(x + width - 89, 256, 89, "Load", !dbc_path_.empty(), peach, ButtonStyle::primary)
-            || (input_focus_.field == TextField::dbc_path && enterPressed())) && !dbc_path_.empty()) {
+        if ((button(x + width - 89, 256, 89, "Load", !dbc_path_.empty(), peach, ButtonStyle::primary) ||
+             (input_focus_.field == TextField::dbc_path && enterPressed())) &&
+            !dbc_path_.empty()) {
             configureDecoder(bus, dbc_path_);
         }
         if (IsFileDropped()) {
@@ -908,7 +850,10 @@ private:
             layout_.save();
             status_ = "Pane layout saved";
             failed_ = false;
-        } catch (const std::exception& error) { status_ = error.what(); failed_ = true; }
+        } catch (const std::exception& error) {
+            status_ = error.what();
+            failed_ = true;
+        }
     }
 
     void drawLayout(int x, int width) {
@@ -940,7 +885,11 @@ private:
             const bool move_up = button(x + width - 93, y + 8, 37, "↑", index > 0U, foreground, ButtonStyle::quiet);
             const bool move_down =
                 button(x + width - 48, y + 8, 37, "↓", index + 1U < layout_.order.size(), foreground, ButtonStyle::quiet);
-            if (move_up || move_down) { std::swap(entry, layout_.order[move_up ? index - 1U : index + 1U]); saveLayout(); break; }
+            if (move_up || move_down) {
+                std::swap(entry, layout_.order[move_up ? index - 1U : index + 1U]);
+                saveLayout();
+                break;
+            }
         }
         caption("Preview", x, 434, 16, muted);
         if (button(x + width - 157, 428, 157, "Open dashboard", true, peach, ButtonStyle::quiet)) {
@@ -952,7 +901,9 @@ private:
     void drawMonitor(int x, int top, int width, int usable, bool preview = false) {
         std::array<PaneKind, 3> visible{};
         int count = 0;
-        for (const auto& pane : layout_.order) { if (pane.visible) visible[static_cast<std::size_t>(count++)] = pane.kind; }
+        for (const auto& pane : layout_.order) {
+            if (pane.visible) visible[static_cast<std::size_t>(count++)] = pane.kind;
+        }
         if (count == 0) {
             text("No panes shown", x + 14, top + 78, 18, foreground, true);
             if (!preview && button(x + 14, top + 111, 135, "Open layout", true, peach)) workspace_ = Workspace::layout;
@@ -1003,7 +954,7 @@ private:
         paneHeader(x, y, width, "GPIO pins", teal);
         choices(x + width - 137, y + 4, 124, port, port_, 7);
         const auto snapshot = gpio_snapshot_ && gpio_snapshot_->target == GpioTarget{board_, port_}
-            ? &*gpio_snapshot_ : nullptr;
+                                  ? &*gpio_snapshot_ : nullptr;
         constexpr std::array modes{"Input", "Output", "Alternate", "Analog"};
         const int columns = height >= 253 ? 2 : 4;
         const int rows = 16 / columns;
@@ -1042,18 +993,19 @@ private:
                 text(high ? "HI" : "LO", left + cell - 30, middle - 7, 14, high ? teal : overlay, true);
             }
         }
-        std::string details = gpio_unavailable_ ? "GPIO snapshots unavailable on this server" : "Waiting for port state";
+        std::string details = "Waiting for port state";
         if (snapshot) {
             const auto bit = 1U << pin_;
             const auto mode = (snapshot->modes >> (pin_ * 2U)) & 3U;
-            details = "P" + std::string(1, port.back()) + std::to_string(pin_) + " · " + modes[mode]
-                + ((snapshot->levels & bit) ? " · High" : " · Low");
+            details = "P" + std::string(1, port.back()) + std::to_string(pin_) + " · " + modes[mode] +
+                      ((snapshot->levels & bit) ? " · High" : " · Low");
             if ((snapshot->external & bit) != 0U) details += " · Driven";
             if (mode == 1U || mode == 2U) details += (snapshot->outputs & bit) ? " · Latch 1" : " · Latch 0";
         }
         DrawLine(x + 9, y + height - 36, x + width - 9, y + height - 36, surface);
+        const auto& boards = engine_.boards();
         const std::string pin_label =
-            boards_.empty() ? std::string{} : annotations_.get({network_name_, boards_[board_] + "." + port, std::to_string(pin_)});
+            boards.empty() ? std::string{} : annotations_.get({network_name_, boards[board_] + "." + port, std::to_string(pin_)});
         const bool show_legend = snapshot != nullptr && pin_label.empty() && width >= 340;
         const int details_width = width - 28 - (show_legend ? 116 : 0);
         const int details_y = pin_label.empty() ? y + height - 25 : y + height - 32;
@@ -1081,7 +1033,8 @@ private:
         choices(channel_x - instance_width - 7, y + 4, instance_width, adcName(), adc_, 5);
         choices(channel_x, y + 4, channel_width, "Ch " + std::to_string(channel_), channel_, 20);
         if (adc_ != previous_adc || channel_ != previous_channel) adc_chosen_ = true;
-        const auto source = boards_.empty() ? std::string{} : boards_[board_] + "." + adcName();
+        const auto& boards = engine_.boards();
+        const auto source = boards.empty() ? std::string{} : boards[board_] + "." + adcName();
         const auto& samples = history_.adc(source, channel_);
         const auto label = annotations_.get({network_name_, source, std::to_string(channel_)});
         const auto channel_label = label.empty() ? source + " · Ch " + std::to_string(channel_) : label;
@@ -1101,7 +1054,7 @@ private:
         const int bottom = y + height - 29;
         std::vector<fil::gui::PlotPoint> points;
         points.reserve(samples.size());
-        for (const auto& sample : samples) { points.push_back({sample.time_ns, static_cast<double>(sample.value), 0U}); }
+        for (const auto& sample : samples) points.push_back({sample.time_ns, static_cast<double>(sample.value), 0U});
         const auto end = samples.empty() ? latest_time_ns_ : samples.back().time_ns;
         drawPlot(left, top, right - left, bottom - top, points, {0.0, 4095.0}, end, 3, lavender, "count");
     }
@@ -1109,9 +1062,9 @@ private:
     void drawCanPane(int x, int y, int width, int height, bool inspector = false) {
         if (inspector) panel(x, y, width, height);
         paneHeader(x, y, width, inspector ? "CAN bus monitor" : "CAN traffic", peach);
-        choices(x + width - 159, y + 4, 145,
-                buses_.empty() ? "No bus" : buses_[bus_], bus_, buses_.size());
-        const std::string bus = buses_.empty() ? "" : buses_[bus_];
+        const auto& buses = engine_.buses();
+        choices(x + width - 159, y + 4, 145, buses.empty() ? "No bus" : buses[bus_], bus_, buses.size());
+        const std::string bus = buses.empty() ? "" : buses[bus_];
         const auto& live = history_.can(bus);
         const auto* decoder = decoders_.database(bus);
         const int inspector_height = inspector ? 207 : 0;
@@ -1134,7 +1087,7 @@ private:
         int scroll_rows = 0;
         if (inspector) {
             filtered = drawCanLogToolbar(bus, decoder, live, x, y + 41, width,
-                rect(x + 12, first_row, width - 24, rows * row_height), rows);
+                                         rect(x + 12, first_row, width - 24, rows * row_height), rows);
             scroll_rows = static_cast<int>(can_scroll_);
         }
         const auto count = inspector ? filtered.size() : live.size();
@@ -1180,9 +1133,7 @@ private:
                     data += "  ·  " + signal.name + "=" + signal.value;
                 }
             }
-            if (split_data && decoded) {
-                clippedText(frame.data, payload_x, line + 4, payload_width, 14, muted);
-            }
+            if (split_data && decoded) clippedText(frame.data, payload_x, line + 4, payload_width, 14, muted);
             clippedText(data, data_x, line + 4, split_data && decoded ? payload_x - data_x - 8 : data_width,
                         14, decoded ? lavender : foreground, decoded.has_value());
             if (hover && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
@@ -1194,15 +1145,14 @@ private:
         if (inspector) {
             scrollbar(x + width - 8, first_row, rows * row_height, can_scroll_,
                       static_cast<float>(std::max(0, static_cast<int>(count) - rows)), rows, static_cast<int>(count));
-        }
-        if (inspector) {
             const auto total = held_can_log_ ? held_can_log_->size() : live.size();
-            const auto summary = std::to_string(count) + " / " + std::to_string(total)
-                + (held_can_log_ ? " frames  ·  Held" : " frames  ·  Live");
+            const auto summary = std::to_string(count) + " / " + std::to_string(total) +
+                                 (held_can_log_ ? " frames  ·  Held" : " frames  ·  Live");
             text(summary, x + 14, footer + 10, 11, held_can_log_ ? peach : muted);
-        } else { text("Select a frame to inspect", x + 14, footer + 10, 11, overlay); }
-        if (button(x + width - 109, footer, 95, "DBC…", !buses_.empty(),
-                   decoder ? peach : muted, ButtonStyle::quiet)) {
+        } else {
+            text("Select a frame to inspect", x + 14, footer + 10, 11, overlay);
+        }
+        if (button(x + width - 109, footer, 95, "DBC…", !buses.empty(), decoder ? peach : muted, ButtonStyle::quiet)) {
             workspace_ = Workspace::dbc;
             dbc_bus_.reset();
             input_focus_ = {};
@@ -1232,13 +1182,14 @@ private:
             (can_hold && input_focus_.field == TextField::none && IsKeyPressed(KEY_H));
         if (toggle_hold && held_can_log_) { held_can_log_.reset(); can_scroll_ = 0.0F; }
         auto matching = fil::gui::filterCanLog(held_can_log_ ? *held_can_log_ : live,
-                                              can_direction_, can_query_, decoder);
-        if (!held_can_log_ && ((toggle_hold && !live.empty()) || (wheel < 0.0F && matching.size() > static_cast<std::size_t>(visible_rows)))) {
+                                               can_direction_, can_query_, decoder);
+        if (!held_can_log_ && ((toggle_hold && !live.empty()) ||
+                               (wheel < 0.0F && matching.size() > static_cast<std::size_t>(visible_rows)))) {
             held_can_log_ = live;
             matching = fil::gui::filterCanLog(*held_can_log_, can_direction_, can_query_, decoder);
         }
         can_scroll_ = std::clamp(can_scroll_ - wheel * 3.0F, 0.0F,
-            static_cast<float>(std::max(0, static_cast<int>(matching.size()) - visible_rows)));
+                                 static_cast<float>(std::max(0, static_cast<int>(matching.size()) - visible_rows)));
         if (button(x + width - 102, y, 90, "Copy CSV", !matching.empty(), muted)) {
             const auto csv = fil::gui::canLogCsv(bus, matching, decoder);
             SetClipboardText(csv.c_str());
@@ -1261,16 +1212,17 @@ private:
         const auto& frame = inspected_can_->second;
         const auto decoded = decoders_.decode(bus, frame);
         const auto title = frame.id + "  " + (decoded ? decoded->name : frame.source);
-        const auto details = timeLabel(frame.time_ns) + (frame.transmit ? "  TX  " : "  RX  ")
-            + (frame.fd ? "FD  " : "") + frame.data;
+        const auto details = timeLabel(frame.time_ns) + (frame.transmit ? "  TX  " : "  RX  ") +
+                             (frame.fd ? "FD  " : "") + frame.data;
         const Color dir_color = frame.transmit ? peach : teal;
         roundedFill(rect(inner_x, y + 12, 26, 16), 3.0F, Fade(dir_color, 0.16F));
         text(frame.transmit ? "TX" : "RX", inner_x + 6, y + 14, 12, dir_color, true);
         clippedText(title, inner_x + 34, y + 12, inner_w - 194, 15, peach, true);
         clippedText(details, inner_x, y + 36, inner_w, 12, muted);
-        if (button(inner_x + inner_w - 150, y + 7, 72, "Reuse", !buses_.empty(), peach, ButtonStyle::quiet)) {
-            if (const auto found = std::ranges::find(buses_, bus); found != buses_.end()) {
-                bus_ = static_cast<std::size_t>(found - buses_.begin());
+        const auto& buses = engine_.buses();
+        if (button(inner_x + inner_w - 150, y + 7, 72, "Reuse", !buses.empty(), peach, ButtonStyle::quiet)) {
+            if (const auto found = std::ranges::find(buses, bus); found != buses.end()) {
+                bus_ = static_cast<std::size_t>(found - buses.begin());
             }
             const bool extended = frame.payload && frame.payload->extended;
             format_ = (frame.fd ? 2U : 0U) + (extended ? 1U : 0U);
@@ -1288,7 +1240,7 @@ private:
         if (button(inner_x + inner_w - 72, y + 7, 72, "Copy", true, muted, ButtonStyle::quiet)) {
             auto summary = title + '\n' + details;
             if (decoded) {
-                for (const auto& signal : decoded->signals) { summary += '\n' + signal.name + " = " + signal.value; }
+                for (const auto& signal : decoded->signals) summary += '\n' + signal.name + " = " + signal.value;
             }
             SetClipboardText(summary.c_str());
             status_ = "Copied CAN frame " + frame.id;
@@ -1329,7 +1281,11 @@ private:
             workspace_ = Workspace::signals;
             return;
         }
-        if (signal_plots_.size() == 4U) { status_ = "Remove a plot in Signals before pinning another"; failed_ = true; return; }
+        if (signal_plots_.size() == 4U) {
+            status_ = "Remove a plot in Signals before pinning another";
+            failed_ = true;
+            return;
+        }
         auto& plot = signal_plots_.emplace_back(
             fil::gui::CanSignalPlot{std::move(key), message.name, signal.unit, {}});
         for (const auto& previous : history_.can(frame.bus)) plot.observe(previous, *database);
@@ -1366,7 +1322,10 @@ private:
         for (int index = 0; index < count; ++index) {
             const int top = y + 38 + slot_height * index;
             const auto plot_area = rect(left, top + 34, chart_width, slot_height - 62);
-            if (CheckCollisionPointRec(mouse, plot_area)) { cursor = (mouse.x - plot_area.x) / plot_area.width; break; }
+            if (CheckCollisionPointRec(mouse, plot_area)) {
+                cursor = (mouse.x - plot_area.x) / plot_area.width;
+                break;
+            }
         }
         constexpr std::array colors{lavender, teal, peach, mauve};
         for (int index = 0; index < count; ++index) {
@@ -1376,12 +1335,12 @@ private:
             const int top = y + 38 + slot_height * index;
             if (slot != 0U) DrawLine(x + 10, top - 1, x + width - 10, top - 1, surface);
             DrawRectangle(x + 15, top + 14, 10, 2, color);
-            const auto title = plot.message + "." + plot.key.signal + "  ·  " + plot.key.source
-                + (plot.key.transmit ? " TX" : " RX");
+            const auto title = plot.message + "." + plot.key.signal + "  ·  " + plot.key.source +
+                               (plot.key.transmit ? " TX" : " RX");
             clippedText(title, x + 32, top + 8, width - 204, 13, foreground, true);
             const auto* current = plot.history.latest();
-            const auto value = current == nullptr ? std::string("—") : plotNumber(current->value)
-                + (plot.unit.empty() ? "" : " " + plot.unit);
+            const auto value = current == nullptr ? std::string("—") : plotNumber(current->value) +
+                               (plot.unit.empty() ? "" : " " + plot.unit);
             clippedText(value, std::max(x + width - 161, x + width - 45 - textWidth(value, 13)),
                         top + 8, std::min(116, textWidth(value, 13) + 2), 13, color);
             if (button(x + width - 37, top + 1, 26, "×", true, muted, ButtonStyle::quiet)) remove = slot;
@@ -1402,20 +1361,14 @@ private:
         }
 
         constexpr std::array<const char*, 4> filters{"All", "ADC", "GPIO", "CAN"};
-        if (segmented(x, 96, 260, filters, filter_, lavender, 28)) {
-            scroll_ = 0;
-        }
+        if (segmented(x, 96, 260, filters, filter_, lavender, 28)) scroll_ = 0;
 
         const bool can_hold = held_trace_ || !events_.empty();
         if (button(right - 280, 96, 82, held_trace_ ? "Resume" : "Hold", can_hold, peach,
                    held_trace_ ? ButtonStyle::selected : ButtonStyle::quiet) ||
             (can_hold && input_focus_.field == TextField::none && IsKeyPressed(KEY_H))) {
-            if (held_trace_) {
-                held_trace_.reset();
-                scroll_ = 0;
-            } else {
-                held_trace_ = events_;
-            }
+            if (held_trace_) { held_trace_.reset(); scroll_ = 0; }
+            else held_trace_ = events_;
         }
         const auto& trace = held_trace_ ? *held_trace_ : events_;
         const bool narrow = right - x < 780;
@@ -1453,7 +1406,9 @@ private:
             failed_ = false;
         }
         const auto mouse = GetMousePosition();
-        if (CheckCollisionPointRec(mouse, rect(x, first_y, right - x, details_y - first_y))) { scroll_ += GetMouseWheelMove() * 2.0F; }
+        if (CheckCollisionPointRec(mouse, rect(x, first_y, right - x, details_y - first_y))) {
+            scroll_ += GetMouseWheelMove() * 2.0F;
+        }
         const float max_scroll = static_cast<float>(std::max(0, count - rows));
         scroll_ = std::clamp(scroll_, 0.0F, max_scroll);
         const int scroll_rows = static_cast<int>(scroll_);
@@ -1487,7 +1442,8 @@ private:
         scrollbar(right - 4, first_y, rows * row_height, max_scroll - scroll_, max_scroll, rows, count);
         if (count == 0) {
             const std::string headline = events_.empty() ? "No trace events yet" : "No matching events";
-            const std::string hint = events_.empty() ? "Events appear here as the simulator emits them." : "Choose another filter to see recent events.";
+            const std::string hint = events_.empty() ? "Events appear here as the simulator emits them."
+                                                     : "Choose another filter to see recent events.";
             const int center = (x + right) / 2;
             const int middle = (first_y + details_y) / 2;
             caption(headline.c_str(), center - captionWidth(headline.c_str(), 19) / 2, middle - 18, 19, foreground);
@@ -1499,8 +1455,8 @@ private:
         roundedOutline(detail_card, 5.0F, 1.0F, Fade(surface, 0.70F));
         if (selected_) {
             const auto label = eventLabel(*selected_);
-            const auto title = selected_->source + " · " + selected_->type + " · "
-                + timeLabel(selected_->time_ns) + (label.empty() ? "" : " · " + label);
+            const auto title = selected_->source + " · " + selected_->type + " · " +
+                               timeLabel(selected_->time_ns) + (label.empty() ? "" : " · " + label);
             clippedText(title, x + 12, details_y + 12, right - x - 102, 14, mauve, true);
             clippedText(selected_->fields, x + 12, details_y + 38, right - x - 24, 13, foreground);
             if (button(right - 80, details_y + 8, 72, "Copy", true, muted, ButtonStyle::quiet)) {
@@ -1508,7 +1464,9 @@ private:
                 status_ = "Copied trace event " + selected_->source + " " + selected_->type;
                 failed_ = false;
             }
-        } else { caption("Select an event to inspect its payload", x + 12, details_y + 24, 15, overlay); }
+        } else {
+            caption("Select an event to inspect its payload", x + 12, details_y + 24, 15, overlay);
+        }
         text(std::to_string(count) + " / " + std::to_string(trace.size()) + " events",
              x + 10, height - 60, 12, muted);
         const bool following = !held_trace_ && scroll_rows == 0;
@@ -1531,32 +1489,24 @@ private:
 
     std::string eventLabel(const Event& event) const { return event.annotation ? annotations_.get(*event.annotation) : ""; }
 
-    Connection& connection_;
+    SimEngine& engine_;
     fil::gui::CanDecoderPaths default_decoders_;
-    bool hello_{false};
-    bool stopping_{false};
-    bool paused_{false};
-    std::uint32_t pause_request_{0};
-    bool closed_{false};
     bool failed_{false};
+    bool reported_end_{false};
     bool dragging_{false};
     bool adc_chosen_{false};
     bool controls_{true};
     bool can_tab_{false};
     bool brs_{false};
-    std::string network_{"Waiting for simulator"};
+    std::string network_{"Loading simulation"};
     std::string network_name_;
-    std::string status_{"Connected to TCP endpoint; waiting for HELLO"};
-    std::uint32_t request_id_{0};
-    std::uint32_t describe_id_{0};
-    std::map<std::uint32_t, std::string> outstanding_;
-    std::vector<std::string> boards_;
-    std::vector<std::string> buses_;
+    std::string status_{"Ready"};
     std::deque<Event> events_;
     std::optional<std::deque<Event>> held_trace_;
     std::string trace_query_;
     std::optional<Event> selected_;
-    Workspace workspace_{Workspace::monitor};
+    Workspace workspace_{Workspace::cpus};
+    CpuVizState cpu_viz_;
     PaneLayout layout_{PaneLayout::load()};
     fil::gui::MonitorHistory history_;
     fil::gui::CanDecoders decoders_;
@@ -1572,21 +1522,14 @@ private:
     std::vector<fil::gui::CanSignalPlot> signal_plots_;
     unsigned signal_span_{3U};
     std::uint64_t latest_time_ns_{0U};
-    std::uint32_t gpio_request_{0U};
     DeviceTree tree_;
-    ProbeTarget probe_, shown_probe_, sent_probe_;
-    std::uint32_t probe_request_{};
-    double next_probe_{};
-    std::string probe_error_;
-    std::deque<ProbeSample> samples_;
+    ProbeTarget probe_, shown_probe_;
+    std::deque<PeripheralSample> periph_samples_;
     std::optional<std::size_t> held_sample_;
     bool scrubbing_{};
     std::size_t selected_register_{};
     float register_scroll_{};
-    GpioTarget gpio_target_{};
     std::optional<GpioSnapshot> gpio_snapshot_;
-    double next_gpio_poll_{0.0};
-    bool gpio_unavailable_{false};
     std::size_t board_{0};
     std::size_t adc_{0};
     std::size_t channel_{0};
@@ -1604,19 +1547,49 @@ private:
     std::size_t filter_{0};
     float scroll_{0.0F};
 };
+
+std::filesystem::path defaultConfigPath() {
+    namespace fs = std::filesystem;
+    if (fs::exists("configs/networks/sensor_network.json")) return "configs/networks/sensor_network.json";
+    if (fs::exists("configs/boards/sensor_node.json")) return "configs/boards/sensor_node.json";
+    return "configs/networks/sensor_network.json";
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
-    std::vector<const char*> endpoint;
+    std::optional<std::filesystem::path> config_path;
     fil::gui::CanDecoderPaths default_decoders;
+    bool strict_mmio = false;
+    bool start_paused = false;
+    SimSpeed start_speed = SimSpeed::realtime_1x;
+
+    // Optional headless offscreen render capture (fixed-size RenderTexture).
+    std::optional<std::string> render_shot;
+    Workspace shot_tab = Workspace::cpus;
+    CpuSubView shot_subview = CpuSubView::overview;
+    int shot_width = 1240;
+    int shot_height = 818;
+    std::uint64_t shot_advance_ms = 250U;
+    std::uint64_t shot_step_instr = 0U;
+
     for (int index = 1; index < argc; ++index) {
-        const auto argument = std::string_view(argv[index]);
-        if (argument == "--help" || argument == "-h") {
-            std::cout << "Usage: fil-gui [HOST [PORT]] [--dbc BUS=FILE]...\n" << "Default endpoint: 127.0.0.1:5555. Saved decoders override --dbc.\n";
+        const auto arg = std::string_view(argv[index]);
+        if (arg == "--help" || arg == "-h") {
+            std::cout << "Usage: fil-gui [CONFIG] [--dbc BUS=FILE]... [--speed 0.1|0.5|1|max] [--paused] [--strict-mmio]\n"
+                      << "Loads a FIL network or board JSON directly in-process.\n"
+                      << "Default config: configs/networks/sensor_network.json.\n";
             return 0;
         }
-        if (argument == "--dbc") {
-            const auto value = index + 1 < argc ? std::string_view(argv[++index]) : std::string_view{};
+        auto nextVal = [&](const char* opt) -> std::string_view {
+            if (index + 1 >= argc) {
+                std::cerr << "fil-gui: " << opt << " requires a value\n";
+                std::exit(2);
+            }
+            return argv[++index];
+        };
+        if (arg == "--dbc") {
+            const auto value = nextVal("--dbc");
             const auto separator = value.find('=');
             if (separator == std::string_view::npos || separator == 0U || separator + 1U == value.size()) {
                 std::cerr << "fil-gui: --dbc requires BUS=FILE\n";
@@ -1627,19 +1600,117 @@ int main(int argc, char** argv) {
                 std::cerr << "fil-gui: duplicate --dbc for bus " << bus << '\n';
                 return 2;
             }
-        } else if (argument.starts_with('-') || endpoint.size() == 2U) {
-            std::cerr << "fil-gui: unexpected argument: " << argument << '\n';
+        } else if (arg == "--strict-mmio") {
+            strict_mmio = true;
+        } else if (arg == "--paused") {
+            start_paused = true;
+        } else if (arg == "--speed") {
+            const auto v = nextVal("--speed");
+            if (v == "0.1") start_speed = SimSpeed::slow_0_1x;
+            else if (v == "0.5") start_speed = SimSpeed::half_0_5x;
+            else if (v == "1") start_speed = SimSpeed::realtime_1x;
+            else if (v == "max") start_speed = SimSpeed::max_unpaced;
+            else { std::cerr << "fil-gui: --speed must be 0.1, 0.5, 1, or max\n"; return 2; }
+        } else if (arg == "--render-shot") {
+            render_shot = std::string(nextVal("--render-shot"));
+        } else if (arg == "--tab") {
+            const auto t = nextVal("--tab");
+            if (t == "cpus") shot_tab = Workspace::cpus;
+            else if (t == "dashboard") shot_tab = Workspace::monitor;
+            else if (t == "trace") shot_tab = Workspace::trace;
+            else if (t == "can") shot_tab = Workspace::can;
+            else if (t == "signals") shot_tab = Workspace::signals;
+            else if (t == "inspect") shot_tab = Workspace::inspect;
+            else { std::cerr << "fil-gui: unknown --tab: " << t << '\n'; return 2; }
+        } else if (arg == "--subview") {
+            const auto s = nextVal("--subview");
+            if (s == "overview") shot_subview = CpuSubView::overview;
+            else if (s == "pipeline") shot_subview = CpuSubView::pipeline;
+            else if (s == "exceptions") shot_subview = CpuSubView::exceptions_fpu;
+            else { std::cerr << "fil-gui: unknown --subview: " << s << '\n'; return 2; }
+        } else if (arg == "--width") {
+            const auto w = fil::config::parseUnsigned(nextVal("--width"));
+            if (!w || w.value() < 640U || w.value() > 3840U) { std::cerr << "fil-gui: invalid --width\n"; return 2; }
+            shot_width = static_cast<int>(w.value());
+        } else if (arg == "--height") {
+            const auto h = fil::config::parseUnsigned(nextVal("--height"));
+            if (!h || h.value() < 480U || h.value() > 2160U) { std::cerr << "fil-gui: invalid --height\n"; return 2; }
+            shot_height = static_cast<int>(h.value());
+        } else if (arg == "--advance-ms") {
+            const auto ms = fil::config::parseUnsigned(nextVal("--advance-ms"));
+            if (!ms) { std::cerr << "fil-gui: invalid --advance-ms\n"; return 2; }
+            shot_advance_ms = ms.value();
+        } else if (arg == "--step") {
+            const auto st = fil::config::parseUnsigned(nextVal("--step"));
+            if (!st) { std::cerr << "fil-gui: invalid --step\n"; return 2; }
+            shot_step_instr = st.value();
+        } else if (arg.starts_with('-') || config_path.has_value()) {
+            std::cerr << "fil-gui: unexpected argument: " << arg << '\n';
             return 2;
-        } else { endpoint.push_back(argv[index]); }
+        } else {
+            config_path = std::filesystem::path(arg);
+        }
     }
-    const auto port = fil::config::parseUnsigned(endpoint.size() == 2U ? endpoint[1] : "5555");
-    if (!port || port.value() == 0U || port.value() > 65535U) { std::cerr << "fil-gui: PORT must be in [1, 65535]\n"; return 2; }
+
+    const std::filesystem::path cfg = config_path.value_or(defaultConfigPath());
+    if (!default_decoders.contains("sensors") && std::filesystem::exists("examples/sensor_node/sensor_node.dbc")) {
+        const auto name = cfg.filename().string();
+        if (name == "sensor_network.json" || name == "sensor_node.json") {
+            default_decoders.emplace("sensors", "examples/sensor_node/sensor_node.dbc");
+        }
+    }
+
     try {
-        const auto service = std::to_string(port.value());
-        Connection connection(endpoint.empty() ? "127.0.0.1" : endpoint[0], service.c_str());
-        Dashboard dashboard(connection, std::move(default_decoders));
+        SimEngine engine;
+        Dashboard dashboard(engine, std::move(default_decoders));
+        const auto loaded = engine.load(cfg, strict_mmio,
+                                        [&](const fil::sim::TraceRecord& rec) { dashboard.observeTrace(rec); });
+        if (!loaded) {
+            std::cerr << "fil-gui: " << fil::formatError(loaded.error()) << '\n';
+            return 4;
+        }
+        engine.setSpeed(start_speed);
+        engine.setPaused(start_paused);
+        dashboard.onEngineLoaded();
+
+        if (render_shot) {
+            SetTraceLogLevel(LOG_WARNING);
+            SetConfigFlags(FLAG_WINDOW_HIDDEN);
+            InitWindow(shot_width, shot_height, "fil - offscreen");
+            if (!IsWindowReady()) return 4;
+            regular_font = loadUiFont("HackNerdFont-Regular.ttf");
+            bold_font = loadUiFont("HackNerdFont-Bold.ttf");
+            label_font = loadUiFont("SourceSans3-Semibold.ttf");
+
+            // Deterministically advance & sample history so sparklines and traces are populated.
+            constexpr int slices = 32;
+            const std::uint64_t total_ns = shot_advance_ms * 1'000'000ULL;
+            const std::uint64_t step_ns = std::max<std::uint64_t>(100'000ULL, total_ns / slices);
+            for (int i = 0; i < slices && !engine.ended(); ++i) engine.stepTimeNs(step_ns);
+            if (shot_step_instr > 0U && !engine.ended()) engine.stepInstructions(shot_step_instr, 0U);
+            engine.setPaused(start_paused);
+            dashboard.setWorkspace(shot_tab);
+            dashboard.setCpuSubView(shot_subview);
+            dashboard.update(0.0);
+
+            const RenderTexture2D target = LoadRenderTexture(shot_width, shot_height);
+            BeginTextureMode(target);
+            dashboard.drawAt(shot_width, shot_height);
+            EndTextureMode();
+            Image img = LoadImageFromTexture(target.texture);
+            ImageFlipVertical(&img);
+            const bool ok = ExportImage(img, render_shot->c_str());
+            UnloadImage(img);
+            UnloadRenderTexture(target);
+            UnloadFont(label_font);
+            UnloadFont(bold_font);
+            UnloadFont(regular_font);
+            CloseWindow();
+            return ok ? 0 : 4;
+        }
+
         SetConfigFlags(FLAG_WINDOW_RESIZABLE | FLAG_VSYNC_HINT | FLAG_WINDOW_HIGHDPI);
-        InitWindow(1240, 818, "fil - Peripheral Console");
+        InitWindow(1240, 818, "fil - CPU & Peripheral Console");
         if (!IsWindowReady()) return 4;
         SetExitKey(KEY_NULL);
         regular_font = loadUiFont("HackNerdFont-Regular.ttf");
@@ -1647,10 +1718,18 @@ int main(int argc, char** argv) {
         label_font = loadUiFont("SourceSans3-Semibold.ttf");
         SetWindowMinSize(980, 746);
         SetTargetFPS(60);
-        while (!WindowShouldClose()) { dashboard.update(); BeginDrawing(); dashboard.draw(); EndDrawing(); }
+        while (!WindowShouldClose()) {
+            dashboard.update(static_cast<double>(GetFrameTime()));
+            BeginDrawing();
+            dashboard.draw();
+            EndDrawing();
+        }
         UnloadFont(label_font);
         UnloadFont(bold_font);
         UnloadFont(regular_font);
         CloseWindow();
-    } catch (const std::exception& error) { std::cerr << "fil-gui: " << error.what() << '\n'; return 4; }
+    } catch (const std::exception& error) {
+        std::cerr << "fil-gui: " << error.what() << '\n';
+        return 4;
+    }
 }

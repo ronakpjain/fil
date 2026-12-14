@@ -356,10 +356,11 @@ if(FIL_BUILD_GUI)
         src/gui/annotations.cpp
         src/gui/can_decoders.cpp
         src/gui/can_log.cpp
-        src/gui/connection.cpp
         src/gui/monitor.cpp
         src/gui/preferences.cpp
         src/gui/signal_plot.cpp
+        src/gui/sim_engine.cpp
+        src/gui/thumb_disasm.cpp
     )
     add_custom_command(TARGET fil-gui POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E copy_directory
