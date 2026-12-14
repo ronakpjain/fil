@@ -265,6 +265,9 @@ DisasmLine formatInstruction(const std::uint32_t address, const std::uint16_t fi
     line.raw = wide ? ((static_cast<std::uint32_t>(first) << 16U) | second) : first;
     line.bytes_hex = wide ? (hexFixed(first, 4) + " " + hexFixed(second, 4)) : hexFixed(first, 4);
     if (!decoded) {
+        line.width = 2U;
+        line.raw = first;
+        line.bytes_hex = hexFixed(first, 4);
         line.mnemonic = ".half";
         line.operands = hexValue(first, 4U);
         line.category = DisasmCategory::unknown;
@@ -535,9 +538,15 @@ std::vector<DisasmLine> disassembleWindow(const mem::MemoryBus& memory, const el
     std::vector<DisasmLine> result = std::move(before);
     result.reserve(result.size() + 1U + after_count);
     std::uint32_t cur = aligned_pc;
+    unsigned erased_run = 0U;
     for (std::size_t index = 0U; index <= after_count; ++index) {
         std::uint16_t first = 0U;
         if (!readBacked16(&memory, &image, cur, first)) break;
+        if (index > 0U && first == 0xffffU) {
+            if (++erased_run > 1U) break;
+        } else {
+            erased_run = 0U;
+        }
         const bool wide = cpu::is32BitThumbPrefix(first);
         std::uint16_t second = 0U;
         if (wide && !readBacked16(&memory, &image, cur + 2U, second)) {
@@ -549,8 +558,8 @@ std::vector<DisasmLine> disassembleWindow(const mem::MemoryBus& memory, const el
         const auto decoded = wide ? cpu::decode32(first, second) : cpu::decode16(first);
         auto line = formatInstruction(cur, first, second, wide, decoded, &memory, &image);
         line.is_pc = (index == 0U);
+        const std::uint32_t step = line.width;
         result.push_back(std::move(line));
-        const std::uint32_t step = wide ? 4U : 2U;
         if (cur > 0xffffffffU - step) break;
         cur += step;
     }

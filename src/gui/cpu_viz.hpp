@@ -251,7 +251,9 @@ inline void drawDisasmTable(int x, int y, int width, int height, const FullCpuSn
         if (ins.is_pc) {
             roundedFill(row_rect, 3.0F, Fade(peach, 0.14F));
             DrawRectangle(inner_x, ry + 1, 2, row_h - 3, peach);
-            text("▸", inner_x + 4, ry + (row_h - font_sz) / 2, font_sz, peach, true);
+            const float cy = static_cast<float>(ry) + static_cast<float>(row_h) * 0.5F;
+            const float px = static_cast<float>(inner_x + 5);
+            DrawTriangle({px + 5.5F, cy}, {px, cy - 3.5F}, {px, cy + 3.5F}, peach);
         } else if (r % 2U == 0U) {
             DrawRectangleRec(row_rect, Fade(base, 0.65F));
         }
@@ -349,14 +351,27 @@ inline void drawArchitectureDiagram(int x, int y, int width, int height, const F
         caption("CORE ALU & REGS", c1 + 10, top + 7, 13, teal);
         text(mode_str, c1 + card_w - 8 - textWidth(mode_str, 11, true), top + 8, 11, mode_col, true);
 
+        const bool two_col = card_w >= 176;
         const int half = (card_w - 20) / 2;
-        for (int r = 0; r < 4; ++r) {
-            const int rx = c1 + 10 + (r % 2) * half;
-            const int ry = top + 27 + (r / 2) * 18;
-            const bool chg = prev != nullptr && prev->regs[static_cast<std::size_t>(r)] != snap.regs[static_cast<std::size_t>(r)];
-            text("r" + std::to_string(r), rx, ry, 11, chg ? peach : overlay);
-            clippedText(cpu_detail::wordHex(snap.regs[static_cast<std::size_t>(r)]).substr(2), rx + 18, ry,
-                        std::max(10, half - 22), 12, chg ? peach : foreground, chg);
+        if (two_col) {
+            for (int r = 0; r < 4; ++r) {
+                const int rx = c1 + 10 + (r % 2) * half;
+                const int ry = top + 27 + (r / 2) * 18;
+                const bool chg =
+                    prev != nullptr && prev->regs[static_cast<std::size_t>(r)] != snap.regs[static_cast<std::size_t>(r)];
+                text("r" + std::to_string(r), rx, ry, 11, chg ? peach : overlay);
+                clippedText(cpu_detail::wordHex(snap.regs[static_cast<std::size_t>(r)]).substr(2), rx + 18, ry,
+                            std::max(10, half - 22), 12, chg ? peach : foreground, chg);
+            }
+        } else {
+            for (int r = 0; r < 2; ++r) {
+                const int ry = top + 27 + r * 18;
+                const bool chg =
+                    prev != nullptr && prev->regs[static_cast<std::size_t>(r)] != snap.regs[static_cast<std::size_t>(r)];
+                text("r" + std::to_string(r), c1 + 10, ry, 11, chg ? peach : overlay);
+                cpu_detail::drawHexWord(snap.regs[static_cast<std::size_t>(r)], c1 + 30, ry, 12,
+                                        chg ? peach : foreground, chg);
+            }
         }
         DrawLine(c1 + 10, top + 64, c1 + card_w - 10, top + 64, Fade(surface, 0.6F));
 
@@ -414,11 +429,16 @@ inline void drawArchitectureDiagram(int x, int y, int width, int height, const F
         }
         const std::string exc_line = ipsr == 0U ? "Stack: Thread" : "Active: " + formatExceptionName(static_cast<std::uint16_t>(ipsr));
         clippedText(exc_line, c2 + 10, top + 71, card_w - 18, 12, ipsr != 0U ? peach : foreground);
-        const std::string irq_line = "IRQs: " + std::to_string(nvic_en) + " en · " + std::to_string(nvic_pend) +
-                                     " pend · " + std::to_string(nvic_act) + " act";
+        const std::string irq_line = card_w >= 170
+            ? ("IRQs: " + std::to_string(nvic_en) + " en · " + std::to_string(nvic_pend) + " pend · " +
+               std::to_string(nvic_act) + " act")
+            : ("IRQ " + std::to_string(nvic_en) + "e · " + std::to_string(nvic_pend) + "p · " +
+               std::to_string(nvic_act) + "a");
         clippedText(irq_line, c2 + 10, top + 89, card_w - 18, 11, nvic_pend > 0U ? peach : overlay);
-        clippedText(has_fault ? ("FAULT " + formatCfsrFlags(snap.sys.cfsr)) : "Faults: none · VTOR " + cpu_detail::wordHex(snap.sys.vtor),
-                    c2 + 10, top + card_h - 20, card_w - 18, 11, has_fault ? red : green);
+        const std::string fault_line = has_fault
+            ? ("FAULT " + formatCfsrFlags(snap.sys.cfsr))
+            : (card_w >= 185 ? "Faults: none · VTOR " + cpu_detail::wordHex(snap.sys.vtor) : "Faults: none");
+        clippedText(fault_line, c2 + 10, top + card_h - 20, card_w - 18, 11, has_fault ? red : green);
     }
 
     // 4. Execution Engine, Stack & FPU
@@ -437,9 +457,11 @@ inline void drawArchitectureDiagram(int x, int y, int width, int height, const F
         const int n_pct = static_cast<int>(std::lround(snap.native_ratio * 100.0));
         const int i_pct = static_cast<int>(std::lround(snap.idle_ratio * 100.0));
         const int e_pct = std::max(0, 100 - n_pct - i_pct);
-        clippedText("JIT " + std::to_string(n_pct) + "% · Idle " + std::to_string(i_pct) + "% · Int " +
-                        std::to_string(e_pct) + "%",
-                    c3 + 10, top + 41, card_w - 18, 11, muted);
+        const std::string mix_text = card_w >= 180
+            ? ("JIT " + std::to_string(n_pct) + "% · Idle " + std::to_string(i_pct) + "% · Int " +
+               std::to_string(e_pct) + "%")
+            : ("JIT " + std::to_string(n_pct) + "% · Idle " + std::to_string(i_pct) + "%");
+        clippedText(mix_text, c3 + 10, top + 41, card_w - 18, 11, muted);
         DrawLine(c3 + 10, top + 64, c3 + card_w - 10, top + 64, Fade(surface, 0.6F));
 
         const std::uint32_t sp = snap.regs[13];
@@ -820,8 +842,8 @@ inline void drawExceptionsFpuSubView(int x, int y, int width, int height, const 
         }
         nvic_scroll = std::clamp(nvic_scroll, 0.0F, max_scroll);
         if (active_irqs.empty()) {
-            clippedText("No external NVIC IRQs enabled or pending (only core exceptions like SysTick active)",
-                        right_x + 10, list_top + 6, right_w - 20, 12, overlay);
+            clippedText("No external NVIC IRQs enabled or pending", right_x + 10, list_top + 6, right_w - 20, 12,
+                        overlay);
         } else {
             const int first = static_cast<int>(nvic_scroll);
             for (int r = 0; r < visible && first + r < static_cast<int>(active_irqs.size()); ++r) {
@@ -876,11 +898,15 @@ inline void drawExceptionsFpuSubView(int x, int y, int width, int height, const 
         const int col_w = (width - 20) / cols;
         const int row_h = std::clamp(avail_h / std::max(1, rows), 16, 22);
         const int fit_rows = std::max(0, avail_h / row_h);
+        for (int c = 1; c < cols; ++c) {
+            const int div_x = x + 10 + c * col_w - 6;
+            DrawLine(div_x, grid_top, div_x, grid_top + std::min(rows, fit_rows) * row_h, Fade(surface, 0.45F));
+        }
         for (int i = 0; i < 32; ++i) {
             const int r = i % rows;
             const int c = i / rows;
             if (r >= fit_rows || c >= cols) continue;
-            const int rx = x + 10 + c * col_w;
+            const int rx = x + 10 + c * col_w + (c > 0 ? 4 : 0);
             const int ry = grid_top + r * row_h;
             const auto slot = static_cast<std::size_t>(i);
             const std::uint32_t bits = std::bit_cast<std::uint32_t>(snap.s[slot]);
@@ -889,11 +915,11 @@ inline void drawExceptionsFpuSubView(int x, int y, int width, int height, const 
             const bool nz = bits != 0U;
             text("s" + std::to_string(i), rx, ry + 2, 11, chg ? peach : nz ? mauve : overlay, chg);
             const std::string val_str = floatShort(snap.s[slot]);
-            clippedText(val_str, rx + 28, ry + 1, std::max(40, col_w - 114), 12,
+            clippedText(val_str, rx + 28, ry + 1, std::max(40, col_w - 122), 12,
                         chg ? peach : nz ? foreground : overlay, chg);
             if (col_w >= 175) {
                 const std::string hex = cpu_detail::wordHex(bits).substr(2);
-                text(hex, rx + col_w - 12 - textWidth(hex, 11), ry + 2, 11, chg ? peach : overlay);
+                text(hex, x + 10 + (c + 1) * col_w - 16 - textWidth(hex, 11), ry + 2, 11, chg ? peach : overlay);
             }
         }
     }
@@ -947,7 +973,11 @@ inline CpuRailActions drawCpuFleetRail(int x, int y, int width, int height, cons
         caption(lbl, mx, my + 1, 13, overlay);
         clippedText(val, mx + 52, my + 1, std::max(10, half - 56), 12, vcol, true);
     };
-    const std::string rt_str = engine.paused() ? "PAUSED" : ratioShort(engine.realtimeRatio());
+    const std::string rt_str = engine.paused() ? "PAUSED"
+        : engine.realtimeRatio() > 0.0 ? ratioShort(engine.realtimeRatio())
+        : engine.speed() == SimSpeed::max_unpaced ? "MAX"
+        : engine.speed() == SimSpeed::realtime_1x ? "1.00× RT"
+        : engine.speed() == SimSpeed::half_0_5x ? "0.50× RT" : "0.10× RT";
     metric(0, 0, "Rate", rt_str, engine.paused() ? peach : green);
     metric(1, 0, "Total", mipsShort(engine.aggregateMips()), teal);
     metric(0, 1, "CPUs", std::to_string(engine.boards().size()), foreground);

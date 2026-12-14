@@ -364,7 +364,7 @@ FullCpuSnapshot SimEngine::buildBoardSnapshot(const std::size_t board_index, Boa
     metrics.prev_jit = jit;
 
     // Live disassembly around PC (non-invasive).
-    snap.disasm = disassembleWindow(board->memory(), image, pc, 6U, 18U);
+    snap.disasm = disassembleWindow(board->memory(), image, pc, 12U, 14U);
 
     // Live stack frame words around active SP (non-invasive).
     const std::uint32_t sp = snap.regs[13] & ~std::uint32_t{3U};
