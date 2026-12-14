@@ -51,9 +51,13 @@ if(FIL_BUILD_GUI)
     target_sources(fil_tests PRIVATE
         unit/can_log_test.cpp
         unit/signal_plot_test.cpp
+        unit/sim_engine_test.cpp
+        unit/thumb_disasm_test.cpp
         unit/trace_search_test.cpp
         ${PROJECT_SOURCE_DIR}/src/gui/can_log.cpp
         ${PROJECT_SOURCE_DIR}/src/gui/signal_plot.cpp
+        ${PROJECT_SOURCE_DIR}/src/gui/sim_engine.cpp
+        ${PROJECT_SOURCE_DIR}/src/gui/thumb_disasm.cpp
     )
     target_include_directories(fil_tests PRIVATE ${PROJECT_SOURCE_DIR}/src)
 endif()
