@@ -195,6 +195,46 @@ public:
     static constexpr std::uint32_t fpccr_writable_mask = fpccr_aspen | fpccr_lspen
         | fpccr_user | fpccr_hfrdy | fpccr_mmrdy | fpccr_bfrdy | fpccr_monrdy;
 
+    /** @brief Read-only diagnostic snapshot of SysTick, SCB, DWT, FPU, and NVIC state. */
+    struct Snapshot {
+        std::uint32_t systick_ctrl{0};
+        std::uint32_t systick_load{0};
+        std::uint32_t systick_value{0};
+        std::uint32_t systick_cycles_to_wrap{0};
+        bool systick_count_flag{false};
+        bool systick_pending{false};
+        bool nmi_pending{false};
+        bool pendsv_pending{false};
+        std::uint16_t active_exception{0};
+        std::uint32_t vtor{0};
+        std::uint32_t ccr{0};
+        std::uint32_t shcsr{0};
+        std::uint32_t cfsr{0};
+        std::uint32_t hfsr{0};
+        std::uint32_t mmfar{0};
+        std::uint32_t bfar{0};
+        std::uint32_t cpacr{0};
+        bool cpacr_configured{false};
+        std::uint32_t fpccr{0};
+        std::uint32_t fpcar{0};
+        std::uint32_t dwt_ctrl{0};
+        std::uint32_t dwt_cyccnt{0};
+        std::array<std::uint32_t, 8> nvic_enable{};
+        std::array<std::uint32_t, 8> nvic_pending{};
+        std::array<std::uint32_t, 8> nvic_active{};
+        std::array<std::uint32_t, 8> nvic_lines{};
+    };
+
+    /** @brief Captures a side-effect-free snapshot of system control state. */
+    [[nodiscard]] Snapshot snapshot() const noexcept {
+        return Snapshot{
+            systick_ctrl_, systick_load_, systick_value_, systick_cycles_to_wrap_, systick_count_flag_,
+            systick_pending_, nmi_pending_, pendsv_pending_, active_exception_, vtor_, ccr_, shcsr_, cfsr_,
+            hfsr_, mmfar_, bfar_, cpacr_, cpacr_configured_, fpccr_, fpcar_, dwt_ctrl_, dwt_cyccnt_,
+            nvic_enable_, nvic_pending_, nvic_active_, nvic_lines_,
+        };
+    }
+
     /** @brief Gets the currently active exception number, or zero in thread mode. */
     [[nodiscard]] std::uint16_t activeException() const noexcept { return active_exception_; }
 

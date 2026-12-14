@@ -80,6 +80,7 @@ public:
     void reset();
 
     [[nodiscard]] RccPeripheral& rcc() noexcept { return rcc_; }
+    [[nodiscard]] const RccPeripheral& rcc() const noexcept { return rcc_; }
     [[nodiscard]] FlashPeripheral& flash() noexcept { return flash_; }
     [[nodiscard]] CrcPeripheral& crc() noexcept { return crc_; }
     [[nodiscard]] GpioPeripheral* gpio(std::string_view name) noexcept;

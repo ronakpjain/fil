@@ -129,7 +129,11 @@ public:
     [[nodiscard]] TraceRecorder& trace() noexcept { return *trace_; }
     [[nodiscard]] debug::ItmStimulus& itm() noexcept { return *itm_; }
     [[nodiscard]] stm32g4::Stm32G4& peripherals() noexcept { return *peripherals_; }
+    [[nodiscard]] const stm32g4::Stm32G4& peripherals() const noexcept { return *peripherals_; }
+    [[nodiscard]] const cortexm::SystemControl& systemControl() const noexcept { return *system_; }
+    [[nodiscard]] const cortexm::ExceptionController& exceptions() const noexcept { return *exceptions_; }
     [[nodiscard]] const config::BoardConfig& config() const noexcept { return config_; }
+    [[nodiscard]] const config::McuConfig& mcuConfig() const noexcept { return mcu_config_; }
 
     /**
      * @brief Instructions committed for this board across World runs since load.
