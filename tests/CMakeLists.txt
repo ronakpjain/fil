@@ -69,12 +69,30 @@ target_compile_definitions(fil_tests PRIVATE FIL_SOURCE_DIR="${PROJECT_SOURCE_DI
 fil_set_project_options(fil_tests)
 
 # Tests validate fil_core behavior; cross-translation-unit inlining only makes
-# their link the slowest step of an incremental build. Keep tests non-LTO.
+# their link the slowest step of an incremental build. Keep tests non-LTO, but
+# drive the linker with the matching LTO flag when fil_core itself was built as
+# an LTO archive so the link can consume it.
 set_property(TARGET fil_tests PROPERTY
     INTERPROCEDURAL_OPTIMIZATION_RELEASE FALSE
     INTERPROCEDURAL_OPTIMIZATION_RELWITHDEBINFO FALSE
     INTERPROCEDURAL_OPTIMIZATION_MINSIZEREL FALSE
 )
+if(FIL_IPO_SUPPORTED)
+    if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+        if(CMAKE_CXX_COMPILER_VERSION VERSION_GREATER_EQUAL 10.1)
+            set(FIL_TEST_LTO_LINK_OPTION -flto=auto)
+        else()
+            set(FIL_TEST_LTO_LINK_OPTION -flto)
+        endif()
+    elseif(CMAKE_CXX_COMPILER_ID MATCHES "^(AppleClang|Clang)$")
+        set(FIL_TEST_LTO_LINK_OPTION -flto=thin)
+    endif()
+    if(DEFINED FIL_TEST_LTO_LINK_OPTION)
+        target_link_options(fil_tests PRIVATE
+            "$<$<CONFIG:Release,RelWithDebInfo,MinSizeRel>:${FIL_TEST_LTO_LINK_OPTION}>"
+        )
+    endif()
+endif()
 
 if(FIL_USE_PCH)
     target_compile_options(fil_tests PRIVATE ${FIL_PCH_COMPILE_OPTIONS})
