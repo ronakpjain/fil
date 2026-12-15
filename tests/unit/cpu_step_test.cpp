@@ -83,7 +83,7 @@ protected:
 
     // Preserve sequential execution and any registers left by the previous instruction.
     fil::cpu::StopReason stepWith(std::initializer_list<Operand> operands) {
-        for (auto [reg, value] : operands) cpu.state().r[reg] = value;
+        for (const auto& [reg, value] : operands) cpu.state().r[reg] = value;
         return cpu.step().reason;
     }
 

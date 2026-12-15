@@ -45,8 +45,8 @@ constexpr std::uint32_t bsy = 1U << 7U;
 
 std::uint8_t referenceCrc(std::uint8_t value) {
     std::uint8_t crc = 0U;
-    for (int bit = 7; bit >= 0; --bit) {
-        const bool incoming = ((value >> bit) & 1U) != 0U;
+    for (std::uint32_t bit = 0U; bit < 8U; ++bit) {
+        const bool incoming = ((static_cast<std::uint32_t>(value) >> (7U - bit)) & 1U) != 0U;
         const bool top = ((crc >> 7) & 1U) != 0U;
         crc = static_cast<std::uint8_t>(crc << 1U);
         if (incoming != top) crc ^= 0x07U;

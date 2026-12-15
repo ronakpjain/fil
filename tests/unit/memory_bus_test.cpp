@@ -127,9 +127,13 @@ TEST(MemoryBusTest, BulkReadMatchesWordReadsAcrossTrackingWidthsAndAlignment) {
         for (std::size_t i = 0U; i < bytes.size(); ++i)
             bytes[i] = static_cast<std::uint8_t>(i * 73U + 19U);
         for (auto* bus : {&bulk, &scalar}) {
-            if (kind == 0U) ASSERT_TRUE(bus->mapRam(base, bytes.size(), "ram", true));
-            else if (kind == 1U) ASSERT_TRUE(bus->mapRom(base, bytes.size(), "rom"));
-            else ASSERT_TRUE(bus->mapFlash(base, bytes.size(), "flash"));
+            if (kind == 0U) {
+                ASSERT_TRUE(bus->mapRam(base, bytes.size(), "ram", true));
+            } else if (kind == 1U) {
+                ASSERT_TRUE(bus->mapRom(base, bytes.size(), "rom"));
+            } else {
+                ASSERT_TRUE(bus->mapFlash(base, bytes.size(), "flash"));
+            }
             ASSERT_TRUE(bus->loadBytes(base, bytes));
         }
         for (unsigned mode = 0U; mode < 2U; ++mode) {

@@ -371,7 +371,7 @@ TEST(WorldTest, DebugWatchpointStopsAfterSelectedInstruction) {
         ASSERT_TRUE(result.value().boards[0].result.watchpoint);
         EXPECT_EQ(result.value().boards[0].result.watchpoint->address, 0x20000000U);
         EXPECT_EQ(alpha.memory().read32(0x20000000U).value(), 42U);
-        if (!watch_case.windowed) EXPECT_EQ(alpha.cpu().state().r[15], 0x08000102U);
+        if (!watch_case.windowed) { EXPECT_EQ(alpha.cpu().state().r[15], 0x08000102U); }
         EXPECT_FALSE(alpha.memory().accessWatchLogEnabled());
     }
 }
@@ -607,7 +607,7 @@ TEST(WorldTest, CliRejectsInvalidServeAndWatchArguments) {
         const auto run = runCli(reject_case.args);
         EXPECT_EQ(run.result, fil::cli::ExitCode::usage_error);
         EXPECT_NE(run.err.find(reject_case.err_part), std::string::npos);
-        if (reject_case.expect_out_empty) EXPECT_TRUE(run.out.empty());
+        if (reject_case.expect_out_empty) { EXPECT_TRUE(run.out.empty()); }
     }
 }
 

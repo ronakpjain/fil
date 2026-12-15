@@ -56,7 +56,7 @@ struct Machine {
     explicit Machine(const std::vector<std::uint16_t>& code, const bool with_ccm = false) {
         EXPECT_TRUE(static_cast<bool>(bus.mapFlash(kFlashBase, kFlashSize, "flash", true)));
         EXPECT_TRUE(static_cast<bool>(bus.mapRam(kSramBase, kSramSize, "sram", false)));
-        if (with_ccm) EXPECT_TRUE(static_cast<bool>(bus.mapRam(kCcmBase, kCcmSize, "ccm", false)));
+        if (with_ccm) { EXPECT_TRUE(static_cast<bool>(bus.mapRam(kCcmBase, kCcmSize, "ccm", false))); }
         std::vector<std::uint8_t> bytes(code.size() * 2U);
         for (std::size_t i = 0U; i < code.size(); ++i) {
             bytes[i * 2U] = static_cast<std::uint8_t>(code[i] & 0xFFU);
@@ -221,7 +221,7 @@ TEST(NativeJitUnifiedTest, PureIdleLoopFoldingMatchesEveryBudgetAndStall) {
 
     for (const auto& code : {idle, wfi}) {
         NativeJit jit;
-        for (const auto [seq_s, nonseq_s] : std::array<std::pair<std::uint32_t, std::uint32_t>, 3>{
+        for (const auto& [seq_s, nonseq_s] : std::array<std::pair<std::uint32_t, std::uint32_t>, 3>{
                  {{0U, 0U}, {0U, 1U}, {0U, 4U}}}) {
             for (const bool init_seq : {false, true}) {
                 for (std::uint64_t ib = 0U; ib <= 23U; ++ib) {
@@ -294,7 +294,7 @@ TEST(NativeJitUnifiedTest, AluShiftMultiplyMemoryStackAndCallsMatchInterpreter) 
     fixed[13] = 0x4042U; // eors r2, r0
     fixed[20] = 0xD1F6U; // bne 0x18
 
-    for (const auto [seq_s, nonseq_s] : std::array<std::pair<std::uint32_t, std::uint32_t>, 2>{
+    for (const auto& [seq_s, nonseq_s] : std::array<std::pair<std::uint32_t, std::uint32_t>, 2>{
              {{0U, 1U}, {0U, 4U}}}) {
         // Test full execution AND every single instruction budget cut 1..60!
         for (std::uint64_t ib : std::vector<std::uint64_t>{1, 2, 3, 4, 5, 10, 15, 25, 40, 60, 200}) {
@@ -303,7 +303,7 @@ TEST(NativeJitUnifiedTest, AluShiftMultiplyMemoryStackAndCallsMatchInterpreter) 
             const auto rt = runInterpreter(ref, ib, 100000U, seq_s, nonseq_s);
             const auto gt = runWithJit(got, jit, ib, 100000U, seq_s, nonseq_s);
             expectIdentical(ref, rt, got, gt);
-            if (NativeJit::hostSupported() && ib >= 40U) EXPECT_GT(jit.stats().instructions, 0U);
+            if (NativeJit::hostSupported() && ib >= 40U) { EXPECT_GT(jit.stats().instructions, 0U); }
             for (std::uint32_t off = 0U; off < 20U; off += 4U) {
                 const auto rv = ref.bus.read32(0x20000100U + off, {});
                 const auto gv = got.bus.read32(0x20000100U + off, {});
@@ -557,7 +557,7 @@ TEST(NativeJitUnifiedTest, RegisterRorAndSimpleThumbShiftsRetireNatively) {
         const auto rt = runInterpreter(ref, 1U, 1000U, 0U, 1U);
         const auto gt = runWithJit(got, jit, 1U, 1000U, 0U, 1U);
         expectIdentical(ref, rt, got, gt);
-        if (expect_native) EXPECT_EQ(jit.stats().instructions, 1U);
+        if (expect_native) { EXPECT_EQ(jit.stats().instructions, 1U); }
     };
 
     const std::array<std::uint16_t, 4> register_ops{
@@ -695,7 +695,7 @@ TEST(NativeJitUnifiedTest, PushPopRoundTripHitsHighRegistersAndSpRelativeSlots) 
         state.r[9] = kHigh9;
         state.r[14] = kLr;
     };
-    for (const auto [seq_s, nonseq_s] : std::array<std::pair<std::uint32_t, std::uint32_t>, 2>{
+    for (const auto& [seq_s, nonseq_s] : std::array<std::pair<std::uint32_t, std::uint32_t>, 2>{
              {{0U, 1U}, {0U, 4U}}}) {
         SCOPED_TRACE(nonseq_s);
         Machine native(code), ref(code);
@@ -792,7 +792,7 @@ TEST(NativeJitUnifiedTest, PopPcCallReturnCrossesBlWithExactCycles) {
         state.msp = state.r[13] = kSp;
         state.r[4] = 0x44444444U;
     };
-    for (const auto [seq_s, nonseq_s] : std::array<std::pair<std::uint32_t, std::uint32_t>, 3>{
+    for (const auto& [seq_s, nonseq_s] : std::array<std::pair<std::uint32_t, std::uint32_t>, 3>{
              {{0U, 0U}, {0U, 1U}, {0U, 4U}}}) {
         SCOPED_TRACE(nonseq_s);
         Machine native(code), ref(code);

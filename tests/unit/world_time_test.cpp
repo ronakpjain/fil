@@ -110,7 +110,7 @@ std::pair<LoadedWorld, LoadedWorld> loadWorldPair(const fil::config::NetworkConf
 /** @brief Checks the aggregate counters shared by exact/candidate run comparisons. */
 void expectSameRunCounters(const fil::sim::WorldRunResult& actual,
                            const fil::sim::WorldRunResult& expected, const bool check_reason = false) {
-    if (check_reason) EXPECT_EQ(actual.reason, expected.reason);
+    if (check_reason) { EXPECT_EQ(actual.reason, expected.reason); }
     EXPECT_EQ(actual.instructions, expected.instructions);
     EXPECT_EQ(actual.cycles, expected.cycles);
     EXPECT_EQ(actual.end_time_ns, expected.end_time_ns);
@@ -688,7 +688,7 @@ TEST(WorldTimeTest, JitPreservesSmallBudgetsEventsAndSysTick) {
         ASSERT_TRUE(reference && result);
         expectEquivalentRun(result.value(), reference.value(),
                             *jit.value(), *exact.value(), std::array{"jit-alpha", "jit-beta"}, true);
-        if (tick) EXPECT_GT(jit.value()->board("jit-alpha")->cpu().state().r[6], 0U);
+        if (tick) { EXPECT_GT(jit.value()->board("jit-alpha")->cpu().state().r[6], 0U); }
         else for (const auto& board : result.value().boards) { EXPECT_EQ(board.result.instructions, 3U); }
     }
 }
@@ -849,8 +849,11 @@ TEST(WorldTimeTest, ReusedLaneWorkersReleaseInvocationCallbacksAfterSuccessAndFa
             ++counts[index];
             if (*token == 1U && index == 2U) throw std::runtime_error("slice failure");
         };
-        if (invocation == 1U) EXPECT_THROW(workers.run(work), std::runtime_error);
-        else EXPECT_NO_THROW(workers.run(work));
+        if (invocation == 1U) {
+            EXPECT_THROW(workers.run(work), std::runtime_error);
+        } else {
+            EXPECT_NO_THROW(workers.run(work));
+        }
         EXPECT_EQ(token.use_count(), 2U); // Only this scope and work retain it.
         for (auto count : counts) EXPECT_EQ(count, invocation + 1U);
     }
