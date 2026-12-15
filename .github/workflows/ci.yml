@@ -1,7 +1,7 @@
 name: CI
 
 # Build and test the pushed tip on both architectures with GCC, plus Clang,
-# sanitizers, and hermetic tooling and reference checks. On pushes to main,
+# sanitizers, and hermetic tooling and reference checks. On pushes to master,
 # release.yml calls this reusable workflow so the tested GCC Release Linux
 # binaries are also published and benchmarked without rebuilding.
 
@@ -136,7 +136,7 @@ jobs:
         if: >-
           matrix.compiler == 'gcc' &&
           github.event_name == 'push' &&
-          github.ref == 'refs/heads/main' &&
+          github.ref == 'refs/heads/master' &&
           !github.event.forced &&
           needs.changes.outputs.docs_only != 'true'
         run: |
@@ -149,7 +149,7 @@ jobs:
         if: >-
           matrix.compiler == 'gcc' &&
           github.event_name == 'push' &&
-          github.ref == 'refs/heads/main' &&
+          github.ref == 'refs/heads/master' &&
           !github.event.forced &&
           needs.changes.outputs.docs_only != 'true'
         uses: actions/upload-artifact@v4

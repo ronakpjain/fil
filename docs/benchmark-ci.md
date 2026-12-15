@@ -2,9 +2,9 @@
 
 | Workflow | Trigger | Jobs |
 |---|---|---|
-| `ci.yml` | Pull request or push to `ci/**`; called by `release.yml` on pushes to `main` | Linux x86-64 (GCC and Clang), AArch64 (GCC), Debug ASan+UBSan on x86-64, and Python/reference checks |
-| `benchmark.yml` | Called by `release.yml` on normal pushes to `main` | Measure the bundled sensor network on Linux x86-64 and AArch64 |
-| `release.yml` | Normal push to `main` or a `v*` tag | On `main`, run CI, build macOS arm64, publish the tested Linux binaries, and benchmark normal pushes; on `v*` tags, build and publish all three binaries |
+| `ci.yml` | Pull request or push to `ci/**`; called by `release.yml` on pushes to `master` | Linux x86-64 (GCC and Clang), AArch64 (GCC), Debug ASan+UBSan on x86-64, and Python/reference checks |
+| `benchmark.yml` | Called by `release.yml` on normal pushes to `master` | Measure the bundled sensor network on Linux x86-64 and AArch64 |
+| `release.yml` | Normal push to `master` or a `v*` tag | On `master`, run CI, build macOS arm64, publish the tested Linux binaries, and benchmark normal pushes; on `v*` tags, build and publish all three binaries |
 
 CI and Release test the tip of each push, even when it contains several commits.
 GitHub attaches the checks and artifacts to that workflow run.
@@ -33,11 +33,11 @@ windows.
 It checks that both boards reach the simulated-time budget and that median
 throughput exceeds realtime.
 
-On normal pushes to `main`, the reusable `ci.yml` workflow builds and tests each
+On normal pushes to `master`, the reusable `ci.yml` workflow builds and tests each
 portable Linux Release binary once with GCC and IPO. Its tested
 `fil-linux-x86_64` and `fil-linux-aarch64` binaries are packaged unstripped and
 uploaded for the same workflow run; `release.yml` does not rebuild Linux.
-`release.yml` builds only the macOS arm64 binary on `main`, and version tags
+`release.yml` builds only the macOS arm64 binary on `master`, and version tags
 build all three platforms without running the Linux CI jobs. The reusable
 `benchmark.yml` workflow downloads the same-run Linux artifacts and benchmarks
 them without recompiling, then attaches `benchmark.json` as `benchmark-x86_64`
@@ -45,8 +45,8 @@ or `benchmark-aarch64`. The report contains wall times, simulated instruction
 and cycle counts, board clock rates, the median wall time, and the realtime
 ratio. The benchmark job is independent of publishing: a benchmark failure
 fails the workflow run without blocking the release publish job. Version tags
-publish releases without running the benchmark, and force-pushes to `main`
-leave both releases and benchmarks skipped while CI still tests the tip.
+publish releases without running the benchmark, and force-pushes to `master` leave both releases and benchmarks skipped while CI
+still tests the tip.
 
 Reproduce the measurement locally:
 
@@ -63,8 +63,8 @@ Use `--network` and `--expect-boards` for a different topology, or
 
 ## Releases
 
-A normal push to `main` refreshes the rolling `continuous` prerelease. A
-force-push to `main` leaves existing releases intact. To create a stable
+A normal push to `master` refreshes the rolling `continuous` prerelease. A
+force-push to `master` leaves existing releases intact. To create a stable
 release, push a version tag:
 
 ```bash

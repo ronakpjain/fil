@@ -1,13 +1,13 @@
 name: Release
 
-# Rolling `continuous` release on normal pushes to main, using the tested Linux
-# binaries from the reusable CI workflow, plus versioned releases on `v*` tags
-# (which build all platforms):
+# Rolling `continuous` release on normal pushes to master, using the tested
+# Linux binaries from the reusable CI workflow, plus versioned releases on `v*`
+# tags (which build all platforms):
 #   git tag v0.2.0 && git push origin v0.2.0
 
 on:
   push:
-    branches: [main]
+    branches: [master]
     tags: ["v*"]
 
 permissions:
@@ -27,9 +27,11 @@ jobs:
     needs: [ci]
     if: >-
       always() && !cancelled() &&
-      (github.ref_type == 'tag' || !github.event.forced) &&
       (github.ref_type == 'tag' ||
-       (needs.ci.result == 'success' && needs.ci.outputs.docs_only != 'true'))
+       (github.ref == 'refs/heads/master' &&
+        !github.event.forced &&
+        needs.ci.result == 'success' &&
+        needs.ci.outputs.docs_only != 'true'))
     runs-on: macos-26
     timeout-minutes: 60
     env:
@@ -175,7 +177,8 @@ jobs:
     needs: [ci, macos]
     if: >-
       always() && !cancelled() &&
-      github.ref_type != 'tag' && !github.event.forced &&
+      github.ref == 'refs/heads/master' &&
+      !github.event.forced &&
       needs.ci.result == 'success' &&
       needs.ci.outputs.docs_only != 'true' &&
       needs.macos.result == 'success'
@@ -189,8 +192,10 @@ jobs:
       needs.macos.result == 'success' &&
       (
         (github.ref_type == 'tag' && needs.build-tag.result == 'success') ||
-        (github.ref_type != 'tag' && !github.event.forced &&
-         needs.ci.result == 'success' && needs.ci.outputs.docs_only != 'true')
+        (github.ref == 'refs/heads/master' &&
+         !github.event.forced &&
+         needs.ci.result == 'success' &&
+         needs.ci.outputs.docs_only != 'true')
       )
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -221,7 +226,7 @@ jobs:
           (cd dist && shasum -a 256 fil-* | grep -v '\.sha256' > SHA256SUMS)
           cat dist/SHA256SUMS
 
-      - name: Reset rolling release (main pushes only)
+      - name: Reset rolling release (master pushes only)
         if: github.ref_type != 'tag'
         run: |
           set -eux
