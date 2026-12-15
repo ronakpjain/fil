@@ -1,12 +1,19 @@
 name: CI
 
 # Build and test the pushed tip on both architectures with GCC, plus Clang,
-# sanitizers, and hermetic tooling and reference checks.
+# sanitizers, and hermetic tooling and reference checks. On pushes to main,
+# release.yml calls this reusable workflow so the tested GCC Release Linux
+# binaries are also published and benchmarked without rebuilding.
 
 on:
-  push:
-    branches: [main, "ci/**"]
   pull_request:
+  push:
+    branches: ["ci/**"]
+  workflow_call:
+    outputs:
+      docs_only:
+        description: "Whether the commit range changes only documentation"
+        value: ${{ jobs.changes.outputs.docs_only }}
 
 permissions:
   contents: read
@@ -16,8 +23,37 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  changes:
+    name: classify changed paths
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      docs_only: ${{ steps.diff.outputs.docs_only }}
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Detect documentation-only change
+        id: diff
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BEFORE_SHA: ${{ github.event.before }}
+          PULL_REQUEST_BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          base="$BEFORE_SHA"
+          if [[ "$EVENT_NAME" == "pull_request" ]]; then
+            base="$PULL_REQUEST_BASE"
+          fi
+          bash tools/ci_docs_only.sh "$base" "$HEAD_SHA"
+
   build-test:
     name: build+test (${{ matrix.arch }}, ${{ matrix.compiler }})
+    needs: [changes]
+    if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     strategy:
@@ -82,6 +118,9 @@ jobs:
       - name: Test
         run: ctest --test-dir build --parallel "$(nproc)" --output-on-failure --no-tests=error
 
+      - name: Verify production binary flags and no test instrumentation
+        run: python3 tools/check_release_binary.py --binary build/fil --build-dir build
+
       - name: Validate debug tests and peripheral references
         if: matrix.arch == 'x86_64' && matrix.compiler == 'gcc'
         run: |
@@ -89,8 +128,37 @@ jobs:
             --tests build/tests/fil_tests \
             --coverage-report build/register-coverage.txt
 
+      - name: Package tested Linux binary
+        if: >-
+          matrix.compiler == 'gcc' &&
+          github.event_name == 'push' &&
+          github.ref == 'refs/heads/main' &&
+          !github.event.forced &&
+          needs.changes.outputs.docs_only != 'true'
+        run: |
+          set -eux
+          mkdir -p dist
+          cp build/fil "dist/fil-linux-${{ matrix.arch }}"
+          (cd dist && shasum -a 256 "fil-linux-${{ matrix.arch }}" > "fil-linux-${{ matrix.arch }}.sha256")
+
+      - name: Upload tested Linux binary
+        if: >-
+          matrix.compiler == 'gcc' &&
+          github.event_name == 'push' &&
+          github.ref == 'refs/heads/main' &&
+          !github.event.forced &&
+          needs.changes.outputs.docs_only != 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: fil-linux-${{ matrix.arch }}
+          path: dist/
+          if-no-files-found: error
+          retention-days: 90
+
   sanitize:
     name: sanitize (x86_64, gcc)
+    needs: [changes]
+    if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
