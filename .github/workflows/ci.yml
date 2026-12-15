@@ -11,6 +11,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build-test:
     name: build+test (${{ matrix.arch }}, ${{ matrix.compiler }})
@@ -26,18 +30,21 @@ jobs:
             cc: gcc
             cxx: g++
             extra_packages: ""
+            linker_flags: ""
           - runner: ubuntu-24.04
             arch: x86_64
             compiler: clang
             cc: clang
             cxx: clang++
-            extra_packages: clang
+            extra_packages: clang lld
+            linker_flags: -fuse-ld=lld
           - runner: ubuntu-24.04-arm
             arch: aarch64
             compiler: gcc
             cc: gcc
             cxx: g++
             extra_packages: ""
+            linker_flags: ""
     env:
       CC: ${{ matrix.cc }}
       CXX: ${{ matrix.cxx }}
@@ -60,14 +67,14 @@ jobs:
       - name: Configure (Release, portable)
         run: |
           set -eux
+          # CMake detects ccache itself and configures PCH-safe sloppiness.
           cmake -S . -B build -G Ninja \
             -DCMAKE_BUILD_TYPE=Release \
             -DFIL_BUILD_TESTS=ON \
             -DFIL_BUILD_DOCS=OFF \
             -DFIL_ENABLE_IPO=ON \
             -DFIL_ENABLE_NATIVE=OFF \
-            -DCMAKE_C_COMPILER_LAUNCHER=ccache \
-            -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+            -DCMAKE_EXE_LINKER_FLAGS="${{ matrix.linker_flags }}"
 
       - name: Build
         run: cmake --build build --parallel "$(nproc)"
@@ -108,7 +115,7 @@ jobs:
       - name: Build and test (Debug, ASan+UBSan)
         env:
           UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
-        run: make test-sanitize NATIVE=OFF DOCS=OFF CTEST_JOBS=4
+        run: make test-sanitize NATIVE=OFF DOCS=OFF CTEST_JOBS="$(nproc)"
 
   checks:
     name: tooling and reference checks
