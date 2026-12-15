@@ -118,7 +118,8 @@ std::uint8_t GpioPeripheral::pinMode(const std::uint32_t pin) const noexcept {
     return pin >= 16U ? mode_input : static_cast<std::uint8_t>((registerValue(moder) >> (pin * 2U)) & 0x3U);
 }
 std::uint8_t GpioPeripheral::pinAlternateFunction(const std::uint32_t pin) const noexcept {
-    return pin >= 16U ? 0U : static_cast<std::uint8_t>((registerValue(pin < 8U ? afrl : afrh) >> ((pin & 7U) * 4U)) & 0xfU);
+    return pin >= 16U ? static_cast<std::uint8_t>(0U)
+                      : static_cast<std::uint8_t>((registerValue(pin < 8U ? afrl : afrh) >> ((pin & 7U) * 4U)) & 0xfU);
 }
 std::uint32_t GpioPeripheral::afKey(const std::uint32_t pin, const std::uint8_t af) const noexcept { return (pin << 4U) | af; }
 const GpioAfSignal* GpioPeripheral::afSignal(const std::uint32_t pin, const std::uint8_t af) const noexcept {

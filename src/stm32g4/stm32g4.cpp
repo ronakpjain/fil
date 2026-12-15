@@ -146,7 +146,7 @@ Result<void> Stm32G4::mapDevices() {
         {0x40003000U, &iwdg_}, {0x40002c00U, &wwdg_}, {0x40010000U, &syscfg_}, {0x40010400U, &exti_},
         {0x40016800U, hrtim_.get()}, {0x50000300U, adc_common_[0].get()}, {0x50000700U, adc_common_[1].get()},
     };
-    for (auto [base, dev] : fixed) if (auto r = map(base, *dev); !r) return r.error();
+    for (const auto& [base, dev] : fixed) if (auto r = map(base, *dev); !r) return r.error();
     for (std::uint32_t i = 0U; i < gpio_.size(); ++i) if (auto r = map(gpio_base + i * 0x400U, *gpio_[i]); !r) return r.error();
     if (auto r = mapFamily(usart_, usart_specs); !r) return r.error();
     if (auto r = mapFamily(timers_, timer_specs); !r) return r.error();

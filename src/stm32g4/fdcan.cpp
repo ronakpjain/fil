@@ -201,7 +201,7 @@ FdcanPeripheral::FdcanPeripheral(std::string name, const std::uint32_t n, FdcanM
         {crel, 0x32141218U}, {endn, 0x87654321U}, {dbtp, 0x00000a33U}, {cccr, cccrInit},
         {nbtp, 0x06000a03U}, {tocc, 0xffff0000U}, {tocv, 0x0000ffffU}, {psr, 0x00000707U}, {xidam, 0x1fffffffU},
     };
-    for (const auto [reg, val] : resets) setResetValue(reg, val);
+    for (const auto& [reg, val] : resets) setResetValue(reg, val);
     reset();
 }
 

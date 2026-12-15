@@ -791,7 +791,7 @@ void AdcPeripheral::evaluateWatchdogs(const std::uint32_t ch, const std::uint32_
     static constexpr std::array<std::array<std::uint32_t, 3>, 2> awd23{{
         {awd2cr, tr2, awd2_flag}, {awd3cr, tr3, awd3_flag},
     }};
-    for (const auto [cr_reg, tr_reg, flag] : awd23) {
+    for (const auto& [cr_reg, tr_reg, flag] : awd23) {
         if (((registerValue(cr_reg) >> ch) & 1U) == 0U) continue;
         const std::uint32_t tr = registerValue(tr_reg);
         if (cmp8 < (tr & 0xffU) || cmp8 > ((tr >> 16U) & 0xffU)) setStatusFlag(flag);

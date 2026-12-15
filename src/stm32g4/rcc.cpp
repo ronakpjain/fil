@@ -149,7 +149,7 @@ RccPeripheral::RccPeripheral(
     setReadOnlyMask(cifr, 0xffffffffU);  // CIFR flags are hardware-owned.
 
     for (std::size_t i = 0U; i < node_count; ++i) clock_nodes_[i].name = std::string(node_names[i]);
-    for (const auto [src, dst] : node_edges) { clock_nodes_[src].consumers.push_back(&clock_nodes_[dst]); }
+    for (const auto& [src, dst] : node_edges) { clock_nodes_[src].consumers.push_back(&clock_nodes_[dst]); }
     reset();
 }
 
@@ -636,7 +636,7 @@ void RccPeripheral::recomputeClockGraph() {
     }};
     std::vector<ClockDomain> next;
     next.reserve(domains.size());
-    for (const auto [name, rate] : domains) { next.push_back(ClockDomain{std::string(name), rate, rate != 0U}); }
+    for (const auto& [name, rate] : domains) { next.push_back(ClockDomain{std::string(name), rate, rate != 0U}); }
 
     auto previous = std::move(clock_domains_);
     clock_domains_ = std::move(next);
