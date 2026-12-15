@@ -1,6 +1,7 @@
 name: CI
 
-# Build and test the pushed tip on both architectures.
+# Build and test the pushed tip on both architectures with GCC, plus Clang,
+# sanitizers, and hermetic tooling and reference checks.
 
 on:
   push:
@@ -11,21 +12,34 @@ permissions:
 
 jobs:
   build-test:
-    name: build+test (${{ matrix.arch }})
+    name: build+test (${{ matrix.arch }}, ${{ matrix.compiler }})
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        arch: [x86_64, aarch64]
         include:
           - runner: ubuntu-24.04
             arch: x86_64
+            compiler: gcc
+            cc: gcc
+            cxx: g++
+            extra_packages: ""
+          - runner: ubuntu-24.04
+            arch: x86_64
+            compiler: clang
+            cc: clang
+            cxx: clang++
+            extra_packages: clang
           - runner: ubuntu-24.04-arm
             arch: aarch64
+            compiler: gcc
+            cc: gcc
+            cxx: g++
+            extra_packages: ""
     env:
-      CC: gcc
-      CXX: g++
+      CC: ${{ matrix.cc }}
+      CXX: ${{ matrix.cxx }}
     steps:
       - name: Check out
         uses: actions/checkout@v4
@@ -34,7 +48,7 @@ jobs:
         run: |
           set -eux
           sudo apt-get update
-          sudo apt-get install -y cmake ninja-build g++ libgtest-dev ccache python3
+          sudo apt-get install -y cmake ninja-build g++ libgtest-dev ccache python3 ${{ matrix.extra_packages }}
           # libgtest-dev ships sources; build and install the libraries so that
           # find_package(GTest CONFIG REQUIRED) resolves.
           cmake -S /usr/src/googletest -B /tmp/gtest-build \
@@ -46,8 +60,8 @@ jobs:
       - name: Set up ccache
         uses: hendrikmuhs/ccache-action@v1
         with:
-          key: ci-${{ matrix.arch }}
-          restore-keys: ci-${{ matrix.arch }}
+          key: ci-${{ matrix.compiler }}-${{ matrix.arch }}
+          restore-keys: ci-${{ matrix.compiler }}-${{ matrix.arch }}
 
       - name: Configure (Release, portable)
         run: |
@@ -66,3 +80,62 @@ jobs:
 
       - name: Test
         run: ctest --test-dir build --parallel "$(nproc)" --output-on-failure
+
+      - name: Validate debug tests and peripheral references
+        if: matrix.arch == 'x86_64' && matrix.compiler == 'gcc'
+        run: |
+          bash tools/check_debug_validation.sh \
+            --tests build/tests/fil_tests \
+            --coverage-report build/register-coverage.txt
+
+  sanitize:
+    name: sanitize (x86_64, gcc)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      CC: gcc
+      CXX: g++
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Install dependencies
+        run: |
+          set -eux
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build g++ libgtest-dev ccache
+          # libgtest-dev ships sources; build and install the libraries so that
+          # find_package(GTest CONFIG REQUIRED) resolves.
+          cmake -S /usr/src/googletest -B /tmp/gtest-build \
+            -DCMAKE_BUILD_TYPE=Release
+          sudo cmake --build /tmp/gtest-build --parallel "$(nproc)"
+          sudo cmake --install /tmp/gtest-build
+          rm -rf /tmp/gtest-build
+
+      - name: Set up ccache
+        uses: hendrikmuhs/ccache-action@v1
+        with:
+          key: sanitize-x86_64
+          restore-keys: sanitize-x86_64
+
+      - name: Build and test (Debug, ASan+UBSan)
+        env:
+          UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
+        run: make test-sanitize NATIVE=OFF DOCS=OFF CTEST_JOBS=4
+
+  checks:
+    name: tooling and reference checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Python tooling tests
+        run: python3 -B -m unittest discover -s tests/python -v
+
+      - name: Peripheral reference integrity
+        run: bash tools/check_peripheral_coverage.sh
+
+      - name: Register coverage report
+        run: python3 tools/report_register_coverage.py --json --output build/register-coverage.json

@@ -69,7 +69,8 @@ so they can locate committed configs and ELF fixtures without depending on the
 working directory.
 
 The benchmark accounting tests use only the Python standard library and are not
-part of CTest:
+part of CTest; CI runs them in its checks job alongside the peripheral reference
+checks:
 
 ```bash
 python3 -B -m unittest discover -s tests/python

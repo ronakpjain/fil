@@ -2,13 +2,21 @@
 
 | Workflow | Trigger | Jobs |
 |---|---|---|
-| `ci.yml` | Push to `main` | Build and run CTest on Linux x86-64 and AArch64 |
+| `ci.yml` | Push to `main` | Build and run CTest on Linux x86-64 (GCC and Clang) and AArch64 (GCC), Debug ASan+UBSan tests on x86-64, and Python/reference checks |
 | `benchmark.yml` | Push to `main` | Measure the bundled sensor network on Linux x86-64 and AArch64 |
 | `release.yml` | Normal push to `main` or a `v*` tag | Publish portable Linux x86-64, Linux AArch64, and macOS arm64 binaries |
 
 CI and Benchmark check out the pushed tip once on each architecture. A push
 containing several commits still runs one job per architecture in each workflow.
 GitHub attaches the checks and artifacts to that workflow run.
+
+CI builds a portable Release test binary with GCC on x86-64 and AArch64 and with
+Clang on x86-64, then runs the full CTest suite. The suite includes the desktop
+logic tests, which do not require raylib. The x86-64 GCC job also runs
+`tools/check_debug_validation.sh` against the built test binary. A separate
+Debug job runs `make test-sanitize` with fatal ASan and UBSan runtime checks, and
+the lightweight checks job runs the Python tooling unit tests, peripheral
+reference integrity, and register coverage report generation.
 
 ## Benchmark workload
 

@@ -16,8 +16,9 @@ request.
   raylib 5.5+ for the desktop console, and `arm-none-eabi-gcc` only when
   regenerating committed firmware fixtures.
 
-CI builds and tests Linux x86-64 and aarch64. Release builds also cover macOS
-arm64. Windows is not currently tested.
+CI builds and tests Linux x86-64 (GCC and Clang) and aarch64 (GCC), runs a
+Debug ASan+UBSan job, and checks Python tooling and peripheral references.
+Release builds also cover macOS arm64. Windows is not currently tested.
 
 ## Build and test
 
