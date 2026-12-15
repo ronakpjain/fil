@@ -8,6 +8,6 @@ SYSCFG `EXTICR1–4` selects a GPIO port for each EXTI line 0–15; reserved por
 
 **RM0440:** §10.2.3–10.2.6 `EXTICR1–4`; §15.3.3–15.3.4; §15.4; §15.5.1 `IMR1`, §15.5.3 `RTSR1`, §15.5.4 `FTSR1`, §15.5.5 `SWIER1`, §15.5.6 `PR1`; IRQ routing §14.3 Table 100.
 
-**Tests:** `Stm32G4Test.SyscfgRoutesEveryExtiLineAcrossAllPortsAndRejectsReserved`; `Stm32G4Test.ExtiDedicatedAndSharedInterruptOutputsAssertAndClear`; `Stm32G4Test.ExtiSoftwareTriggerW1SAndSelectivePendingClear`.
+**Tests:** `Stm32G4SyscfgLineTest.SyscfgRoutesEveryExtiLineAcrossPorts`; `Stm32G4SyscfgReservedTest.SyscfgRejectsReservedSelectorsForEveryLine`; `Stm32G4ExtiRouteTest.ExtiDedicatedAndSharedInterruptOutputsAssertAndClear`; `Stm32G4Test.ExtiSoftwareTriggerW1SAndSelectivePendingClear`.
 
 See the [coverage matrix](../stm32g4_peripheral_coverage.md#syscfg-and-exti) for additional integration tests and limits.

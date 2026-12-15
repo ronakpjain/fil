@@ -129,9 +129,9 @@ contracts, not claims of complete register or physical-CAN conformance.
 Representative tests include:
 
 - `CanBusTest.CountsStuffedClassicFramesAndIncludesIntermission`
-- `CanBusTest.TimedArbitrationUsesSenderHeadsAndStandardFormatPriority`
+- `CanBusTest.TimedArbitrationOrdersSenderHeadsBeforeNextFrames`
+- `CanBusTest.TimedArbitrationPrefersStandardFormatOverExtended`
 - `CanBusTest.TimedEqualIdTieUsesStableAdmissionOrder`
-- `CanBusTest.TimedArbitrationKeepsExternalInjectionOrder`
 - `CanBusTest.NewlyEligibleSenderAdvancesFutureArbitrationFrontier`
 - `CanBusTest.SofCancellationCannotCompleteReplacementAtStaleEof`
 - `CanBusTest.ReceiveTraceMayDetachItsReceiver`
@@ -139,7 +139,6 @@ Representative tests include:
 - `FdcanTest.TimedTransmissionDefersCompletionAndResetCancels`
 - `FdcanTest.TimedTransmitFifoReservesSlotsAndIgnoresPendingRequests`
 - `FdcanTest.TimedTransmitQueueReportsOccupiedSlots`
-- `FdcanTest.InvalidTransmitFrameReleasesOwnership`
 - `FdcanTest.TimedAdmissionFailureClearsTransmitOwnership`
 - `FdcanTest.TimedQueueSaturationReleasesOnlyRejectedSlot`
 - `FdcanTest.TracesBoundedReceiveFifoDrops`

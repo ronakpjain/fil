@@ -17,20 +17,22 @@ done
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 
-# Flatten each C++ file to handle multiline TEST and TEST_F declarations.
+# Flatten each C++ file to handle multiline TEST, TEST_F and TEST_P declarations.
 find "$root/tests" -name '*.cpp' -type f -exec awk '
     { text = text " " $0 }
     END {
-        while (match(text, /TEST(_F)?[[:space:]]*\([[:space:]]*[[:alnum:]_]+[[:space:]]*,[[:space:]]*[[:alnum:]_]+[[:space:]]*\)/)) {
+        while (match(text, /TEST(_F|_P)?[[:space:]]*\([[:space:]]*[[:alnum:]_]+[[:space:]]*,[[:space:]]*[[:alnum:]_]+[[:space:]]*\)/)) {
             declaration = substr(text, RSTART, RLENGTH)
             text = substr(text, RSTART + RLENGTH)
-            sub(/^TEST(_F)?[[:space:]]*\(/, "", declaration)
+            sub(/^TEST(_F|_P)?[[:space:]]*\(/, "", declaration)
             gsub(/[[:space:]\)]/, "", declaration)
             sub(/,/, ".", declaration)
             print declaration
         }
     }
 ' {} \; | sort -u > "$work/tests"
+# The coverage matrix and peripheral reference pages both cite named tests.
+cat "$document" "$root"/docs/peripheral/*.md > "$work/reference_source"
 awk '
     {
         text = $0
@@ -39,7 +41,7 @@ awk '
             text = substr(text, RSTART + RLENGTH)
         }
     }
-' "$document" | sort -u > "$work/references"
+' "$work/reference_source" | sort -u > "$work/references"
 awk '
     {
         text = $0
