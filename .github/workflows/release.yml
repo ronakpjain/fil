@@ -56,8 +56,12 @@ jobs:
       - name: Set up ccache
         uses: hendrikmuhs/ccache-action@v1
         with:
-          key: release-fil-macos-arm64
-          restore-keys: release-fil-macos-arm64
+          key: >-
+            release-fil-macos-arm64-${{
+            hashFiles('CMakeLists.txt', 'include/**', 'src/**', '.github/workflows/release.yml') }}
+          restore-keys: "release-fil-macos-arm64-"
+          max-size: 500MB
+          append-timestamp: false
 
       - name: Configure (Release, portable)
         run: |
@@ -117,16 +121,19 @@ jobs:
           fetch-depth: 1
 
       - name: Install dependencies
-        run: |
-          set -eux
-          sudo apt-get update
-          sudo apt-get install -y cmake ninja-build g++ ccache python3
+        run: >-
+          bash tools/install_apt_packages.sh
+          cmake ninja-build g++ ccache python3
 
       - name: Set up ccache
         uses: hendrikmuhs/ccache-action@v1
         with:
-          key: release-${{ matrix.asset }}
-          restore-keys: release-${{ matrix.asset }}
+          key: >-
+            release-${{ matrix.asset }}-${{
+            hashFiles('CMakeLists.txt', 'include/**', 'src/**', '.github/workflows/release.yml') }}
+          restore-keys: "release-${{ matrix.asset }}-"
+          max-size: 500MB
+          append-timestamp: false
 
       - name: Configure (Release, portable)
         run: |
