@@ -1,10 +1,5 @@
 name: Release
 
-# Rolling `continuous` release on normal pushes to master, using the tested
-# Linux binaries from the reusable CI workflow, plus versioned releases on `v*`
-# tags (which build all platforms):
-#   git tag v0.2.0 && git push origin v0.2.0
-
 on:
   push:
     branches: [master]
@@ -19,228 +14,52 @@ concurrency:
 
 jobs:
   ci:
-    if: github.ref_type != 'tag'
     uses: ./.github/workflows/ci.yml
 
-  macos:
-    name: fil-macos-arm64
-    needs: [ci]
-    if: >-
-      always() && !cancelled() &&
-      (github.ref_type == 'tag' ||
-       (github.ref == 'refs/heads/master' &&
-        !github.event.forced &&
-        needs.ci.result == 'success' &&
-        needs.ci.outputs.docs_only != 'true'))
-    runs-on: macos-26
-    timeout-minutes: 60
-    env:
-      CC: clang
-      CXX: clang++
-    steps:
-      - name: Check out
-        uses: actions/checkout@v4
-        with:
-          fetch-depth: 1
-
-      - name: Set macOS deployment target
-        run: echo "MACOSX_DEPLOYMENT_TARGET=13.0" >> "$GITHUB_ENV"
-
-      - name: Verify macOS C++20 thread support
-        run: |
-          set -eux
-          xcodebuild -version
-          /usr/bin/clang++ --version
-          printf '#include <thread>\nint main(){ std::jthread t; return 0; }\n' > /tmp/jt.cpp
-          /usr/bin/clang++ -std=c++20 -mmacosx-version-min=13.0 /tmp/jt.cpp -o /tmp/jt
-          /tmp/jt
-
-      - name: Set up ccache
-        uses: hendrikmuhs/ccache-action@v1
-        with:
-          key: >-
-            release-fil-macos-arm64-${{
-            hashFiles('CMakeLists.txt', 'include/**', 'src/**', '.github/workflows/release.yml') }}
-          restore-keys: "release-fil-macos-arm64-"
-          max-size: 500MB
-          append-timestamp: false
-
-      - name: Configure (Release, portable)
-        run: |
-          set -eux
-          cmake -S . -B build -G Ninja \
-            -DCMAKE_BUILD_TYPE=Release \
-            -DFIL_BUILD_TESTS=OFF \
-            -DFIL_BUILD_DOCS=OFF \
-            -DFIL_ENABLE_IPO=ON \
-            -DFIL_ENABLE_NATIVE=OFF
-
-      - name: Build
-        run: cmake --build build --parallel "$(sysctl -n hw.ncpu 2>/dev/null || nproc)"
-
-      - name: Smoke test
-        run: |
-          ./build/fil --version
-          ./build/fil --help
-
-      - name: Package
-        run: |
-          set -eux
-          mkdir dist
-          cp build/fil "dist/fil-macos-arm64"
-          (cd dist && shasum -a 256 "fil-macos-arm64" > "fil-macos-arm64.sha256")
-
-      - name: Upload binary
-        uses: actions/upload-artifact@v4
-        with:
-          name: fil-macos-arm64
-          path: dist/
-          if-no-files-found: error
-          retention-days: 90
-
-  build-tag:
-    name: ${{ matrix.asset }}
-    if: github.ref_type == 'tag'
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 60
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - runner: ubuntu-24.04
-            arch: x86_64
-            asset: fil-linux-x86_64
-          - runner: ubuntu-24.04-arm
-            arch: aarch64
-            asset: fil-linux-aarch64
-    env:
-      CC: gcc
-      CXX: g++
-    steps:
-      - name: Check out
-        uses: actions/checkout@v4
-        with:
-          fetch-depth: 1
-
-      - name: Install dependencies
-        run: >-
-          bash tools/install_apt_packages.sh
-          cmake ninja-build g++ ccache python3
-
-      - name: Set up ccache
-        uses: hendrikmuhs/ccache-action@v1
-        with:
-          key: >-
-            release-${{ matrix.asset }}-${{
-            hashFiles('CMakeLists.txt', 'include/**', 'src/**', '.github/workflows/release.yml') }}
-          restore-keys: "release-${{ matrix.asset }}-"
-          max-size: 500MB
-          append-timestamp: false
-
-      - name: Configure (Release, portable)
-        run: |
-          set -eux
-          cmake -S . -B build -G Ninja \
-            -DCMAKE_BUILD_TYPE=Release \
-            -DFIL_BUILD_TESTS=OFF \
-            -DFIL_BUILD_DOCS=OFF \
-            -DFIL_ENABLE_IPO=ON \
-            -DFIL_ENABLE_NATIVE=OFF
-
-      - name: Build
-        run: cmake --build build --parallel "$(nproc)"
-
-      - name: Verify production binary flags and no test instrumentation
-        run: python3 tools/check_release_binary.py --binary build/fil --build-dir build
-
-      - name: Smoke test
-        run: |
-          ./build/fil --version
-          ./build/fil --help
-
-      - name: Package
-        run: |
-          set -eux
-          mkdir dist
-          cp build/fil "dist/${{ matrix.asset }}"
-          (cd dist && shasum -a 256 "${{ matrix.asset }}" > "${{ matrix.asset }}.sha256")
-
-      - name: Upload binary
-        uses: actions/upload-artifact@v4
-        with:
-          name: ${{ matrix.asset }}
-          path: dist/
-          if-no-files-found: error
-          retention-days: 90
-
   benchmark:
-    needs: [ci, macos]
-    if: >-
-      always() && !cancelled() &&
-      github.ref == 'refs/heads/master' &&
-      !github.event.forced &&
-      needs.ci.result == 'success' &&
-      needs.ci.outputs.docs_only != 'true' &&
-      needs.macos.result == 'success'
+    needs: ci
+    if: github.ref_type != 'tag' && needs.ci.outputs.package == 'true'
     uses: ./.github/workflows/benchmark.yml
 
   publish:
     name: publish release
-    needs: [ci, macos, build-tag]
-    if: >-
-      always() && !cancelled() &&
-      needs.macos.result == 'success' &&
-      (
-        (github.ref_type == 'tag' && needs.build-tag.result == 'success') ||
-        (github.ref == 'refs/heads/master' &&
-         !github.event.forced &&
-         needs.ci.result == 'success' &&
-         needs.ci.outputs.docs_only != 'true')
-      )
+    needs: ci
+    if: needs.ci.outputs.package == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
-    concurrency:
-      group: release-publish
-      cancel-in-progress: false
     permissions:
       contents: write
-    env:
-      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     steps:
-      - name: Check out
-        uses: actions/checkout@v4
-        with:
-          fetch-depth: 1
+      - uses: actions/checkout@v4
 
-      - name: Download binaries
+      - name: Download tested binaries
         uses: actions/download-artifact@v4
         with:
           pattern: fil-*
           path: dist
           merge-multiple: true
 
-      - name: Checksums
+      - name: Verify release set and generate checksums
+        working-directory: dist
         run: |
-          set -eux
-          ls -la dist/
-          (cd dist && shasum -a 256 fil-* | grep -v '\.sha256' > SHA256SUMS)
-          cat dist/SHA256SUMS
+          for binary in fil-linux-x86_64 fil-linux-aarch64 fil-macos-arm64; do
+            test -s "$binary"
+            sha256sum "$binary" >> SHA256SUMS
+          done
+          cat SHA256SUMS
 
-      - name: Reset rolling release (master pushes only)
+      - name: Move rolling tag to tested commit
         if: github.ref_type != 'tag'
-        run: |
-          set -eux
-          gh release delete continuous --cleanup-tag --yes || true
-          git tag -f continuous "$GITHUB_SHA"
-          git push origin continuous --force
+        run: git push origin "+$GITHUB_SHA:refs/tags/continuous"
 
-      - name: Create GitHub Release
+      - name: Create or update GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ github.ref_type == 'tag' && github.ref_name || 'continuous' }}
           name: ${{ github.ref_type == 'tag' && github.ref_name || 'continuous' }}
           prerelease: ${{ github.ref_type != 'tag' }}
           generate_release_notes: true
+          fail_on_unmatched_files: true
           files: |
             dist/fil-linux-x86_64
             dist/fil-linux-aarch64

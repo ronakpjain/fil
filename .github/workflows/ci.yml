@@ -1,7 +1,7 @@
 name: CI
 
 # Build and test the pushed tip on both architectures with GCC, plus Clang,
-# sanitizers, and hermetic tooling and reference checks. On pushes to master,
+# sanitizers, and hermetic tooling and reference checks. For releases,
 # release.yml calls this reusable workflow so the tested GCC Release Linux
 # binaries are also published and benchmarked without rebuilding.
 
@@ -11,9 +11,9 @@ on:
     branches: ["ci/**"]
   workflow_call:
     outputs:
-      docs_only:
-        description: "Whether the commit range changes only documentation"
-        value: ${{ jobs.changes.outputs.docs_only }}
+      package:
+        description: "Whether this run produces release binaries"
+        value: ${{ jobs.checks.outputs.package }}
 
 permissions:
   contents: read
@@ -23,37 +23,51 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  changes:
-    name: classify changed paths
+  checks:
+    name: tooling and reference checks
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 10
     outputs:
-      docs_only: ${{ steps.diff.outputs.docs_only }}
+      docs_only: ${{ steps.scope.outputs.docs_only }}
+      package: ${{ steps.scope.outputs.docs_only == 'false' && github.event_name == 'push' && (github.ref_type == 'tag' || (github.ref == 'refs/heads/master' && !github.event.forced)) }}
     steps:
       - name: Check out
         uses: actions/checkout@v4
         with:
-          fetch-depth: 0
+          fetch-depth: 2
 
       - name: Detect documentation-only change
-        id: diff
+        id: scope
+        shell: bash
         env:
-          EVENT_NAME: ${{ github.event_name }}
-          BEFORE_SHA: ${{ github.event.before }}
-          PULL_REQUEST_BASE: ${{ github.event.pull_request.base.sha }}
-          HEAD_SHA: ${{ github.sha }}
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: |
-          set -euo pipefail
-          base="$BEFORE_SHA"
-          if [[ "$EVENT_NAME" == "pull_request" ]]; then
-            base="$PULL_REQUEST_BASE"
+          # Multi-commit pushes can put the base outside the shallow checkout.
+          # Unknown bases, tags, and empty diffs get the full build.
+          docs_only=false
+          if [[ "$GITHUB_REF_TYPE" == branch && -n "$BASE" && ! "$BASE" =~ ^0+$ ]] &&
+             { git cat-file -e "$BASE^{commit}" 2>/dev/null ||
+               git fetch --no-tags --depth=1 origin "$BASE"; } &&
+             ! git diff --quiet "$BASE" HEAD &&
+             git diff --quiet --no-renames "$BASE" HEAD -- . \
+               ':(exclude)docs/**' ':(exclude)*.md' ':(exclude)Doxyfile'; then
+            docs_only=true
           fi
-          bash tools/ci_docs_only.sh "$base" "$HEAD_SHA"
+          echo "docs_only=$docs_only" >> "$GITHUB_OUTPUT"
+
+      - name: Python tooling tests
+        run: python3 -B -m unittest discover -s tests/python -v
+
+      - name: Peripheral reference integrity
+        run: bash tools/check_peripheral_coverage.sh
+
+      - name: Register coverage report
+        run: python3 tools/report_register_coverage.py --json --output build/register-coverage.json
 
   build-test:
     name: build+test (${{ matrix.arch }}, ${{ matrix.compiler }})
-    needs: [changes]
-    if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' }}
+    needs: checks
+    if: needs.checks.outputs.docs_only != 'true'
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     strategy:
@@ -122,36 +136,16 @@ jobs:
       - name: Test
         run: ctest --test-dir build --parallel "$(nproc)" --output-on-failure --no-tests=error
 
-      - name: Verify production binary flags and no test instrumentation
-        run: python3 tools/check_release_binary.py --binary build/fil --build-dir build
-
-      - name: Validate debug tests and peripheral references
-        if: matrix.arch == 'x86_64' && matrix.compiler == 'gcc'
-        run: |
-          bash tools/check_debug_validation.sh \
-            --tests build/tests/fil_tests \
-            --coverage-report build/register-coverage.txt
-
       - name: Package tested Linux binary
-        if: >-
-          matrix.compiler == 'gcc' &&
-          github.event_name == 'push' &&
-          github.ref == 'refs/heads/master' &&
-          !github.event.forced &&
-          needs.changes.outputs.docs_only != 'true'
+        if: matrix.compiler == 'gcc' && needs.checks.outputs.package == 'true'
         run: |
-          set -eux
-          mkdir -p dist
+          ./build/fil --version
+          python3 tools/check_release_binary.py build
+          mkdir dist
           cp build/fil "dist/fil-linux-${{ matrix.arch }}"
-          (cd dist && shasum -a 256 "fil-linux-${{ matrix.arch }}" > "fil-linux-${{ matrix.arch }}.sha256")
 
       - name: Upload tested Linux binary
-        if: >-
-          matrix.compiler == 'gcc' &&
-          github.event_name == 'push' &&
-          github.ref == 'refs/heads/master' &&
-          !github.event.forced &&
-          needs.changes.outputs.docs_only != 'true'
+        if: matrix.compiler == 'gcc' && needs.checks.outputs.package == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: fil-linux-${{ matrix.arch }}
@@ -161,8 +155,8 @@ jobs:
 
   sanitize:
     name: sanitize (x86_64, gcc)
-    needs: [changes]
-    if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' }}
+    needs: checks
+    if: needs.checks.outputs.docs_only != 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
@@ -192,19 +186,51 @@ jobs:
           UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
         run: make test-sanitize NATIVE=OFF DOCS=OFF CTEST_JOBS="$(nproc)"
 
-  checks:
-    name: tooling and reference checks
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
+  macos:
+    name: fil-macos-arm64
+    needs: checks
+    if: needs.checks.outputs.package == 'true'
+    runs-on: macos-26
+    timeout-minutes: 60
+    env:
+      CC: clang
+      CXX: clang++
+      MACOSX_DEPLOYMENT_TARGET: "13.0"
     steps:
-      - name: Check out
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
 
-      - name: Python tooling tests
-        run: python3 -B -m unittest discover -s tests/python -v
+      - name: Verify macOS C++20 thread support
+        run: |
+          xcodebuild -version
+          /usr/bin/clang++ --version
+          printf '#include <thread>\nint main(){ std::jthread t; return 0; }\n' > /tmp/jt.cpp
+          /usr/bin/clang++ -std=c++20 /tmp/jt.cpp -o /tmp/jt
+          /tmp/jt
 
-      - name: Peripheral reference integrity
-        run: bash tools/check_peripheral_coverage.sh
+      - name: Set up ccache
+        uses: hendrikmuhs/ccache-action@v1
+        with:
+          key: release-fil-macos-arm64-${{ hashFiles('CMakeLists.txt', 'include/**', 'src/**') }}
+          restore-keys: "release-fil-macos-arm64-"
+          max-size: 500MB
+          append-timestamp: false
 
-      - name: Register coverage report
-        run: python3 tools/report_register_coverage.py --json --output build/register-coverage.json
+      - name: Build and smoke test portable release
+        run: |
+          cmake -S . -B build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DFIL_BUILD_TESTS=OFF \
+            -DFIL_BUILD_DOCS=OFF \
+            -DFIL_ENABLE_IPO=ON \
+            -DFIL_ENABLE_NATIVE=OFF
+          cmake --build build --parallel "$(sysctl -n hw.ncpu)"
+          ./build/fil --version
+          ./build/fil --help
+          cp build/fil fil-macos-arm64
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fil-macos-arm64
+          path: fil-macos-arm64
+          if-no-files-found: error
+          retention-days: 90

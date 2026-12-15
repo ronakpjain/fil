@@ -2,17 +2,17 @@
 
 | Workflow | Trigger | Jobs |
 |---|---|---|
-| `ci.yml` | Pull request or push to `ci/**`; called by `release.yml` on pushes to `master` | Linux x86-64 (GCC and Clang), AArch64 (GCC), Debug ASan+UBSan on x86-64, and Python/reference checks |
+| `ci.yml` | Pull request, push to `ci/**`, or called by `release.yml` | Linux x86-64 (GCC and Clang), AArch64 (GCC), Debug ASan+UBSan on x86-64, Python/reference checks, and macOS arm64 packaging for releases |
 | `benchmark.yml` | Called by `release.yml` on normal pushes to `master` | Measure the bundled sensor network on Linux x86-64 and AArch64 |
-| `release.yml` | Normal push to `master` or a `v*` tag | On `master`, run CI, build macOS arm64, publish the tested Linux binaries, and benchmark normal pushes; on `v*` tags, build and publish all three binaries |
+| `release.yml` | Push to `master` or a `v*` tag | Run CI, publish the tested binaries, and benchmark normal branch pushes |
 
 CI and Release test the tip of each push, even when it contains several commits.
 GitHub attaches the checks and artifacts to that workflow run.
 
 CI builds a portable Release test binary with GCC on x86-64 and AArch64 and with
 Clang on x86-64, then runs the full CTest suite. The suite includes the desktop
-logic tests, which do not require raylib. The x86-64 GCC job also runs
-`tools/check_debug_validation.sh` against the built test binary. A separate
+logic tests, which do not require raylib, and the debug and malformed-input
+tests selected by `tools/check_debug_validation.sh`. A separate
 Debug job runs `make test-sanitize` with fatal ASan and UBSan runtime checks, and
 the lightweight checks job runs the Python tooling unit tests, peripheral
 reference integrity, and register coverage report generation. Changes limited
@@ -20,9 +20,9 @@ to documentation (`docs/`, Markdown files, or `Doxyfile`) run only the checks
 job: reference documentation validation still runs, while C++ builds and
 releases are skipped.
 
-Before packaging, `tools/check_release_binary.py` verifies the CMake cache,
-production compile commands, and linked binary: Release optimization and IPO
-flags, portable CPU settings, and no sanitizer, PGO, or test instrumentation.
+Before packaging, `tools/check_release_binary.py` checks the Linux production
+compile commands for Release optimization, LTO, and portable CPU settings.
+It also checks the binary for instrumentation and GoogleTest symbols.
 
 ## Benchmark workload
 
@@ -33,12 +33,11 @@ windows.
 It checks that both boards reach the simulated-time budget and that median
 throughput exceeds realtime.
 
-On normal pushes to `master`, the reusable `ci.yml` workflow builds and tests each
+On normal pushes to `master` and version tags, the reusable `ci.yml` workflow builds and tests each
 portable Linux Release binary once with GCC and IPO. Its tested
 `fil-linux-x86_64` and `fil-linux-aarch64` binaries are packaged unstripped and
 uploaded for the same workflow run; `release.yml` does not rebuild Linux.
-`release.yml` builds only the macOS arm64 binary on `master`, and version tags
-build all three platforms without running the Linux CI jobs. The reusable
+CI builds and smoke-tests macOS arm64 in parallel with Linux. The reusable
 `benchmark.yml` workflow downloads the same-run Linux artifacts and benchmarks
 them without recompiling, then attaches `benchmark.json` as `benchmark-x86_64`
 or `benchmark-aarch64`. The report contains wall times, simulated instruction
