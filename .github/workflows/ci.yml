@@ -5,7 +5,8 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, "ci/**"]
+  pull_request:
 
 permissions:
   contents: read
@@ -49,13 +50,6 @@ jobs:
           set -eux
           sudo apt-get update
           sudo apt-get install -y cmake ninja-build g++ libgtest-dev ccache python3 ${{ matrix.extra_packages }}
-          # libgtest-dev ships sources; build and install the libraries so that
-          # find_package(GTest CONFIG REQUIRED) resolves.
-          cmake -S /usr/src/googletest -B /tmp/gtest-build \
-            -DCMAKE_BUILD_TYPE=Release
-          sudo cmake --build /tmp/gtest-build --parallel "$(nproc)"
-          sudo cmake --install /tmp/gtest-build
-          rm -rf /tmp/gtest-build
 
       - name: Set up ccache
         uses: hendrikmuhs/ccache-action@v1
@@ -79,7 +73,7 @@ jobs:
         run: cmake --build build --parallel "$(nproc)"
 
       - name: Test
-        run: ctest --test-dir build --parallel "$(nproc)" --output-on-failure
+        run: ctest --test-dir build --parallel "$(nproc)" --output-on-failure --no-tests=error
 
       - name: Validate debug tests and peripheral references
         if: matrix.arch == 'x86_64' && matrix.compiler == 'gcc'
@@ -104,13 +98,6 @@ jobs:
           set -eux
           sudo apt-get update
           sudo apt-get install -y cmake ninja-build g++ libgtest-dev ccache
-          # libgtest-dev ships sources; build and install the libraries so that
-          # find_package(GTest CONFIG REQUIRED) resolves.
-          cmake -S /usr/src/googletest -B /tmp/gtest-build \
-            -DCMAKE_BUILD_TYPE=Release
-          sudo cmake --build /tmp/gtest-build --parallel "$(nproc)"
-          sudo cmake --install /tmp/gtest-build
-          rm -rf /tmp/gtest-build
 
       - name: Set up ccache
         uses: hendrikmuhs/ccache-action@v1

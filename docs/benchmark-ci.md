@@ -2,12 +2,11 @@
 
 | Workflow | Trigger | Jobs |
 |---|---|---|
-| `ci.yml` | Push to `main` | Build and run CTest on Linux x86-64 (GCC and Clang) and AArch64 (GCC), Debug ASan+UBSan tests on x86-64, and Python/reference checks |
+| `ci.yml` | Pull request or push to `main` or `ci/**` | Linux x86-64 (GCC and Clang), AArch64 (GCC), Debug ASan+UBSan on x86-64, and Python/reference checks |
 | `benchmark.yml` | Push to `main` | Measure the bundled sensor network on Linux x86-64 and AArch64 |
 | `release.yml` | Normal push to `main` or a `v*` tag | Publish portable Linux x86-64, Linux AArch64, and macOS arm64 binaries |
 
-CI and Benchmark check out the pushed tip once on each architecture. A push
-containing several commits still runs one job per architecture in each workflow.
+CI and Benchmark test the tip of each push, even when it contains several commits.
 GitHub attaches the checks and artifacts to that workflow run.
 
 CI builds a portable Release test binary with GCC on x86-64 and AArch64 and with
