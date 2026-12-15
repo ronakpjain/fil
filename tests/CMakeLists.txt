@@ -47,21 +47,23 @@ add_executable(fil_tests
     unit/world_test.cpp
     unit/world_time_test.cpp
 )
-if(FIL_BUILD_GUI)
-    target_sources(fil_tests PRIVATE
-        unit/can_log_test.cpp
-        unit/signal_plot_test.cpp
-        unit/sim_engine_test.cpp
-        unit/thumb_disasm_test.cpp
-        unit/trace_search_test.cpp
-        ${PROJECT_SOURCE_DIR}/src/gui/can_log.cpp
-        ${PROJECT_SOURCE_DIR}/src/gui/signal_plot.cpp
-        ${PROJECT_SOURCE_DIR}/src/gui/sim_engine.cpp
-        ${PROJECT_SOURCE_DIR}/src/gui/thumb_disasm.cpp
-    )
-    target_include_directories(fil_tests PRIVATE ${PROJECT_SOURCE_DIR}/src)
-endif()
-target_include_directories(fil_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+# The desktop logic modules are independent of raylib; keep their tests in the
+# default suite even when the optional client target is disabled.
+target_sources(fil_tests PRIVATE
+    unit/can_log_test.cpp
+    unit/signal_plot_test.cpp
+    unit/sim_engine_test.cpp
+    unit/thumb_disasm_test.cpp
+    unit/trace_search_test.cpp
+    ${PROJECT_SOURCE_DIR}/src/gui/can_log.cpp
+    ${PROJECT_SOURCE_DIR}/src/gui/signal_plot.cpp
+    ${PROJECT_SOURCE_DIR}/src/gui/sim_engine.cpp
+    ${PROJECT_SOURCE_DIR}/src/gui/thumb_disasm.cpp
+)
+target_include_directories(fil_tests PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}
+    ${PROJECT_SOURCE_DIR}/src
+)
 target_link_libraries(fil_tests PRIVATE fil_core GTest::gtest_main)
 target_compile_definitions(fil_tests PRIVATE FIL_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
 fil_set_project_options(fil_tests)

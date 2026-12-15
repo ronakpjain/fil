@@ -32,6 +32,9 @@ Cortex-M exceptions, peripheral register behavior, deterministic events and trac
 CAN delivery and stimulus output-window checks, single- and multi-board scheduling, worker rollback, and exact-state
 loop observation for spin detection. Firmware fixtures exercise reset, `.data` copying, `.bss` clearing,
 hard-float startup, SysTick scheduling, and deterministic breakpoint boundaries.
+The desktop logic modules (CAN log filtering/export, signal plots, trace search,
+Thumb disassembly, and the integrated SimEngine) are also covered by the default
+suite; raylib is only needed to build the optional `fil-gui` executable.
 
 Run a focused subset during development, then run the full suite:
 
