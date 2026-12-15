@@ -3,10 +3,10 @@
 | Workflow | Trigger | Jobs |
 |---|---|---|
 | `ci.yml` | Pull request or push to `main` or `ci/**` | Linux x86-64 (GCC and Clang), AArch64 (GCC), Debug ASan+UBSan on x86-64, and Python/reference checks |
-| `benchmark.yml` | Push to `main` | Measure the bundled sensor network on Linux x86-64 and AArch64 |
-| `release.yml` | Normal push to `main` or a `v*` tag | Publish portable Linux x86-64, Linux AArch64, and macOS arm64 binaries |
+| `benchmark.yml` | Called by `release.yml` on normal pushes to `main` | Measure the bundled sensor network on Linux x86-64 and AArch64 |
+| `release.yml` | Normal push to `main` or a `v*` tag | Build and publish portable Linux x86-64, Linux AArch64, and macOS arm64 binaries; benchmark normal `main` pushes |
 
-CI and Benchmark test the tip of each push, even when it contains several commits.
+CI and Release build and test the tip of each push, even when it contains several commits.
 GitHub attaches the checks and artifacts to that workflow run.
 
 CI builds a portable Release test binary with GCC on x86-64 and AArch64 and with
@@ -26,10 +26,17 @@ windows.
 It checks that both boards reach the simulated-time budget and that median
 throughput exceeds realtime.
 
-The workflow builds a portable Release binary with IPO, then attaches
-`benchmark.json` as `benchmark-x86_64` or `benchmark-aarch64`. The report
-contains wall times, simulated instruction and cycle counts, board clock rates,
-the median wall time, and the realtime ratio.
+On normal pushes to `main`, `release.yml` builds each portable Linux Release
+binary once with GCC and IPO and packages it unstripped. The reusable
+`benchmark.yml` workflow downloads those same-run `fil-linux-x86_64` and
+`fil-linux-aarch64` artifacts and benchmarks them without recompiling, then
+attaches `benchmark.json` as `benchmark-x86_64` or `benchmark-aarch64`. The
+report contains wall times, simulated instruction and cycle counts, board clock
+rates, the median wall time, and the realtime ratio. The benchmark job is
+independent of publishing: a benchmark failure fails the workflow run without
+blocking the release publish job. Version tags publish releases without running
+the benchmark, and force-pushes to `main` leave both releases and benchmarks
+skipped.
 
 Reproduce the measurement locally:
 
@@ -55,4 +62,6 @@ git tag v0.2.0
 git push origin v0.2.0
 ```
 
-Both release types include `SHA256SUMS` alongside the binaries.
+Both release types include `SHA256SUMS` alongside the binaries. Packaging copies
+`build/fil` without stripping it, so the published Linux binaries are the exact
+unstripped binaries measured by the benchmark.
