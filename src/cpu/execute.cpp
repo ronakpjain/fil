@@ -193,7 +193,9 @@ bool conditionPasses(const Condition cond, const std::uint32_t xpsr) noexcept {
 }
 
 std::uint8_t advanceItState(const std::uint8_t it) noexcept {
-    return (it & 0x07U) == 0U ? 0U : static_cast<std::uint8_t>((it & 0xe0U) | ((static_cast<std::uint32_t>(it) << 1U) & 0x1fU));
+    return (it & 0x07U) == 0U
+               ? static_cast<std::uint8_t>(0U)
+               : static_cast<std::uint8_t>((it & 0xe0U) | ((static_cast<std::uint32_t>(it) << 1U) & 0x1fU));
 }
 
 std::uint16_t divideCycles(const std::uint32_t d) noexcept {
