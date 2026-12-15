@@ -7,6 +7,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: benchmark-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   bench:
     name: benchmark (${{ matrix.arch }})
@@ -44,9 +48,7 @@ jobs:
             -DFIL_BUILD_TESTS=OFF \
             -DFIL_BUILD_DOCS=OFF \
             -DFIL_ENABLE_IPO=ON \
-            -DFIL_ENABLE_NATIVE=OFF \
-            -DCMAKE_C_COMPILER_LAUNCHER=ccache \
-            -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+            -DFIL_ENABLE_NATIVE=OFF
 
       - name: Build
         run: cmake --build build --parallel "$(nproc)"
