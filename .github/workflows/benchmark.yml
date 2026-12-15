@@ -1,15 +1,10 @@
 name: Benchmark
 
 on:
-  push:
-    branches: [main]
+  workflow_call:
 
 permissions:
   contents: read
-
-concurrency:
-  group: benchmark-${{ github.ref }}
-  cancel-in-progress: true
 
 jobs:
   bench:
@@ -24,38 +19,23 @@ jobs:
             runner: ubuntu-24.04
           - arch: aarch64
             runner: ubuntu-24.04-arm
-    env:
-      CC: gcc
-      CXX: g++
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y cmake ninja-build g++ ccache
-
-      - name: Set up ccache
-        uses: hendrikmuhs/ccache-action@v1
+      - name: Download release binary
+        uses: actions/download-artifact@v4
         with:
-          key: bench-${{ matrix.arch }}
-          restore-keys: bench-${{ matrix.arch }}
+          name: fil-linux-${{ matrix.arch }}
+          path: bench
 
-      - name: Configure (Release, portable)
-        run: |
-          cmake -S . -B build -G Ninja \
-            -DCMAKE_BUILD_TYPE=Release \
-            -DFIL_BUILD_TESTS=OFF \
-            -DFIL_BUILD_DOCS=OFF \
-            -DFIL_ENABLE_IPO=ON \
-            -DFIL_ENABLE_NATIVE=OFF
-
-      - name: Build
-        run: cmake --build build --parallel "$(nproc)"
+      - name: Make binary executable
+        run: chmod +x "bench/fil-linux-${{ matrix.arch }}"
 
       - name: Benchmark the bundled sensor network
         run: |
-          tools/bench_full_network.sh --binary build/fil --json-output benchmark.json
+          tools/bench_full_network.sh \
+            --binary "bench/fil-linux-${{ matrix.arch }}" \
+            --json-output benchmark.json
 
       - name: Upload measurement
         if: ${{ !cancelled() }}

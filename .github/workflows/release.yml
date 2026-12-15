@@ -104,6 +104,11 @@ jobs:
           if-no-files-found: error
           retention-days: 90
 
+  benchmark:
+    needs: [build]
+    if: github.ref_type != 'tag' && !github.event.forced
+    uses: ./.github/workflows/benchmark.yml
+
   publish:
     name: publish release
     needs: [build]
@@ -125,6 +130,7 @@ jobs:
       - name: Download binaries
         uses: actions/download-artifact@v4
         with:
+          pattern: fil-*
           path: dist
           merge-multiple: true
 
