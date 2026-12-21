@@ -202,6 +202,5 @@ fixture regeneration.
 
 ## License
 
-No license file is currently included in this repository. Contact the
-maintainers before redistributing or incorporating this code into another
-project.
+Project code is released under the [MIT + NO CLAUDE License](LICENSE).
+Bundled third-party assets remain under their respective licenses.
