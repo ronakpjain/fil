@@ -283,6 +283,7 @@ add_library(fil_core STATIC
     src/arm/devices.cpp
     src/arm/transfer.cpp
     src/arm/integer.cpp
+    src/arm/jit.cpp
     src/arm/image.cpp
     src/cli/arguments.cpp
     src/cli/cli.cpp
