@@ -26,6 +26,7 @@ BusFault makeFault(
 struct MemoryBus::Region {
     MemoryRegionInfo info;
     std::vector<std::uint8_t> bytes;
+    std::span<std::uint8_t> external;
     std::uint32_t alias_target{0};
     MmioDevice* device{nullptr};
 
@@ -40,6 +41,8 @@ struct MemoryBus::Region {
         return info.kind == RegionKind::ram || info.kind == RegionKind::rom || info.kind == RegionKind::flash;
     }
     [[nodiscard]] bool nonExecutableRam() const noexcept { return info.kind == RegionKind::ram && !info.executable; }
+    [[nodiscard]] std::uint8_t* data() noexcept { return external.empty() ? bytes.data() : external.data(); }
+    [[nodiscard]] const std::uint8_t* data() const noexcept { return external.empty() ? bytes.data() : external.data(); }
     [[nodiscard]] bool canReadBacked(
         const std::uint32_t address, const std::uint32_t width, const bool fetch = false ) const noexcept {
         return backed() && info.readable && containsRange(address, width) && (!fetch || info.executable);
@@ -62,7 +65,7 @@ void MemoryBus::storeBackedBytes(
     bool changed = false;
     for (std::uint32_t i = 0U; i < width; ++i) {
         const auto byte = static_cast<std::uint8_t>((value >> (i * 8U)) & 0xffU);
-        if (region.bytes[offset + i] != byte) { region.bytes[offset + i] = byte; changed = true; }
+        if (region.data()[offset + i] != byte) { region.data()[offset + i] = byte; changed = true; }
     }
     if (changed) ++side_effect_generation_;
 }
@@ -93,6 +96,18 @@ Result<void> MemoryBus::mapRam(
     auto region = std::make_unique<Region>();
     region->info = MemoryRegionInfo{base, size, RegionKind::ram, std::move(name), true, true, executable};
     if (validRange(base, size)) region->bytes.assign(size, 0U);
+    return addRegion(std::move(region));
+}
+
+Result<void> MemoryBus::mapRam(
+    const std::uint32_t base, const std::span<std::uint8_t> bytes, std::string name, const bool executable ) {
+    if (bytes.size() > std::numeric_limits<std::uint32_t>::max()) {
+        return argumentError("memory region '" + name + "' is too large");
+    }
+    auto region = std::make_unique<Region>();
+    region->info = MemoryRegionInfo{
+        base, static_cast<std::uint32_t>(bytes.size()), RegionKind::ram, std::move(name), true, true, executable};
+    region->external = bytes;
     return addRegion(std::move(region));
 }
 
@@ -163,8 +178,8 @@ Result<void> MemoryBus::loadBytes(
                              "'");
     }
     const std::size_t offset = address - region->info.base;
-    if (std::memcmp(region->bytes.data() + offset, bytes.data(), bytes.size()) != 0) {
-        std::memcpy(region->bytes.data() + offset, bytes.data(), bytes.size());
+    if (std::memcmp(region->data() + offset, bytes.data(), bytes.size()) != 0) {
+        std::memcpy(region->data() + offset, bytes.data(), bytes.size());
         ++side_effect_generation_;
     }
     if (region->info.executable) ++execution_generation_;
@@ -228,7 +243,7 @@ bool MemoryBus::interceptsFlashStore(const Region& region, const AccessContext& 
 void MemoryBus::recordBackedWatchWrite(
     const Region& region, const std::uint32_t address, const std::uint32_t width, const std::uint64_t value, const AccessContext& context ) noexcept {
     const std::size_t offset = address - region.info.base;
-    const auto old_value = detail::decodeLittleEndianBytes(region.bytes.data() + offset, width);
+    const auto old_value = detail::decodeLittleEndianBytes(region.data() + offset, width);
     const std::uint64_t mask = width >= 8U ? ~std::uint64_t{0} : (std::uint64_t{1} << (width * 8U)) - 1U;
     access_watch_log_.push_back({address, static_cast<std::uint8_t>(width), true,
         context.pc, old_value, value & mask});
@@ -285,7 +300,7 @@ MemoryResult<std::uint64_t> MemoryBus::read(
 
     chargeCpuData(address, size, context);
     const std::size_t offset = address - region->info.base;
-    const std::uint64_t value = detail::decodeLittleEndianBytes(region->bytes.data() + offset, width);
+    const std::uint64_t value = detail::decodeLittleEndianBytes(region->data() + offset, width);
     if (watchingGuest(context) && context.type == AccessType::data_read) {
         access_watch_log_.push_back({address, static_cast<std::uint8_t>(width), false, context.pc, value, value});
     }
@@ -384,7 +399,7 @@ bool MemoryBus::tryFastRead(
     if (region == nullptr || !region->canReadBacked(address, width, context.type == AccessType::instruction_fetch)) { return false; }
     chargeCpuData(address, size, context);
     const std::size_t offset = address - region->info.base;
-    value_out = detail::decodeLittleEndianBytes(region->bytes.data() + offset, width);
+    value_out = detail::decodeLittleEndianBytes(region->data() + offset, width);
     if (watchingGuest(context) && context.type == AccessType::data_read) {
         access_watch_log_.push_back({address, static_cast<std::uint8_t>(width), false, context.pc, value_out, value_out});
     }
@@ -438,7 +453,7 @@ bool MemoryBus::borrowReadWindow(
     if (access_watch_log_enabled_) return false;
     const Region* const region = find(probe);
     if (region == nullptr || !region->canReadBacked(probe, fetch ? 2U : 1U, fetch)) return false;
-    out = {region->bytes.data(), region->info.base, region->info.size};
+    out = {region->data(), region->info.base, region->info.size};
     return true;
 }
 
@@ -447,7 +462,7 @@ bool MemoryBus::directWriteWindow(const std::uint32_t probe, DirectWriteWindow& 
     if (access_watch_log_enabled_) return false;
     auto* const region = find(probe);
     if (region == nullptr || !region->nonExecutableRam() || !region->info.writable) return false;
-    out = {region->bytes.data(), region->info.base, region->info.size};
+    out = {region->data(), region->info.base, region->info.size};
     return true;
 }
 

@@ -1,7 +1,7 @@
 #include "run_report.hpp"
 
 #include "fil/common/format.hpp"
-#include "fil/cpu/cortex_m4.hpp"
+#include "fil/cpu/jit_stats.hpp"
 #include "fil/sim/trace.hpp"
 
 #include <algorithm>
@@ -69,8 +69,7 @@ std::string formatSimTime(const std::uint64_t time_ns) {
 
 std::string formatHexWord(const std::uint32_t value) { return fil::hexValue(value, 8U); }
 
-std::vector<ReportLine> jitReportLines(const cpu::CortexM4& cpu, const ReportStyle& style) {
-    const auto stats = cpu.jitStats();
+std::vector<ReportLine> jitReportLines(const cpu::JitStats& stats, const ReportStyle& style) {
     std::vector<ReportLine> groups;
     const auto add = [&groups, &style](
         const std::string_view group, const std::span<const JitCounter> counters ) {

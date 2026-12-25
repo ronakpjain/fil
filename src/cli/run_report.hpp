@@ -9,7 +9,7 @@
 #include <vector>
 
 namespace fil::cpu {
-class CortexM4;
+struct JitStats;
 }
 
 namespace fil::sim {
@@ -81,5 +81,5 @@ std::string formatHexWord(std::uint32_t value);
  * @return Named group lines in stable order; groups without nonzero counters
  *         are omitted so short runs report almost nothing.
  */
-std::vector<ReportLine> jitReportLines(const cpu::CortexM4& cpu, const ReportStyle& style);
+std::vector<ReportLine> jitReportLines(const cpu::JitStats& stats, const ReportStyle& style);
 } // namespace fil::cli::detail

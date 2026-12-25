@@ -3,9 +3,27 @@
 #include "fil/common/little_endian.hpp"
 
 #include <algorithm>
+#include <bit>
+#include <limits>
+#include <stdexcept>
 
 namespace fil::arm {
 namespace {
+mem::AccessSize accessSize(const unsigned bytes) {
+    switch (bytes) {
+    case 1: return mem::AccessSize::byte;
+    case 2: return mem::AccessSize::halfword;
+    case 4: return mem::AccessSize::word;
+    default: return mem::AccessSize::doubleword;
+    }
+}
+
+mem::MemoryResult<std::uint64_t> deviceFailure(const std::uint32_t offset, const mem::AccessSize size,
+                                               const mem::AccessContext& context) {
+    return mem::BusFault{mem::BusFaultReason::device_error,   offset, size, context, "a64-devices",
+                         "AArch64 device rejected the access"};
+}
+
 std::uint64_t relative(std::uint32_t word, unsigned width) {
     const auto sign = 1U << (width - 1);
     return (std::uint64_t{(word & (2 * sign - 1)) ^ sign} - sign) * 4;
@@ -44,10 +62,38 @@ bool branch(Registers& r, std::uint32_t op) {
 }
 } // namespace
 
+Machine::Machine(const std::span<std::uint8_t> memory)
+    : gic_dist_bus(devices, Devices::gic_dist_base),
+      gic_cpu_bus(devices, Devices::gic_cpu_base),
+      uart_bus(devices, Devices::uart_base) {
+    regs.pstate = 0x3c5;
+    if (!bus.mapRam(ram_base, memory, "ram", true) ||
+        !bus.mapMmio(Devices::gic_dist_base, 0x1000U, gic_dist_bus, "gic-dist") ||
+        !bus.mapMmio(Devices::gic_cpu_base, 0x1000U, gic_cpu_bus, "gic-cpu") ||
+        !bus.mapMmio(Devices::uart_base, 0x1000U, uart_bus, "pl011") || !bus.directFetchWindow(ram_base, window)) {
+        throw std::invalid_argument("invalid AArch64 memory map");
+    }
+}
+
+mem::MemoryResult<std::uint64_t> Machine::DeviceBus::read(const std::uint32_t offset, const mem::AccessSize size,
+                                                          const mem::AccessContext& context) {
+    std::uint64_t value = 0;
+    if (devices_.access(base_ + offset, mem::byteCount(size), value, false)) return value;
+    return deviceFailure(offset, size, context);
+}
+
+mem::MemoryResult<std::uint64_t> Machine::DeviceBus::write(const std::uint32_t offset, const mem::AccessSize size,
+                                                           const std::uint64_t value,
+                                                           const mem::AccessContext& context) {
+    std::uint64_t written = value;
+    if (devices_.access(base_ + offset, mem::byteCount(size), written, true)) return std::uint64_t{0};
+    return deviceFailure(offset, size, context);
+}
+
 Translation Machine::translate(std::uint64_t va, Access kind) {
     return system.mmu.translate(va, kind, (regs.pstate & 15) == 0, [this](auto pa, std::uint64_t& value) {
-        if (ram.size() < 8 || pa - ram_base > ram.size() - 8) { return false; }
-        value = readLittle<std::uint64_t>(ram, pa - ram_base);
+        if (window.size < 8 || pa - window.begin > window.size - 8) return false;
+        value = readLittle<std::uint64_t>({window.bytes, window.size}, pa - window.begin);
         return true;
     });
 }
@@ -68,25 +114,30 @@ bool Machine::access(std::uint64_t va, unsigned bytes, std::uint64_t& value, boo
         abort(va, kind, fault);
         return false;
     }
-    const auto offset = pa - ram_base;
-    const unsigned first = std::min(bytes, 4096U - static_cast<unsigned>(va & 4095));
-    if (ram.size() < first || offset > ram.size() - first) {
-        if (devices.access(pa, bytes, value, write)) { return true; }
+    if (pa > std::numeric_limits<std::uint32_t>::max()) {
         abort(va, kind, 0x10);
         return false;
     }
+    const unsigned first = std::min(bytes, 4096U - static_cast<unsigned>(va & 4095));
     if (!write) { value = 0; }
     if (first < bytes) {
         auto upper = value >> (8 * first);
         if (!access(va + first, bytes - first, upper, write)) { return false; }
         if (!write) { value = upper << (8 * first); }
     }
-    for (unsigned i = 0; i < first; ++i) {
-        if (write) {
-            ram[offset + i] = static_cast<std::uint8_t>(value >> (8 * i));
-        } else {
-            value |= std::uint64_t{ram[offset + i]} << (8 * i);
+    const auto context = mem::AccessContext{write ? mem::AccessType::data_write : mem::AccessType::data_read,
+                                            static_cast<std::uint32_t>(regs.pc), true};
+    const auto address = static_cast<std::uint32_t>(pa);
+    // A page split can leave a non-power-of-two fragment.
+    for (unsigned i = 0; i < first;) {
+        const auto width = std::bit_floor(first - i);
+        const auto result = bus.transfer(address + i, accessSize(width), value >> (8 * i), context);
+        if (!result) {
+            abort(va + i, kind, 0x10);
+            return false;
         }
+        if (!write) { value |= result.value() << (8 * i); }
+        i += width;
     }
     return true;
 }
@@ -98,25 +149,26 @@ Stop Machine::step(unsigned limit) {
         exclusive.clear();
     }
     const auto [pa, fault] = translate(regs.pc, Access::fetch);
-    const auto offset = pa - ram_base;
-    if (fault || (pa & 3) || ram.size() < 4 || offset > ram.size() - 4) {
+    if (fault || (pa & 3) || window.size < 4 || pa - window.begin > window.size - 4) {
         abort(regs.pc, Access::fetch, fault ? fault : 0x10);
         ++instructions;
         devices.tick();
         return system.vbar ? Stop::running : Stop::unhandled_fault;
     }
-    opcode = readLittle<std::uint32_t>(ram, offset);
+    const auto offset = static_cast<std::size_t>(pa - window.begin);
+    opcode = readLittle<std::uint32_t>(std::span<const std::uint8_t>{window.bytes, window.size}, offset);
     // Never batch across a page, a budget boundary or a possible IRQ.
     const auto group = opcode & 0x1f800000;
     if (limit > 1 && (regs.pstate & 0x80) && (group == 0x11000000 || group == 0x12800000)) {
         auto& site = sites[(regs.pc >> 2) % sites.size()];
         if (site.pc != regs.pc) { site = {regs.pc, 0}; }
-        const auto bytes = std::min<std::uint64_t>({ram.size() - offset, 4096 - (pa & 4095), std::uint64_t{limit} * 4});
-        const auto count = ++site.visits >= 8 ? jit.run(regs, ram.subspan(offset, bytes)) : 0;
+        const auto bytes =
+            std::min<std::uint64_t>({window.size - (pa - window.begin), 4096 - (pa & 4095), std::uint64_t{limit} * 4});
+        const auto executable = std::span<const std::uint8_t>{window.bytes, window.size}.subspan(offset, bytes);
+        const auto count = ++site.visits >= 8 ? jit.run(regs, executable) : 0;
         if (count) {
             regs.pc += 4U * count;
             instructions += count;
-            compiled += count;
             for (unsigned i = 0; i < count; ++i) { devices.tick(); }
             return Stop::running;
         }

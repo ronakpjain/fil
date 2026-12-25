@@ -237,6 +237,7 @@ struct CacheEntry {
 } // namespace
 
 struct Jit::Impl {
+    cpu::JitStats stats{};
     std::array<CacheEntry, kCacheEntries> entries{};
 
     CacheEntry* find(const std::uint64_t pc, const std::span<const std::uint8_t> code) noexcept {
@@ -300,8 +301,16 @@ Jit& Jit::operator=(Jit&& other) noexcept {
 unsigned Jit::run(Registers& registers, const std::span<const std::uint8_t> code) {
     if (impl_ == nullptr) { return 0U; }
     auto* entry = impl_->find(registers.pc, code);
-    if (entry == nullptr) { entry = impl_->compile(registers.pc, code); }
+    if (entry == nullptr) {
+        entry = impl_->compile(registers.pc, code);
+        if (entry) { ++impl_->stats.native_compilations; }
+    }
     if (entry == nullptr || !entry->entrypoint) { return 0U; }
-    return reinterpret_cast<NativeBlock>(entry->entrypoint)(&registers);
+    const auto count = reinterpret_cast<NativeBlock>(entry->entrypoint)(&registers);
+    ++impl_->stats.native_executions;
+    impl_->stats.native_instructions += count;
+    return count;
 }
+
+cpu::JitStats Jit::stats() const noexcept { return impl_ ? impl_->stats : cpu::JitStats{}; }
 } // namespace fil::arm

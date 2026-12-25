@@ -87,7 +87,10 @@ TEST_F(ArmMachineTest, HotLoopMatchesSingleSteppingAtAnInteriorBudgetStop) {
     EXPECT_EQ(r.x, reference.regs.x);
     EXPECT_EQ(r.pc, reference.regs.pc);
     EXPECT_EQ(machine.instructions, budget);
-    EXPECT_GT(machine.compiled, 0U);
+    const auto stats = machine.jitStats();
+    EXPECT_GT(stats.native_instructions, 0U);
+    EXPECT_EQ(stats.native_instructions + stats.single_generic, budget);
+    EXPECT_GT(stats.native_executions, stats.native_compilations);
 }
 
 TEST_F(ArmMachineTest, DeliversPhysicalTimerAtFirstUnmaskedInstruction) {

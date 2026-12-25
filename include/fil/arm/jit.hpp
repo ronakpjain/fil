@@ -4,6 +4,8 @@
  *  @brief Bounded native execution for straight-line AArch64 integer blocks.
  */
 
+#include "fil/cpu/jit_stats.hpp"
+
 #include <cstdint>
 #include <span>
 
@@ -30,6 +32,7 @@ public:
      * The caller bounds `code` to the available page and instruction budget.
      */
     [[nodiscard]] unsigned run(Registers& r, std::span<const std::uint8_t> code);
+    [[nodiscard]] cpu::JitStats stats() const noexcept;
 
 private:
     struct Impl;

@@ -140,6 +140,9 @@ public:
 
     [[nodiscard]] Result<void> mapRam(
         std::uint32_t base, std::uint32_t size, std::string name, bool executable = false);
+    /** The caller retains the backing bytes and must keep them alive for the lifetime of the mapping. */
+    [[nodiscard]] Result<void> mapRam(
+        std::uint32_t base, std::span<std::uint8_t> bytes, std::string name, bool executable = false);
     [[nodiscard]] Result<void> mapRom(
         std::uint32_t base, std::uint32_t size, std::string name, bool executable = true);
     [[nodiscard]] Result<void> mapFlash(
@@ -201,6 +204,13 @@ public:
     [[nodiscard]] bool accessWatchLogEnabled() const noexcept { return access_watch_log_enabled_; }
     [[nodiscard]] std::span<const AccessWatchEntry> accessWatchLog() const noexcept { return access_watch_log_; }
     void clearAccessWatchLog() noexcept { access_watch_log_.clear(); }
+
+    /** Access using a width selected by the instruction decoder. */
+    [[nodiscard]] MemoryResult<std::uint64_t> transfer(std::uint32_t address, AccessSize size,
+                                                       std::uint64_t value, const AccessContext& context) {
+        if (context.type == AccessType::data_write) return write(address, size, value, context, 0U);
+        return read(address, size, context, 0U);
+    }
 
 private:
     struct Region;

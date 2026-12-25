@@ -266,7 +266,7 @@ std::vector<ExpectationRow> buildExpectationRows(
                 << "  reads=" << access.reads << " writes=" << access.writes << style.reset() << '\n';
         }
         if (run.show_jit_stats && instance != nullptr) {
-            const std::vector<ReportLine> jit_groups = jitReportLines(instance->cpu(), style);
+            const std::vector<ReportLine> jit_groups = jitReportLines(instance->cpu().jitStats(), style);
             if (jit_groups.empty()) {
                 out << "    " << style.dim() << "jit: no recorded counters" << style.reset() << '\n';
             } else { out << "    " << style.dim() << "jit:" << style.reset() << '\n'; printReportLines(out, 6U, jit_groups, style); }

@@ -5,6 +5,7 @@
  */
 
 #include "fil/cpu/instruction.hpp"
+#include "fil/cpu/jit_stats.hpp"
 #include "fil/cpu/native_jit.hpp"
 #include "fil/mem/address.hpp"
 
@@ -137,15 +138,6 @@ struct FastStepResult {
     std::uint32_t instruction_address{0};
     std::uint32_t raw{0};
     std::uint16_t cycles{0};
-};
-
-/** @brief Compact execution statistics reported by `--jit-stats`. */
-struct JitStats {
-    std::uint64_t native_compilations{0};
-    std::uint64_t native_executions{0};
-    std::uint64_t native_instructions{0};
-    std::uint64_t folded_idle_instructions{0};
-    std::uint64_t single_generic{0};
 };
 
 /** @brief Deterministic Cortex-M4 Thumb interpreter with unified NativeJit. */

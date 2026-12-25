@@ -3,6 +3,7 @@
 #include "fil/arm/fdt.hpp"
 #include "fil/arm/image.hpp"
 #include "fil/sim/aarch64_board.hpp"
+#include "run_report.hpp"
 
 #include <algorithm>
 #include <fstream>
@@ -117,8 +118,12 @@ ExitCode linuxCommand(std::span<const std::string_view> args, std::ostream& out,
         return ExitCode::runtime_error;
     }
     if (run.show_jit_stats || state == arm::Stop::running) {
-        err << "instructions=" << machine.instructions << " jit=" << machine.compiled << " pc=0x" << std::hex
-            << machine.regs.pc << std::dec << " time_ns=" << board.events.now() << '\n';
+        err << "instructions=" << machine.instructions << " jit=" << machine.jitStats().native_instructions << " pc=0x"
+            << std::hex << machine.regs.pc << std::dec << " time_ns=" << board.events.now() << '\n';
+    }
+    if (run.show_jit_stats) {
+        const auto style = detectReportStyle(err);
+        printReportLines(err, 2U, jitReportLines(machine.jitStats(), style), style);
     }
     if (state == arm::Stop::unsupported || state == arm::Stop::unhandled_fault) {
         err << "fil: " << (state == arm::Stop::unsupported ? "unsupported instruction" : "unhandled abort")
