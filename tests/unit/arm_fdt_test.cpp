@@ -25,6 +25,10 @@ TEST(ArmFdtTest, BuildsAarch64MachineTreeWithDefaultCpu) {
     ASSERT_GE(dtb.size(), 40U);
     EXPECT_EQ(readBe32(dtb, 0U), 0xd00dfeedU);
     EXPECT_EQ(readBe32(dtb, 4U), dtb.size());
+    EXPECT_EQ(readBe32(dtb, 8U), 56U);
+    EXPECT_EQ(readBe32(dtb, 16U), 40U);
+    ASSERT_GE(dtb.size(), 56U);
+    EXPECT_TRUE(std::all_of(dtb.begin() + 40, dtb.begin() + 56, [](auto byte) { return byte == 0; }));
     EXPECT_EQ(readBe32(dtb, 20U), 17U);
     EXPECT_TRUE(contains(dtb, "console=ttyAMA0"));
     EXPECT_TRUE(contains(dtb, "arm,cortex-a53"));
@@ -50,6 +54,8 @@ TEST(ArmFdtTest, RejectsInvalidMemoryAndInitrdRanges) {
     EXPECT_TRUE(fil::arm::deviceTree(1U, "", 0x48000000U, 0U).empty());
     EXPECT_TRUE(fil::arm::deviceTree(1U, "", 0x48000000U, 0x48000000U).empty());
     EXPECT_TRUE(fil::arm::deviceTree(1U, "", 0U, 0U, "").empty());
+    EXPECT_TRUE(fil::arm::deviceTree(4096, "", 0x40000000, 0x40001001).empty());
+    EXPECT_TRUE(fil::arm::deviceTree(4096, std::string_view("a\0b", 3), 0, 0).empty());
 }
 
 } // namespace

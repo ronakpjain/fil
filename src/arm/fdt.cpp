@@ -1,4 +1,5 @@
 #include "fil/arm/fdt.hpp"
+#include "fil/arm/devices.hpp"
 #include "fil/arm/image.hpp"
 
 #include <cstddef>
@@ -18,17 +19,7 @@ constexpr std::uint32_t end_tree = 9U;
 
 class Builder {
 public:
-    void u32(const std::uint32_t value) {
-        structure_.push_back(static_cast<std::uint8_t>(value >> 24U));
-        structure_.push_back(static_cast<std::uint8_t>(value >> 16U));
-        structure_.push_back(static_cast<std::uint8_t>(value >> 8U));
-        structure_.push_back(static_cast<std::uint8_t>(value));
-    }
-
-    void u64(const std::uint64_t value) {
-        u32(static_cast<std::uint32_t>(value >> 32U));
-        u32(static_cast<std::uint32_t>(value));
-    }
+    void u32(const std::uint32_t value) { appendBe32(structure_, value); }
 
     void raw(const std::string_view bytes) { structure_.insert(structure_.end(), bytes.begin(), bytes.end()); }
 
@@ -45,38 +36,31 @@ public:
 
     void finishNode() { u32(end_node); }
 
-    void prop(const std::string_view name, const std::vector<std::uint8_t>& value) {
+    void propertyHeader(const std::string_view name, std::size_t bytes) {
         u32(property);
-        u32(static_cast<std::uint32_t>(value.size()));
+        u32(static_cast<std::uint32_t>(bytes));
         u32(stringOffset(name));
-        structure_.insert(structure_.end(), value.begin(), value.end());
-        align();
     }
 
     void stringProp(const std::string_view name, const std::string_view value) {
-        std::vector<std::uint8_t> bytes(value.begin(), value.end());
-        bytes.push_back(0U);
-        prop(name, bytes);
+        propertyHeader(name, value.size() + 1);
+        raw(value);
+        structure_.push_back(0);
+        align();
     }
 
     void stringList(const std::string_view name, const std::string_view first, const std::string_view second) {
-        std::vector<std::uint8_t> bytes(first.begin(), first.end());
-        bytes.push_back(0U);
-        bytes.insert(bytes.end(), second.begin(), second.end());
-        bytes.push_back(0U);
-        prop(name, bytes);
+        propertyHeader(name, first.size() + second.size() + 2);
+        raw(first);
+        structure_.push_back(0);
+        raw(second);
+        structure_.push_back(0);
+        align();
     }
 
     void cells(const std::string_view name, const std::initializer_list<std::uint32_t> values) {
-        std::vector<std::uint8_t> bytes;
-        bytes.reserve(values.size() * 4U);
-        for (const auto value : values) {
-            bytes.push_back(static_cast<std::uint8_t>(value >> 24U));
-            bytes.push_back(static_cast<std::uint8_t>(value >> 16U));
-            bytes.push_back(static_cast<std::uint8_t>(value >> 8U));
-            bytes.push_back(static_cast<std::uint8_t>(value));
-        }
-        prop(name, bytes);
+        propertyHeader(name, values.size() * 4);
+        for (const auto value : values) { u32(value); }
     }
 
     void u64Prop(const std::string_view name, const std::uint64_t value) {
@@ -159,7 +143,7 @@ void addFdt(Builder& tree, const std::uint64_t ram_bytes, const std::string_view
     tree.node("cpus");
     tree.cells("#address-cells", {1U});
     tree.cells("#size-cells", {0U});
-    tree.cells("timebase-frequency", {24000000U});
+    tree.cells("timebase-frequency", {Devices::timer_frequency});
     tree.node("cpu@0");
     tree.stringProp("device_type", "cpu");
     tree.stringList("compatible", cpu, "arm,armv8");
@@ -179,7 +163,7 @@ void addFdt(Builder& tree, const std::uint64_t ram_bytes, const std::string_view
     tree.cells("#address-cells", {0U});
     tree.cells("interrupt-controller", {});
     tree.cells("phandle", {1U});
-    tree.cells("reg", {0U, 0x08000000U, 0U, 0x10000U, 0U, 0x08010000U, 0U, 0x10000U});
+    tree.cells("reg", {0U, Devices::gic_dist_base, 0U, 0x1000U, 0U, Devices::gic_cpu_base, 0U, 0x1000U});
     tree.finishNode();
 
     tree.node("timer");
@@ -191,7 +175,7 @@ void addFdt(Builder& tree, const std::uint64_t ram_bytes, const std::string_view
     tree.node("clock");
     tree.stringProp("compatible", "fixed-clock");
     tree.cells("#clock-cells", {0U});
-    tree.cells("clock-frequency", {24000000U});
+    tree.cells("clock-frequency", {Devices::timer_frequency});
     tree.cells("phandle", {2U});
     tree.finishNode();
 
@@ -199,10 +183,10 @@ void addFdt(Builder& tree, const std::uint64_t ram_bytes, const std::string_view
     tree.cells("clocks", {2U, 2U});
     tree.stringList("clock-names", "uartclk", "apb_pclk");
     tree.stringList("compatible", "arm,pl011", "arm,primecell");
-    tree.cells("reg", {0U, 0x09000000U, 0U, 0x1000U});
+    tree.cells("reg", {0U, Devices::uart_base, 0U, 0x1000U});
     tree.cells("interrupt-parent", {1U});
     tree.cells("interrupts", {0U, 1U, 4U});
-    tree.cells("clock-frequency", {24000000U});
+    tree.cells("clock-frequency", {Devices::timer_frequency});
     tree.finishNode();
     tree.finishNode();
     tree.u32(end_tree);
@@ -215,7 +199,8 @@ std::vector<std::uint8_t> deviceTree(const std::uint64_t ram_bytes, const std::s
                                      const std::string_view cpu) {
     if (ram_bytes == 0U || ram_bytes > std::numeric_limits<std::uint64_t>::max() - ram_base ||
         (initrd_start == 0U) != (initrd_end == 0U) || (initrd_start != 0U && initrd_end <= initrd_start) ||
-        cpu.empty() || cpu.find('\0') != std::string_view::npos) {
+        (initrd_start && (initrd_start < ram_base || initrd_end > ram_base + ram_bytes)) ||
+        cpu.empty() || cpu.find('\0') != std::string_view::npos || bootargs.find('\0') != std::string_view::npos) {
         return {};
     }
 
