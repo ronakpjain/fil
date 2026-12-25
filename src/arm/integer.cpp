@@ -147,7 +147,7 @@ bool integer(Registers& r, std::uint32_t insn) {
         case 2: out = a ^ bits; break;
         default: out = a & bits; break;
         }
-        r.set(rd, out & wm);
+        r.set(rd, out & wm, ((insn >> 29U) & 3U) != 3U);
         if (((insn >> 29U) & 3U) == 3U) { nzcv(r, out, width, false, false); }
         return true;
     }
@@ -238,9 +238,9 @@ bool integer(Registers& r, std::uint32_t insn) {
     }
 
     // Conditional select family.
-    if ((insn & 0x1fe00000U) == 0x1a800000U) {
+    if ((insn & 0x3fe00800U) == 0x1a800000U) {
         const auto c = r.condition((insn >> 12U) & 15U);
-        const unsigned op = ((insn >> 10U) & 3U);
+        const unsigned op = ((insn >> 29U) & 2U) | ((insn >> 10U) & 1U);
         const auto alt = op == 0U ? y : (op == 1U ? y + 1U : (op == 2U ? ~y : -y));
         r.set(rd, (c ? x : alt) & wm);
         return true;
@@ -313,7 +313,7 @@ bool integer(Registers& r, std::uint32_t insn) {
         } else if (opcode == 8U) {
             out = x << amount;
         } else if (opcode == 9U) {
-            out = x >> amount;
+            out = (x & wm) >> amount;
         } else if (opcode == 10U) {
             out = shifted(x, 2U, amount, width);
         } else if (opcode == 11U) {
@@ -330,7 +330,7 @@ bool integer(Registers& r, std::uint32_t insn) {
         const unsigned ra = (insn >> 10U) & 31U;
         const bool subop = (insn & (1U << 15U)) != 0U;
         const unsigned opcode = (insn >> 10U) & 63U;
-        if (sf != 0U && opcode == 31U && ((insn >> 22U) & 3U) != 0U) {
+        if (sf != 0U && opcode == 31U && ((insn >> 21U) & 3U) == 2U) {
             auto high = multiplyHigh(x, y);
             if ((insn & (1U << 23U)) == 0U) {
                 if ((x >> 63U) != 0U) { high -= y; }

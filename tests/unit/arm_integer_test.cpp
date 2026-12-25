@@ -125,9 +125,9 @@ TEST(ArmIntegerTest, ConditionalSelectVariantsApplyCorrectFallback) {
     r.pstate = 0U;
     EXPECT_TRUE(fil::arm::integer(r, 0x1a820423U)); // CSINC X3, X1, X2, EQ
     EXPECT_EQ(r.x[3], 10U);
-    EXPECT_TRUE(fil::arm::integer(r, 0x1a820823U)); // CSINV X3, X1, X2, EQ
+    EXPECT_TRUE(fil::arm::integer(r, 0x5a820023U)); // CSINV W3, W1, W2, EQ
     EXPECT_EQ(r.x[3], 0xfffffff6ULL);
-    EXPECT_TRUE(fil::arm::integer(r, 0x1a820c23U)); // CSNEG X3, X1, X2, EQ
+    EXPECT_TRUE(fil::arm::integer(r, 0x5a820423U)); // CSNEG W3, W1, W2, EQ
     EXPECT_EQ(r.x[3], 0xfffffff7ULL);
 }
 
