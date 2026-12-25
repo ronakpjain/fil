@@ -96,13 +96,14 @@ Watch a live network, serve it over TCP, or attach a debugger:
 
 ## Experimental AArch64 Linux runtime
 
-`fil linux` runs an uncompressed, little-endian arm64 `Image` on FIL's own
+`fil run` recognizes an uncompressed, little-endian arm64 `Image` and uses FIL's
 single-core machine. It starts at EL1 with the MMU off and a generated device
 tree in `x0`. Supply an initramfs containing `/init` to run userspace.
 
 ```sh
-build/fil linux Image --cpu cortex-a53 --initrd initramfs.cpio --jit-stats
-build/fil linux Image --no-jit --instruction-budget 1000000
+build/fil run Image --cpu cortex-a53 --initrd initramfs.cpio --jit-stats
+build/fil run Image --no-jit --instruction-budget 1000000
+build/fil run Image --duration 1ms --trace-instr --trace boot.jsonl
 build/fil linux --help
 ```
 
@@ -114,11 +115,23 @@ a kernel built with 4 KiB pages and built-in device tree, GIC, PL011
 console and initramfs support. `--append` replaces the entire command line:
 `earlycon=pl011,0x9000000 console=ttyAMA0 nokaslr`.
 
-Serial output goes to stdout. `--trace-instr` prints PCs and instruction words
-to stderr. `--stop-address` and tracing select single stepping. A budget or
+The M4 and AArch64 boards share FIL's event loop, cycle-to-time conversion,
+execution limits, breakpoint checks and JSONL instruction tracing. The AArch64
+model charges one 24 MHz tick per instruction and can advance to the next timer
+on WFI. Serial output goes to stdout. `--trace-instr` streams JSONL to stderr
+or the `--trace` file. `--stop-address` and instruction tracing select single stepping. A budget or
 address stop prints the instruction count and PC; it does not imply Linux
 finished booting. `--jit-stats` includes the number of instructions executed
 by native blocks.
+
+To test boot through userspace and shutdown, supply a kernel and install
+`llvm-mc` and `llvm-objcopy`. The test builds a temporary static `/init`
+and initramfs, then checks the serial output for the PID 1 and poweroff messages.
+
+```sh
+python3 tests/linux/boot.py Image --cpu cortex-a72
+python3 tests/linux/boot.py Image --no-jit
+```
 
 This runtime is experimental. It implements a subset of A64, SIMD, floating
 point and system registers. It has no AArch32 mode, SMP, disk, network,

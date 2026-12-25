@@ -19,6 +19,8 @@ struct Devices {
     bool irq() const;
     void tick();
     void wait();
+    std::uint64_t ticks() const { return counter_; }
+    std::uint64_t wait_limit{~std::uint64_t{0}};
 
 private:
     bool uart_irq() const;

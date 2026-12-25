@@ -2,7 +2,7 @@
 #include "commands.hpp"
 #include "fil/arm/fdt.hpp"
 #include "fil/arm/image.hpp"
-#include "fil/arm/machine.hpp"
+#include "fil/sim/aarch64_board.hpp"
 
 #include <algorithm>
 #include <fstream>
@@ -14,27 +14,25 @@ ExitCode linuxCommand(std::span<const std::string_view> args, std::ostream& out,
         (args.size() == 1 ? err : out)
             << "Usage: fil linux <Image> [--cpu cortex-a53|cortex-a57|cortex-a72] [--memory MiB]\n"
             << "  [--initrd FILE] [--append CMDLINE] [--instruction-budget N] [--stop-address PC]\n"
-            << "  [--no-jit] [--jit-stats] [--trace-instr]\n"
+            << "  [--duration D] [--no-jit] [--jit-stats] [--trace FILE] [--trace-instr]\n"
             << "Defaults: Cortex-A53, 512 MiB, unlimited instructions. Serial output goes to stdout.\n";
         return args.size() == 1 ? ExitCode::usage_error : ExitCode::success;
     }
     std::string_view cpu = "cortex-a53", initrd;
     std::string_view bootargs = "earlycon=pl011,0x9000000 console=ttyAMA0 nokaslr";
-    std::uint64_t mib = 512, budget = 0;
-    std::optional<std::uint64_t> stop;
-    bool jit = true, stats = false, trace = false;
+    std::uint64_t mib = 512;
+    RunArguments run;
+    sim::ExecutionOptions<std::uint64_t> options;
     for (std::size_t i = 2; i < args.size(); ++i) {
         const auto opt = args[i];
+        const auto consumed = run.consume(args, i, RunMode::aarch64);
+        if (!consumed) {
+            err << "fil: " << consumed.error().message << '\n';
+            return ExitCode::usage_error;
+        }
+        if (consumed.value()) { continue; }
         if (opt == "--no-jit") {
-            jit = false;
-            continue;
-        }
-        if (opt == "--jit-stats") {
-            stats = true;
-            continue;
-        }
-        if (opt == "--trace-instr") {
-            trace = true;
+            options.enable_jit = false;
             continue;
         }
         const auto value = requireOptionValue(args, i);
@@ -48,7 +46,7 @@ ExitCode linuxCommand(std::span<const std::string_view> args, std::ostream& out,
             initrd = value.value();
         } else if (opt == "--append") {
             bootargs = value.value();
-        } else if (opt == "--memory" || opt == "--instruction-budget" || opt == "--stop-address") {
+        } else if (opt == "--memory" || opt == "--stop-address") {
             const auto n = parseUnsignedOption(opt, value.value());
             if (!n) {
                 err << "fil: " << n.error().message << '\n';
@@ -56,10 +54,8 @@ ExitCode linuxCommand(std::span<const std::string_view> args, std::ostream& out,
             }
             if (opt == "--memory") {
                 mib = n.value();
-            } else if (opt == "--stop-address") {
-                stop = n.value();
             } else {
-                budget = n.value();
+                options.stop_address = n.value();
             }
         } else {
             err << "fil: unknown linux option: " << opt << '\n';
@@ -91,7 +87,8 @@ ExitCode linuxCommand(std::span<const std::string_view> args, std::ostream& out,
         return ExitCode::runtime_error;
     }
     std::copy(dt.begin(), dt.end(), ram.data() + (layout.dtb - arm::ram_base));
-    arm::Machine machine(ram);
+    sim::Aarch64Board board(ram);
+    auto& machine = board.cpu;
     machine.regs.pc = layout.entry;
     machine.regs.x[0] = layout.dtb;
     machine.system.part = part;
@@ -99,16 +96,29 @@ ExitCode linuxCommand(std::span<const std::string_view> args, std::ostream& out,
         out.put(ch);
         if (ch == '\n') { out.flush(); }
     };
-    auto state = arm::Stop::running;
-    while (state == arm::Stop::running && (!budget || machine.instructions < budget) && stop != machine.regs.pc) {
-        const auto pc = machine.regs.pc;
-        const auto left = budget ? std::min<std::uint64_t>(64, budget - machine.instructions) : 64;
-        state = machine.step(jit && !trace && !stop ? static_cast<unsigned>(left) : 1);
-        if (trace) { err << std::hex << "0x" << pc << " 0x" << machine.opcode << std::dec << '\n'; }
+    options.max_instructions = run.instruction_budget.value_or(0);
+    if (!options.max_instructions) { options.max_instructions = std::numeric_limits<std::uint64_t>::max(); }
+    options.duration_ns = run.duration_ns.value_or(0);
+    options.trace_instructions = run.world.trace_instructions;
+    std::ofstream log;
+    if (run.trace_path) {
+        log.open(*run.trace_path);
+        if (!log) {
+            err << "fil: cannot open trace file\n";
+            return ExitCode::runtime_error;
+        }
     }
-    if (stats || state == arm::Stop::running) {
+    board.trace.setRetainRecords(false);
+    board.trace.setObserver(
+        [&](const sim::TraceRecord& rec) { sim::TraceRecorder::writeJsonLine(run.trace_path ? log : err, rec); });
+    const auto state = board.run(options);
+    if (run.trace_path && !log.flush()) {
+        err << "fil: cannot write trace file\n";
+        return ExitCode::runtime_error;
+    }
+    if (run.show_jit_stats || state == arm::Stop::running) {
         err << "instructions=" << machine.instructions << " jit=" << machine.compiled << " pc=0x" << std::hex
-            << machine.regs.pc << std::dec << '\n';
+            << machine.regs.pc << std::dec << " time_ns=" << board.events.now() << '\n';
     }
     if (state == arm::Stop::unsupported || state == arm::Stop::unhandled_fault) {
         err << "fil: " << (state == arm::Stop::unsupported ? "unsupported instruction" : "unhandled abort")

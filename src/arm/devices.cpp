@@ -54,7 +54,7 @@ void Devices::wait() {
         const auto compare = static_cast<std::int64_t>(virtual_compare_) - virtual_offset_;
         if (compare >= 0) next = std::min(next, static_cast<std::uint64_t>(compare));
     }
-    if (next != std::numeric_limits<std::uint64_t>::max() && next > counter_) counter_ = next;
+    if (next != std::numeric_limits<std::uint64_t>::max() && next > counter_) counter_ = std::min(next, wait_limit);
 }
 
 bool Devices::timer(const std::uint32_t insn, std::uint64_t& value, const bool write) {

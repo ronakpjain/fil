@@ -142,6 +142,7 @@ public:
 
     /** @brief Writes records as one compact JSON object per line. */
     void writeJsonLines(std::ostream& output) const;
+    static void writeJsonLine(std::ostream& output, const TraceRecord& record);
 
     /** @brief Returns the entire compact JSON-lines representation. */
     [[nodiscard]] std::string jsonLines() const;

@@ -1,0 +1,73 @@
+"""Boot a supplied arm64 Linux Image to a static PID 1, then power off via PSCI."""
+
+import argparse
+import pathlib
+import struct
+import subprocess
+import tempfile
+
+
+def init(directory):
+    # A self-contained ELF64 executable; no guest libc, cross-linker or rootfs.
+    source = """
+    mov x0, #1
+    adr x1, message
+    mov x2, #13
+    mov x8, #64
+    svc #0
+    movz w0, #0xdead
+    movk w0, #0xfee1, lsl #16
+    movz w1, #0x1969
+    movk w1, #0x2812, lsl #16
+    movz w2, #0xfedc
+    movk w2, #0x4321, lsl #16
+    mov x3, #0
+    mov x8, #142
+    svc #0
+    b .
+    message: .ascii "FIL PID 1 OK\\n"
+    """
+    subprocess.run(["llvm-mc", "-triple=aarch64-linux-gnu", "-filetype=obj", "-o", "init.o"],
+                   cwd=directory, input=source, text=True, check=True)
+    subprocess.run(["llvm-objcopy", "-O", "binary", "-j", ".text", "init.o", "init.bin"],
+                   cwd=directory, check=True)
+    code = (directory / "init.bin").read_bytes()
+    base = 0x400000
+    length = 120 + len(code)
+    header = struct.pack("<16sHHIQQQIHHHHHH", b"\x7fELF\x02\x01\x01", 2, 183, 1, base + 120,
+                         64, 0, 0, 64, 56, 1, 0, 0, 0)
+    segment = struct.pack("<IIQQQQQQ", 1, 5, 0, base, base, length, length, 65536)
+    return header + segment + code
+
+
+def entry(ino, name, mode, data=b"", major=0, minor=0):
+    fields = (ino, mode, 0, 0, 1, 0, len(data), 0, 0, major, minor, len(name) + 1, 0)
+    header = b"070701" + b"".join(b"%08x" % field for field in fields) + name + b"\0"
+    return header + bytes(-len(header) % 4) + data + bytes(-len(data) % 4)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("image")
+    parser.add_argument("--fil", default="build/fil")
+    parser.add_argument("--cpu", default="cortex-a53")
+    parser.add_argument("--no-jit", action="store_true")
+    args = parser.parse_args()
+    with tempfile.TemporaryDirectory() as tmp:
+        directory = pathlib.Path(tmp)
+        archive = directory / "initramfs.cpio"
+        archive.write_bytes(entry(1, b"dev", 0o40755) + entry(2, b"dev/console", 0o20600, b"", 5, 1)
+                            + entry(3, b"init", 0o100755, init(directory)) + entry(0, b"TRAILER!!!", 0))
+        command = [args.fil, "run", args.image, "--cpu", args.cpu, "--initrd", str(archive),
+                   "--jit-stats", "--instruction-budget", "2000000000"]
+        if args.no_jit:
+            command.append("--no-jit")
+        result = subprocess.run(command, stdout=subprocess.PIPE, timeout=300)
+        print(result.stdout.decode(errors="replace"))
+        result.check_returncode()
+        if b"FIL PID 1 OK" not in result.stdout or b"Power down" not in result.stdout:
+            raise SystemExit("Linux did not reach PID 1 and power down")
+
+
+if __name__ == "__main__":
+    main()

@@ -324,6 +324,7 @@ add_library(fil_core STATIC
     src/mem/mmio_router.cpp
     src/net/tcp_listener.cpp
     src/sim/event_loop.cpp
+    src/sim/aarch64_board.cpp
     src/sim/board.cpp
     src/sim/trace.cpp
     src/sim/stimulus.cpp

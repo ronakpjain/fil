@@ -2,6 +2,7 @@
 #include "fil/arm/machine.hpp"
 #include "fil/cli/cli.hpp"
 #include "fil/common/little_endian.hpp"
+#include "fil/sim/aarch64_board.hpp"
 
 #include <gtest/gtest.h>
 
@@ -125,6 +126,28 @@ TEST(ArmLinuxCommand, RejectsInvalidProfileAndMemoryBeforeOpeningImage) {
     EXPECT_EQ(cli::run(std::array{"linux"sv, "Image"sv, "--cpu"sv, "cortex-m4"sv}, out, err),
               cli::ExitCode::usage_error);
     EXPECT_EQ(cli::run(std::array{"linux"sv, "Image"sv, "--memory"sv, "0"sv}, out, err), cli::ExitCode::usage_error);
+}
+
+TEST(Aarch64Board, SharesEventBoundariesFractionalTimeAndTraceFormat) {
+    std::array<std::uint8_t, 16> memory{};
+    writeLittle(memory, 0, 0x91000400U); // add x0,x0,#1
+    writeLittle(memory, 4, 0x17ffffffU); // b -4
+    sim::Aarch64Board board(memory);
+    board.cpu.regs.pc = ram_base;
+    sim::ExecutionOptions<std::uint64_t> options;
+    options.duration_ns = 1000;
+    std::uint64_t observed{};
+    static_cast<void>(board.events.scheduleAt(500, [&] { observed = board.cpu.regs.x[0]; }));
+    EXPECT_EQ(board.run(options), Stop::running);
+    EXPECT_EQ(observed, 6U);
+    EXPECT_EQ(board.cpu.regs.x[0], 12U);
+    EXPECT_EQ(board.events.now(), 1000U);
+    options.trace_instructions = true;
+    options.stop_address = ram_base + 4;
+    EXPECT_EQ(board.run(options), Stop::running);
+    EXPECT_EQ(board.events.now(), 1041U);
+    EXPECT_EQ(board.trace.jsonLines(), "{\"time_ns\":1000,\"sequence\":0,\"source\":\"aarch64\",\"type\":\"instr\","
+                                       "\"pc\":\"0x0000000040000000\",\"raw\":\"0x91000400\"}\n");
 }
 } // namespace
 } // namespace fil::arm

@@ -117,21 +117,23 @@ std::uint64_t TraceRecorder::recordCanFrame(
 void TraceRecorder::clear() noexcept { records_.clear(); lane_records_.clear(); capture_mode_ = CaptureMode::live; next_sequence_ = 0; }
 
 void TraceRecorder::writeJsonLines(std::ostream& out) const {
-    for (const TraceRecord& rec : records_) {
-        out << "{\"time_ns\":" << rec.time_ns << ",\"sequence\":" << rec.sequence << ",\"source\":\"";
-        fil::writeJsonEscaped(out, rec.source);
-        out << "\",\"type\":\"";
-        fil::writeJsonEscaped(out, rec.type);
+    for (const TraceRecord& rec : records_) { writeJsonLine(out, rec); }
+}
+
+void TraceRecorder::writeJsonLine(std::ostream& out, const TraceRecord& rec) {
+    out << "{\"time_ns\":" << rec.time_ns << ",\"sequence\":" << rec.sequence << ",\"source\":\"";
+    fil::writeJsonEscaped(out, rec.source);
+    out << "\",\"type\":\"";
+    fil::writeJsonEscaped(out, rec.type);
+    out << '"';
+    for (const auto& [k, v] : rec.fields) {
+        out << ",\"";
+        fil::writeJsonEscaped(out, k);
+        out << "\":\"";
+        fil::writeJsonEscaped(out, v);
         out << '"';
-        for (const auto& [k, v] : rec.fields) {
-            out << ",\"";
-            fil::writeJsonEscaped(out, k);
-            out << "\":\"";
-            fil::writeJsonEscaped(out, v);
-            out << '"';
-        }
-        out << "}\n";
     }
+    out << "}\n";
 }
 
 std::string TraceRecorder::jsonLines() const { std::ostringstream out; writeJsonLines(out); return out.str(); }

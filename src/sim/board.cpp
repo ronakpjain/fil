@@ -107,7 +107,7 @@ Result<void> Board::resetCore(const bool use_live_vectors) {
         state.instruction_address = state.r[15] = pc.value() & ~std::uint32_t{1};
     }
     exceptions_ = std::make_unique<cortexm::ExceptionController>(memory_, *system_);
-    time_fraction_ = 0U;
+    clock_ = {};
     loop_observations_.reset();
     loop_observation_generation_ = 1U;
     have_last_fetch_ = false;
@@ -117,7 +117,10 @@ Result<void> Board::resetCore(const bool use_live_vectors) {
 
 SimTimeNs Board::accountCycles(const std::uint64_t cycles) {
     system_->advanceCycles(cycles);
-    const std::uint64_t frequency = peripherals_->rcc().systemClockHz();
+    return clock_.account(cycles, peripherals_->rcc().systemClockHz());
+}
+
+SimTimeNs CycleClock::account(const std::uint64_t cycles, const std::uint64_t frequency) noexcept {
     if (frequency == 0U) { time_fraction_ = 0U; return 0U; }
     if (cycles <= (std::numeric_limits<std::uint64_t>::max() - time_fraction_) / nanoseconds_per_second) {
         const std::uint64_t numerator = cycles * nanoseconds_per_second + time_fraction_;
@@ -135,33 +138,25 @@ SimTimeNs Board::accountCycles(const std::uint64_t cycles) {
 
 SimTimeNs Board::advanceTime(const std::uint64_t cycles) {
     const SimTimeNs elapsed = accountCycles(cycles);
-    if (elapsed != 0U) {
-        const auto summary = owner_slice_active_ ? event_loop_->runOwnedEvents(
-                event_loop_->activeOwner(), saturatingAdd(event_loop_->now(), elapsed)) : event_loop_->advanceBy(elapsed);
-        if (summary.same_time_limit_hit) { throw std::runtime_error("event loop exceeded same-time callback limit"); }
-    }
+    if (elapsed != 0U) { advanceEvents(*event_loop_, elapsed, owner_slice_active_); }
     return elapsed;
 }
 
 SimTimeNs Board::elapsedForCycles(const std::uint64_t cycles) const noexcept {
-    const std::uint64_t frequency = peripherals_->rcc().systemClockHz();
-    if (frequency == 0U) return 0U;
-    if (cycles <= (std::numeric_limits<std::uint64_t>::max() - time_fraction_) / nanoseconds_per_second) {
-        return cycleTimeQuotient(cycles * nanoseconds_per_second + time_fraction_, frequency);
-    }
-    const auto q = wideMulDiv(cycles, nanoseconds_per_second, frequency);
-    const std::uint64_t carry = (q.rem + time_fraction_) / frequency;
-    if (q.high != 0U || carry > std::numeric_limits<SimTimeNs>::max() - q.low) { return std::numeric_limits<SimTimeNs>::max(); }
-    return q.low + carry;
+    return clock_.elapsed(cycles, peripherals_->rcc().systemClockHz());
 }
 
 std::uint64_t Board::cyclesBeforeHorizon(
     const SimTimeNs now, const std::optional<SimTimeNs> horizon ) const noexcept {
-    const std::uint64_t frequency = peripherals_->rcc().systemClockHz();
+    return clock_.before(peripherals_->rcc().systemClockHz(), now, horizon, system_->cyclesUntilSysTickInterrupt());
+}
+
+std::uint64_t CycleClock::before(const std::uint64_t frequency, const SimTimeNs now,
+                                 const std::optional<SimTimeNs> horizon,
+                                 const std::optional<std::uint64_t> interrupt) const noexcept {
     if (frequency == 0U || time_fraction_ >= frequency) return 0U;
-    const auto systick = system_->cyclesUntilSysTickInterrupt();
-    if (systick && *systick == 0U) return 0U;
-    std::uint64_t credit = systick ? *systick - 1U : std::numeric_limits<std::uint64_t>::max();
+    if (interrupt && *interrupt == 0U) return 0U;
+    std::uint64_t credit = interrupt ? *interrupt - 1U : std::numeric_limits<std::uint64_t>::max();
     if (horizon) {
         if (*horizon <= now) return 0U;
         const std::uint64_t delta_ns = *horizon - now;
@@ -252,12 +247,7 @@ bool Board::boundaryWorkPending() const noexcept {
 
 /** @brief Debugger stop message for the current PC, if it hits the selected stop set. */
 std::optional<std::string> Board::debugStopMessage(const BoardRunOptions& run) const {
-    const auto pc = cpu_->state().r[15];
-    if (run.stop_address && pc == (*run.stop_address & ~1U)) { return "target address reached at " + hex32(pc); }
-    if (std::find(run.breakpoints.begin(), run.breakpoints.end(), pc) != run.breakpoints.end()) {
-        return "breakpoint address reached at " + hex32(pc);
-    }
-    return std::nullopt;
+    return run.debugStop(cpu_->state().r[15], 1U);
 }
 
 void Board::stopAtWatchpoint(BoardRunResult& result, const WatchpointStop& hit) {
@@ -446,16 +436,15 @@ BoardRunResult Board::run(const BoardRunOptions& options) {
     aggregate.reason = BoardStopReason::instruction_budget;
     SpinProgress spin;
     peripherals_->setAdcDecimation(options.adc_decimation);
-    const SimTimeNs deadline = options.duration_ns == 0U ? 0U : saturatingAdd(event_loop_->now(), options.duration_ns);
-    const auto limit_time = deadline == 0U ? std::nullopt : std::optional<SimTimeNs>{deadline};
+    const ExecutionWindow window(*event_loop_, options, owner_slice_active_);
 
     auto* const watchpoint_controller = options.watchpoint_controller;
     const bool watch_accesses_enabled = !options.watchpoints.empty() || (watchpoint_controller != nullptr && !watchpoint_controller->empty());
     AccessWatchGuard access_watch(memory_, watch_accesses_enabled);
-    const bool native_eligible = options.enable_jit && cpu::NativeJit::hostSupported()
-        && !options.trace_instructions && !options.detect_spin && !options.stop_address && options.breakpoints.empty() && !watch_accesses_enabled;
+    const bool native_eligible = options.canBatch() && cpu::NativeJit::hostSupported()
+        && !options.detect_spin && !watch_accesses_enabled;
 
-    while (aggregate.instructions < options.max_instructions) {
+    while (window.remaining(aggregate.instructions)) {
         if (watchpoint_controller != nullptr && watchpoint_controller->stopped()) {
             aggregate.reason = BoardStopReason::watchpoint;
             aggregate.message = "watchpoint controller is stopped";
@@ -473,7 +462,7 @@ BoardRunResult Board::run(const BoardRunOptions& options) {
             aggregate.message = std::move(*message);
             break;
         }
-        if (deadline != 0U && event_loop_->now() >= deadline) {
+        if (window.expired()) {
             aggregate.reason = BoardStopReason::time_budget;
             aggregate.message = "simulated-time budget exhausted";
             break;
@@ -482,11 +471,9 @@ BoardRunResult Board::run(const BoardRunOptions& options) {
         // Unified native JIT fast path: retires entire basic blocks / loops up to the
         // earliest event, SysTick, or deadline boundary, then falls through for 1 exact step.
         if (native_eligible) {
-            auto horizon = limit_time;
-            const auto next_event = owner_slice_active_ ? event_loop_->nextScheduledTime(event_loop_->activeOwner()) : event_loop_->nextScheduledTime();
-            if (next_event && (!horizon || *next_event < *horizon)) horizon = next_event;
+            const auto horizon = window.horizon();
             const auto native = runNativeSpan(
-                options.max_instructions - aggregate.instructions, event_loop_->now(), horizon);
+                window.remaining(aggregate.instructions), event_loop_->now(), horizon);
             if (native) {
                 aggregate.instructions += native->instructions;
                 aggregate.cycles += native->cycles;
@@ -499,7 +486,7 @@ BoardRunResult Board::run(const BoardRunOptions& options) {
                 }
                 if (native->reason == cpu::NativeExitReason::uncompiled) continue;
                 if (aggregate.instructions >= options.max_instructions) break;
-                if (deadline != 0U && event_loop_->now() >= deadline) {
+                if (window.expired()) {
                     aggregate.reason = BoardStopReason::time_budget;
                     aggregate.message = "simulated-time budget exhausted";
                     break;
@@ -515,8 +502,7 @@ BoardRunResult Board::run(const BoardRunOptions& options) {
         aggregate.diagnostic.raw = result.raw;
         aggregate.diagnostic.instruction_size = result.instruction_size;
         if (options.trace_instructions) {
-            trace_->record(event_loop_->now(), config_.name, "instr",
-                {{"pc", hex32(result.instruction_address)}, {"raw", hex32(result.raw)}});
+            window.instruction(*trace_, config_.name, result.instruction_address, result.raw);
         }
         static_cast<void>(advanceTime(result.cycles));
         if (result.reason != cpu::StopReason::step_complete) {

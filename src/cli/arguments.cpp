@@ -47,7 +47,9 @@ Result<bool> RunArguments::consume(const std::span<const std::string_view> args,
                                    std::size_t& index, const RunMode mode) {
     const std::string_view option = args[index];
     const bool live = mode == RunMode::live;
-    const bool network = mode != RunMode::board;
+    const bool network = mode == RunMode::network || live;
+    if (mode == RunMode::aarch64 && option != "--duration" && option != "--instruction-budget" &&
+        option != "--trace" && option != "--trace-instr" && option != "--jit-stats") return false;
     if (option == "--duration") {
         const auto value = requireOptionValue(args, index);
         if (!value) return value.error();

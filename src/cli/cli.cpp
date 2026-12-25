@@ -4,6 +4,7 @@
 
 #include "fil/config/config.hpp"
 
+#include <fstream>
 #include <ostream>
 
 namespace fil::cli {
@@ -13,6 +14,12 @@ constexpr std::string_view version = "0.1.0";
 ExitCode runCommand(
     const std::span<const std::string_view> args, std::ostream& out, std::ostream& err ) {
     if (args.size() < 2U) { err << "fil: run requires a config path\n"; return ExitCode::usage_error; }
+    // Probe the arm64 Image magic before attempting JSON parsing on a kernel.
+    std::ifstream image{std::string(args[1]), std::ios::binary};
+    char magic[4];
+    if (image.seekg(56).read(magic, 4) && std::string_view(magic, 4) == "ARMd") {
+        return detail::linuxCommand(args, out, err);
+    }
     if (config::loadBoardConfig(args[1])) { return detail::runBoardCommand(args, out, err); }
     if (config::loadNetworkConfig(args[1])) { return detail::runNetworkCommand(args, out, err); }
     // Neither kind loads. Route through the board parser so option errors keep
@@ -27,7 +34,7 @@ void printHelp(std::ostream& out) {
         << "  inspect-elf <firmware.elf>     Inspect an ELF32 ARM firmware image\n"
         << "  disasm-window <firmware.elf>   Decode a bounded Thumb instruction window\n"
         << "  run <config.json> [options]    Execute a board or network deterministically\n"
-        << "  linux <Image> [options]        Boot an experimental AArch64 machine (linux --help)\n"
+        << "  run <Image> [options]          Boot an AArch64 Linux Image (alias: linux; see linux --help)\n"
         << "  watch <config.json> [options]  Run a human-facing live network monitor\n"
         << "  serve <config.json> [options]  Serve binary control and traces over stdio or TCP\n"
         << "  debug <config.json> [options]  Serve GDB; networks require --board NAME\n"

@@ -10,6 +10,7 @@
 #include "fil/elf/elf_loader.hpp"
 #include "fil/mem/memory_bus.hpp"
 #include "fil/sim/event_loop.hpp"
+#include "fil/sim/execution.hpp"
 #include "fil/sim/trace.hpp"
 
 #include <array>
@@ -61,16 +62,10 @@ enum class BoardStopReason : std::uint8_t {
 };
 
 /** @brief User-selected run limits and optional diagnostics. */
-struct BoardRunOptions {
-    std::uint64_t max_instructions{50'000'000};
-    SimTimeNs duration_ns{1'000'000'000};
-    std::optional<std::uint32_t> stop_address;
-    std::span<const std::uint32_t> breakpoints;
+struct BoardRunOptions : ExecutionOptions<std::uint32_t> {
     std::span<const Watchpoint> watchpoints;
-    bool trace_instructions{false};
     bool detect_spin{false};
     std::uint64_t spin_threshold{1'000'000};
-    bool enable_jit{true};
     std::uint32_t adc_decimation{1};
     debug::WatchpointController* watchpoint_controller{nullptr};
 };
@@ -241,7 +236,7 @@ private:
     mem::MemoryBus memory_;
     std::unique_ptr<cpu::CortexM4> cpu_;
     std::unique_ptr<cortexm::ExceptionController> exceptions_;
-    std::uint64_t time_fraction_{0};
+    CycleClock clock_;
     std::uint64_t retired_instructions_{0};
     bool data_bus_timing_enabled_{false};
     bool owner_slice_active_{false};

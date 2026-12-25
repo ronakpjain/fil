@@ -33,7 +33,7 @@ Result<std::string_view> requireOptionValue(std::span<const std::string_view> ar
                                           std::size_t& index);
 Result<std::uint64_t> parseUnsignedOption(std::string_view option, std::string_view value);
 
-enum class RunMode { board, network, live };
+enum class RunMode { board, network, live, aarch64 };
 
 struct RunArguments {
     sim::WorldRunOptions world;
