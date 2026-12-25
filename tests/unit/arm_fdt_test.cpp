@@ -1,0 +1,55 @@
+#include "fil/arm/fdt.hpp"
+
+#include <gtest/gtest.h>
+
+#include <algorithm>
+#include <cstdint>
+#include <string_view>
+#include <vector>
+
+namespace {
+
+bool contains(const std::vector<std::uint8_t>& bytes, const std::string_view text) {
+    return std::search(bytes.begin(), bytes.end(), text.begin(), text.end()) != bytes.end();
+}
+
+std::uint32_t readBe32(const std::vector<std::uint8_t>& bytes, const std::size_t offset) {
+    return (static_cast<std::uint32_t>(bytes[offset]) << 24U) |
+           (static_cast<std::uint32_t>(bytes[offset + 1U]) << 16U) |
+           (static_cast<std::uint32_t>(bytes[offset + 2U]) << 8U) | static_cast<std::uint32_t>(bytes[offset + 3U]);
+}
+
+TEST(ArmFdtTest, BuildsAarch64MachineTreeWithDefaultCpu) {
+    const auto dtb = fil::arm::deviceTree(512ULL * 1024ULL * 1024ULL, "console=ttyAMA0", 0U, 0U);
+
+    ASSERT_GE(dtb.size(), 40U);
+    EXPECT_EQ(readBe32(dtb, 0U), 0xd00dfeedU);
+    EXPECT_EQ(readBe32(dtb, 4U), dtb.size());
+    EXPECT_EQ(readBe32(dtb, 20U), 17U);
+    EXPECT_TRUE(contains(dtb, "console=ttyAMA0"));
+    EXPECT_TRUE(contains(dtb, "arm,cortex-a53"));
+    EXPECT_TRUE(contains(dtb, "arm,armv8-timer"));
+    EXPECT_TRUE(contains(dtb, "arm,cortex-a15-gic"));
+    EXPECT_TRUE(contains(dtb, "arm,pl011"));
+    EXPECT_TRUE(contains(dtb, "arm,psci-0.2"));
+    EXPECT_FALSE(contains(dtb, "linux,initrd-start"));
+}
+
+TEST(ArmFdtTest, UsesRequestedCpuAndIncludesOptionalInitrdBounds) {
+    const auto dtb = fil::arm::deviceTree(0x20000000U, "root=/dev/ram", 0x48000000U, 0x48100000U, "arm,cortex-a72");
+
+    ASSERT_FALSE(dtb.empty());
+    EXPECT_TRUE(contains(dtb, "arm,cortex-a72"));
+    EXPECT_TRUE(contains(dtb, "linux,initrd-start"));
+    EXPECT_TRUE(contains(dtb, "linux,initrd-end"));
+    EXPECT_TRUE(contains(dtb, "root=/dev/ram"));
+}
+
+TEST(ArmFdtTest, RejectsInvalidMemoryAndInitrdRanges) {
+    EXPECT_TRUE(fil::arm::deviceTree(0U, "", 0U, 0U).empty());
+    EXPECT_TRUE(fil::arm::deviceTree(1U, "", 0x48000000U, 0U).empty());
+    EXPECT_TRUE(fil::arm::deviceTree(1U, "", 0x48000000U, 0x48000000U).empty());
+    EXPECT_TRUE(fil::arm::deviceTree(1U, "", 0U, 0U, "").empty());
+}
+
+} // namespace

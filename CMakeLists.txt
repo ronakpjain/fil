@@ -276,6 +276,8 @@ function(fil_set_project_options target)
 endfunction()
 
 add_library(fil_core STATIC
+    src/arm/fdt.cpp
+    src/arm/mmu.cpp
     src/arm/image.cpp
     src/cli/arguments.cpp
     src/cli/cli.cpp
