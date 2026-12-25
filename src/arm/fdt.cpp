@@ -30,9 +30,7 @@ public:
         u32(static_cast<std::uint32_t>(value));
     }
 
-    void raw(const std::string_view bytes) {
-        structure_.insert(structure_.end(), bytes.begin(), bytes.end());
-    }
+    void raw(const std::string_view bytes) { structure_.insert(structure_.end(), bytes.begin(), bytes.end()); }
 
     void align() {
         while (structure_.size() % 4U != 0U) { structure_.push_back(0U); }

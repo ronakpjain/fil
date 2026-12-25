@@ -94,6 +94,37 @@ Watch a live network, serve it over TCP, or attach a debugger:
 ./build/fil debug configs/boards/sensor_node.json
 ```
 
+## Experimental AArch64 Linux runtime
+
+`fil linux` runs an uncompressed, little-endian arm64 `Image` on FIL's own
+single-core machine. It starts at EL1 with the MMU off and a generated device
+tree in `x0`. Supply an initramfs containing `/init` to run userspace.
+
+```sh
+build/fil linux Image --cpu cortex-a53 --initrd initramfs.cpio --jit-stats
+build/fil linux Image --no-jit --instruction-budget 1000000
+build/fil linux --help
+```
+
+The `cortex-a53`, `cortex-a57`, and `cortex-a72` profiles share an Armv8-A
+instruction engine and expose different CPU IDs and cache geometry. The
+machine has 512 MiB of RAM by default (`--memory` takes 64–2048 MiB), a
+GICv2, architectural timers, PSCI over HVC, and PL011 serial output. Use
+a kernel built with 4 KiB pages and built-in device tree, GIC, PL011
+console and initramfs support. `--append` replaces the entire command line:
+`earlycon=pl011,0x9000000 console=ttyAMA0 nokaslr`.
+
+Serial output goes to stdout. `--trace-instr` prints PCs and instruction words
+to stderr. `--stop-address` and tracing select single stepping. A budget or
+address stop prints the instruction count and PC; it does not imply Linux
+finished booting. `--jit-stats` includes the number of instructions executed
+by native blocks.
+
+This runtime is experimental. It implements a subset of A64, SIMD, floating
+point and system registers. It has no AArch32 mode, SMP, disk, network,
+interactive serial input, or STM32 peripheral integration. It does not model
+pipeline timing or cache latency. Use trusted guest images only.
+
 ## What it models
 
 Each board loads an ELF image into a configured STM32G474 memory map, executes

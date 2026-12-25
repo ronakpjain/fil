@@ -285,6 +285,8 @@ add_library(fil_core STATIC
     src/arm/integer.cpp
     src/arm/jit.cpp
     src/arm/image.cpp
+    src/arm/machine.cpp
+    src/cli/linux.cpp
     src/cli/arguments.cpp
     src/cli/cli.cpp
     src/cli/compare_stlink.cpp

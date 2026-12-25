@@ -1,0 +1,122 @@
+#include "arguments.hpp"
+#include "commands.hpp"
+#include "fil/arm/fdt.hpp"
+#include "fil/arm/image.hpp"
+#include "fil/arm/machine.hpp"
+
+#include <algorithm>
+#include <fstream>
+#include <iomanip>
+
+namespace fil::cli::detail {
+ExitCode linuxCommand(std::span<const std::string_view> args, std::ostream& out, std::ostream& err) {
+    if (args.size() == 1 || args[1] == "--help" || args[1] == "-h") {
+        (args.size() == 1 ? err : out)
+            << "Usage: fil linux <Image> [--cpu cortex-a53|cortex-a57|cortex-a72] [--memory MiB]\n"
+            << "  [--initrd FILE] [--append CMDLINE] [--instruction-budget N] [--stop-address PC]\n"
+            << "  [--no-jit] [--jit-stats] [--trace-instr]\n"
+            << "Defaults: Cortex-A53, 512 MiB, unlimited instructions. Serial output goes to stdout.\n";
+        return args.size() == 1 ? ExitCode::usage_error : ExitCode::success;
+    }
+    std::string_view cpu = "cortex-a53", initrd;
+    std::string_view bootargs = "earlycon=pl011,0x9000000 console=ttyAMA0 nokaslr";
+    std::uint64_t mib = 512, budget = 0;
+    std::optional<std::uint64_t> stop;
+    bool jit = true, stats = false, trace = false;
+    for (std::size_t i = 2; i < args.size(); ++i) {
+        const auto opt = args[i];
+        if (opt == "--no-jit") {
+            jit = false;
+            continue;
+        }
+        if (opt == "--jit-stats") {
+            stats = true;
+            continue;
+        }
+        if (opt == "--trace-instr") {
+            trace = true;
+            continue;
+        }
+        const auto value = requireOptionValue(args, i);
+        if (!value) {
+            err << "fil: " << value.error().message << '\n';
+            return ExitCode::usage_error;
+        }
+        if (opt == "--cpu") {
+            cpu = value.value();
+        } else if (opt == "--initrd") {
+            initrd = value.value();
+        } else if (opt == "--append") {
+            bootargs = value.value();
+        } else if (opt == "--memory" || opt == "--instruction-budget" || opt == "--stop-address") {
+            const auto n = parseUnsignedOption(opt, value.value());
+            if (!n) {
+                err << "fil: " << n.error().message << '\n';
+                return ExitCode::usage_error;
+            }
+            if (opt == "--memory") {
+                mib = n.value();
+            } else if (opt == "--stop-address") {
+                stop = n.value();
+            } else {
+                budget = n.value();
+            }
+        } else {
+            err << "fil: unknown linux option: " << opt << '\n';
+            return ExitCode::usage_error;
+        }
+    }
+    const unsigned part = cpu == "cortex-a53" ? 0xd03 : cpu == "cortex-a57" ? 0xd07 : cpu == "cortex-a72" ? 0xd08 : 0;
+    if (!part || mib < 64 || mib > 2048 || bootargs.size() >= 2048) {
+        err << "fil: expected cortex-a53/a57/a72, 64..2048 MiB and at most 2047 command line bytes\n";
+        return ExitCode::usage_error;
+    }
+    std::ifstream kernel{std::string(args[1]), std::ios::binary};
+    std::ifstream archive;
+    if (!initrd.empty()) { archive.open(std::string(initrd), std::ios::binary); }
+    if (!kernel || (!initrd.empty() && !archive)) {
+        err << "fil: cannot open " << (!kernel ? args[1] : initrd) << '\n';
+        return ExitCode::runtime_error;
+    }
+    std::vector<std::uint8_t> ram(mib << 20);
+    arm::BootLayout layout;
+    if (!arm::loadImage(kernel, initrd.empty() ? nullptr : &archive, ram, layout)) {
+        err << "fil: expected an uncompressed little-endian arm64 Image (4 KiB pages) and inputs that fit RAM\n";
+        return ExitCode::runtime_error;
+    }
+    const auto dt =
+        arm::deviceTree(ram.size(), bootargs, layout.initrd_start, layout.initrd_end, "arm," + std::string(cpu));
+    if (dt.empty() || dt.size() > (2U << 20)) {
+        err << "fil: invalid device tree\n";
+        return ExitCode::runtime_error;
+    }
+    std::copy(dt.begin(), dt.end(), ram.data() + (layout.dtb - arm::ram_base));
+    arm::Machine machine(ram);
+    machine.regs.pc = layout.entry;
+    machine.regs.x[0] = layout.dtb;
+    machine.system.part = part;
+    machine.devices.output = [&](char ch) {
+        out.put(ch);
+        if (ch == '\n') { out.flush(); }
+    };
+    auto state = arm::Stop::running;
+    while (state == arm::Stop::running && (!budget || machine.instructions < budget) && stop != machine.regs.pc) {
+        const auto pc = machine.regs.pc;
+        const auto left = budget ? std::min<std::uint64_t>(64, budget - machine.instructions) : 64;
+        state = machine.step(jit && !trace && !stop ? static_cast<unsigned>(left) : 1);
+        if (trace) { err << std::hex << "0x" << pc << " 0x" << machine.opcode << std::dec << '\n'; }
+    }
+    if (stats || state == arm::Stop::running) {
+        err << "instructions=" << machine.instructions << " jit=" << machine.compiled << " pc=0x" << std::hex
+            << machine.regs.pc << std::dec << '\n';
+    }
+    if (state == arm::Stop::unsupported || state == arm::Stop::unhandled_fault) {
+        err << "fil: " << (state == arm::Stop::unsupported ? "unsupported instruction" : "unhandled abort")
+            << " at pc=0x" << std::hex << (state == arm::Stop::unhandled_fault ? machine.system.elr : machine.regs.pc)
+            << " opcode=0x" << machine.opcode << " esr=0x" << machine.system.esr << " far=0x" << machine.system.far
+            << std::dec << '\n';
+        return ExitCode::runtime_error;
+    }
+    return ExitCode::success;
+}
+} // namespace fil::cli::detail

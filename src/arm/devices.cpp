@@ -32,8 +32,8 @@ bool Devices::level_irq(const unsigned id) const {
 
 bool Devices::irq() const {
     if (!(dist_control_ & 1U) || !(cpu_control_ & 1U)) return false;
-    if (!(pending_[0] & enabled_[0]) && !(pending_[1] & enabled_[1]) && !level_irq(27) && !level_irq(30) &&
-        !uart_irq()) return false;
+    if (!(pending_[0] & enabled_[0]) && !(pending_[1] & enabled_[1]) && !level_irq(27) && !level_irq(30) && !uart_irq())
+        return false;
     for (unsigned id = 0; id < 64; ++id) {
         const unsigned bank = id / 32;
         const bool pending = (pending_[bank] & interrupt_bit(id)) || level_irq(id);

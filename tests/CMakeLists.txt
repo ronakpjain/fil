@@ -10,6 +10,7 @@ add_executable(fil_tests
     unit/arm_integer_test.cpp
     unit/arm_jit_test.cpp
     unit/arm_image_test.cpp
+    unit/arm_machine_test.cpp
     unit/alu_test.cpp
     unit/inline_buffer_test.cpp
     unit/adc_clock_test.cpp

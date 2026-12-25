@@ -79,6 +79,11 @@ bool System::reg(Registers& r, uint32_t insn) {
     case 0xde82: return field(tpidr);
     case 0xde83: return field(tpidrro);
     case 0x8012: return field(mdscr);
+    case 0x809c: return read ? constant(0) : true; // OSDLR_EL1
+    case 0x8004:
+    case 0x8005:
+    case 0x8006:
+    case 0x8007: return field(debug[key - 0x8004]);
     case 0x8084: return !read; // OSLAR_EL1: no external debugger
     case 0x808c: return constant(0);
     case 0xdcf0: return read ? constant(0) : true; // no PMU

@@ -27,6 +27,7 @@ void printHelp(std::ostream& out) {
         << "  inspect-elf <firmware.elf>     Inspect an ELF32 ARM firmware image\n"
         << "  disasm-window <firmware.elf>   Decode a bounded Thumb instruction window\n"
         << "  run <config.json> [options]    Execute a board or network deterministically\n"
+        << "  linux <Image> [options]        Boot an experimental AArch64 machine (linux --help)\n"
         << "  watch <config.json> [options]  Run a human-facing live network monitor\n"
         << "  serve <config.json> [options]  Serve binary control and traces over stdio or TCP\n"
         << "  debug <config.json> [options]  Serve GDB; networks require --board NAME\n"
@@ -76,6 +77,7 @@ ExitCode run(
     if (args.front() == "inspect-config") { return detail::inspectConfigCommand(args, out, err); }
 
     if (args.front() == "run") { return runCommand(args, out, err); }
+    if (args.front() == "linux") { return detail::linuxCommand(args, out, err); }
 
     if (args.front() == "watch") { return detail::watchNetworkCommand(args, out, err); }
 

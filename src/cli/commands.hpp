@@ -8,6 +8,8 @@
 
 namespace fil::cli::detail {
 // Internal command handlers: args[0] is the command name.
+ExitCode linuxCommand(std::span<const std::string_view> args, std::ostream& out, std::ostream& err);
+
 ExitCode inspectElfCommand(
     std::span<const std::string_view> args, std::ostream& out, std::ostream& err );
 
