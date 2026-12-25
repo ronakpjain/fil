@@ -1,6 +1,7 @@
 find_package(GTest CONFIG REQUIRED)
 
 add_executable(fil_tests
+    unit/arm_image_test.cpp
     unit/alu_test.cpp
     unit/inline_buffer_test.cpp
     unit/adc_clock_test.cpp

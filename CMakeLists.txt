@@ -276,6 +276,7 @@ function(fil_set_project_options target)
 endfunction()
 
 add_library(fil_core STATIC
+    src/arm/image.cpp
     src/cli/arguments.cpp
     src/cli/cli.cpp
     src/cli/compare_stlink.cpp
