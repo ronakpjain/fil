@@ -4,6 +4,7 @@
 #include "emit_x86_64.hpp"
 #include "fil/common/little_endian.hpp"
 #include "fil/cpu/cortex_m4.hpp"
+#include "cpu/code_arena.hpp"
 #include "fil/cpu/decoder.hpp"
 #include "fil/mem/memory_bus.hpp"
 
@@ -14,10 +15,6 @@
 #include <deque>
 #include <unordered_map>
 #include <unordered_set>
-
-#if defined(__unix__) || defined(__APPLE__)
-#include <sys/mman.h>
-#endif
 
 namespace fil::cpu {
 namespace {
@@ -213,10 +210,7 @@ std::vector<JitBasicBlock> buildBlocks(
 struct NativeJit::Impl {
     using EntryFn = void (*)(NativeRunContext*);
 
-    std::uint8_t* arena{nullptr};
-    std::size_t capacity{0U};
-    std::size_t used{0U};
-    bool sealed{false};
+    CodeArena arena{kArenaBytes};
 
     // Active cache state (invalidated when code/flash generation or stall config changes).
     std::uint64_t exec_gen{0U};
@@ -232,62 +226,17 @@ struct NativeJit::Impl {
     std::unordered_set<std::uint32_t> pure_idle_pcs;
     std::unordered_set<std::uint32_t> compiled_pcs;
 
-    ~Impl() {
-#if defined(FIL_NATIVE_JIT_AARCH64) || defined(FIL_NATIVE_JIT_X86_64)
-        if (arena != nullptr) ::munmap(arena, capacity);
-#endif
-    }
-
-    bool ensureArena() noexcept {
-#if defined(FIL_NATIVE_JIT_AARCH64) || defined(FIL_NATIVE_JIT_X86_64)
-        if (arena != nullptr) return true;
-        void* p = ::mmap(nullptr, kArenaBytes, PROT_READ | PROT_WRITE,
-                         MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
-        if (p == MAP_FAILED) return false;
-        arena = static_cast<std::uint8_t*>(p);
-        capacity = kArenaBytes;
-        used = 0U;
-        sealed = false;
-        return true;
-#else
-        return false;
-#endif
-    }
-
     void resetCache() noexcept {
         valid = false;
         entry_fn = nullptr;
         dispatch_table.clear();
         pure_idle_pcs.clear();
         compiled_pcs.clear();
-        used = 0U;
+        arena.reset();
     }
 
     std::uint8_t* installCode(const void* data, const std::size_t byte_count) noexcept {
-#if defined(FIL_NATIVE_JIT_AARCH64) || defined(FIL_NATIVE_JIT_X86_64)
-        if (!ensureArena()) return nullptr;
-        if (sealed) { if (::mprotect(arena, capacity, PROT_READ | PROT_WRITE) != 0) return nullptr; sealed = false; }
-        constexpr std::size_t kProbePrefix = 16U;
-        const std::size_t aligned = (byte_count + 15U) & ~std::size_t{15U};
-        if (used + kProbePrefix + aligned > capacity) {
-            // Re-seal existing code before returning failure.
-            if (::mprotect(arena, capacity, PROT_READ | PROT_EXEC) == 0) sealed = true;
-            return nullptr;
-        }
-        std::memset(arena + used, 0, kProbePrefix);
-        std::uint8_t* slot = arena + used + kProbePrefix;
-        std::memcpy(slot, data, byte_count);
-        if (aligned > byte_count) std::memset(slot + byte_count, 0, aligned - byte_count);
-        used += kProbePrefix + aligned;
-        __builtin___clear_cache(reinterpret_cast<char*>(slot), reinterpret_cast<char*>(slot + aligned));
-        if (::mprotect(arena, capacity, PROT_READ | PROT_EXEC) != 0) return nullptr;
-        sealed = true;
-        return slot;
-#else
-        (void)data;
-        (void)byte_count;
-        return nullptr;
-#endif
+        return arena.install(data, byte_count, 16U, 16U);
     }
 
     bool compileFor(

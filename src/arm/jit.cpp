@@ -1,6 +1,7 @@
 #include "fil/arm/jit.hpp"
 
 #include "fil/arm/registers.hpp"
+#include "cpu/code_arena.hpp"
 
 #include <algorithm>
 #include <array>
@@ -10,11 +11,6 @@
 #include <cstring>
 #include <utility>
 #include <vector>
-
-#if defined(__unix__) || defined(__APPLE__)
-#include <sys/mman.h>
-#include <unistd.h>
-#endif
 
 namespace fil::arm {
 namespace {
@@ -232,24 +228,16 @@ bool emitReturn(std::vector<std::uint8_t>&, unsigned) { return false; }
 struct CacheEntry {
     std::uint64_t pc{};
     std::size_t source_size{};
-    unsigned instruction_count{};
     bool valid{};
     std::array<std::uint8_t, kMaxSourceBytes> source{};
-    void* executable{};
+    cpu::CodeArena executable{kCodeSlotBytes};
+    void* entrypoint{};
 };
 
 } // namespace
 
 struct Jit::Impl {
     std::array<CacheEntry, kCacheEntries> entries{};
-
-    ~Impl() {
-#if defined(__unix__) || defined(__APPLE__)
-        for (auto& entry : entries) {
-            if (entry.executable != nullptr) { (void)::munmap(entry.executable, kCodeSlotBytes); }
-        }
-#endif
-    }
 
     CacheEntry* find(const std::uint64_t pc, const std::span<const std::uint8_t> code) noexcept {
         auto& entry = entries[(pc >> 2U) % kCacheEntries];
@@ -281,28 +269,14 @@ struct Jit::Impl {
         }
         if (count == 0U || !emitReturn(machine, count) || machine.size() > kCodeSlotBytes) { return nullptr; }
 
-        if (entry.executable == nullptr) {
-            void* allocation =
-                ::mmap(nullptr, kCodeSlotBytes, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
-            if (allocation == MAP_FAILED) { return nullptr; }
-            entry.executable = allocation;
-        } else if (::mprotect(entry.executable, kCodeSlotBytes, PROT_READ | PROT_WRITE) != 0) {
+        entry.executable.reset();
+        entry.entrypoint = entry.executable.install(machine.data(), machine.size());
+        if (entry.entrypoint == nullptr) {
             entry.valid = false;
             return nullptr;
         }
-
-        std::memcpy(entry.executable, machine.data(), machine.size());
-        if (::mprotect(entry.executable, kCodeSlotBytes, PROT_READ | PROT_EXEC) != 0) {
-            entry.valid = false;
-            return nullptr;
-        }
-#if defined(__GNUC__) || defined(__clang__)
-        __builtin___clear_cache(static_cast<char*>(entry.executable),
-                                static_cast<char*>(entry.executable) + machine.size());
-#endif
         entry.pc = pc;
         entry.source_size = static_cast<std::size_t>(count) * 4U;
-        entry.instruction_count = count;
         std::copy_n(code.begin(), entry.source_size, entry.source.begin());
         entry.valid = true;
         return &entry;
@@ -327,7 +301,7 @@ unsigned Jit::run(Registers& registers, const std::span<const std::uint8_t> code
     if (impl_ == nullptr) { return 0U; }
     auto* entry = impl_->find(registers.pc, code);
     if (entry == nullptr) { entry = impl_->compile(registers.pc, code); }
-    if (entry == nullptr || entry->executable == nullptr) { return 0U; }
-    return reinterpret_cast<NativeBlock>(entry->executable)(&registers);
+    if (entry == nullptr || !entry->entrypoint) { return 0U; }
+    return reinterpret_cast<NativeBlock>(entry->entrypoint)(&registers);
 }
 } // namespace fil::arm
