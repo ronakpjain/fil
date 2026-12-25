@@ -150,4 +150,14 @@ TEST(ArmMmuTest, RejectsMalformedTcrAndNoncanonicalAddresses) {
     EXPECT_EQ(walk(mmu, tables, 0x0001'0000'0000'0000ULL).fault, 0x4U);
     EXPECT_EQ(walk(mmu, tables, 0xfffe'7fff'ffff'ffffULL).fault, 0x4U);
 }
+
+TEST(ArmMmuTest, IgnoresUserPointerTagOnlyWhenTbi0IsEnabled) {
+    auto mmu = enabledMmu();
+    Tables tables;
+    mapPage(tables, mmu.ttbr0, 0x4000U, 0x9000U, 1U << 6);
+    constexpr auto tagged = 0xab00'0000'0000'4005ULL;
+    EXPECT_EQ(walk(mmu, tables, tagged, Access::read, true).fault, 4U);
+    mmu.tcr |= 1ULL << 37;
+    EXPECT_EQ(walk(mmu, tables, tagged, Access::read, true).pa, 0x9005U);
+}
 } // namespace

@@ -27,7 +27,7 @@ Translation Mmu::translate(const std::uint64_t va, const Access access, const bo
                            const std::function<bool(std::uint64_t, std::uint64_t&)>& read64) const {
     if ((sctlr & sctlr_m) == 0U) return Translation{va, 0U};
 
-    const bool upper = (va >> 63U) != 0U;
+    const bool upper = ((va >> 55U) & 1U) != 0U;
     const unsigned size_shift = upper ? 16U : 0U;
     const unsigned disabled_shift = upper ? 23U : 7U;
     const unsigned granule_shift = upper ? 30U : 14U;
@@ -39,13 +39,17 @@ Translation Mmu::translate(const std::uint64_t va, const Access access, const bo
 
     const unsigned va_bits = 64U - size;
     const std::uint64_t low_mask = (1ULL << va_bits) - 1ULL;
-    if (upper ? ((va & ~low_mask) != ~low_mask) : ((va & ~low_mask) != 0U)) { return failed(initial_fault); }
+    const bool ignore_tag = ((tcr >> (upper ? 38U : 37U)) & 1U) != 0U;
+    const auto high_mask = ~low_mask & (ignore_tag ? 0x00ff'ffff'ffff'ffffULL : ~0ULL);
+    if ((va & high_mask) != (upper ? high_mask : 0U)) { return failed(initial_fault); }
 
     // 4 KiB tables have 9 index bits per level and a 12-bit page offset.
     const unsigned levels_below_root = (va_bits - 12U + 8U) / 9U;
     const unsigned start_level = 4U - levels_below_root;
     const std::uint64_t root = upper ? ttbr1 : ttbr0;
-    std::uint64_t table = root & descriptor_output_address;
+    const unsigned root_bits = va_bits - 12U - 9U * (3U - start_level);
+    const auto root_mask = (1ULL << root_bits) - 1;
+    std::uint64_t table = root & 0x0000'ffff'ffff'ffffULL & ~((root_mask << 3) | 7U);
     bool table_no_el0 = false;
     bool table_read_only = false;
     bool table_pxn = false;
@@ -53,7 +57,7 @@ Translation Mmu::translate(const std::uint64_t va, const Access access, const bo
 
     for (unsigned level = start_level; level <= 3U; ++level) {
         const unsigned shift = 12U + 9U * (3U - level);
-        const std::uint64_t index = (va >> shift) & 0x1ffU;
+        const std::uint64_t index = (va >> shift) & (level == start_level ? root_mask : 0x1ffU);
         std::uint64_t descriptor{};
         if (!read64(table + index * 8U, descriptor)) return failed(0x14U + level);
         if ((descriptor & descriptor_valid) == 0U) return failed(translationFault(level));
