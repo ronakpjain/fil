@@ -115,8 +115,12 @@ a kernel built with 4 KiB pages and built-in device tree, GIC, PL011
 console and initramfs support. `--append` replaces the entire command line:
 `earlycon=pl011,0x9000000 console=ttyAMA0 nokaslr`.
 
-The M4 and AArch64 boards share FIL's event loop, cycle-to-time conversion,
-execution limits, breakpoint checks and JSONL instruction tracing. The AArch64
+The M4 and AArch64 boards share FIL's memory bus, event loop, cycle-to-time
+conversion, execution limits, breakpoint checks, JSONL tracing, JIT code
+storage and statistics. AArch64 virtual addresses translate to a physical
+map below 4 GiB. The native A64 backend handles hot sequences of immediate
+adds, subtracts and wide moves on arm64 and x86-64 hosts. Other instructions
+use the interpreter. The AArch64
 model charges one 24 MHz tick per instruction and can advance to the next timer
 on WFI. Serial output goes to stdout. `--trace-instr` streams JSONL to stderr
 or the `--trace` file. `--stop-address` and instruction tracing select single stepping. A budget or
@@ -130,7 +134,7 @@ and initramfs, then checks the serial output for the PID 1 and poweroff messages
 
 ```sh
 python3 tests/linux/boot.py Image --cpu cortex-a72
-python3 tests/linux/boot.py Image --no-jit
+python3 tests/linux/boot.py Image --compare
 ```
 
 This runtime is experimental. It implements a subset of A64, SIMD, floating

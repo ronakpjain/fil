@@ -2,6 +2,7 @@
 
 import argparse
 import pathlib
+import re
 import struct
 import subprocess
 import tempfile
@@ -51,7 +52,9 @@ def main():
     parser.add_argument("image")
     parser.add_argument("--fil", default="build/fil")
     parser.add_argument("--cpu", default="cortex-a53")
-    parser.add_argument("--no-jit", action="store_true")
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--no-jit", action="store_true")
+    modes.add_argument("--compare", action="store_true", help="compare native and interpreted boots")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as tmp:
         directory = pathlib.Path(tmp)
@@ -62,11 +65,23 @@ def main():
                    "--jit-stats", "--instruction-budget", "2000000000"]
         if args.no_jit:
             command.append("--no-jit")
-        result = subprocess.run(command, stdout=subprocess.PIPE, timeout=300)
-        print(result.stdout.decode(errors="replace"))
-        result.check_returncode()
-        if b"FIL PID 1 OK" not in result.stdout or b"Power down" not in result.stdout:
-            raise SystemExit("Linux did not reach PID 1 and power down")
+        def boot(argv):
+            result = subprocess.run(argv, capture_output=True, timeout=300)
+            print(result.stderr.decode(errors="replace"), end="")
+            if result.returncode or b"FIL PID 1 OK" not in result.stdout or b"Power down" not in result.stdout:
+                print(result.stdout.decode(errors="replace"))
+                raise SystemExit("Linux did not reach PID 1 and power down")
+            stats = re.search(rb"instructions=(\d+) jit=(\d+) pc=(\S+) time_ns=(\d+)", result.stderr)
+            if not stats or int(stats[1]) >= 2000000000:
+                raise SystemExit("Missing execution summary or instruction budget exhausted")
+            if args.compare and (int(stats[2]) > 0) != ("--no-jit" not in argv):
+                raise SystemExit("Unexpected native instruction count")
+            return result.stdout, stats[1], stats[3], stats[4]
+
+        first = boot(command)
+        print(first[0].decode(errors="replace"))
+        if args.compare and first != boot(command + ["--no-jit"]):
+            raise SystemExit("Serial output, instruction count, final PC or simulated time differed")
 
 
 if __name__ == "__main__":
