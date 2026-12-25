@@ -44,7 +44,9 @@ struct Registers {
         case 11: return n != v;
         case 12: return !z && n == v;
         case 13: return z || n != v;
-        default: return true;
+        case 14:
+        case 15: return true;
+        default: return false;
         }
     }
 };

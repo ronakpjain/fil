@@ -6,6 +6,8 @@ add_executable(fil_tests
     unit/arm_system_test.cpp
     unit/arm_simd_test.cpp
     unit/arm_devices_test.cpp
+    unit/arm_transfer_test.cpp
+    unit/arm_integer_test.cpp
     unit/arm_image_test.cpp
     unit/alu_test.cpp
     unit/inline_buffer_test.cpp

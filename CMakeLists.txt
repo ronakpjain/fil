@@ -281,6 +281,8 @@ add_library(fil_core STATIC
     src/arm/system.cpp
     src/arm/simd.cpp
     src/arm/devices.cpp
+    src/arm/transfer.cpp
+    src/arm/integer.cpp
     src/arm/image.cpp
     src/cli/arguments.cpp
     src/cli/cli.cpp
