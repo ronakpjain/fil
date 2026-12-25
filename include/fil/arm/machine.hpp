@@ -58,11 +58,6 @@ private:
     mem::MemoryBus::DirectReadWindow window{};
     Exclusive exclusive{};
     Jit jit;
-    struct Site {
-        std::uint64_t pc{};
-        unsigned visits{};
-    };
-    std::array<Site, 256> sites{};
     bool aborted{};
     Translation translate(std::uint64_t va, Access kind);
     bool access(std::uint64_t va, unsigned bytes, std::uint64_t& value, bool write);

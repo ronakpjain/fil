@@ -15,8 +15,8 @@
 namespace fil::arm {
 namespace {
 
-constexpr std::size_t kCacheEntries = 16U;
-constexpr std::size_t kMaxInstructions = 256U;
+constexpr std::size_t kCacheEntries = 256U;
+constexpr std::size_t kMaxInstructions = 64U;
 constexpr std::size_t kMaxSourceBytes = kMaxInstructions * 4U;
 constexpr std::size_t kCodeSlotBytes = 16U * 1024U;
 
@@ -227,6 +227,8 @@ bool emitReturn(std::vector<std::uint8_t>&, unsigned) { return false; }
 
 struct CacheEntry {
     std::uint64_t pc{};
+    std::uint64_t candidate{};
+    unsigned visits{};
     std::size_t source_size{};
     bool valid{};
     std::array<std::uint8_t, kMaxSourceBytes> source{};
@@ -240,25 +242,29 @@ struct Jit::Impl {
     cpu::JitStats stats{};
     std::array<CacheEntry, kCacheEntries> entries{};
 
-    CacheEntry* find(const std::uint64_t pc, const std::span<const std::uint8_t> code) noexcept {
-        auto& entry = entries[(pc >> 2U) % kCacheEntries];
-        if (!entry.valid || entry.pc != pc || entry.source_size > code.size()) { return nullptr; }
-        if (!std::equal(entry.source.begin(), entry.source.begin() + static_cast<std::ptrdiff_t>(entry.source_size),
-                        code.begin())) {
-            return nullptr;
-        }
-        return &entry;
-    }
-
-    CacheEntry* compile(const std::uint64_t pc, const std::span<const std::uint8_t> code) {
+    CacheEntry* lookup(const std::uint64_t pc, const std::span<const std::uint8_t> code, unsigned threshold) {
 #if !defined(__unix__) && !defined(__APPLE__)
         (void)pc;
         (void)code;
+        (void)threshold;
         return nullptr;
 #else
         if (std::endian::native != std::endian::little || code.size() < 4U) { return nullptr; }
         const auto slot = static_cast<std::size_t>((pc >> 2U) % kCacheEntries);
         auto& entry = entries[slot];
+        if (entry.valid && entry.pc == pc) {
+            if (entry.source_size > code.size()) { return nullptr; }
+            if (std::memcmp(entry.source.data(), code.data(), entry.source_size) == 0) { return &entry; }
+            entry.valid = false;
+        }
+        // Count misses per native slot. Two sites competing for a slot must
+        // warm up again before either can evict the other's executable code.
+        if (entry.candidate != pc) {
+            entry.candidate = pc;
+            entry.visits = 0;
+        }
+        if (++entry.visits < threshold) { return nullptr; }
+        entry.visits = 0;
         std::vector<std::uint8_t> machine;
         unsigned count = 0U;
         const auto available = std::min(code.size() / 4U, kMaxInstructions);
@@ -280,6 +286,7 @@ struct Jit::Impl {
         entry.source_size = static_cast<std::size_t>(count) * 4U;
         std::copy_n(code.begin(), entry.source_size, entry.source.begin());
         entry.valid = true;
+        ++stats.native_compilations;
         return &entry;
 #endif
     }
@@ -298,13 +305,9 @@ Jit& Jit::operator=(Jit&& other) noexcept {
     return *this;
 }
 
-unsigned Jit::run(Registers& registers, const std::span<const std::uint8_t> code) {
+unsigned Jit::run(Registers& registers, const std::span<const std::uint8_t> code, unsigned threshold) {
     if (impl_ == nullptr) { return 0U; }
-    auto* entry = impl_->find(registers.pc, code);
-    if (entry == nullptr) {
-        entry = impl_->compile(registers.pc, code);
-        if (entry) { ++impl_->stats.native_compilations; }
-    }
+    auto* entry = impl_->lookup(registers.pc, code, threshold);
     if (entry == nullptr || !entry->entrypoint) { return 0U; }
     const auto count = reinterpret_cast<NativeBlock>(entry->entrypoint)(&registers);
     ++impl_->stats.native_executions;

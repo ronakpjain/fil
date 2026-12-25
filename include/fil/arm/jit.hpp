@@ -31,7 +31,7 @@ public:
      * caller is responsible for advancing `r.pc`.
      * The caller bounds `code` to the available page and instruction budget.
      */
-    [[nodiscard]] unsigned run(Registers& r, std::span<const std::uint8_t> code);
+    [[nodiscard]] unsigned run(Registers& r, std::span<const std::uint8_t> code, unsigned threshold = 1);
     [[nodiscard]] cpu::JitStats stats() const noexcept;
 
 private:

@@ -65,6 +65,23 @@ TEST(ArmJitTest, CachedCodeIsRevalidatedBeforeExecution) {
     EXPECT_EQ(registers.x[0], 8U);
 }
 
+TEST(ArmJitTest, ColdCollisionsDoNotEvictAHotBlock) {
+    std::array<std::uint8_t, 8> code{};
+    putWord(code, 0, 0x91000400U);
+    putWord(code, 1, 0x91000400U);
+    Registers r;
+    Jit jit;
+    ASSERT_EQ(jit.run(r, code), 2U);
+    for (unsigned i = 1; i <= 16; ++i) {
+        r.pc = i * 4096U;
+        EXPECT_EQ(jit.run(r, code, 8), 0U);
+        r.pc = 0;
+        ASSERT_EQ(jit.run(r, code, 8), 2U);
+    }
+    EXPECT_EQ(jit.stats().native_compilations, 1U);
+    EXPECT_EQ(r.x[0], 34U);
+}
+
 TEST(ArmJitTest, WordOperationsZeroExtendAndMoveWideMatchesInterpreter) {
     std::array<std::uint8_t, 20> code{};
     putWord(code, 0U, 0x11000463U); // add w3, w3, #1

@@ -160,12 +160,10 @@ Stop Machine::step(unsigned limit) {
     // Never batch across a page, a budget boundary or a possible IRQ.
     const auto group = opcode & 0x1f800000;
     if (limit > 1 && (regs.pstate & 0x80) && (group == 0x11000000 || group == 0x12800000)) {
-        auto& site = sites[(regs.pc >> 2) % sites.size()];
-        if (site.pc != regs.pc) { site = {regs.pc, 0}; }
         const auto bytes =
             std::min<std::uint64_t>({window.size - (pa - window.begin), 4096 - (pa & 4095), std::uint64_t{limit} * 4});
         const auto executable = std::span<const std::uint8_t>{window.bytes, window.size}.subspan(offset, bytes);
-        const auto count = ++site.visits >= 8 ? jit.run(regs, executable) : 0;
+        const auto count = jit.run(regs, executable, 8);
         if (count) {
             regs.pc += 4U * count;
             instructions += count;
