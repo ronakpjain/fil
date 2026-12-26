@@ -276,16 +276,17 @@ function(fil_set_project_options target)
 endfunction()
 
 add_library(fil_core STATIC
-    src/arm/fdt.cpp
-    src/arm/mmu.cpp
-    src/arm/system.cpp
-    src/arm/simd.cpp
     src/arm/devices.cpp
-    src/arm/transfer.cpp
+    src/arm/fdt.cpp
+    src/arm/image.cpp
     src/arm/integer.cpp
     src/arm/jit.cpp
-    src/arm/image.cpp
     src/arm/machine.cpp
+    src/arm/mmu.cpp
+    src/arm/simd.cpp
+    src/arm/system.cpp
+    src/arm/transfer.cpp
+    src/arm/virtio_block.cpp
     src/cli/linux.cpp
     src/cli/arguments.cpp
     src/cli/cli.cpp

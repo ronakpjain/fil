@@ -20,6 +20,9 @@ enum class Stop {
 class Machine {
 public:
     explicit Machine(std::span<std::uint8_t> memory);
+    [[nodiscard]] Result<void> mapPeripheral(std::uint32_t base, mem::MmioDevice& device) {
+        return bus.mapMmio(base, 4096, device, std::string(device.name()));
+    }
     Registers regs{};
     System system{};
     Devices devices{};

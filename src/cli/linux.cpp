@@ -2,6 +2,7 @@
 #include "commands.hpp"
 #include "fil/arm/fdt.hpp"
 #include "fil/arm/image.hpp"
+#include "fil/arm/virtio_block.hpp"
 #include "fil/sim/aarch64_board.hpp"
 #include "run_report.hpp"
 
@@ -76,12 +77,12 @@ ExitCode linuxCommand(std::span<const std::string_view> args, std::ostream& out,
     if (args.size() == 1 || args[1] == "--help" || args[1] == "-h") {
         (args.size() == 1 ? err : out)
             << "Usage: fil linux <Image> [--cpu cortex-a53|cortex-a57|cortex-a72] [--memory MiB]\n"
-            << "  [--initrd FILE] [--append CMDLINE] [--instruction-budget N] [--stop-address PC]\n"
+            << "  [--initrd FILE] [--disk RAW] [--append CMDLINE] [--instruction-budget N] [--stop-address PC]\n"
             << "  [--serial-in FILE|-] [--duration D] [--no-jit] [--jit-stats] [--trace FILE] [--trace-instr]\n"
             << "Defaults: Cortex-A53, 512 MiB, unlimited instructions. Serial output goes to stdout.\n";
         return args.size() == 1 ? ExitCode::usage_error : ExitCode::success;
     }
-    std::string_view cpu = "cortex-a53", initrd, serial;
+    std::string_view cpu = "cortex-a53", initrd, serial, disk_path;
     std::string_view bootargs = "earlycon=pl011,0x9000000 console=ttyAMA0 nokaslr";
     std::uint64_t mib = 512;
     RunArguments run;
@@ -109,6 +110,8 @@ ExitCode linuxCommand(std::span<const std::string_view> args, std::ostream& out,
             initrd = value.value();
         } else if (opt == "--serial-in") {
             serial = value.value();
+        } else if (opt == "--disk") {
+            disk_path = value.value();
         } else if (opt == "--append") {
             bootargs = value.value();
         } else if (opt == "--memory" || opt == "--stop-address") {
@@ -139,6 +142,25 @@ ExitCode linuxCommand(std::span<const std::string_view> args, std::ostream& out,
         err << "fil: cannot open " << (!kernel ? args[1] : initrd) << '\n';
         return ExitCode::runtime_error;
     }
+    std::ifstream disk;
+    std::streamoff disk_bytes{};
+    if (!disk_path.empty()) {
+        disk.open(std::string(disk_path), std::ios::binary | std::ios::ate);
+        disk_bytes = disk.tellg();
+        if (disk_bytes <= 0 || disk_bytes % 512) {
+            err << "fil: expected a readable raw disk with a positive multiple of 512 bytes: " << disk_path << '\n';
+            return ExitCode::runtime_error;
+        }
+    }
+    if (run.trace_path) {
+        for (const auto path : {args[1], initrd, serial, disk_path}) {
+            std::error_code ec;
+            if (!path.empty() && std::filesystem::equivalent(*run.trace_path, path, ec)) {
+                err << "fil: trace file would overwrite an input: " << path << '\n';
+                return ExitCode::usage_error;
+            }
+        }
+    }
     std::vector<std::uint8_t> ram(mib << 20);
     arm::BootLayout layout;
     if (!arm::loadImage(kernel, initrd.empty() ? nullptr : &archive, ram, layout)) {
@@ -146,7 +168,7 @@ ExitCode linuxCommand(std::span<const std::string_view> args, std::ostream& out,
         return ExitCode::runtime_error;
     }
     const auto dt =
-        arm::deviceTree(ram.size(), bootargs, layout.initrd_start, layout.initrd_end, "arm," + std::string(cpu));
+        arm::deviceTree(ram.size(), bootargs, layout.initrd_start, layout.initrd_end, "arm," + std::string(cpu), disk.is_open());
     if (dt.empty() || dt.size() > (2U << 20)) {
         err << "fil: invalid device tree\n";
         return ExitCode::runtime_error;
@@ -159,6 +181,13 @@ ExitCode linuxCommand(std::span<const std::string_view> args, std::ostream& out,
         return ExitCode::runtime_error;
     }
     auto& machine = board.cpu;
+    std::optional<arm::VirtioBlock> block;
+    if (disk.is_open()) {
+        block.emplace(ram, disk, static_cast<std::uint64_t>(disk_bytes),
+                      [&](bool asserted) { machine.devices.setSpi(arm::VirtioBlock::spi, asserted); });
+        const auto mapped = machine.mapPeripheral(arm::VirtioBlock::base, *block);
+        if (!mapped) { err << "fil: " << mapped.error().message << '\n'; return ExitCode::runtime_error; }
+    }
     machine.regs.pc = layout.entry;
     machine.regs.x[0] = layout.dtb;
     machine.system.part = part;

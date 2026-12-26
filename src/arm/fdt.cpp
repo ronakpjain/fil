@@ -1,6 +1,7 @@
 #include "fil/arm/fdt.hpp"
 #include "fil/arm/devices.hpp"
 #include "fil/arm/image.hpp"
+#include "fil/arm/virtio_block.hpp"
 
 #include <cstddef>
 #include <cstdint>
@@ -114,7 +115,7 @@ private:
 };
 
 void addFdt(Builder& tree, const std::uint64_t ram_bytes, const std::string_view bootargs,
-            const std::uint64_t initrd_start, const std::uint64_t initrd_end, const std::string_view cpu) {
+            const std::uint64_t initrd_start, const std::uint64_t initrd_end, const std::string_view cpu, bool disk) {
     tree.node("");
     tree.cells("#address-cells", {2U});
     tree.cells("#size-cells", {2U});
@@ -188,6 +189,15 @@ void addFdt(Builder& tree, const std::uint64_t ram_bytes, const std::string_view
     tree.cells("interrupts", {0U, 1U, 4U});
     tree.cells("clock-frequency", {Devices::timer_frequency});
     tree.finishNode();
+    if (disk) {
+        tree.node("virtio_mmio@a000000");
+        tree.stringProp("compatible", "virtio,mmio");
+        tree.cells("reg", {0, VirtioBlock::base, 0, 4096});
+        tree.cells("interrupt-parent", {1});
+        tree.cells("interrupts", {0, VirtioBlock::spi, 4});
+        tree.cells("dma-coherent", {});
+        tree.finishNode();
+    }
     tree.finishNode();
     tree.u32(end_tree);
 }
@@ -196,7 +206,7 @@ void addFdt(Builder& tree, const std::uint64_t ram_bytes, const std::string_view
 
 std::vector<std::uint8_t> deviceTree(const std::uint64_t ram_bytes, const std::string_view bootargs,
                                      const std::uint64_t initrd_start, const std::uint64_t initrd_end,
-                                     const std::string_view cpu) {
+                                     const std::string_view cpu, bool disk) {
     if (ram_bytes == 0U || ram_bytes > std::numeric_limits<std::uint64_t>::max() - ram_base ||
         (initrd_start == 0U) != (initrd_end == 0U) || (initrd_start != 0U && initrd_end <= initrd_start) ||
         (initrd_start && (initrd_start < ram_base || initrd_end > ram_base + ram_bytes)) ||
@@ -205,7 +215,7 @@ std::vector<std::uint8_t> deviceTree(const std::uint64_t ram_bytes, const std::s
     }
 
     Builder complete;
-    addFdt(complete, ram_bytes, bootargs, initrd_start, initrd_end, cpu);
+    addFdt(complete, ram_bytes, bootargs, initrd_start, initrd_end, cpu, disk);
     return complete.finish();
 }
 
