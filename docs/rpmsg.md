@@ -53,6 +53,8 @@ are limited to 496 bytes (`rpmsg_max_payload`).
 - `RpmsgBus` — endpoints, name service, and dispatch.
 - `configs/mcus/nxp_imx93.json` — heterogeneous i.MX 93 topology.
 
-The current implementation models the messaging transport between bare-metal
-cores or host-side emulation agents. A virtio-mmio RPMsg device for the Linux
-guest kernel is not yet provided.
+The shared-memory transport models messaging between bare-metal cores or
+host-side emulation agents. `fil::cortexa::VirtioRpmsg` models the virtio-mmio
+device (id 7, RX/TX queues, raw RPMsg packets) for a Linux guest; wiring it into
+the default AArch64 machine device tree/CLI and a remoteproc loader is not yet
+provided.

@@ -25,6 +25,27 @@ and their sample, DMA, and interrupt effects.
 For VS Code, see [cortex-debug integration](vscode.md): `fil debug` works as an
 external GDB server (`"servertype": "external"`).
 
+## CPU state and live TUI
+
+`fil inspect-cpu <config.json>` loads a board or network without executing it and
+prints a grouped, human-readable CPU state snapshot from the shared
+`fil::cpu::CpuStateSnapshot` API. Options: `--board NAME`, `--core NAME`,
+`--register NAME` (single value output), and `--json` (stable object with a
+`boards` array). The same snapshot formatter is used by `--cpu-state`, the debug
+telnet monitor's `state` command, the TUI, and the GUI clipboard export.
+
+```bash
+fil inspect-cpu board.json
+fil inspect-cpu board.json --register pc --json
+```
+
+`fil tui <config.json>` runs a live terminal dashboard for one board
+(`--board NAME`, default first): CPU state, symbol, JIT counters, throughput,
+and weighted PC hotspots. `--frames N` renders a bounded number of frames
+(useful for logs/tests); `--refresh-ms N` sets the step/refresh interval.
+Interactive keys: `q` quits, space pauses. `fil run --profile` prints the same
+hotspot profile in the run report for boards, networks, and AArch64 Linux runs.
+
 ## Output and exit status
 
 `inspect-*`, `disasm-window`, `run`, and `watch` write results to stdout and
@@ -67,6 +88,9 @@ fil run network.json --duration 1s --strict-mmio
 | `--allow-breakpoint` | Accept a firmware breakpoint as a successful stop; off by default. |
 | `--adc-decimation N` | Explicit fidelity-for-speed tradeoff; default 1. |
 | `--jit-stats` | Print internal JIT counter groups (debug only) in the run report; off by default. |
+| `--cpu-state` | Print the final grouped CPU register snapshot after the report; off by default. |
+| `--profile` | Print weighted PC hotspots (instructions attributed per boundary PC); off by default. |
+| `--profile-top N` | Number of hotspot rows to print (1–128); implies `--profile`, default 8. |
 
 Board-only stop controls: `--stop-address ADDR` or `--stop-at-symbol NAME`.
 If both are supplied, the symbol takes precedence.

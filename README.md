@@ -89,6 +89,9 @@ defaults.
 Watch a live network, serve it over TCP, or attach a debugger:
 
 ```bash
+./build/fil inspect-cpu configs/boards/sensor_node.json
+./build/fil run configs/boards/sensor_node.json --duration 10ms --profile
+./build/fil tui configs/boards/sensor_node.json
 ./build/fil watch configs/boards/sensor_node.json
 ./build/fil serve configs/boards/sensor_node.json --transport tcp --port 5555
 ./build/fil debug configs/boards/sensor_node.json

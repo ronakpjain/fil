@@ -28,6 +28,20 @@ callers can set `BoardRunOptions::enable_jit` or `WorldRunOptions::enable_jit`
 to `false` for a reference run. `fil run --jit-stats` prints the opt-in
 diagnostic counters.
 
+## PC profiling and CPU state
+
+`--profile` enables a deterministic weighted PC profile. Each native span or
+checked step attributes its retired instruction count to the PC at the
+execution boundary; `--profile-top N` controls how many hotspot rows appear in
+the run report (default 8). ELF-backed Cortex-M boards resolve symbols and
+offsets; AArch64 Linux runs print raw PCs. TUI and GUI samples use the same
+`fil::sim::ProfileSampler` and `ProfileSummary` data.
+
+Use `fil inspect-cpu config.json --json` for machine-readable state, or
+`fil tui config.json` for a live terminal view of both state and hotspots. The
+GUI exposes the same data in its **Profiling** CPU sub-view and copies state in
+the shared grouped text format.
+
 ## Network scheduling
 
 The default independent scheduler lets each board advance to a rendezvous.
