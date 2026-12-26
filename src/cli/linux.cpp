@@ -222,7 +222,7 @@ ExitCode linuxCommand(std::span<const std::string_view> args, std::ostream& out,
         err << "fil: cannot write trace file\n";
         return ExitCode::runtime_error;
     }
-    if (run.show_jit_stats || state == aarch64::Stop::running) {
+    if (run.show_jit_stats || state == cpu::A64Stop::running) {
         err << "instructions=" << machine.instructions << " jit=" << machine.jitStats().native_instructions << " pc=0x"
             << std::hex << machine.regs.pc << std::dec << " time_ns=" << board.events.now() << '\n';
     }
@@ -230,10 +230,10 @@ ExitCode linuxCommand(std::span<const std::string_view> args, std::ostream& out,
         const auto style = detectReportStyle(err);
         printReportLines(err, 2U, jitReportLines(machine.jitStats(), style), style);
     }
-    if (state == aarch64::Stop::unsupported || state == aarch64::Stop::unhandled_fault) {
-        err << "fil: " << (state == aarch64::Stop::unsupported ? "unsupported instruction" : "unhandled abort")
+    if (state == cpu::A64Stop::unsupported || state == cpu::A64Stop::unhandled_fault) {
+        err << "fil: " << (state == cpu::A64Stop::unsupported ? "unsupported instruction" : "unhandled abort")
             << " at pc=0x" << std::hex
-            << (state == aarch64::Stop::unhandled_fault ? machine.system.elr : machine.regs.pc) << " opcode=0x"
+            << (state == cpu::A64Stop::unhandled_fault ? machine.system.elr : machine.regs.pc) << " opcode=0x"
             << machine.opcode << " esr=0x" << machine.system.esr << " far=0x" << machine.system.far << std::dec << '\n';
         return ExitCode::runtime_error;
     }

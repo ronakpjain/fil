@@ -1,6 +1,6 @@
 #pragma once
 
-#include "fil/aarch64/machine.hpp"
+#include "fil/cpu/cortex_a53_core.hpp"
 #include "fil/sim/execution.hpp"
 
 namespace fil::sim {
@@ -10,10 +10,10 @@ public:
     explicit Aarch64Board(std::span<std::uint8_t> memory)
         : cpu(memory) {}
 
-    aarch64::Machine cpu;
+    cpu::CortexA53Core cpu;
     EventLoop events;
     TraceRecorder trace;
-    aarch64::Stop run(const ExecutionOptions<std::uint64_t>& options);
+    cpu::A64Stop run(const ExecutionOptions<std::uint64_t>& options);
 
 private:
     CycleClock clock_;

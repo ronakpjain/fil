@@ -281,12 +281,12 @@ add_library(fil_core STATIC
     src/aarch64/image.cpp
     src/aarch64/integer.cpp
     src/aarch64/jit.cpp
-    src/aarch64/machine.cpp
     src/aarch64/mmu.cpp
     src/aarch64/simd.cpp
     src/aarch64/system.cpp
     src/aarch64/transfer.cpp
     src/aarch64/virtio_block.cpp
+    src/cpu/cortex_a53_core.cpp
     src/cli/linux.cpp
     src/cli/arguments.cpp
     src/cli/cli.cpp

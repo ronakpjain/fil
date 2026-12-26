@@ -1,4 +1,4 @@
-#include "fil/aarch64/machine.hpp"
+#include "fil/cpu/cortex_a53_core.hpp"
 #include "fil/aarch64/image.hpp"
 #include "fil/common/little_endian.hpp"
 
@@ -7,8 +7,14 @@
 #include <limits>
 #include <stdexcept>
 
-namespace fil::aarch64 {
+namespace fil::cpu {
+namespace a64 = aarch64;
 namespace {
+using a64::Access;
+using a64::Devices;
+using a64::ram_base;
+using a64::Translation;
+
 mem::AccessSize accessSize(const unsigned bytes) {
     switch (bytes) {
     case 1: return mem::AccessSize::byte;
@@ -29,7 +35,7 @@ std::uint64_t relative(std::uint32_t word, unsigned width) {
     return (std::uint64_t{(word & (2 * sign - 1)) ^ sign} - sign) * 4;
 }
 
-bool branch(Registers& r, std::uint32_t op) {
+bool branch(aarch64::Registers& r, std::uint32_t op) {
     bool taken{};
     unsigned width = 19;
     if ((op & 0x7c000000) == 0x14000000) {
@@ -62,7 +68,7 @@ bool branch(Registers& r, std::uint32_t op) {
 }
 } // namespace
 
-Machine::Machine(const std::span<std::uint8_t> memory)
+CortexA53Core::CortexA53Core(const std::span<std::uint8_t> memory)
     : gic_dist_bus(devices, Devices::gic_dist_base),
       gic_cpu_bus(devices, Devices::gic_cpu_base),
       uart_bus(devices, Devices::uart_base) {
@@ -75,22 +81,22 @@ Machine::Machine(const std::span<std::uint8_t> memory)
     }
 }
 
-mem::MemoryResult<std::uint64_t> Machine::DeviceBus::read(const std::uint32_t offset, const mem::AccessSize size,
-                                                          const mem::AccessContext& context) {
+mem::MemoryResult<std::uint64_t> CortexA53Core::DeviceBus::read(const std::uint32_t offset, const mem::AccessSize size,
+                                                                const mem::AccessContext& context) {
     std::uint64_t value = 0;
     if (devices_.access(base_ + offset, mem::byteCount(size), value, false)) return value;
     return deviceFailure(offset, size, context);
 }
 
-mem::MemoryResult<std::uint64_t> Machine::DeviceBus::write(const std::uint32_t offset, const mem::AccessSize size,
-                                                           const std::uint64_t value,
-                                                           const mem::AccessContext& context) {
+mem::MemoryResult<std::uint64_t> CortexA53Core::DeviceBus::write(const std::uint32_t offset, const mem::AccessSize size,
+                                                                 const std::uint64_t value,
+                                                                 const mem::AccessContext& context) {
     std::uint64_t written = value;
     if (devices_.access(base_ + offset, mem::byteCount(size), written, true)) return std::uint64_t{0};
     return deviceFailure(offset, size, context);
 }
 
-Translation Machine::translate(std::uint64_t va, Access kind) {
+Translation CortexA53Core::translate(std::uint64_t va, Access kind) {
     return system.mmu.translate(va, kind, (regs.pstate & 15) == 0, [this](auto pa, std::uint64_t& value) {
         if (window.size < 8 || pa - window.begin > window.size - 8) return false;
         value = readLittle<std::uint64_t>({window.bytes, window.size}, pa - window.begin);
@@ -98,7 +104,7 @@ Translation Machine::translate(std::uint64_t va, Access kind) {
     });
 }
 
-void Machine::abort(std::uint64_t va, Access kind, std::uint32_t fault) {
+void CortexA53Core::abort(std::uint64_t va, Access kind, std::uint32_t fault) {
     unsigned ec = kind == Access::fetch ? 0x20 : 0x24;
     if (regs.pstate & 15) { ++ec; }
     system.exception(regs, (ec << 26) | (1U << 25) | (kind == Access::write ? 64U : 0U) | fault, va, false);
@@ -106,7 +112,7 @@ void Machine::abort(std::uint64_t va, Access kind, std::uint32_t fault) {
     aborted = true;
 }
 
-bool Machine::access(std::uint64_t va, unsigned bytes, std::uint64_t& value, bool write) {
+bool CortexA53Core::access(std::uint64_t va, unsigned bytes, std::uint64_t& value, bool write) {
     if (aborted) { return false; }
     const auto kind = write ? Access::write : Access::read;
     const auto [pa, fault] = translate(va, kind);
@@ -142,7 +148,7 @@ bool Machine::access(std::uint64_t va, unsigned bytes, std::uint64_t& value, boo
     return true;
 }
 
-Stop Machine::step(unsigned limit) {
+A64Stop CortexA53Core::step(unsigned limit) {
     aborted = false;
     if (!(regs.pstate & 0x80) && devices.irq()) {
         system.exception(regs, 0, 0, true);
@@ -153,7 +159,7 @@ Stop Machine::step(unsigned limit) {
         abort(regs.pc, Access::fetch, fault ? fault : 0x10);
         ++instructions;
         devices.tick();
-        return system.vbar ? Stop::running : Stop::unhandled_fault;
+        return system.vbar ? A64Stop::running : A64Stop::unhandled_fault;
     }
     const auto offset = static_cast<std::size_t>(pa - window.begin);
     opcode = readLittle<std::uint32_t>(std::span<const std::uint8_t>{window.bytes, window.size}, offset);
@@ -168,45 +174,45 @@ Stop Machine::step(unsigned limit) {
             regs.pc += 4U * count;
             instructions += count;
             for (unsigned i = 0; i < count; ++i) { devices.tick(); }
-            return Stop::running;
+            return A64Stop::running;
         }
     }
     ++instructions;
     devices.tick();
     const auto status = execute();
-    if (aborted) { return system.vbar ? Stop::running : Stop::unhandled_fault; }
+    if (aborted) { return system.vbar ? A64Stop::running : A64Stop::unhandled_fault; }
     return status;
 }
 
-Stop Machine::execute() {
+A64Stop CortexA53Core::execute() {
     const auto op = opcode;
     const auto next = regs.pc + 4;
-    if (branch(regs, op)) { return Stop::running; }
+    if (branch(regs, op)) { return A64Stop::running; }
     if (!(regs.pstate & 15)) {
         // Privileged instructions at EL0 trap to the kernel with EC=Unknown.
         const bool privileged = (op & 0xffc00000) == 0xd5000000 && ((op >> 16) & 7) != 3;
         if (privileged || op == 0xd69f03e0 || op == 0xd4000002 || (op & 0xfffff0df) == 0xd50340df) {
             system.exception(regs, 1U << 25, 0, false);
             exclusive.clear();
-            return Stop::running;
+            return A64Stop::running;
         }
     }
     if (op == 0xd69f03e0) {
         exclusive.clear();
-        return system.eret(regs) ? Stop::running : Stop::unsupported;
+        return system.eret(regs) ? A64Stop::running : A64Stop::unsupported;
     }
     if ((op & 0xffe0001f) == 0xd4000001) {
         regs.pc = next;
         system.exception(regs, 0x56000000 | ((op >> 5) & 0xffff), 0, false);
         exclusive.clear();
-        return Stop::running;
+        return A64Stop::running;
     }
     const auto memory = [this](auto va, unsigned n, auto& value, bool write) { return access(va, n, value, write); };
     if (op == 0xd4000002 && (regs.pstate & 15)) {
         switch (regs.x[0]) {
         case 0x84000000: regs.x[0] = 2; break; // PSCI 0.2
         case 0x84000008:
-        case 0x84000009: return Stop::poweroff;
+        case 0x84000009: return A64Stop::poweroff;
         default: regs.x[0] = ~std::uint64_t{0}; break;
         }
     } else if ((op & 0xfffff01f) == 0xd503201f) {
@@ -219,7 +225,7 @@ Stop Machine::execute() {
         const auto base = regs.get(op & 31) & ~std::uint64_t{63};
         std::uint64_t zero{};
         for (unsigned i = 0; i < 64; i += 8) {
-            if (!access(base + i, 8, zero, true)) { return Stop::running; }
+            if (!access(base + i, 8, zero, true)) { return A64Stop::running; }
         }
     } else if ((op & 0xffffffc0) == 0xd5087800) {
         const auto result = translate(regs.get(op & 31), (op & 32) ? Access::write : Access::read);
@@ -239,13 +245,13 @@ Stop Machine::execute() {
         if (devices.timer(op, value, write)) {
             if (!write) { regs.set(op & 31, value); }
         } else if (!system.reg(regs, op)) {
-            return Stop::unsupported;
+            return A64Stop::unsupported;
         }
     } else if (!integer(regs, op) && !transfer(regs, op, exclusive, memory) && !aborted &&
                !simd.execute(regs, op, memory)) {
-        return Stop::unsupported;
+        return A64Stop::unsupported;
     }
     if (!aborted) { regs.pc = next; }
-    return Stop::running;
+    return A64Stop::running;
 }
-} // namespace fil::aarch64
+} // namespace fil::cpu

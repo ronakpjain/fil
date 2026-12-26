@@ -7,12 +7,12 @@ add_executable(fil_tests
     unit/aarch64_image_test.cpp
     unit/aarch64_integer_test.cpp
     unit/aarch64_jit_test.cpp
-    unit/aarch64_machine_test.cpp
     unit/aarch64_mmu_test.cpp
     unit/aarch64_simd_test.cpp
     unit/aarch64_system_test.cpp
     unit/aarch64_transfer_test.cpp
     unit/aarch64_virtio_block_test.cpp
+    unit/cortex_a53_core_test.cpp
     unit/alu_test.cpp
     unit/inline_buffer_test.cpp
     unit/adc_clock_test.cpp
