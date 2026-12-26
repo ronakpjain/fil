@@ -262,6 +262,7 @@ Result<WorldRunResult> World::runIndependent(const WorldRunOptions& options) {
         slice.max_instructions = lane_executed < lane_budget ? lane_budget - lane_executed : 0U;
         slice.duration_ns = end - local_now;
         slice.enable_jit = options.enable_jit;
+        slice.profile = options.profile;
         slice.adc_decimation = options.adc_decimation;
         if (debug_budget) {
             slice.stop_address = options.debug_run->stop_address;
@@ -413,6 +414,7 @@ Result<WorldRunResult> World::run(const WorldRunOptions& options) {
     if (options.detect_spin && options.spin_threshold == 0U) {
         return argumentError("world spin threshold must be nonzero when spin detection is enabled");
     }
+    for (auto& entry : boards_) entry->board->setProfilingEnabled(options.profile);
     if (options.cross_board_window_ns != 0U && !options.trace_instructions && !options.detect_spin) { return runIndependent(options); }
     if (options.window_control) { return argumentError("window controls require independent scheduling without diagnostics"); }
 
@@ -464,6 +466,7 @@ Result<WorldRunResult> World::run(const WorldRunOptions& options) {
         const auto& res = state.step.cpu_result;
         state.in_flight = false;
         board.addRetiredInstructions(res.instructions);
+        board.recordProfile(res.instruction_address, res.instructions);
         out.result.instructions = saturatingAdd(out.result.instructions, res.instructions);
         out.result.cycles = saturatingAdd(out.result.cycles, res.cycles);
         out.result.time_ns = at;
@@ -581,6 +584,7 @@ Result<WorldRunResult> World::run(const WorldRunOptions& options) {
                         if (native) {
                             advanced_any = true;
                             board.addRetiredInstructions(native->instructions);
+                            board.recordProfile(native->last_instr_addr, native->instructions);
                             out.result.instructions = saturatingAdd(out.result.instructions, native->instructions);
                             out.result.cycles = saturatingAdd(out.result.cycles, native->cycles);
                             output.dispatches = saturatingAdd(output.dispatches, 1U);

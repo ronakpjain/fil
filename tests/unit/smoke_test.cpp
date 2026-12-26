@@ -234,6 +234,29 @@ TEST(SmokeTest, InspectCpuExposesHumanAndJsonState) {
     }
 }
 
+TEST(SmokeTest, RunProfilePrintsWeightedHotspots) {
+    const std::string config = (std::filesystem::path(FIL_SOURCE_DIR) / "configs/boards/sensor_node.json").string();
+    std::ostringstream out, err;
+    const std::string_view args[]{"run", config, "--duration", "2ms", "--profile", "--profile-top", "2"};
+    EXPECT_EQ(fil::cli::run(args, out, err), fil::cli::ExitCode::success) << err.str();
+    EXPECT_TRUE(err.str().empty());
+    EXPECT_NE(out.str().find("profile:"), std::string::npos);
+    EXPECT_NE(out.str().find("instructions="), std::string::npos);
+    EXPECT_NE(out.str().find("hotspot: 0x0800"), std::string::npos);
+}
+
+TEST(SmokeTest, TuiRendersCpuStateAndHotspots) {
+    const std::string config = (std::filesystem::path(FIL_SOURCE_DIR) / "configs/boards/sensor_node.json").string();
+    std::ostringstream out, err;
+    const std::string_view args[]{"tui", config, "--frames", "2", "--refresh-ms", "1"};
+    EXPECT_EQ(fil::cli::run(args, out, err), fil::cli::ExitCode::success) << err.str();
+    EXPECT_TRUE(err.str().empty());
+    EXPECT_NE(out.str().find("FIL TUI  board: sensor_node"), std::string::npos);
+    EXPECT_NE(out.str().find("profile: cortex-m4"), std::string::npos);
+    EXPECT_NE(out.str().find("hotspots ("), std::string::npos);
+    EXPECT_NE(out.str().find("jit: compilations="), std::string::npos);
+}
+
 TEST(SmokeTest, BoardCpuProfileComesFromMcuConfig) {
     fil::test::TemporaryDirectory directory{"fil-cli-cpu-test"};
     const auto elf = (std::filesystem::path(FIL_SOURCE_DIR) / "tests/fixtures/elf/split_image.elf").string();

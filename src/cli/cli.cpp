@@ -34,6 +34,8 @@ void printHelp(std::ostream& out) {
         << "  inspect-cpu <config.json> [--board NAME] [--core NAME] [--register NAME] [--json]\n"
         << "  inspect-elf <firmware.elf>     Inspect an ELF32 ARM firmware image\n"
         << "  disasm-window <firmware.elf>   Decode a bounded Thumb instruction window\n"
+        << "  tui <config.json> [--board NAME] [--frames N] [--refresh-ms N]\n"
+        << "                               Live terminal dashboard for CPU state and hotspots\n"
         << "  run <config.json> [options]    Execute a board or network deterministically\n"
         << "  run <Image> [options]          Boot an AArch64 Linux Image (alias: linux; see linux --help)\n"
         << "  watch <config.json> [options]  Run a human-facing live network monitor\n"
@@ -45,7 +47,8 @@ void printHelp(std::ostream& out) {
         << "ADC decimation above 1 trades fidelity for speed; diagnostics retain safe fallbacks.\n\n"
         << "Run options:\n" << "  --duration D --instruction-budget N --trace FILE --trace-instr\n"
         << "  --strict-mmio --stop-address ADDR --stop-at-symbol NAME --allow-breakpoint\n"
-        << "  --detect-spin --adc-decimation N --jit-stats --cpu-state\n\n" << "ST-Link comparison options:\n"
+        << "  --detect-spin --adc-decimation N --jit-stats --cpu-state\n"
+        << "  --profile [--profile-top N]    Weighted PC hotspots (default top 8)\n\n" << "ST-Link comparison options:\n"
         << "  --flash --memory ADDR:LENGTH --register NAME --ignore-register NAME\n" << "  --stop-address ADDR --stop-at-symbol NAME --max-instructions N\n"
         << "  --serial ID --openocd PATH --timeout-ms N --artifacts DIRECTORY\n\n" << "Network options:\n"
         << "  --duration D --instruction-budget N --quantum N --trace FILE\n" << "  --cross-board-window-ns N (network commands: default 100000; 0 = exact)\n"
@@ -85,6 +88,8 @@ ExitCode run(
     if (args.front() == "inspect-config") { return detail::inspectConfigCommand(args, out, err); }
 
     if (args.front() == "inspect-cpu") { return detail::inspectCpuCommand(args, out, err); }
+
+    if (args.front() == "tui") { return detail::tuiCommand(args, out, err); }
 
     if (args.front() == "run") { return runCommand(args, out, err); }
     if (args.front() == "linux") { return detail::linuxCommand(args, out, err); }

@@ -12,8 +12,13 @@ namespace fil::cpu {
 struct JitStats;
 }
 
+namespace fil::elf {
+class ElfImage;
+}
+
 namespace fil::sim {
 class TraceRecorder;
+struct ProfileSummary;
 }
 
 namespace fil::cli::detail {
@@ -82,4 +87,15 @@ std::string formatHexWord(std::uint32_t value);
  *         are omitted so short runs report almost nothing.
  */
 std::vector<ReportLine> jitReportLines(const cpu::JitStats& stats, const ReportStyle& style);
+
+/**
+ * @brief Formats weighted PC profile totals and top hotspots.
+ *
+ * @param summary Profile totals and sorted buckets.
+ * @param image Optional ELF image used to resolve symbols; null prints raw PCs.
+ * @param address_digits Hexadecimal address width (8 for Cortex-M, 16 for AArch64).
+ * @param style ANSI policy for the report.
+ */
+std::vector<ReportLine> profileReportLines(const sim::ProfileSummary& summary, const elf::ElfImage* image,
+                                           unsigned address_digits, const ReportStyle& style);
 } // namespace fil::cli::detail

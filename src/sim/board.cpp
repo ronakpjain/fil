@@ -85,6 +85,7 @@ Result<void> Board::initialize(const bool strict_mmio) {
 
 Result<void> Board::reset() {
     if (!system_ || !peripherals_) return runtimeError("board reset before peripheral initialization");
+    profile_.clear();
     if (owned_event_loop_) event_loop_->clear();
     itm_->clear();
     system_->reset(image_.vectorBase());
@@ -441,6 +442,7 @@ BoardRunResult Board::run(const BoardRunOptions& options) {
     BoardRunResult aggregate;
     aggregate.reason = BoardStopReason::instruction_budget;
     SpinProgress spin;
+    profiling_enabled_ = options.profile;
     peripherals_->setAdcDecimation(options.adc_decimation);
     const ExecutionWindow window(*event_loop_, options, owner_slice_active_);
 
@@ -484,6 +486,7 @@ BoardRunResult Board::run(const BoardRunOptions& options) {
                 aggregate.instructions += native->instructions;
                 aggregate.cycles += native->cycles;
                 aggregate.diagnostic.instruction_address = native->last_instr_addr;
+                recordProfile(native->last_instr_addr, native->instructions);
                 static_cast<void>(advanceTime(native->cycles));
                 if (auto boundary = settleInstructionBoundary()) {
                     aggregate.reason = boundary->reason;
@@ -507,6 +510,7 @@ BoardRunResult Board::run(const BoardRunOptions& options) {
         aggregate.diagnostic.instruction_address = result.instruction_address;
         aggregate.diagnostic.raw = result.raw;
         aggregate.diagnostic.instruction_size = result.instruction_size;
+        recordProfile(result.instruction_address, result.instructions);
         if (options.trace_instructions) {
             window.instruction(*trace_, config_.name, result.instruction_address, result.raw);
         }

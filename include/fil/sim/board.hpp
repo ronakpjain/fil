@@ -11,6 +11,7 @@
 #include "fil/mem/memory_bus.hpp"
 #include "fil/sim/event_loop.hpp"
 #include "fil/sim/execution.hpp"
+#include "fil/sim/profile.hpp"
 #include "fil/sim/trace.hpp"
 
 #include <array>
@@ -138,6 +139,14 @@ public:
      */
     [[nodiscard]] std::uint64_t retiredInstructions() const noexcept { return retired_instructions_; }
 
+    /** @brief Enables or disables weighted PC profile recording for subsequent steps. */
+    void setProfilingEnabled(bool enabled) noexcept { profiling_enabled_ = enabled; }
+    void recordProfile(std::uint64_t pc, std::uint64_t instructions) noexcept {
+        if (profiling_enabled_) profile_.record(pc, instructions);
+    }
+    [[nodiscard]] const ProfileSampler& profile() const noexcept { return profile_; }
+    [[nodiscard]] ProfileSummary profileSummary(std::size_t top = 8U) const { return profile_.summary(top); }
+
 private:
     friend class World;
 
@@ -235,6 +244,8 @@ private:
     std::unique_ptr<stm32g4::Stm32G4> peripherals_;
     mem::MemoryBus memory_;
     std::unique_ptr<cpu::CortexM4> cpu_;
+    ProfileSampler profile_;
+    bool profiling_enabled_{false};
     std::unique_ptr<cortexm::ExceptionController> exceptions_;
     CycleClock clock_;
     std::uint64_t retired_instructions_{0};

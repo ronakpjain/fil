@@ -2,6 +2,8 @@
 
 #include "fil/common/format.hpp"
 #include "fil/cpu/jit_stats.hpp"
+#include "fil/elf/elf_loader.hpp"
+#include "fil/sim/profile.hpp"
 #include "fil/sim/trace.hpp"
 
 #include <algorithm>
@@ -97,5 +99,32 @@ std::vector<ReportLine> jitReportLines(const cpu::JitStats& stats, const ReportS
         });
     }
     return groups;
+}
+
+std::vector<ReportLine> profileReportLines(
+    const sim::ProfileSummary& summary, const elf::ElfImage* image, const unsigned address_digits,
+    const ReportStyle& style) {
+    std::vector<ReportLine> lines;
+    lines.push_back(ReportLine{"profile",
+        "instructions=" + std::to_string(summary.total_instructions) + " pcs=" +
+            std::to_string(summary.unique_pcs) + " hotspots=" + std::to_string(summary.top.size()),
+        style.dim(), style.dim()});
+    for (const auto& bucket : summary.top) {
+        std::string location = hexValue(bucket.pc, address_digits);
+        if (image != nullptr) {
+            if (const auto* symbol = image->symbolAtOrBefore(static_cast<std::uint32_t>(bucket.pc))) {
+                location += " " + symbol->name + "+" + hexValue(bucket.pc - symbol->address);
+            }
+        }
+        const double percent = summary.total_instructions == 0U
+            ? 0.0
+            : 100.0 * static_cast<double>(bucket.instructions) / static_cast<double>(summary.total_instructions);
+        std::ostringstream pct;
+        pct << std::fixed << std::setprecision(1) << percent;
+        lines.push_back(ReportLine{"hotspot",
+            location + "  instructions=" + std::to_string(bucket.instructions) + " (" + pct.str() + "%)",
+            {}, {}});
+    }
+    return lines;
 }
 } // namespace fil::cli::detail

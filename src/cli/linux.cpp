@@ -206,6 +206,7 @@ ExitCode linuxCommand(std::span<const std::string_view> args, std::ostream& out,
     if (!options.max_instructions) { options.max_instructions = std::numeric_limits<std::uint64_t>::max(); }
     options.duration_ns = run.duration_ns.value_or(0);
     options.trace_instructions = run.world.trace_instructions;
+    options.profile = run.profile;
     std::ofstream log;
     if (run.trace_path) {
         log.open(*run.trace_path);
@@ -236,6 +237,10 @@ ExitCode linuxCommand(std::span<const std::string_view> args, std::ostream& out,
     }
     if (run.show_cpu_state) {
         err << cpu::formatCpuState(cpu::snapshotCortexA(machine, "cpu", state != cpu::A64Stop::running));
+    }
+    if (run.profile) {
+        const auto style = detectReportStyle(err);
+        printReportLines(err, 2U, profileReportLines(board.profileSummary(run.profile_top), nullptr, 16U, style), style);
     }
     if (state == cpu::A64Stop::unsupported || state == cpu::A64Stop::unhandled_fault) {
         err << "fil: " << (state == cpu::A64Stop::unsupported ? "unsupported instruction" : "unhandled abort")

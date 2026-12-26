@@ -288,6 +288,7 @@ add_library(fil_core STATIC
     src/cortexa/virtio_block.cpp
     src/cortexa/virtio_rpmsg.cpp
     src/cli/linux.cpp
+    src/cli/tui.cpp
     src/cli/arguments.cpp
     src/cli/cli.cpp
     src/cli/compare_stlink.cpp
@@ -328,6 +329,7 @@ add_library(fil_core STATIC
     src/mem/mmio_router.cpp
     src/net/tcp_listener.cpp
     src/sim/event_loop.cpp
+    src/sim/profile.cpp
     src/sim/cortex_a53_board.cpp
     src/sim/board.cpp
     src/soc/heterogeneous_machine.cpp

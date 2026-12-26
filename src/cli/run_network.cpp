@@ -273,6 +273,10 @@ std::vector<ExpectationRow> buildExpectationRows(
             } else { out << "    " << style.dim() << "jit:" << style.reset() << '\n'; printReportLines(out, 6U, jit_groups, style); }
         }
         if (run.show_cpu_state && instance != nullptr) out << cpu::formatCpuState(cpu::snapshotCortexM(instance->cpu()));
+        if (run.profile && instance != nullptr) {
+            const auto lines = profileReportLines(instance->profileSummary(run.profile_top), &instance->image(), 8U, style);
+            printReportLines(out, 4U, lines, style);
+        }
     }
  if (run.trace_path && !writeRunTrace(*run.trace_path, world->trace(), err)) {
         return ExitCode::runtime_error;

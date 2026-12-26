@@ -38,6 +38,7 @@ template <typename Address> struct ExecutionOptions {
     std::span<const Address> breakpoints;
     bool trace_instructions{};
     bool enable_jit{true};
+    bool profile{};
 
     bool canBatch() const { return enable_jit && !trace_instructions && !stop_address && breakpoints.empty(); }
 

@@ -92,6 +92,7 @@ ExitCode runBoardCommand(const std::span<const std::string_view> args, std::ostr
     }
     options.duration_ns = resolved_duration_ns;
     options.trace_instructions = run.world.trace_instructions;
+    options.profile = run.profile;
     options.detect_spin = run.world.detect_spin;
     options.adc_decimation = run.world.adc_decimation;
     options.stop_address = stop_address;
@@ -139,6 +140,11 @@ ExitCode runBoardCommand(const std::span<const std::string_view> args, std::ostr
     printReportLines(out, 2U, summary, style);
     if (!jit_groups.empty()) printReportLines(out, 4U, jit_groups, style);
     if (run.show_cpu_state) out << cpu::formatCpuState(cpu::snapshotCortexM(board.value()->cpu()));
+    if (run.profile) {
+        const auto lines = profileReportLines(board.value()->profileSummary(run.profile_top),
+                                              &board.value()->image(), 8U, style);
+        printReportLines(out, 4U, lines, style);
+    }
     for (const auto& access : unknown) {
         out << "    " << style.red() << formatHexWord(access.address) << "  reads=" << access.reads
             << " writes=" << access.writes << style.reset() << '\n';

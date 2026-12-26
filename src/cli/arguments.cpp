@@ -50,7 +50,7 @@ Result<bool> RunArguments::consume(const std::span<const std::string_view> args,
     const bool network = mode == RunMode::network || live;
     if (mode == RunMode::aarch64 && option != "--duration" && option != "--instruction-budget" &&
         option != "--trace" && option != "--trace-instr" && option != "--jit-stats" &&
-        option != "--cpu-state") return false;
+        option != "--cpu-state" && option != "--profile" && option != "--profile-top") return false;
     if (option == "--duration") {
         const auto value = requireOptionValue(args, index);
         if (!value) return value.error();
@@ -82,6 +82,18 @@ Result<bool> RunArguments::consume(const std::span<const std::string_view> args,
     else if (!live && option == "--no-detect-spin") world.detect_spin = false;
     else if (!live && option == "--jit-stats") show_jit_stats = true;
     else if (!live && option == "--cpu-state") show_cpu_state = true;
+    else if (!live && option == "--profile") profile = true;
+    else if (!live && option == "--profile-top") {
+        const auto value = requireOptionValue(args, index);
+        if (!value) return value.error();
+        const auto parsed = parseUnsignedOption(option, value.value());
+        if (!parsed) return parsed.error();
+        if (parsed.value() == 0U || parsed.value() > 128U) {
+            return argumentError("--profile-top requires a count in [1, 128]");
+        }
+        profile = true;
+        profile_top = static_cast<std::size_t>(parsed.value());
+    }
     else if (!live && option == "--allow-breakpoint") allow_breakpoint = true;
     else if (network && option == "--parallel-lanes") world.enable_parallel_lanes = true;
     else if (network && option == "--no-parallel-lanes") world.enable_parallel_lanes = false;
@@ -94,6 +106,7 @@ sim::WorldRunOptions RunArguments::worldOptions() const {
     options.duration_ns = duration_ns.value_or(0U);
     const auto budget = instruction_budget.value_or(0U);
     options.max_instructions_per_board = budget == 0U ? std::numeric_limits<std::uint64_t>::max() : budget;
+    options.profile = profile;
     return options;
 }
 

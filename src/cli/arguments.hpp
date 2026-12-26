@@ -43,6 +43,8 @@ struct RunArguments {
     bool strict_mmio{};
     bool show_jit_stats{};
     bool show_cpu_state{};
+    bool profile{};
+    std::size_t profile_top{8U};
     bool allow_breakpoint{};
 
     // False means the caller should try its command-specific options.
