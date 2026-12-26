@@ -23,7 +23,10 @@ Devices::Devices() { std::fill_n(targets_, 64, std::uint8_t{1}); }
 
 bool Devices::canReceive() const { return uart_rx_size_ < 16; }
 
-bool Devices::listening() const { return (uart_control_ & 0x201U) == 0x201U; }
+bool Devices::listening() const {
+    return (uart_control_ & 0x201U) == 0x201U &&
+           (uart_interrupt_mask_ & (uart_rx_interrupt | uart_timeout_interrupt));
+}
 
 bool Devices::receive(const std::uint8_t byte) {
     if (!canReceive()) return false;
