@@ -40,11 +40,14 @@ fil inspect-cpu board.json --register pc --json
 ```
 
 `fil tui <config.json>` runs a live terminal dashboard for one board
-(`--board NAME`, default first): CPU state, symbol, JIT counters, throughput,
-and weighted PC hotspots. `--frames N` renders a bounded number of frames
-(useful for logs/tests); `--refresh-ms N` sets the step/refresh interval.
-Interactive keys: `q` quits, space pauses. `fil run --profile` prints the same
-hotspot profile in the run report for boards, networks, and AArch64 Linux runs.
+(`--board NAME`, default first): colored CPU-state cards, MIPS gauge, execution
+mix bar, JIT counters, weighted hotspot bars, JIT-span timelines, and a MIPS
+sparkline. `--frames N` renders a bounded number of frames; `--refresh-ms N`
+sets the step/refresh interval; `--width N` fixes the panel width (80–180);
+`--color` forces ANSI colors and `--no-color` disables them (colors are automatic
+on a TTY and respect `NO_COLOR`). Interactive keys: `q` quits, space pauses.
+`fil run --profile` prints the hotspot profile in the run report for boards,
+networks, and AArch64 Linux runs.
 
 ## Output and exit status
 

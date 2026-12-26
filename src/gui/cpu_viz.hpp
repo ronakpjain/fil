@@ -1055,6 +1055,7 @@ inline CpuRailActions drawCpuFleetRail(int x, int y, int width, int height, cons
 inline void drawProfilingSubView(int x, int y, int width, int height, const FullCpuSnapshot& snap) {
     using namespace cpu_viz_detail;
     if (width < 420 || height < 120) return;
+    const Color amber{249, 226, 175, 255};
     const int gap = 8;
     const int left_w = std::clamp(width / 2, 210, width - 220);
     const int right_x = x + left_w + gap;
@@ -1069,15 +1070,42 @@ inline void drawProfilingSubView(int x, int y, int width, int height, const Full
         const std::string state_id = snap.state.profile.empty() ? snap.mcu_name : snap.state.profile;
         text(state_id, x + left_w - 10 - textWidth(state_id, 12), y + 9, 12, muted);
 
+        // Execution mix donut gauge in the top-right of the profile card.
+        const Vector2 ring_center{static_cast<float>(x + left_w - 48), static_cast<float>(y + 62)};
+        const int ring_x = static_cast<int>(ring_center.x);
+        const int ring_inner = 19;
+        const int ring_outer = 29;
+        DrawRing(ring_center, static_cast<float>(ring_inner), static_cast<float>(ring_outer), 0.0F, 360.0F, 48,
+                 surface);
+        const double mix_sum = snap.native_ratio + snap.idle_ratio + snap.interp_ratio;
+        if (mix_sum > 0.0) {
+            float angle = -90.0F;
+            const auto arc = [&](const double ratio, const Color color) {
+                if (ratio <= 0.0) return;
+                const auto sweep = static_cast<float>(ratio / mix_sum * 360.0);
+                DrawRing(ring_center, static_cast<float>(ring_inner), static_cast<float>(ring_outer), angle,
+                         angle + sweep, 32, color);
+                angle += sweep;
+            };
+            arc(snap.native_ratio, green);
+            arc(snap.idle_ratio, lavender);
+            arc(snap.interp_ratio, teal);
+        }
+        const std::string ring_pct = std::to_string(static_cast<int>(std::lround(snap.native_ratio * 100.0))) + "%";
+        text("JIT", ring_x - textWidth("JIT", 9) / 2, static_cast<int>(ring_center.y) - 12, 9, muted, true);
+        text(ring_pct, ring_x - textWidth(ring_pct, 13, true) / 2, static_cast<int>(ring_center.y) + 1, 13, green,
+             true);
+
         int row = y + 34;
+        const int metric_value_x = x + 88;
         const auto metric = [&](const char* label, const std::string& value, Color color) {
             text(label, x + 10, row, 12, overlay);
-            clippedText(value, x + 92, row - 1, std::max(40, left_w - 102), 14, color, true);
+            clippedText(value, metric_value_x, row - 1, std::max(36, left_w - 156), 13, color, true);
             row += 22;
         };
         metric("Throughput", mipsShort(snap.mips) + "  ·  " + cpiShort(snap.cpi), teal);
         metric("Instructions", cpu_detail::grouped(snap.instructions) + "  (" +
-                                   cpu_detail::grouped(snap.cycles) + " cycles)", foreground);
+                                   cpu_detail::grouped(snap.cycles) + " cyc)", foreground);
         metric("State", std::string(snap.state.profile.empty() ? "—" : snap.state.architecture) +
                             (snap.halted ? " · HALTED" : " · running"),
                snap.halted ? red : green);
@@ -1118,17 +1146,35 @@ inline void drawProfilingSubView(int x, int y, int width, int height, const Full
                     ? snap.jit_spans.size() - static_cast<std::size_t>(fit) : 0U;
                 for (std::size_t i = start; i < snap.jit_spans.size(); ++i) {
                     const auto& span = snap.jit_spans[i];
+                    const Color reason_color = span.reason == cpu::JitSpanReason::budget ? green
+                        : span.reason == cpu::JitSpanReason::fallback ? peach
+                        : span.reason == cpu::JitSpanReason::uncompiled ? lavender : red;
                     const std::string entry = cpu_detail::wordHex(static_cast<std::uint32_t>(span.entry_pc));
                     const std::string exit = cpu_detail::wordHex(static_cast<std::uint32_t>(span.exit_pc));
                     const std::string instr = cpu_detail::grouped(span.instructions) + "i";
-                    const std::string reason = cpu::jitSpanReasonName(span.reason) == "budget" ? "budget"
-                        : cpu::jitSpanReasonName(span.reason) == "fallback" ? "fallback"
-                        : cpu::jitSpanReasonName(span.reason) == "uncompiled" ? "uncompiled" : "invalid";
+                    const std::string reason(cpu::jitSpanReasonName(span.reason));
                     const int ry = row;
-                    clippedText(entry + " -> " + exit, bar_x, ry + 1, std::max(40, bar_w - 110), 11,
-                                span.folded_idle ? lavender : foreground);
-                    text(instr + " " + reason, bar_x + bar_w - textWidth(instr + " " + reason, 10), ry + 2, 10,
-                         span.folded_idle ? lavender : muted);
+                    roundedFill(rect(bar_x, ry, bar_w, row_h - 2), 3.0F,
+                                (i % 2U == 0U) ? Fade(base, 0.55F) : Fade(surface, 0.18F));
+                    DrawRectangle(bar_x, ry + 2, 3, row_h - 6, reason_color);
+                    const int pill_w = std::min(74, std::max(48, textWidth(reason, 10, true) + 14));
+                    roundedFill(rect(bar_x + 8, ry + 2, pill_w, row_h - 6), 4.0F, Fade(reason_color, 0.18F));
+                    text(reason, bar_x + 8 + (pill_w - textWidth(reason, 10, true)) / 2, ry + 4, 10, reason_color,
+                         true);
+                    // Drawn arrow shape between entry and exit PCs.
+                    const int entry_x = bar_x + 8 + pill_w + 6;
+                    const int arrow_w = textWidth("0x00000000", 10);
+                    clippedText(entry, entry_x, ry + 4, arrow_w, 10, foreground);
+                    const int line_x = entry_x + arrow_w + 4;
+                    DrawLine(line_x, ry + 10, line_x + 8, ry + 10, Fade(overlay, 0.85F));
+                    DrawTriangle({static_cast<float>(line_x + 10), static_cast<float>(ry + 10)},
+                                 {static_cast<float>(line_x + 5), static_cast<float>(ry + 6)},
+                                 {static_cast<float>(line_x + 5), static_cast<float>(ry + 14)}, Fade(overlay, 0.95F));
+                    clippedText(exit, line_x + 14, ry + 4, arrow_w, 10, span.folded_idle ? lavender : foreground);
+                    std::string suffix = instr;
+                    if (span.folded_idle) suffix += "  idle";
+                    text(suffix, bar_x + bar_w - 4 - textWidth(suffix, 10, span.folded_idle), ry + 4, 10,
+                         span.folded_idle ? lavender : muted, span.folded_idle);
                     row += row_h;
                 }
             }
@@ -1157,26 +1203,41 @@ inline void drawProfilingSubView(int x, int y, int width, int height, const Full
         const int rows = std::min<int>(static_cast<int>(snap.hotspots.size()), max_rows);
         for (int i = 0; i < rows; ++i) {
             const auto& hotspot = snap.hotspots[static_cast<std::size_t>(i)];
+            const Color tier = i == 0 ? peach : i == 1 ? amber : i == 2 ? lavender : teal;
             const int ry = list_top + i * row_h;
-            if (i % 2 == 0) DrawRectangle(right_x + 10, ry, right_w - 20, row_h - 2, Fade(base, 0.55F));
+            roundedFill(rect(right_x + 8, ry, right_w - 16, row_h - 3), 4.0F,
+                        (i % 2 == 0) ? Fade(base, 0.60F) : Fade(surface, 0.18F));
+            const int badge_x = right_x + 22;
+            const int badge_y = ry + row_h / 2 - 1;
+            DrawCircle(badge_x, badge_y, 9.0F, Fade(tier, 0.24F));
+            const std::string rank = std::to_string(i + 1);
+            text(rank, badge_x - textWidth(rank, 11, true) / 2, badge_y - 6, 11, tier, true);
             const std::string pc_hex = cpu_detail::wordHex(static_cast<std::uint32_t>(hotspot.pc));
             const std::string symbol = hotspot.symbol.empty() ? "—" : hotspot.symbol;
-            clippedText(symbol, right_x + 14, ry + 2, std::max(40, right_w - 150), 13, peach, true);
-            text(pc_hex, right_x + 14, ry + 17, 11, lavender);
+            clippedText(symbol, right_x + 38, ry + 1, std::max(40, right_w - 164), 13, tier, true);
+            text(pc_hex, right_x + 38, ry + 15, 11, lavender);
             const double pct = snap.profile.total_instructions == 0U
                 ? 0.0
                 : 100.0 * static_cast<double>(hotspot.instructions) /
                     static_cast<double>(snap.profile.total_instructions);
             char pct_text[24];
             std::snprintf(pct_text, sizeof(pct_text), "%.1f%%", pct);
-            const std::string count_text = cpu_detail::grouped(hotspot.instructions) + "  " + pct_text;
-            text(count_text, right_x + right_w - 12 - textWidth(count_text, 11, true), ry + 8, 11, foreground, true);
-            const int bar_w = std::max(10, right_w - 150);
-            roundedFill(rect(right_x + right_w - 12 - bar_w - 4, ry + 24, bar_w, 4), 2.0F, surface);
+            const std::string pct_str = pct_text;
+            const std::string count_text = cpu_detail::grouped(hotspot.instructions);
+            const int pct_w = std::max(44, textWidth(pct_str, 11, true) + 12);
+            roundedFill(rect(right_x + right_w - 12 - pct_w, ry + 5, pct_w, 17), 3.5F, Fade(tier, 0.16F));
+            text(pct_str, right_x + right_w - 12 - pct_w / 2 - textWidth(pct_str, 11, true) / 2, ry + 8, 11, tier,
+                 true);
+            text(count_text, right_x + right_w - 16 - pct_w - textWidth(count_text, 10),
+                 ry + 15, 10, muted);
+            const int bar_x = right_x + 38;
+            const int bar_w = std::max(10, right_w - 56);
+            roundedFill(rect(bar_x, ry + 27, bar_w, 5), 2.5F, surface);
             const auto fill = top_weight == 0U ? 0
-                : std::max(1, static_cast<int>(static_cast<double>(hotspot.instructions) /
+                : std::max(2, static_cast<int>(static_cast<double>(hotspot.instructions) /
                                                static_cast<double>(top_weight) * static_cast<double>(bar_w)));
-            roundedFill(rect(right_x + right_w - 12 - bar_w - 4, ry + 24, fill, 4), 2.0F, i == 0 ? peach : teal);
+            roundedFill(rect(bar_x, ry + 27, fill, 5), 2.5F, tier);
+            DrawCircle(bar_x + fill - 2, ry + 29, 3.0F, Fade(tier, 0.95F));
         }
     }
 }

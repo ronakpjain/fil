@@ -266,12 +266,14 @@ TEST(SmokeTest, TuiRendersCpuStateAndHotspots) {
     const std::string_view args[]{"tui", config, "--frames", "2", "--refresh-ms", "1"};
     EXPECT_EQ(fil::cli::run(args, out, err), fil::cli::ExitCode::success) << err.str();
     EXPECT_TRUE(err.str().empty());
-    EXPECT_NE(out.str().find("FIL TUI  board: sensor_node"), std::string::npos);
-    EXPECT_NE(out.str().find("profile: cortex-m4"), std::string::npos);
-    EXPECT_NE(out.str().find("hotspots ("), std::string::npos);
-    EXPECT_NE(out.str().find("jit: compilations="), std::string::npos);
-    EXPECT_NE(out.str().find("recent jit spans:"), std::string::npos);
-    EXPECT_NE(out.str().find(" -> 0x0800"), std::string::npos);
+    EXPECT_NE(out.str().find("FIL TUI"), std::string::npos);
+    EXPECT_NE(out.str().find("sensor_node"), std::string::npos);
+    EXPECT_NE(out.str().find("cortex-m4 (armv7e-m)"), std::string::npos);
+    EXPECT_NE(out.str().find("HOTSPOTS"), std::string::npos);
+    EXPECT_NE(out.str().find("JIT blocks"), std::string::npos);
+    EXPECT_NE(out.str().find("JIT SPANS"), std::string::npos);
+    EXPECT_NE(out.str().find("─▶"), std::string::npos);
+    EXPECT_NE(out.str().find("████"), std::string::npos);
 }
 
 TEST(SmokeTest, BoardCpuProfileComesFromMcuConfig) {
