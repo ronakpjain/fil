@@ -30,6 +30,7 @@ enum class CpuSubView : std::size_t {
     overview = 0,
     pipeline = 1,
     exceptions_fpu = 2,
+    profiling = 3,
 };
 
 struct CpuRailActions {
@@ -1051,7 +1052,113 @@ inline CpuRailActions drawCpuFleetRail(int x, int y, int width, int height, cons
     return actions;
 }
 
-/** @brief Draws the full CPU internals workspace with Overview, Pipeline & Code, and Exceptions & FPU sub-views. */
+inline void drawProfilingSubView(int x, int y, int width, int height, const FullCpuSnapshot& snap,
+                                 const std::deque<FullCpuSnapshot>& history) {
+    using namespace cpu_viz_detail;
+    if (width < 420 || height < 120) return;
+    const int gap = 8;
+    const int left_w = std::clamp(width / 2, 210, width - 220);
+    const int right_x = x + left_w + gap;
+    const int right_w = width - left_w - gap;
+
+    // Left: cumulative execution telemetry and state identity.
+    {
+        const Rectangle card = rect(x, y, left_w, height);
+        roundedFill(card, 5.0F, mantle);
+        roundedOutline(card, 5.0F, 1.0F, Fade(surface, 0.70F));
+        caption("CPU profile", x + 10, y + 7, 16, teal);
+        const std::string state_id = snap.state.profile.empty() ? snap.mcu_name : snap.state.profile;
+        text(state_id, x + left_w - 10 - textWidth(state_id, 12), y + 9, 12, muted);
+
+        int row = y + 34;
+        const auto metric = [&](const char* label, const std::string& value, Color color) {
+            text(label, x + 10, row, 12, overlay);
+            clippedText(value, x + 92, row - 1, std::max(40, left_w - 102), 14, color, true);
+            row += 22;
+        };
+        metric("Throughput", mipsShort(snap.mips) + "  ·  " + cpiShort(snap.cpi), teal);
+        metric("Instructions", cpu_detail::grouped(snap.instructions) + "  (" +
+                                   cpu_detail::grouped(snap.cycles) + " cycles)", foreground);
+        metric("State", std::string(snap.state.profile.empty() ? "—" : snap.state.architecture) +
+                            (snap.halted ? " · HALTED" : " · running"),
+               snap.halted ? red : green);
+
+        const int bar_x = x + 10;
+        const int bar_w = left_w - 20;
+        DrawLine(bar_x, row, bar_x + bar_w, row, Fade(surface, 0.55F));
+        row += 8;
+        caption("Execution engine mix", bar_x, row, 13, lavender);
+        row += 20;
+        drawMixBar(bar_x, row, bar_w, 8, snap.native_ratio, snap.idle_ratio, snap.interp_ratio);
+        row += 16;
+        const int n_pct = static_cast<int>(std::lround(snap.native_ratio * 100.0));
+        const int i_pct = static_cast<int>(std::lround(snap.idle_ratio * 100.0));
+        const int e_pct = std::max(0, 100 - n_pct - i_pct);
+        clippedText("JIT " + std::to_string(n_pct) + "% · Idle " + std::to_string(i_pct) + "% · Interp " +
+                        std::to_string(e_pct) + "%",
+                    bar_x, row, bar_w, 12, muted);
+        row += 20;
+        const std::string jit_line = "blocks " + std::to_string(snap.jit.native_compilations) + "  runs " +
+                                     std::to_string(snap.jit.native_executions) + "  native " +
+                                     cpu_detail::grouped(snap.jit.native_instructions) + "  idle " +
+                                     cpu_detail::grouped(snap.jit.folded_idle_instructions) + "  interp " +
+                                     cpu_detail::grouped(snap.jit.single_generic);
+        clippedText(jit_line, bar_x, row, bar_w, 12, muted);
+        row += 22;
+        if (row + 60 < y + height) {
+            caption("Throughput history", bar_x, row, 13, teal);
+            drawSparkline(bar_x, row + 20, bar_w, std::max(24, y + height - 12 - (row + 20)), history, 128U, teal,
+                          true);
+        }
+    }
+
+    // Right: weighted PC hotspots.
+    {
+        const Rectangle card = rect(right_x, y, right_w, height);
+        roundedFill(card, 5.0F, mantle);
+        roundedOutline(card, 5.0F, 1.0F, Fade(surface, 0.70F));
+        caption("PC hotspots (weighted)", right_x + 10, y + 7, 16, peach);
+        const std::string total = cpu_detail::grouped(snap.profile.total_instructions) + " instr · " +
+                                  std::to_string(snap.profile.unique_pcs) + " PCs";
+        text(total, right_x + right_w - 10 - textWidth(total, 11), y + 9, 11, overlay);
+        DrawLine(right_x + 10, y + 29, right_x + right_w - 10, y + 29, Fade(surface, 0.60F));
+        if (snap.hotspots.empty()) {
+            clippedText("No profile samples yet — run or step the target to collect hotspots.",
+                        right_x + 10, y + 40, right_w - 20, 12, overlay);
+            return;
+        }
+        const int list_top = y + 36;
+        const int row_h = 34;
+        const int max_rows = std::max(1, static_cast<int>(height - 44) / row_h);
+        const std::uint64_t top_weight = snap.hotspots.front().instructions;
+        const int rows = std::min<int>(static_cast<int>(snap.hotspots.size()), max_rows);
+        for (int i = 0; i < rows; ++i) {
+            const auto& hotspot = snap.hotspots[static_cast<std::size_t>(i)];
+            const int ry = list_top + i * row_h;
+            if (i % 2 == 0) DrawRectangle(right_x + 10, ry, right_w - 20, row_h - 2, Fade(base, 0.55F));
+            const std::string pc_hex = cpu_detail::wordHex(static_cast<std::uint32_t>(hotspot.pc));
+            const std::string symbol = hotspot.symbol.empty() ? "—" : hotspot.symbol;
+            clippedText(symbol, right_x + 14, ry + 2, std::max(40, right_w - 150), 13, peach, true);
+            text(pc_hex, right_x + 14, ry + 17, 11, lavender);
+            const double pct = snap.profile.total_instructions == 0U
+                ? 0.0
+                : 100.0 * static_cast<double>(hotspot.instructions) /
+                    static_cast<double>(snap.profile.total_instructions);
+            char pct_text[24];
+            std::snprintf(pct_text, sizeof(pct_text), "%.1f%%", pct);
+            const std::string count_text = cpu_detail::grouped(hotspot.instructions) + "  " + pct_text;
+            text(count_text, right_x + right_w - 12 - textWidth(count_text, 11, true), ry + 8, 11, foreground, true);
+            const int bar_w = std::max(10, right_w - 150);
+            roundedFill(rect(right_x + right_w - 12 - bar_w - 4, ry + 24, bar_w, 4), 2.0F, surface);
+            const auto fill = top_weight == 0U ? 0
+                : std::max(1, static_cast<int>(static_cast<double>(hotspot.instructions) /
+                                               static_cast<double>(top_weight) * static_cast<double>(bar_w)));
+            roundedFill(rect(right_x + right_w - 12 - bar_w - 4, ry + 24, fill, 4), 2.0F, i == 0 ? peach : teal);
+        }
+    }
+}
+
+/** @brief Draws the full CPU internals workspace with Overview, Pipeline & Code, Exceptions & FPU, and Profiling sub-views. */
 inline bool drawCpuVizWorkspace(int x, int width, int height, const SimEngine& engine, std::size_t board_index,
                                 CpuVizState& state, bool nav_keys) {
     using namespace cpu_viz_detail;
@@ -1078,17 +1185,9 @@ inline bool drawCpuVizWorkspace(int x, int width, int height, const SimEngine& e
 
     if (button(right - 134, 96, 56, "Copy", ready, muted, ButtonStyle::quiet, 26) && ready) {
         const auto& s = history[index];
-        std::string out = board_name + "  " + s.mcu_name + "  " + clockMhzText(s.clock_hz) +
-                          "\nPC " + cpu_detail::wordHex(s.regs[15] & cpu_detail::thumb_mask) +
-                          "  SP " + cpu_detail::wordHex(s.regs[13]) + "  LR " + cpu_detail::wordHex(s.regs[14]) +
-                          "  xPSR " + cpu_detail::wordHex(s.xpsr);
-        if (!s.symbol.empty()) out += "  (" + s.symbol + ")";
-        out += "\nMSP " + cpu_detail::wordHex(s.msp) + "  PSP " + cpu_detail::wordHex(s.psp) +
-               "  PRIMASK " + cpu_detail::wordHex(s.primask) + "  CONTROL " + cpu_detail::wordHex(s.control);
-        for (std::size_t i = 0U; i < 13U; ++i) {
-            out += (i % 4U == 0U ? "\n" : "  ");
-            out += "r" + std::to_string(i) + (i < 10U ? "  " : " ") + cpu_detail::wordHex(s.regs[i]);
-        }
+        std::string out = board_name + "  " + s.mcu_name + "  " + clockMhzText(s.clock_hz) + "\n"
+            + cpu::formatCpuState(s.state);
+        if (!s.symbol.empty()) out += "symbol: " + s.symbol + "\n";
         SetClipboardText(out.c_str());
         return true;
     }
@@ -1097,8 +1196,8 @@ inline bool drawCpuVizWorkspace(int x, int width, int height, const SimEngine& e
     if (ready && (nav_keys && index + 1U < history.size() && keyPressed(KEY_RIGHT))) state.held_sample = ++index;
 
     // Sub-view switcher
-    constexpr std::array<const char*, 3> subviews{"Overview", "Pipeline & Code", "Exceptions & FPU"};
-    const int seg_w = std::min(340, std::max(210, width - title_w - 210));
+    constexpr std::array<const char*, 4> subviews{"Overview", "Pipeline & Code", "Exceptions & FPU", "Profiling"};
+    const int seg_w = std::min(430, std::max(260, width - title_w - 210));
     const int seg_x = right - 142 - seg_w;
     std::size_t sv = static_cast<std::size_t>(state.subview);
     if (seg_x > x + title_w + 16 && segmented(seg_x, 95, seg_w, subviews, sv, peach, 28)) {
@@ -1146,6 +1245,9 @@ inline bool drawCpuVizWorkspace(int x, int width, int height, const SimEngine& e
         break;
     case CpuSubView::exceptions_fpu:
         drawExceptionsFpuSubView(x, body_y, width, body_h, snap, prev, state.nvic_scroll);
+        break;
+    case CpuSubView::profiling:
+        drawProfilingSubView(x, body_y, width, body_h, snap, history);
         break;
     }
     return false;

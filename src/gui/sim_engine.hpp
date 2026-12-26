@@ -10,6 +10,8 @@
 #include "fil/config/config.hpp"
 #include "fil/cortexm/system_control.hpp"
 #include "fil/cpu/cortex_m4.hpp"
+#include "fil/cpu/cpu_state.hpp"
+#include "fil/sim/profile.hpp"
 #include "fil/devices/can_bus.hpp"
 #include "fil/sim/trace.hpp"
 #include "fil/sim/world.hpp"
@@ -32,6 +34,13 @@ struct StackWord {
     std::uint32_t value{0};
     std::string symbol;
     bool is_exc_return{false};
+};
+
+/** @brief One profiled PC hotspot with a resolved symbol label. */
+struct CpuHotspot {
+    std::uint64_t pc{0};
+    std::uint64_t instructions{0};
+    std::string symbol;
 };
 
 /** @brief Complete side-effect-free snapshot of one running Cortex-M4 board. */
@@ -86,6 +95,11 @@ struct FullCpuSnapshot {
 
     // Number of core/special register changes compared to the previous sample.
     unsigned changes{0};
+
+    // Uniform CPU state snapshot and weighted PC profile.
+    cpu::CpuStateSnapshot state;
+    sim::ProfileSummary profile;
+    std::vector<CpuHotspot> hotspots;
 };
 
 /** @brief Direct read-only snapshot of one GPIO port. */

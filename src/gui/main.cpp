@@ -1627,6 +1627,7 @@ int main(int argc, char** argv) {
             if (s == "overview") shot_subview = CpuSubView::overview;
             else if (s == "pipeline") shot_subview = CpuSubView::pipeline;
             else if (s == "exceptions") shot_subview = CpuSubView::exceptions_fpu;
+            else if (s == "profiling") shot_subview = CpuSubView::profiling;
             else { std::cerr << "fil-gui: unknown --subview: " << s << '\n'; return 2; }
         } else if (arg == "--width") {
             const auto w = fil::config::parseUnsigned(nextVal("--width"));

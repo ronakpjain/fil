@@ -194,6 +194,7 @@ void SimEngine::tick(const double frame_wall_seconds) {
         opts.duration_ns = std::min(slice_ns, target_sim_ns - advanced);
         opts.max_instructions_per_board = 50'000'000ULL;
         opts.enable_jit = true;
+        opts.profile = true;
         opts.enable_parallel_lanes = true;
         opts.cross_board_window_ns = std::min<std::uint64_t>(100'000ULL, opts.duration_ns);
         const std::uint64_t before_slice = world.eventLoop().now();
@@ -229,6 +230,7 @@ void SimEngine::stepInstructions(const std::uint64_t count, const std::optional<
     opts.duration_ns = 0U;
     opts.max_instructions_per_board = count;
     opts.enable_jit = count > 16U;
+    opts.profile = true;
     opts.enable_parallel_lanes = count > 100U && !only_board.has_value();
     opts.cross_board_window_ns = count <= 16U ? 0U : 100'000ULL;
 
@@ -238,6 +240,7 @@ void SimEngine::stepInstructions(const std::uint64_t count, const std::optional<
             debug_opts.max_instructions = count;
             debug_opts.duration_ns = 0U;
             debug_opts.enable_jit = count > 16U;
+            debug_opts.profile = true;
             opts.debug_board = target;
             opts.debug_run = &debug_opts;
         }
@@ -254,6 +257,7 @@ void SimEngine::stepTimeNs(const std::uint64_t delta_ns) {
     opts.duration_ns = delta_ns;
     opts.max_instructions_per_board = 50'000'000ULL;
     opts.enable_jit = true;
+    opts.profile = true;
     opts.enable_parallel_lanes = true;
     opts.cross_board_window_ns = std::min<std::uint64_t>(100'000ULL, delta_ns);
     applyRunResult(world.run(opts));
@@ -319,6 +323,14 @@ FullCpuSnapshot SimEngine::buildBoardSnapshot(const std::size_t board_index, Boa
     snap.symbol = std::string(currentFunctionName(image, pc));
     snap.mcu_name = board->mcuConfig().name;
     snap.initial_msp = image.initialMsp();
+    snap.state = cpu::snapshotCortexM(cpu);
+    snap.profile = board->profileSummary(8U);
+    snap.hotspots.clear();
+    snap.hotspots.reserve(snap.profile.top.size());
+    for (const auto& bucket : snap.profile.top) {
+        std::string label = std::string(currentFunctionName(image, static_cast<std::uint32_t>(bucket.pc)));
+        snap.hotspots.push_back(CpuHotspot{bucket.pc, bucket.instructions, std::move(label)});
+    }
 
     // Compute delta metrics (MIPS, CPI, execution engine mix) since last sample.
     if (!metrics.history.empty()) {
