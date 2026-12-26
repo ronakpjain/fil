@@ -51,7 +51,7 @@ TEST(CortexASystemTest, AllProfilesExposeCatalogMidrAndCacheGeometry) {
         EXPECT_EQ(r.x[0], info.midr);
         EXPECT_EQ((r.x[0] >> 4U) & 0xfffU, info.part);
 
-        for (const auto [csselr, ways, sets] : {
+        for (const auto& [csselr, ways, sets] : {
                  std::tuple{0U, info.l1_dcache_ways, info.l1_dcache_sets},
                  std::tuple{1U, info.l1_icache_ways, info.l1_icache_sets},
                  std::tuple{2U, info.l2_ways, info.l2_sets},
@@ -87,7 +87,7 @@ TEST(CortexASystemTest, PreservesExistingA53A57A72IdentityAndCoreGeometry) {
         SCOPED_TRACE(cpu::aProfile(expected.profile).name);
         ASSERT_TRUE(system.reg(r, mrs(3, 0, 0, 0, 0, 0)));
         EXPECT_EQ(r.x[0], expected.midr);
-        for (const auto [csselr, geometry] : {
+        for (const auto& [csselr, geometry] : {
                  std::tuple{1U, expected.l1_icache},
                  std::tuple{0U, expected.l1_dcache},
                  std::tuple{2U, expected.l2},
