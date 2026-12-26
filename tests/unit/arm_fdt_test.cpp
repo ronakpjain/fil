@@ -58,4 +58,12 @@ TEST(ArmFdtTest, RejectsInvalidMemoryAndInitrdRanges) {
     EXPECT_TRUE(fil::arm::deviceTree(4096, std::string_view("a\0b", 3), 0, 0).empty());
 }
 
+TEST(ArmFdtTest, DescribesTheOptionalVirtioBlockDevice) {
+    const auto without = fil::arm::deviceTree(0x20000000U, "", 0U, 0U, "arm,cortex-a53", false);
+    const auto with = fil::arm::deviceTree(0x20000000U, "", 0U, 0U, "arm,cortex-a53", true);
+    EXPECT_FALSE(contains(without, "virtio,mmio"));
+    EXPECT_TRUE(contains(with, "virtio,mmio"));
+    EXPECT_TRUE(contains(with, "virtio_mmio@a000000"));
+}
+
 } // namespace

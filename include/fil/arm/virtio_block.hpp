@@ -16,11 +16,11 @@ public:
     VirtioBlock(std::span<std::uint8_t> ram, std::istream& disk, std::uint64_t disk_bytes,
                 std::function<void(bool)> irq);
 
-    [[nodiscard]] mem::MemoryResult<std::uint64_t> read(
-        std::uint32_t offset, mem::AccessSize size, const mem::AccessContext& context) override;
-    [[nodiscard]] mem::MemoryResult<std::uint64_t> write(
-        std::uint32_t offset, mem::AccessSize size, std::uint64_t value,
-        const mem::AccessContext& context) override;
+    [[nodiscard]] mem::MemoryResult<std::uint64_t> read(std::uint32_t offset, mem::AccessSize size,
+                                                        const mem::AccessContext& context) override;
+    [[nodiscard]] mem::MemoryResult<std::uint64_t> write(std::uint32_t offset, mem::AccessSize size,
+                                                         std::uint64_t value,
+                                                         const mem::AccessContext& context) override;
     [[nodiscard]] std::string_view name() const noexcept override { return "virtio-block"; }
 
 private:

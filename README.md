@@ -104,15 +104,20 @@ tree in `x0`. Supply an initramfs containing `/init` to run userspace.
 build/fil run Image --cpu cortex-a53 --initrd initramfs.cpio --jit-stats
 build/fil run Image --no-jit --instruction-budget 1000000
 build/fil run Image --duration 1ms --trace-instr --trace boot.jsonl
+build/fil run Image --initrd initramfs.cpio --serial-in - --disk root.img
 build/fil linux --help
 ```
 
 The `cortex-a53`, `cortex-a57`, and `cortex-a72` profiles share an Armv8-A
 instruction engine and expose different CPU IDs and cache geometry. The
 machine has 512 MiB of RAM by default (`--memory` takes 64–2048 MiB), a
-GICv2, architectural timers, PSCI over HVC, and PL011 serial output. Use
-a kernel built with 4 KiB pages and built-in device tree, GIC, PL011
-console and initramfs support. `--append` replaces the entire command line:
+GICv2, architectural timers, PSCI over HVC, PL011 serial console and input,
+and an optional read-only virtio-mmio block device. `--serial-in FILE` or
+`-` feeds host bytes into the PL011 RX FIFO; `-` polls stdin at 1 ms guest
+time intervals. `--disk RAW` exposes a sector-multiple raw image as `/dev/vda`.
+Use a kernel built with 4 KiB pages and built-in device tree, GIC, PL011
+console, virtio_blk, ext4, and initramfs support. `--append` replaces the
+entire command line:
 `earlycon=pl011,0x9000000 console=ttyAMA0 nokaslr`.
 
 The M4 and AArch64 boards share FIL's memory bus, event loop, cycle-to-time
@@ -122,8 +127,9 @@ map below 4 GiB. The native A64 backend handles hot sequences of immediate
 adds, subtracts and wide moves on arm64 and x86-64 hosts. Other instructions
 use the interpreter. The AArch64
 model charges one 24 MHz tick per instruction and can advance to the next timer
-on WFI. Serial output goes to stdout. `--trace-instr` streams JSONL to stderr
-or the `--trace` file. `--stop-address` and instruction tracing select single stepping. A budget or
+on WFI. Serial output goes to stdout, and `--trace` cannot overwrite an input
+file. `--trace-instr` streams JSONL to stderr or the `--trace` file.
+`--stop-address` and instruction tracing select single stepping. A budget or
 address stop prints the instruction count and PC; it does not imply Linux
 finished booting. `--jit-stats` includes the number of instructions executed
 by native blocks.
@@ -135,11 +141,16 @@ and initramfs, then checks the serial output for the PID 1 and poweroff messages
 ```sh
 python3 tests/linux/boot.py Image --cpu cortex-a72
 python3 tests/linux/boot.py Image --compare
+PATH="/opt/homebrew/opt/e2fsprogs/sbin:$PATH" python3 tests/linux/boot.py Image --serial --disk-modules DIR
 ```
 
+`--disk-modules DIR` points to matching loadable kernel modules (`virtio_mmio`,
+`virtio_blk`, `ext4`, `jbd2`, `mbcache`, `crc16`, `crc32c_generic`) for testing
+ext4 root mounts; the ext4 tools are only needed for that test.
+
 This runtime is experimental. It implements a subset of A64, SIMD, floating
-point and system registers. It has no AArch32 mode, SMP, disk, network,
-interactive serial input, or STM32 peripheral integration. It does not model
+point and system registers. It has no AArch32 mode, SMP, disk writes, network,
+or STM32 peripheral integration. It does not model
 pipeline timing or cache latency. Use trusted guest images only.
 
 ## What it models
