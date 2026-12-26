@@ -2,7 +2,7 @@
 DOXYFILE_ENCODING      = UTF-8
 PROJECT_NAME           = "fil"
 PROJECT_NUMBER         = 0.1.0
-PROJECT_BRIEF          = "Deterministic STM32G4 / Cortex-M4F firmware emulator"
+PROJECT_BRIEF          = "Deterministic multi-target ARM emulator and simulation toolkit"
 OUTPUT_DIRECTORY       = docs
 CREATE_SUBDIRS         = NO
 ALLOW_UNICODE_NAMES    = YES

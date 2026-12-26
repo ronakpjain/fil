@@ -1,9 +1,11 @@
 # Architecture
 
-`fil` separates generic ARM execution from STM32G4 devices and board-specific
-inputs. Behavior comes from ELF contents, configuration, architectural state, and
-modeled register accesses. The emulator does not dispatch on application symbols,
-task names, or source paths.
+`fil` is a multi-target deterministic ARM emulator. It separates target-neutral
+core and runtime services from target models: STM32G4 boards, an AArch64 Linux
+machine, and heterogeneous Cortex-A/Cortex-M SoCs. Behavior comes from ELF or
+image contents, configuration, architectural state, and modeled register
+accesses. The emulator does not dispatch on application symbols, task names, or
+source paths.
 
 ## Components
 

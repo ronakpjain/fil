@@ -29,7 +29,7 @@ ExitCode runCommand(
 } // namespace
 
 void printHelp(std::ostream& out) {
-    out << "fil - deterministic STM32G4 firmware emulator\n\n" << "Usage:\n" << "  fil --help\n" << "  fil --version\n\n" << "Commands:\n"
+    out << "fil - deterministic multi-target ARM emulator and simulation toolkit\n\n" << "Usage:\n" << "  fil --help\n" << "  fil --version\n\n" << "Commands:\n"
         << "  inspect-config <config.json>  Validate and normalize an MCU, board, network, or stimulus input\n"
         << "  inspect-cpu <config.json> [--board NAME] [--core NAME] [--register NAME] [--json]\n"
         << "  inspect-elf <firmware.elf>     Inspect an ELF32 ARM firmware image\n"

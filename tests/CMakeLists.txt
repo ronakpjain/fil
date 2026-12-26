@@ -131,7 +131,7 @@ gtest_discover_tests(fil_tests TEST_PREFIX "fil.")
 
 add_test(NAME fil.cli_help COMMAND fil --help)
 set_tests_properties(fil.cli_help PROPERTIES
-    PASS_REGULAR_EXPRESSION "deterministic STM32G4 firmware emulator"
+    PASS_REGULAR_EXPRESSION "deterministic multi-target ARM emulator"
 )
 
 add_test(NAME fil.cli_smoke

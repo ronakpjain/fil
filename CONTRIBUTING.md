@@ -1,6 +1,6 @@
 # Contributing to fil
 
-`fil` is a deterministic STM32G4 firmware emulator with a hermetic test suite.
+`fil` is a deterministic multi-target ARM emulator and simulation toolkit with a hermetic test suite.
 Contributions are welcome: bug reports, documentation fixes, new tests, modeled
 peripheral behavior, and performance work are all useful.
 
