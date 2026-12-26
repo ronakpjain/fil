@@ -28,7 +28,40 @@ All memory fields shown above are required. `hse_hz` is optional and defaults to
 HSE-derived PLL timing match the firmware's clock assumptions.
 
 `cpu` is optional and selects the Cortex-M core model: `cortex-m4` (default),
-`cortex-m7`, or `cortex-m33`. Cortex-A profiles are rejected in MCU files.
+`cortex-m7`, or `cortex-m33`. Cortex-A profiles are rejected in the legacy `cpu`
+field.
+
+For multi-core MCUs and heterogeneous SoCs, replace `cpu` with a `cpus` array of
+named cores. Each profile may be Cortex-M (`cortex-m4`, `cortex-m7`,
+`cortex-m33`) or Cortex-A (`cortex-a35`, `cortex-a53`, `cortex-a55`,
+`cortex-a57`, `cortex-a72`, `cortex-a76`). Names must be unique, and `cpu` and
+`cpus` are mutually exclusive. A homogeneous MCU is simply a `cpus` list with
+one M-profile entry.
+
+```json
+{
+  "schema_version": 1,
+  "name": "nxp_imx93",
+  "flash_base": "0x00000000",
+  "flash_size": 0,
+  "sram_base": "0x40000000",
+  "sram_size": "512M",
+  "ccm_sram_base": "0x00000000",
+  "ccm_sram_size": 0,
+  "hse_hz": 24000000,
+  "cpus": [
+    {"name": "a55_0", "profile": "cortex-a55"},
+    {"name": "a55_1", "profile": "cortex-a55"},
+    {"name": "m33", "profile": "cortex-m33"}
+  ]
+}
+```
+
+The committed `configs/mcus/nxp_imx93.json` describes a heterogeneous
+2× Cortex-A55 + Cortex-M33 topology over shared RAM. `fil run` on an STM32G4
+board config still requires exactly one Cortex-M core; the
+`fil::soc::HeterogeneousMachine` runtime schedules any configured mix of
+Cortex-A and Cortex-M cores over one shared memory span.
 
 ## Board configuration
 

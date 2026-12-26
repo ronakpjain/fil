@@ -126,6 +126,12 @@ console, virtio_blk, ext4, and initramfs support. `--append` replaces the
 entire command line:
 `earlycon=pl011,0x9000000 console=ttyAMA0 nokaslr`.
 
+MCU configs can describe a CPU topology with a `cpus` array instead of the
+single `cpu` field. `configs/mcus/nxp_imx93.json` models a heterogeneous
+2× Cortex-A55 + Cortex-M33 SoC. `fil::soc::HeterogeneousMachine` runs any such
+mix in deterministic lockstep over shared RAM; each core keeps its own CPU,
+MMU, and bus state. The existing STM32G4 board remains single-core.
+
 The M4 and AArch64 boards share FIL's memory bus, event loop, cycle-to-time
 conversion, execution limits, breakpoint checks, JSONL tracing, JIT code
 storage and statistics. AArch64 virtual addresses translate to a physical
