@@ -265,6 +265,36 @@ TEST(ConfigTest, LoadsCommittedImx93HeterogeneousProfile) {
               std::string::npos);
 }
 
+/// @brief Verifies additional committed heterogeneous i.MX 8M profiles.
+TEST(ConfigTest, LoadsCommittedImx8mHeterogeneousProfiles) {
+    struct Expectation {
+        const char* file;
+        const char* name;
+        std::size_t cores;
+        const char* m_core;
+        fil::cpu::MProfile m_profile;
+    };
+    const Expectation cases[]{
+        {"configs/mcus/nxp_imx8mm.json", "nxp_imx8mm", 5U, "m4", fil::cpu::MProfile::m4},
+        {"configs/mcus/nxp_imx8mp.json", "nxp_imx8mp", 5U, "m7", fil::cpu::MProfile::m7},
+    };
+    for (const auto& expected : cases) {
+        const auto path = std::filesystem::path(FIL_SOURCE_DIR) / expected.file;
+        const auto mcu = fil::config::loadMcuConfig(path);
+        ASSERT_TRUE(mcu) << expected.file << ": " << (mcu ? "" : mcu.error().message);
+        EXPECT_EQ(mcu.value().name, expected.name);
+        ASSERT_EQ(mcu.value().cpus.size(), expected.cores);
+        for (std::size_t i = 0; i < 4U; ++i) {
+            EXPECT_EQ(mcu.value().cpus[i].kind, fil::cpu::CoreKind::cortex_a);
+            EXPECT_EQ(mcu.value().cpus[i].a_profile, fil::cpu::AProfile::a53);
+        }
+        EXPECT_EQ(mcu.value().cpus.back().name, expected.m_core);
+        EXPECT_EQ(mcu.value().cpus.back().kind, fil::cpu::CoreKind::cortex_m);
+        EXPECT_EQ(mcu.value().cpus.back().m_profile, expected.m_profile);
+        EXPECT_FALSE(mcu.value().isSingleCortexM());
+    }
+}
+
 /// @brief Verifies CPU topology parsing, uniqueness, and schema diagnostics.
 TEST(ConfigTest, LoadsAndValidatesMcuCpuTopology) {
     TempConfigs files;
