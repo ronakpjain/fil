@@ -751,7 +751,8 @@ Result<std::uint64_t> parseUnsigned(const std::string_view text) {
     output << "schema_version: " << config.schema_version << '\n' << "type: mcu\n" << "name: " << config.name << '\n'
            << "flash: " << hex32(config.flash_base) << "+" << config.flash_size << '\n'
            << "sram: " << hex32(config.sram_base) << "+" << config.sram_size << '\n'
-           << "ccm_sram: " << hex32(config.ccm_sram_base) << "+" << config.ccm_sram_size << '\n' << "hse_hz: " << config.hse_hz << '\n';
+           << "ccm_sram: " << hex32(config.ccm_sram_base) << "+" << config.ccm_sram_size << '\n' << "hse_hz: " << config.hse_hz << '\n'
+           << "cpu: " << cpu::mcuProfile(config.cpu).name << '\n';
     return output.str();
 }
  std::string normalize(const BoardConfig& config) {

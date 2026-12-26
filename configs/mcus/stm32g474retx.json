@@ -7,5 +7,6 @@
   "sram_size": "128K",
   "ccm_sram_base": "0x10000000",
   "ccm_sram_size": "32K",
-  "hse_hz": 16000000
+  "hse_hz": 16000000,
+  "cpu": "cortex-m4"
 }

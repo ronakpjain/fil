@@ -111,8 +111,8 @@ build/fil linux --help
 The `cortex-a35`, `cortex-a53`, `cortex-a55`, `cortex-a57`, `cortex-a72`, and
 `cortex-a76` profiles share an A64 instruction engine and expose different CPU
 IDs, device-tree compatibility strings and cache geometry. The Cortex-M profiles
-`cortex-m4` (default), `cortex-m7`, and `cortex-m33` are selectable with
-`--cpu` on board runs or an MCU config `"cpu"` field. They keep the Thumb-2
+`cortex-m4` (default), `cortex-m7`, and `cortex-m33` are selected by the `"cpu"`
+field in the MCU config file. They keep the Thumb-2
 interpreter shared and model profile CPUID, M7 cache identification registers,
 and the M33 ARMv8-M MPU/SAU register interface; MPU/SAU access enforcement and
 TrustZone secure-state banking are not modeled. The

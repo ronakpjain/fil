@@ -43,15 +43,6 @@ Result<std::uint64_t> parseUnsignedOption(const std::string_view option, const s
     return argumentError("invalid value for " + std::string(option) + ": " + parsed.error().message);
 }
 
-Result<cpu::MProfile> parseCpuProfile(const std::string_view value) {
-    if (const auto profile = cpu::parseMProfile(value)) return *profile;
-    if (cpu::parseAProfile(value)) {
-        return argumentError( "--cpu does not accept Cortex-A profile '" + std::string(value)
-            + "'; expected cortex-m4, cortex-m7, or cortex-m33" );
-    }
-    return argumentError("--cpu expects cortex-m4, cortex-m7, or cortex-m33 (got '" + std::string(value) + "')");
-}
-
 Result<bool> RunArguments::consume(const std::span<const std::string_view> args,
                                    std::size_t& index, const RunMode mode) {
     const std::string_view option = args[index];

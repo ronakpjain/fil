@@ -43,7 +43,6 @@ void printHelp(std::ostream& out) {
         << "A bare --duration number is seconds; us, ms, s, and m suffixes select other units.\n"
         << "ADC decimation above 1 trades fidelity for speed; diagnostics retain safe fallbacks.\n\n"
         << "Run options:\n" << "  --duration D --instruction-budget N --trace FILE --trace-instr\n"
-        << "  --cpu cortex-m4|cortex-m7|cortex-m33 (board runs; overrides MCU config 'cpu', default cortex-m4)\n"
         << "  --strict-mmio --stop-address ADDR --stop-at-symbol NAME --allow-breakpoint\n"
         << "  --detect-spin --adc-decimation N --jit-stats\n\n" << "ST-Link comparison options:\n"
         << "  --flash --memory ADDR:LENGTH --register NAME --ignore-register NAME\n" << "  --stop-address ADDR --stop-at-symbol NAME --max-instructions N\n"

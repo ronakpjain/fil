@@ -18,13 +18,17 @@ An MCU file defines memory geometry:
   "sram_size": "128K",
   "ccm_sram_base": "0x10000000",
   "ccm_sram_size": "32K",
-  "hse_hz": 16000000
+  "hse_hz": 16000000,
+  "cpu": "cortex-m4"
 }
 ```
 
 All memory fields shown above are required. `hse_hz` is optional and defaults to
 8 MHz; set it to the board's external high-speed oscillator frequency so HSE and
 HSE-derived PLL timing match the firmware's clock assumptions.
+
+`cpu` is optional and selects the Cortex-M core model: `cortex-m4` (default),
+`cortex-m7`, or `cortex-m33`. Cortex-A profiles are rejected in MCU files.
 
 ## Board configuration
 
