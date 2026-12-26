@@ -303,6 +303,7 @@ add_library(fil_core STATIC
     src/common/format.cpp
     src/config/config.cpp
     src/cpu/cortex_a53.cpp
+    src/cpu/cpu_profiles.cpp
     src/cpu/cortex_m4.cpp
     src/cpu/decoder.cpp
     src/cpu/execute.cpp
