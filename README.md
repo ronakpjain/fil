@@ -141,9 +141,10 @@ and initramfs, then checks the serial output for the PID 1 and poweroff messages
 ```sh
 python3 tests/linux/boot.py Image --cpu cortex-a72
 python3 tests/linux/boot.py Image --compare
-PATH="/opt/homebrew/opt/e2fsprogs/sbin:$PATH" python3 tests/linux/boot.py Image --serial --disk-modules DIR
+python3 tests/linux/boot.py Image --serial --disk-modules DIR
 ```
 
+On macOS, `mke2fs` comes from `e2fsprogs` (`/opt/homebrew/opt/e2fsprogs/sbin`).
 `--disk-modules DIR` points to matching loadable kernel modules (`virtio_mmio`,
 `virtio_blk`, `ext4`, `jbd2`, `mbcache`, `crc16`, `crc32c_generic`) for testing
 ext4 root mounts; the ext4 tools are only needed for that test.

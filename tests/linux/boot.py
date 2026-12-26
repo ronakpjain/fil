@@ -1,6 +1,7 @@
 """Boot a supplied arm64 Linux Image to a static PID 1, then power off via PSCI."""
 
 import argparse
+import os
 import pathlib
 import re
 import struct
@@ -69,8 +70,10 @@ def disk_bootstrap(directory, modules, program):
     root.mkdir()
     (root / "init").write_bytes(program)
     (root / "init").chmod(0o755)
+    env = os.environ.copy()
+    env["PATH"] = "/opt/homebrew/opt/e2fsprogs/sbin:" + env["PATH"]
     subprocess.run(["mke2fs", "-q", "-F", "-t", "ext4", "-d", root,
-                    directory / "root.img", "16M"], check=True)
+                    directory / "root.img", "16M"], check=True, env=env)
     files = entry(4, b"root", 0o40755)
     load = ""
     names = ""

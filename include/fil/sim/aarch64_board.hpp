@@ -1,6 +1,6 @@
 #pragma once
 
-#include "fil/arm/machine.hpp"
+#include "fil/aarch64/machine.hpp"
 #include "fil/sim/execution.hpp"
 
 namespace fil::sim {
@@ -10,10 +10,10 @@ public:
     explicit Aarch64Board(std::span<std::uint8_t> memory)
         : cpu(memory) {}
 
-    arm::Machine cpu;
+    aarch64::Machine cpu;
     EventLoop events;
     TraceRecorder trace;
-    arm::Stop run(const ExecutionOptions<std::uint64_t>& options);
+    aarch64::Stop run(const ExecutionOptions<std::uint64_t>& options);
 
 private:
     CycleClock clock_;

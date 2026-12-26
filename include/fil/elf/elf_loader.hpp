@@ -46,7 +46,7 @@ struct ElfSymbol {
  * Missing attributes remain empty; callers must not infer that an absent tag is
  * equivalent to a particular architecture capability.
  */
-struct ArmAttributes {
+struct Aarch64Attributes {
     std::optional<std::string> cpu_name;              ///< `Tag_CPU_name` text.
     std::optional<std::uint32_t> cpu_arch;             ///< Encoded `Tag_CPU_arch` value.
     std::optional<std::uint32_t> thumb_isa_use;        ///< Encoded `Tag_THUMB_ISA_use` value.
@@ -90,7 +90,7 @@ public:
     [[nodiscard]] const std::vector<ElfSymbol>& symbols() const noexcept { return symbols_; }
 
     /** @brief Gets recognized `.ARM.attributes` values. @return ARM attributes. */
-    [[nodiscard]] const ArmAttributes& armAttributes() const noexcept { return attributes_; }
+    [[nodiscard]] const Aarch64Attributes& armAttributes() const noexcept { return attributes_; }
 
     /**
      * @brief Reads bytes by physical/load address, never runtime address.
@@ -113,7 +113,7 @@ private:
     std::vector<std::uint8_t> file_bytes_;
     std::vector<ElfLoadSegment> segments_;
     std::vector<ElfSymbol> symbols_;
-    ArmAttributes attributes_;
+    Aarch64Attributes attributes_;
     std::uint32_t entry_point_{0};
     std::uint32_t flags_{0};
     std::uint32_t vector_base_{0};

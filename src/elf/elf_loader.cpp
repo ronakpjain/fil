@@ -187,7 +187,7 @@ bool skipCString(const std::span<const std::uint8_t> bytes, std::size_t& cursor,
 bool isStringAttribute(const std::uint32_t tag) { return tag == 4 || tag == 5 || tag == 65 || tag == 67; }
 
 /// @brief Records recognized numeric ARM attributes.
-void recordAttribute(ArmAttributes& attributes, const std::uint32_t tag, const std::uint32_t value) {
+void recordAttribute(Aarch64Attributes& attributes, const std::uint32_t tag, const std::uint32_t value) {
     switch (tag) {
     case 6:
         attributes.cpu_arch = value;
@@ -219,7 +219,7 @@ void recordAttribute(ArmAttributes& attributes, const std::uint32_t tag, const s
  * pairs. Unknown values are consumed but not exposed by the initial public API.
  */
 void parseArmAttributes(
-    const std::span<const std::uint8_t> bytes, ArmAttributes& attributes ) {
+    const std::span<const std::uint8_t> bytes, Aarch64Attributes& attributes ) {
     if (bytes.empty() || bytes.front() != static_cast<std::uint8_t>('A')) { return; }
     std::size_t cursor = 1;
     while (rangeFits(cursor, 4, bytes.size())) {
@@ -441,7 +441,7 @@ std::string inspect(const ElfImage& image, const std::filesystem::path& path) {
     output << "vector table: " << hex32(image.vectorBase()) << '\n' << "initial MSP: " << hex32(image.initialMsp()) << '\n'
            << "reset handler: " << hex32(image.resetHandler()) << '\n' << "symbols: " << image.symbols().size() << '\n';
 
-    const ArmAttributes& attributes = image.armAttributes();
+    const Aarch64Attributes& attributes = image.armAttributes();
     if (attributes.cpu_name.has_value()) output << "ARM CPU name: " << *attributes.cpu_name << '\n';
     if (attributes.cpu_arch.has_value()) output << "ARM CPU arch tag: " << *attributes.cpu_arch << '\n';
     if (attributes.thumb_isa_use.has_value()) output << "Thumb ISA tag: " << *attributes.thumb_isa_use << '\n';

@@ -1,8 +1,8 @@
 #include "arguments.hpp"
 #include "commands.hpp"
-#include "fil/arm/fdt.hpp"
-#include "fil/arm/image.hpp"
-#include "fil/arm/virtio_block.hpp"
+#include "fil/aarch64/fdt.hpp"
+#include "fil/aarch64/image.hpp"
+#include "fil/aarch64/virtio_block.hpp"
 #include "fil/sim/aarch64_board.hpp"
 #include "run_report.hpp"
 
@@ -162,18 +162,18 @@ ExitCode linuxCommand(std::span<const std::string_view> args, std::ostream& out,
         }
     }
     std::vector<std::uint8_t> ram(mib << 20);
-    arm::BootLayout layout;
-    if (!arm::loadImage(kernel, initrd.empty() ? nullptr : &archive, ram, layout)) {
+    aarch64::BootLayout layout;
+    if (!aarch64::loadImage(kernel, initrd.empty() ? nullptr : &archive, ram, layout)) {
         err << "fil: expected an uncompressed little-endian arm64 Image (4 KiB pages) and inputs that fit RAM\n";
         return ExitCode::runtime_error;
     }
-    const auto dt =
-        arm::deviceTree(ram.size(), bootargs, layout.initrd_start, layout.initrd_end, "arm," + std::string(cpu), disk.is_open());
+    const auto dt = aarch64::deviceTree(ram.size(), bootargs, layout.initrd_start, layout.initrd_end,
+                                        "arm," + std::string(cpu), disk.is_open());
     if (dt.empty() || dt.size() > (2U << 20)) {
         err << "fil: invalid device tree\n";
         return ExitCode::runtime_error;
     }
-    std::copy(dt.begin(), dt.end(), ram.data() + (layout.dtb - arm::ram_base));
+    std::copy(dt.begin(), dt.end(), ram.data() + (layout.dtb - aarch64::ram_base));
     sim::Aarch64Board board(ram);
     SerialInput input(board);
     if (!serial.empty() && !input.open(serial)) {
@@ -181,12 +181,15 @@ ExitCode linuxCommand(std::span<const std::string_view> args, std::ostream& out,
         return ExitCode::runtime_error;
     }
     auto& machine = board.cpu;
-    std::optional<arm::VirtioBlock> block;
+    std::optional<aarch64::VirtioBlock> block;
     if (disk.is_open()) {
         block.emplace(ram, disk, static_cast<std::uint64_t>(disk_bytes),
-                      [&](bool asserted) { machine.devices.setSpi(arm::VirtioBlock::spi, asserted); });
-        const auto mapped = machine.mapPeripheral(arm::VirtioBlock::base, *block);
-        if (!mapped) { err << "fil: " << mapped.error().message << '\n'; return ExitCode::runtime_error; }
+                      [&](bool asserted) { machine.devices.setSpi(aarch64::VirtioBlock::spi, asserted); });
+        const auto mapped = machine.mapPeripheral(aarch64::VirtioBlock::base, *block);
+        if (!mapped) {
+            err << "fil: " << mapped.error().message << '\n';
+            return ExitCode::runtime_error;
+        }
     }
     machine.regs.pc = layout.entry;
     machine.regs.x[0] = layout.dtb;
@@ -219,7 +222,7 @@ ExitCode linuxCommand(std::span<const std::string_view> args, std::ostream& out,
         err << "fil: cannot write trace file\n";
         return ExitCode::runtime_error;
     }
-    if (run.show_jit_stats || state == arm::Stop::running) {
+    if (run.show_jit_stats || state == aarch64::Stop::running) {
         err << "instructions=" << machine.instructions << " jit=" << machine.jitStats().native_instructions << " pc=0x"
             << std::hex << machine.regs.pc << std::dec << " time_ns=" << board.events.now() << '\n';
     }
@@ -227,11 +230,11 @@ ExitCode linuxCommand(std::span<const std::string_view> args, std::ostream& out,
         const auto style = detectReportStyle(err);
         printReportLines(err, 2U, jitReportLines(machine.jitStats(), style), style);
     }
-    if (state == arm::Stop::unsupported || state == arm::Stop::unhandled_fault) {
-        err << "fil: " << (state == arm::Stop::unsupported ? "unsupported instruction" : "unhandled abort")
-            << " at pc=0x" << std::hex << (state == arm::Stop::unhandled_fault ? machine.system.elr : machine.regs.pc)
-            << " opcode=0x" << machine.opcode << " esr=0x" << machine.system.esr << " far=0x" << machine.system.far
-            << std::dec << '\n';
+    if (state == aarch64::Stop::unsupported || state == aarch64::Stop::unhandled_fault) {
+        err << "fil: " << (state == aarch64::Stop::unsupported ? "unsupported instruction" : "unhandled abort")
+            << " at pc=0x" << std::hex
+            << (state == aarch64::Stop::unhandled_fault ? machine.system.elr : machine.regs.pc) << " opcode=0x"
+            << machine.opcode << " esr=0x" << machine.system.esr << " far=0x" << machine.system.far << std::dec << '\n';
         return ExitCode::runtime_error;
     }
     return ExitCode::success;
