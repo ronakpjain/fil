@@ -803,9 +803,10 @@ Result<std::uint64_t> parseUnsigned(const std::string_view text) {
     output << "schema_version: " << config.schema_version << '\n' << "type: mcu\n" << "name: " << config.name << '\n'
            << "flash: " << hex32(config.flash_base) << "+" << config.flash_size << '\n'
            << "sram: " << hex32(config.sram_base) << "+" << config.sram_size << '\n'
-           << "ccm_sram: " << hex32(config.ccm_sram_base) << "+" << config.ccm_sram_size << '\n' << "hse_hz: " << config.hse_hz << '\n'
-           << "cpu: " << cpu::mcuProfile(config.cpu).name << '\n';
-    if (!config.cpus.empty() && (!config.isSingleCortexM() || config.cpus.front().name != "cpu")) {
+           << "ccm_sram: " << hex32(config.ccm_sram_base) << "+" << config.ccm_sram_size << '\n' << "hse_hz: " << config.hse_hz << '\n';
+    if (config.isSingleCortexM() && (config.cpus.empty() || config.cpus.front().name == "cpu")) {
+        output << "cpu: " << cpu::mcuProfile(config.cpu).name << '\n';
+    } else if (!config.cpus.empty()) {
         output << "cores:";
         for (const auto& core : config.cpus) {
             output << ' ' << core.name << '=' << cpu::coreProfileName(core);
