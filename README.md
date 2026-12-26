@@ -223,7 +223,7 @@ network at a simulation boundary and compare values across boards.
 After building the console, run `ronq gui` to launch it with the bundled
 [STM32G4 sensor firmware](examples/sensor_node/README.md).
 
-![Peripheral console showing the live GPIO pin grid, ADC waveform, and DBC-decoded CAN traffic from the bundled sensor node](docs/images/peripheral-console.webp)
+![Peripheral console showing the live GPIO pin grid, ADC waveform, and DBC-decoded CAN traffic from the bundled sensor node](docs/images/peripheral-console.png)
 
 ## Screenshots and terminal renders
 
@@ -231,11 +231,11 @@ Headless renders of the console on the bundled sensor network:
 
 | CPU overview | Pipeline & Code | Exceptions & FPU |
 | --- | --- | --- |
-| ![CPU overview](docs/images/cpu-overview.webp) | ![CPU pipeline and code](docs/images/cpu-pipeline.webp) | ![CPU exceptions and FPU](docs/images/cpu-exceptions.webp) |
+| ![CPU overview](docs/images/cpu-overview.png) | ![CPU pipeline and code](docs/images/cpu-pipeline.png) | ![CPU exceptions and FPU](docs/images/cpu-exceptions.png) |
 | **Profiling: hotspots and JIT spans** | **Dashboard** | **Protocol trace** |
-| ![CPU profiling](docs/images/cpu-profiling.webp) | ![Dashboard](docs/images/dashboard.webp) | ![Trace](docs/images/trace.webp) |
+| ![CPU profiling](docs/images/cpu-profiling.png) | ![Dashboard](docs/images/dashboard.png) | ![Trace](docs/images/trace.png) |
 | **CAN** | **Signals** | **Inspect** |
-| ![CAN](docs/images/can.webp) | ![Signals](docs/images/signals.webp) | ![Inspect](docs/images/inspect.webp) |
+| ![CAN](docs/images/can.png) | ![Signals](docs/images/signals.png) | ![Inspect](docs/images/inspect.png) |
 
 Automated CPU-state inspection (`fil inspect-cpu configs/boards/sensor_node.json`):
 

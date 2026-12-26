@@ -69,7 +69,7 @@ selector picker.
   state without triggering read side effects. Use **Up**/**Down** to step
   through registers and hover any bit cell to inspect its bitmask and previous
   state.
-  [CPU view](images/cpu-inspector.webp) · [Peripheral view](images/register-inspector.webp)
+  [CPU view](images/cpu-inspector.png) · [Peripheral view](images/register-inspector.png)
 
 - **Dashboard** (2): See live GPIO, ADC, and CAN panes alongside the input
   controls. Use **Layout…** to show, hide, or reorder panes and switch between
