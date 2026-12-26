@@ -1,9 +1,9 @@
 #include "arguments.hpp"
 #include "commands.hpp"
-#include "fil/aarch64/fdt.hpp"
-#include "fil/aarch64/image.hpp"
-#include "fil/aarch64/virtio_block.hpp"
-#include "fil/sim/aarch64_board.hpp"
+#include "fil/cortexa/fdt.hpp"
+#include "fil/cortexa/image.hpp"
+#include "fil/cortexa/virtio_block.hpp"
+#include "fil/sim/cortex_a53_board.hpp"
 #include "run_report.hpp"
 
 #include <algorithm>
@@ -19,7 +19,7 @@ namespace {
 // driver to open the port, so early console setup cannot discard piped input.
 class SerialInput {
 public:
-    explicit SerialInput(sim::Aarch64Board& board)
+    explicit SerialInput(sim::CortexA53Board& board)
         : board_(board) {}
     bool open(std::string_view path) {
         if (path != "-") {
@@ -67,7 +67,7 @@ private:
         schedule();
     }
 
-    sim::Aarch64Board& board_;
+    sim::CortexA53Board& board_;
     std::ifstream file_;
     bool failed_{};
 };
@@ -162,30 +162,30 @@ ExitCode linuxCommand(std::span<const std::string_view> args, std::ostream& out,
         }
     }
     std::vector<std::uint8_t> ram(mib << 20);
-    aarch64::BootLayout layout;
-    if (!aarch64::loadImage(kernel, initrd.empty() ? nullptr : &archive, ram, layout)) {
+    cortexa::BootLayout layout;
+    if (!cortexa::loadImage(kernel, initrd.empty() ? nullptr : &archive, ram, layout)) {
         err << "fil: expected an uncompressed little-endian arm64 Image (4 KiB pages) and inputs that fit RAM\n";
         return ExitCode::runtime_error;
     }
-    const auto dt = aarch64::deviceTree(ram.size(), bootargs, layout.initrd_start, layout.initrd_end,
+    const auto dt = cortexa::deviceTree(ram.size(), bootargs, layout.initrd_start, layout.initrd_end,
                                         "arm," + std::string(cpu), disk.is_open());
     if (dt.empty() || dt.size() > (2U << 20)) {
         err << "fil: invalid device tree\n";
         return ExitCode::runtime_error;
     }
-    std::copy(dt.begin(), dt.end(), ram.data() + (layout.dtb - aarch64::ram_base));
-    sim::Aarch64Board board(ram);
+    std::copy(dt.begin(), dt.end(), ram.data() + (layout.dtb - cortexa::ram_base));
+    sim::CortexA53Board board(ram);
     SerialInput input(board);
     if (!serial.empty() && !input.open(serial)) {
         err << "fil: cannot open serial input " << serial << '\n';
         return ExitCode::runtime_error;
     }
     auto& machine = board.cpu;
-    std::optional<aarch64::VirtioBlock> block;
+    std::optional<cortexa::VirtioBlock> block;
     if (disk.is_open()) {
         block.emplace(ram, disk, static_cast<std::uint64_t>(disk_bytes),
-                      [&](bool asserted) { machine.devices.setSpi(aarch64::VirtioBlock::spi, asserted); });
-        const auto mapped = machine.mapPeripheral(aarch64::VirtioBlock::base, *block);
+                      [&](bool asserted) { machine.devices.setSpi(cortexa::VirtioBlock::spi, asserted); });
+        const auto mapped = machine.mapPeripheral(cortexa::VirtioBlock::base, *block);
         if (!mapped) {
             err << "fil: " << mapped.error().message << '\n';
             return ExitCode::runtime_error;

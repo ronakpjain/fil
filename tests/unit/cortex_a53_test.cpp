@@ -1,9 +1,9 @@
-#include "fil/aarch64/image.hpp"
-#include "fil/aarch64/registers.hpp"
+#include "fil/cortexa/image.hpp"
+#include "fil/cortexa/registers.hpp"
 #include "fil/cpu/cortex_a53.hpp"
 #include "fil/cli/cli.hpp"
 #include "fil/common/little_endian.hpp"
-#include "fil/sim/aarch64_board.hpp"
+#include "fil/sim/cortex_a53_board.hpp"
 
 #include <gtest/gtest.h>
 
@@ -12,8 +12,8 @@
 
 namespace fil::cpu {
 namespace {
-using aarch64::ram_base;
-using aarch64::Registers;
+using cortexa::ram_base;
+using cortexa::Registers;
 class CortexA53Test : public testing::Test {
 protected:
     std::array<std::uint8_t, 8192> ram{};
@@ -126,7 +126,7 @@ TEST_F(CortexA53Test, FailedDataAccessPreservesFaultingAddressAndPc) {
     EXPECT_EQ(machine.system.esr, 0x96000010U);
 }
 
-TEST(Aarch64LinuxCommand, RejectsInvalidProfileAndMemoryBeforeOpeningImage) {
+TEST(CortexA53LinuxCommand, RejectsInvalidProfileAndMemoryBeforeOpeningImage) {
     std::ostringstream out, err;
     using namespace std::literals;
     EXPECT_EQ(cli::run(std::array{"linux"sv, "Image"sv, "--cpu"sv, "cortex-m4"sv}, out, err),
@@ -134,11 +134,11 @@ TEST(Aarch64LinuxCommand, RejectsInvalidProfileAndMemoryBeforeOpeningImage) {
     EXPECT_EQ(cli::run(std::array{"linux"sv, "Image"sv, "--memory"sv, "0"sv}, out, err), cli::ExitCode::usage_error);
 }
 
-TEST(Aarch64Board, SharesEventBoundariesFractionalTimeAndTraceFormat) {
+TEST(CortexA53Board, SharesEventBoundariesFractionalTimeAndTraceFormat) {
     std::array<std::uint8_t, 16> memory{};
     writeLittle(memory, 0, 0x91000400U); // add x0,x0,#1
     writeLittle(memory, 4, 0x17ffffffU); // b -4
-    sim::Aarch64Board board(memory);
+    sim::CortexA53Board board(memory);
     board.cpu.regs.pc = ram_base;
     sim::ExecutionOptions<std::uint64_t> options;
     options.duration_ns = 1000;
@@ -152,7 +152,7 @@ TEST(Aarch64Board, SharesEventBoundariesFractionalTimeAndTraceFormat) {
     options.stop_address = ram_base + 4;
     EXPECT_EQ(board.run(options), A64Stop::running);
     EXPECT_EQ(board.events.now(), 1041U);
-    EXPECT_EQ(board.trace.jsonLines(), "{\"time_ns\":1000,\"sequence\":0,\"source\":\"aarch64\",\"type\":\"instr\","
+    EXPECT_EQ(board.trace.jsonLines(), "{\"time_ns\":1000,\"sequence\":0,\"source\":\"cortex-a53\",\"type\":\"instr\","
                                        "\"pc\":\"0x0000000040000000\",\"raw\":\"0x91000400\"}\n");
 }
 } // namespace

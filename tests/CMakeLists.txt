@@ -1,17 +1,17 @@
 find_package(GTest CONFIG REQUIRED)
 
 add_executable(fil_tests
-    unit/aarch64_bus_test.cpp
-    unit/aarch64_devices_test.cpp
-    unit/aarch64_fdt_test.cpp
-    unit/aarch64_image_test.cpp
-    unit/aarch64_integer_test.cpp
-    unit/aarch64_jit_test.cpp
-    unit/aarch64_mmu_test.cpp
-    unit/aarch64_simd_test.cpp
-    unit/aarch64_system_test.cpp
-    unit/aarch64_transfer_test.cpp
-    unit/aarch64_virtio_block_test.cpp
+    unit/cortexa_bus_test.cpp
+    unit/cortexa_devices_test.cpp
+    unit/cortexa_fdt_test.cpp
+    unit/cortexa_image_test.cpp
+    unit/cortexa_integer_test.cpp
+    unit/cortexa_jit_test.cpp
+    unit/cortexa_mmu_test.cpp
+    unit/cortexa_simd_test.cpp
+    unit/cortexa_system_test.cpp
+    unit/cortexa_transfer_test.cpp
+    unit/cortexa_virtio_block_test.cpp
     unit/cortex_a53_test.cpp
     unit/alu_test.cpp
     unit/inline_buffer_test.cpp

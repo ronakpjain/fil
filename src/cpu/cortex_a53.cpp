@@ -1,5 +1,5 @@
 #include "fil/cpu/cortex_a53.hpp"
-#include "fil/aarch64/image.hpp"
+#include "fil/cortexa/image.hpp"
 #include "fil/common/little_endian.hpp"
 
 #include <algorithm>
@@ -8,7 +8,7 @@
 #include <stdexcept>
 
 namespace fil::cpu {
-namespace a64 = aarch64;
+namespace a64 = cortexa;
 namespace {
 using a64::Access;
 using a64::Devices;
@@ -35,7 +35,7 @@ std::uint64_t relative(std::uint32_t word, unsigned width) {
     return (std::uint64_t{(word & (2 * sign - 1)) ^ sign} - sign) * 4;
 }
 
-bool branch(aarch64::Registers& r, std::uint32_t op) {
+bool branch(cortexa::Registers& r, std::uint32_t op) {
     bool taken{};
     unsigned width = 19;
     if ((op & 0x7c000000) == 0x14000000) {

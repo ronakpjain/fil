@@ -276,16 +276,16 @@ function(fil_set_project_options target)
 endfunction()
 
 add_library(fil_core STATIC
-    src/aarch64/devices.cpp
-    src/aarch64/fdt.cpp
-    src/aarch64/image.cpp
-    src/aarch64/integer.cpp
-    src/aarch64/jit.cpp
-    src/aarch64/mmu.cpp
-    src/aarch64/simd.cpp
-    src/aarch64/system.cpp
-    src/aarch64/transfer.cpp
-    src/aarch64/virtio_block.cpp
+    src/cortexa/devices.cpp
+    src/cortexa/fdt.cpp
+    src/cortexa/image.cpp
+    src/cortexa/integer.cpp
+    src/cortexa/jit.cpp
+    src/cortexa/mmu.cpp
+    src/cortexa/simd.cpp
+    src/cortexa/system.cpp
+    src/cortexa/transfer.cpp
+    src/cortexa/virtio_block.cpp
     src/cli/linux.cpp
     src/cli/arguments.cpp
     src/cli/cli.cpp
@@ -325,7 +325,7 @@ add_library(fil_core STATIC
     src/mem/mmio_router.cpp
     src/net/tcp_listener.cpp
     src/sim/event_loop.cpp
-    src/sim/aarch64_board.cpp
+    src/sim/cortex_a53_board.cpp
     src/sim/board.cpp
     src/sim/trace.cpp
     src/sim/stimulus.cpp
