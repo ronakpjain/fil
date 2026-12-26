@@ -47,4 +47,8 @@ const AProfileInfo& aProfile(const AProfile profile) {
     }
     return a_profiles[1];
 }
+
+std::string_view coreProfileName(const CoreConfig& core) noexcept {
+    return core.kind == CoreKind::cortex_m ? mcuProfile(core.m_profile).name : aProfile(core.a_profile).name;
+}
 } // namespace fil::cpu

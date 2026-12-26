@@ -15,8 +15,10 @@
 namespace {
 class TempConfigs {
 public:
-    [[nodiscard]] std::filesystem::path write(
-        const std::filesystem::path& relative, const std::string_view contents ) const { return directory_.write(relative, contents); }
+    [[nodiscard]] std::filesystem::path write(const std::filesystem::path& relative,
+                                              const std::string_view contents) const {
+        return directory_.write(relative, contents);
+    }
 
     [[nodiscard]] const std::filesystem::path& root() const noexcept { return directory_.root(); }
 
@@ -25,10 +27,12 @@ private:
 };
 
 TEST(ConfigTest, ChecksNumericHelpers) {
-    EXPECT_TRUE(fil::saturatingAdd(std::uint8_t{250U}, std::uint8_t{10U}) == 255U) << "saturating addition clamps unsigned overflow";
-    EXPECT_TRUE(fil::saturatingAdd(std::uint64_t{40U}, std::uint8_t{2U}) == 42U) << "saturating addition accepts narrower operands";
-    EXPECT_TRUE(
-        fil::rangeFits(4U, 4U, 8U) && !fil::rangeFits(5U, 4U, 8U) && !fil::rangeFits(-1, 1U, 8U)) << "range checks handle boundaries and signed rejection";
+    EXPECT_TRUE(fil::saturatingAdd(std::uint8_t{250U}, std::uint8_t{10U}) == 255U)
+        << "saturating addition clamps unsigned overflow";
+    EXPECT_TRUE(fil::saturatingAdd(std::uint64_t{40U}, std::uint8_t{2U}) == 42U)
+        << "saturating addition accepts narrower operands";
+    EXPECT_TRUE(fil::rangeFits(4U, 4U, 8U) && !fil::rangeFits(5U, 4U, 8U) && !fil::rangeFits(-1, 1U, 8U))
+        << "range checks handle boundaries and signed rejection";
 }
 
 /// @brief Verifies supported numeric formats and overflow handling.
@@ -51,8 +55,7 @@ TEST(ConfigTest, ParsesUnsignedValues) {
 /// @brief Verifies valid MCU/board loading and relative path resolution.
 TEST(ConfigTest, LoadsMcuAndBoardConfig) {
     TempConfigs files;
-    const auto mcu_path = files.write(
-        "mcus/g4.json", R"({
+    const auto mcu_path = files.write("mcus/g4.json", R"({
   "schema_version": 1,
   "name": "g4",
   "flash_base": "0x08000000",
@@ -62,10 +65,8 @@ TEST(ConfigTest, LoadsMcuAndBoardConfig) {
   "ccm_sram_base": "0x10000000",
   "ccm_sram_size": "32K",
   "hse_hz": 16000000
-})"
-    );
-    const auto board_path = files.write(
-        "boards/test.json", R"({
+})");
+    const auto board_path = files.write("boards/test.json", R"({
   "schema_version": 1,
   "name": "test-board",
   "mcu": "../mcus/g4.json",
@@ -77,8 +78,7 @@ TEST(ConfigTest, LoadsMcuAndBoardConfig) {
   "usart": {"USART1":{"tx_log":"../logs/uart.bin","rx":[1,2,255]}},
   "adc": {"ADC1":{"channels":{"1":2048,"3":{"type":"sine","min":1000,"max":3000,"period_ms":50}}}},
   "spi": {"SPI1":{"device":"echo"}}
-})"
-    );
+})");
 
     const auto mcu = fil::config::loadMcuConfig(mcu_path);
     const auto board = fil::config::loadBoardConfig(board_path);
@@ -88,14 +88,16 @@ TEST(ConfigTest, LoadsMcuAndBoardConfig) {
     EXPECT_TRUE(mcu && mcu.value().hse_hz == 16'000'000U) << "loads HSE frequency";
     EXPECT_TRUE(mcu && mcu.value().cpu == fil::cpu::MProfile::m4) << "defaults to Cortex-M4 when cpu is absent";
     EXPECT_TRUE(board && board.value().name == "test-board") << "loads board name";
-    EXPECT_TRUE(board && board.value().mcu_path == mcu_path.lexically_normal()) << "resolves MCU path against config directory";
-    EXPECT_TRUE(
-        board && board.value().elf_path == (files.root() / "firmware/test.elf").lexically_normal()) << "resolves ELF path against config directory";
+    EXPECT_TRUE(board && board.value().mcu_path == mcu_path.lexically_normal())
+        << "resolves MCU path against config directory";
+    EXPECT_TRUE(board && board.value().elf_path == (files.root() / "firmware/test.elf").lexically_normal())
+        << "resolves ELF path against config directory";
     EXPECT_TRUE(board && board.value().run.max_instructions == 9000) << "loads run limits";
     EXPECT_TRUE(board && board.value().gpio.size() == 2 && board.value().gpio[1].trace) << "loads GPIO pin definitions";
-    EXPECT_TRUE(board && board.value().can.size() == 1 && board.value().can[0].bus == "vehicle") << "loads CAN attachment";
-    EXPECT_TRUE(
-        board && board.value().usart.size() == 1 && board.value().usart[0].scripted_rx.size() == 3) << "loads USART script";
+    EXPECT_TRUE(board && board.value().can.size() == 1 && board.value().can[0].bus == "vehicle")
+        << "loads CAN attachment";
+    EXPECT_TRUE(board && board.value().usart.size() == 1 && board.value().usart[0].scripted_rx.size() == 3)
+        << "loads USART script";
     EXPECT_TRUE(board && board.value().adc[0].channels.at(3).period_ms == 50) << "loads ADC waveform";
     EXPECT_TRUE(board && board.value().spi[0].device == "echo") << "loads SPI attachment";
 }
@@ -142,8 +144,7 @@ TEST(ConfigTest, LoadsAndValidatesMcuCpuProfile) {
         EXPECT_EQ(mcu.error().category, fil::ErrorCategory::config) << name;
         EXPECT_NE(mcu.error().message.find(diagnostic), std::string::npos) << mcu.error().message;
     }
-    const auto non_string = fil::config::loadMcuConfig(
-        files.write("bad-type.json", base + ",\n  \"cpu\": 7\n}\n"));
+    const auto non_string = fil::config::loadMcuConfig(files.write("bad-type.json", base + ",\n  \"cpu\": 7\n}\n"));
     ASSERT_FALSE(non_string);
     EXPECT_EQ(non_string.error().category, fil::ErrorCategory::config);
     EXPECT_NE(non_string.error().message.find("must be a string"), std::string::npos) << non_string.error().message;
@@ -152,23 +153,21 @@ TEST(ConfigTest, LoadsAndValidatesMcuCpuProfile) {
 /// @brief Verifies network bus parsing and relative board path resolution.
 TEST(ConfigTest, LoadsNetworkConfig) {
     TempConfigs files;
-    const auto network_path = files.write(
-        "network.json", R"({
+    const auto network_path = files.write("network.json", R"({
   "schema_version":1,
   "name":"vehicle",
   "buses":{"vehicle":{"type":"can","bitrate":500000,"timing":"timed_fifo","queue_capacity":8}},
   "stimuli":["stimuli/startup.json"],
   "boards":["boards/a.json","boards/b.json"]
-})"
-    );
+})");
     const auto network = fil::config::loadNetworkConfig(network_path);
     EXPECT_TRUE(network && network.value().buses.size() == 1) << "loads network CAN bus";
     EXPECT_TRUE(network && network.value().buses[0].bitrate == 500000U) << "loads network bitrate";
     EXPECT_TRUE(network && network.value().buses[0].timed_delivery && network.value().buses[0].queue_capacity == 8U)
         << "loads timed FIFO mode and bounded capacity";
     EXPECT_NE(fil::config::normalize(network.value()).find("timing=timed"), std::string::npos);
-    EXPECT_TRUE(network && network.value().board_paths[1] ==
-                               (files.root() / "boards/b.json").lexically_normal()) << "resolves network board paths against network config";
+    EXPECT_TRUE(network && network.value().board_paths[1] == (files.root() / "boards/b.json").lexically_normal())
+        << "resolves network board paths against network config";
     EXPECT_TRUE(network && network.value().stimulus_paths.size() == 1U &&
                 network.value().stimulus_paths[0] == (files.root() / "stimuli/startup.json").lexically_normal())
         << "resolves network stimulus-script paths against network config";
@@ -180,8 +179,7 @@ TEST(ConfigTest, LoadsNetworkConfig) {
     ASSERT_TRUE(default_network);
     EXPECT_TRUE(default_network.value().buses[0].timed_delivery);
     EXPECT_EQ(default_network.value().buses[0].queue_capacity, 256U);
-    EXPECT_NE(fil::config::normalize(default_network.value()).find("timing=timed"),
-              std::string::npos);
+    EXPECT_NE(fil::config::normalize(default_network.value()).find("timing=timed"), std::string::npos);
     const auto immediate_path = files.write("immediate-network.json", R"({
   "schema_version":1,"name":"immediate","buses":{"bus":{"type":"can","timing":"immediate"}},
   "boards":["boards/a.json"]
@@ -195,14 +193,13 @@ TEST(ConfigTest, LoadsNetworkConfig) {
 /// @brief Verifies strict schema and JSON failures.
 TEST(ConfigTest, RejectsMalformedConfigs) {
     TempConfigs files;
-    const auto unknown_path = files.write(
-        "unknown.json", R"({"schema_version":1,"name":"x","mcu":"m","elf":"e","surprise":true})" );
-    const auto duplicate_path = files.write(
-        "duplicate.json", R"({"schema_version":1,"name":"x","name":"y","mcu":"m","elf":"e"})" );
-    const auto missing_path = files.write(
-        "missing.json", R"({"schema_version":1,"name":"x","mcu":"m"})" );
+    const auto unknown_path =
+        files.write("unknown.json", R"({"schema_version":1,"name":"x","mcu":"m","elf":"e","surprise":true})");
+    const auto duplicate_path =
+        files.write("duplicate.json", R"({"schema_version":1,"name":"x","name":"y","mcu":"m","elf":"e"})");
+    const auto missing_path = files.write("missing.json", R"({"schema_version":1,"name":"x","mcu":"m"})");
     const auto bad_address_path = files.write(
-        "bad-address.json", R"({"schema_version":1,"name":"x","mcu":"m","elf":"e","vector_base":"0xnope"})" );
+        "bad-address.json", R"({"schema_version":1,"name":"x","mcu":"m","elf":"e","vector_base":"0xnope"})");
 
     const auto unknown = fil::config::loadBoardConfig(unknown_path);
     const auto duplicate = fil::config::loadBoardConfig(duplicate_path);
@@ -211,14 +208,16 @@ TEST(ConfigTest, RejectsMalformedConfigs) {
     const auto absent = fil::config::loadBoardConfig(files.root() / "absent.json");
 
     EXPECT_TRUE(!unknown && unknown.error().message.find("unknown key") != std::string::npos) << "rejects unknown keys";
-    EXPECT_TRUE(!duplicate && duplicate.error().category == fil::ErrorCategory::parse) << "rejects duplicate keys while parsing";
-    EXPECT_TRUE(
-        !missing && missing.error().message.find("missing required key 'elf'") != std::string::npos) << "rejects missing keys";
-    EXPECT_TRUE(
-        !bad_address && bad_address.error().message.find("invalid value") != std::string::npos) << "rejects malformed addresses";
-    EXPECT_TRUE(!absent && absent.error().category == fil::ErrorCategory::io) << "reports missing config files as IO errors";
-    EXPECT_TRUE(
-        !duplicate && duplicate.error().source.has_value() && duplicate.error().source->line == 1) << "parse errors contain source locations";
+    EXPECT_TRUE(!duplicate && duplicate.error().category == fil::ErrorCategory::parse)
+        << "rejects duplicate keys while parsing";
+    EXPECT_TRUE(!missing && missing.error().message.find("missing required key 'elf'") != std::string::npos)
+        << "rejects missing keys";
+    EXPECT_TRUE(!bad_address && bad_address.error().message.find("invalid value") != std::string::npos)
+        << "rejects malformed addresses";
+    EXPECT_TRUE(!absent && absent.error().category == fil::ErrorCategory::io)
+        << "reports missing config files as IO errors";
+    EXPECT_TRUE(!duplicate && duplicate.error().source.has_value() && duplicate.error().source->line == 1)
+        << "parse errors contain source locations";
 }
 
 /// @brief Exercises a malformed-config corpus table for parser and schema cases.
@@ -229,25 +228,85 @@ TEST(ConfigTest, RejectsMalformedConfigCorpusVariants) {
         {"truncated.json", "{"},
         {"trailing-comma.json", R"({"schema_version":1,})"},
         {"root-array.json", R"([])"},
-        {"unsupported-schema.json",
-            R"({"schema_version":2,"name":"x","mcu":"m","elf":"e"})"},
-        {"non-string-name.json",
-            R"({"schema_version":1,"name":7,"mcu":"m","elf":"e"})"},
-        {"non-string-mcu.json",
-            R"({"schema_version":1,"name":"x","mcu":[],"elf":"e"})"},
-        {"missing-elf.json",
-            R"({"schema_version":1,"name":"x","mcu":"m"})"},
+        {"unsupported-schema.json", R"({"schema_version":2,"name":"x","mcu":"m","elf":"e"})"},
+        {"non-string-name.json", R"({"schema_version":1,"name":7,"mcu":"m","elf":"e"})"},
+        {"non-string-mcu.json", R"({"schema_version":1,"name":"x","mcu":[],"elf":"e"})"},
+        {"missing-elf.json", R"({"schema_version":1,"name":"x","mcu":"m"})"},
         {"vector-base-overflow.json",
-            R"({"schema_version":1,"name":"x","mcu":"m","elf":"e","vector_base":"0x100000000"})"},
+         R"({"schema_version":1,"name":"x","mcu":"m","elf":"e","vector_base":"0x100000000"})"},
         {"nested-unknown.json",
-            R"({"schema_version":1,"name":"x","mcu":"m","elf":"e","can":{"FDCAN1":{"bus":"b","bogus":1}}})"},
+         R"({"schema_version":1,"name":"x","mcu":"m","elf":"e","can":{"FDCAN1":{"bus":"b","bogus":1}}})"},
         {"nested-duplicate.json",
-            R"({"schema_version":1,"name":"x","mcu":"m","elf":"e","can":{"FDCAN1":{"bus":"a","bus":"b"}}})"},
+         R"({"schema_version":1,"name":"x","mcu":"m","elf":"e","can":{"FDCAN1":{"bus":"a","bus":"b"}}})"},
     };
     for (const auto& [name, contents] : corpus) {
         const auto path = files.write(name, contents);
         const auto config = fil::config::loadBoardConfig(path);
         EXPECT_FALSE(config.hasValue()) << "malformed config corpus case was accepted: " << name;
+    }
+}
+
+/// @brief Verifies the committed heterogeneous i.MX 93 profile lists all cores.
+TEST(ConfigTest, LoadsCommittedImx93HeterogeneousProfile) {
+    const auto path = std::filesystem::path(FIL_SOURCE_DIR) / "configs/mcus/nxp_imx93.json";
+    const auto mcu = fil::config::loadMcuConfig(path);
+    ASSERT_TRUE(mcu) << (mcu ? "" : mcu.error().message);
+    EXPECT_EQ(mcu.value().name, "nxp_imx93");
+    ASSERT_EQ(mcu.value().cpus.size(), 3U);
+    EXPECT_EQ(mcu.value().cpus[0].name, "a55_0");
+    EXPECT_EQ(mcu.value().cpus[0].kind, fil::cpu::CoreKind::cortex_a);
+    EXPECT_EQ(mcu.value().cpus[0].a_profile, fil::cpu::AProfile::a55);
+    EXPECT_EQ(mcu.value().cpus[1].name, "a55_1");
+    EXPECT_EQ(mcu.value().cpus[2].name, "m33");
+    EXPECT_EQ(mcu.value().cpus[2].kind, fil::cpu::CoreKind::cortex_m);
+    EXPECT_EQ(mcu.value().cpus[2].m_profile, fil::cpu::MProfile::m33);
+    EXPECT_FALSE(mcu.value().isSingleCortexM());
+    EXPECT_NE(fil::config::normalize(mcu.value()).find("cores: a55_0=cortex-a55 a55_1=cortex-a55 m33=cortex-m33"),
+              std::string::npos);
+}
+
+/// @brief Verifies CPU topology parsing, uniqueness, and schema diagnostics.
+TEST(ConfigTest, LoadsAndValidatesMcuCpuTopology) {
+    TempConfigs files;
+    const std::string base = R"({
+  "schema_version": 1,
+  "name": "soc",
+  "flash_base": "0x08000000",
+  "flash_size": "512K",
+  "sram_base": "0x20000000",
+  "sram_size": "128K",
+  "ccm_sram_base": "0x10000000",
+  "ccm_sram_size": "32K"
+)";
+    const auto valid = fil::config::loadMcuConfig(files.write(
+        "valid.json",
+        base + ",\n  \"cpus\": "
+               "[{\"name\":\"a55_0\",\"profile\":\"cortex-a55\"},{\"name\":\"m33\",\"profile\":\"cortex-m33\"}]\n}\n"));
+    ASSERT_TRUE(valid) << (valid ? "" : valid.error().message);
+    ASSERT_EQ(valid.value().cpus.size(), 2U);
+    EXPECT_EQ(valid.value().cpus[0].a_profile, fil::cpu::AProfile::a55);
+    EXPECT_EQ(valid.value().cpus[1].m_profile, fil::cpu::MProfile::m33);
+
+    const auto default_mcu = fil::config::loadMcuConfig(files.write("default.json", base + "}\n"));
+    ASSERT_TRUE(default_mcu);
+    ASSERT_EQ(default_mcu.value().cpus.size(), 1U);
+    EXPECT_EQ(default_mcu.value().cpus[0].name, "cpu");
+    EXPECT_TRUE(default_mcu.value().isSingleCortexM());
+
+    const std::pair<std::string, std::string> invalid[]{
+        {R"(,"cpu":"cortex-m4","cpus":[{"name":"m","profile":"cortex-m33"}])", "mutually exclusive"},
+        {R"(,"cpus":[])", "at least one core"},
+        {R"(,"cpus":[{"name":"m","profile":"cortex-m33"},{"name":"m","profile":"cortex-m4"}])", "duplicate core name"},
+        {R"(,"cpus":[{"name":"bad name","profile":"cortex-m33"}])", "invalid core name"},
+        {R"(,"cpus":[{"name":"m","profile":"cortex-m0"}])", "unsupported cpu profile"},
+        {R"(,"cpus":[{"name":"m","profile":"cortex-m33","extra":1}])", "unknown key 'extra'"},
+        {R"(,"cpus":[{"name":"m"}])", "missing required key 'profile'"},
+    };
+    for (const auto& [suffix, diagnostic] : invalid) {
+        const auto parsed = fil::config::loadMcuConfig(files.write("bad.json", base + suffix + "\n}\n"));
+        ASSERT_FALSE(parsed) << suffix;
+        EXPECT_EQ(parsed.error().category, fil::ErrorCategory::config) << suffix;
+        EXPECT_NE(parsed.error().message.find(diagnostic), std::string::npos) << parsed.error().message;
     }
 }
 } // namespace

@@ -55,6 +55,11 @@ Result<std::unique_ptr<Board>> Board::load(
     const config::BoardConfig& config, const bool strict_mmio, EventLoop* shared_event_loop, TraceRecorder* shared_trace ) {
     auto mcu = config::loadMcuConfig(config.mcu_path);
     if (!mcu) return mcu.error();
+    if (!mcu.value().isSingleCortexM()) {
+        return Error{ErrorCategory::config,
+                     "MCU '" + mcu.value().name + "' requires the heterogeneous SoC runtime; the STM32G4 board supports one Cortex-M core",
+                     std::nullopt};
+    }
     auto image = elf::load(config.elf_path, config.vector_base);
     if (!image) return image.error();
     auto board = std::unique_ptr<Board>(new Board(
@@ -96,6 +101,7 @@ Result<void> Board::reset() {
 Result<void> Board::resetCore(const bool use_live_vectors) {
     cpu_ = std::make_unique<cpu::CortexM4>(memory_);
     cpu_->setSystemControl(system_.get());
+    cpu_->setProfile(mcu_config_.cpus.front().m_profile);
     if (!cpu_->reset(image_)) return runtimeError("CPU rejected validated reset vectors");
     if (use_live_vectors) {
         const mem::AccessContext debug_read{mem::AccessType::debug};

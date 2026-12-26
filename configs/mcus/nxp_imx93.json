@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "name": "nxp_imx93",
+  "flash_base": "0x00000000",
+  "flash_size": 0,
+  "sram_base": "0x40000000",
+  "sram_size": "512M",
+  "ccm_sram_base": "0x00000000",
+  "ccm_sram_size": 0,
+  "hse_hz": 24000000,
+  "cpus": [
+    {"name": "a55_0", "profile": "cortex-a55"},
+    {"name": "a55_1", "profile": "cortex-a55"},
+    {"name": "m33", "profile": "cortex-m33"}
+  ]
+}

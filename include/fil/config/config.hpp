@@ -20,7 +20,7 @@ namespace fil::config {
 inline constexpr std::uint32_t current_schema_version = 1;
 
 /**
- * @brief Memory geometry for one supported microcontroller variant.
+ * @brief Memory geometry and CPU topology for one supported MCU or SoC.
  *
  * Values are loaded from a strict, versioned JSON file. Addresses and sizes are
  * target values and therefore remain fixed-width rather than host-sized.
@@ -35,7 +35,13 @@ struct McuConfig {
     std::uint32_t ccm_sram_base{0};                       ///< First core-coupled SRAM address.
     std::uint32_t ccm_sram_size{0};                       ///< Core-coupled SRAM capacity in bytes.
     std::uint32_t hse_hz{8'000'000};                      ///< External high-speed oscillator frequency.
-    cpu::MProfile cpu{cpu::MProfile::m4};                 ///< Selected Cortex-M CPU profile.
+    cpu::MProfile cpu{cpu::MProfile::m4};                 ///< Legacy single Cortex-M CPU profile.
+    std::vector<cpu::CoreConfig> cpus{};                  ///< CPU topology; defaults to one Cortex-M core.
+
+    /** @brief Whether the topology can run on the single-core STM32G4 board runtime. */
+    [[nodiscard]] bool isSingleCortexM() const noexcept {
+        return cpus.size() == 1U && cpus.front().kind == cpu::CoreKind::cortex_m;
+    }
 };
 
 /** @brief Default stopping limits for a single emulator run. */

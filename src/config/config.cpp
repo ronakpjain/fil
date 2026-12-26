@@ -343,6 +343,45 @@ Result<void> checkMcuCpu(const std::filesystem::path& source, const std::string&
     return configError(source, "unsupported cpu '" + name + "'; expected cortex-m4, cortex-m7, or cortex-m33");
 }
 
+/// @brief Parses and validates an MCU/SoC `cpus` topology array.
+Result<void> parseMcuCpus(const JsonValue& value, const std::filesystem::path& source,
+                          std::vector<cpu::CoreConfig>& out) {
+    const auto entries = requireArray(value, source, "key 'cpus'");
+    if (!entries) return entries.error();
+    const auto& list = *entries.value();
+    if (list.empty()) return configError(source, "key 'cpus' requires at least one core");
+    if (list.size() > 16U) return configError(source, "key 'cpus' supports at most 16 cores");
+    for (const auto& item : list) {
+        const auto object = requireObject(item, source, "cpus[]");
+        if (!object) return object.error();
+        const auto known = rejectUnknown(*object.value(), source, {"name", "profile"});
+        if (!known) return known.error();
+        const auto name = requireString(*object.value(), source, "name");
+        if (!name) return name.error();
+        const auto& core_name = name.value();
+        if (core_name.empty() || core_name.size() > 32U ||
+            !std::all_of(core_name.begin(), core_name.end(), [](const char ch) {
+                return std::isalnum(static_cast<unsigned char>(ch)) != 0 || ch == '_' || ch == '-' || ch == '.';
+            })) {
+            return configError(source, "invalid core name '" + core_name + "'; expected 1-32 letters, digits, '_', '-' or '.'");
+        }
+        if (std::any_of(out.begin(), out.end(), [&](const cpu::CoreConfig& core) { return core.name == core_name; })) {
+            return configError(source, "duplicate core name '" + core_name + "'");
+        }
+        const auto profile = requireString(*object.value(), source, "profile");
+        if (!profile) return profile.error();
+        if (const auto m = cpu::parseMProfile(profile.value())) {
+            out.push_back(cpu::cortexMCore(core_name, *m));
+        } else if (const auto a = cpu::parseAProfile(profile.value())) {
+            out.push_back(cpu::cortexACore(core_name, *a));
+        } else {
+            return configError(source, "unsupported cpu profile '" + profile.value()
+                + "'; expected cortex-m4, cortex-m7, cortex-m33, or a Cortex-A profile");
+        }
+    }
+    return {};
+}
+
 /// @brief Validates the required config schema version.
 static Result<void> validateSchema(const JsonValue::Object& object, const std::filesystem::path& path) {
     auto version = requireUint32(object, path, "schema_version");
@@ -646,7 +685,7 @@ Result<std::uint64_t> parseUnsigned(const std::string_view text) {
  Result<McuConfig> loadMcuConfig(const std::filesystem::path& path) {
     const auto document = loadConfigDocument(path, "MCU config root",
         {"schema_version", "name", "flash_base", "flash_size", "sram_base", "sram_size",
-         "ccm_sram_base", "ccm_sram_size", "hse_hz", "cpu"});
+         "ccm_sram_base", "ccm_sram_size", "hse_hz", "cpu", "cpus"});
     if (!document) return document.error();
     const auto& [source, object] = document.value();
  McuConfig config;
@@ -663,6 +702,19 @@ Result<std::uint64_t> parseUnsigned(const std::string_view text) {
     });
     if (!fields) return fields.error();
     config.cpu = *cpu::parseMProfile(cpu_name);
+    const JsonValue* cpus_value = find(object, "cpus");
+    if (cpus_value != nullptr) {
+        if (find(object, "cpu") != nullptr) {
+            return configError(source, "keys 'cpu' and 'cpus' are mutually exclusive; list explicit cores in 'cpus'");
+        }
+        const auto parsed = parseMcuCpus(*cpus_value, source, config.cpus);
+        if (!parsed) return parsed.error();
+        for (const auto& core : config.cpus) {
+            if (core.kind == cpu::CoreKind::cortex_m) { config.cpu = core.m_profile; break; }
+        }
+    } else {
+        config.cpus.push_back(cpu::cortexMCore("cpu", config.cpu));
+    }
     return config;
 }
  Result<BoardConfig> loadBoardConfig(const std::filesystem::path& path) {
@@ -753,6 +805,13 @@ Result<std::uint64_t> parseUnsigned(const std::string_view text) {
            << "sram: " << hex32(config.sram_base) << "+" << config.sram_size << '\n'
            << "ccm_sram: " << hex32(config.ccm_sram_base) << "+" << config.ccm_sram_size << '\n' << "hse_hz: " << config.hse_hz << '\n'
            << "cpu: " << cpu::mcuProfile(config.cpu).name << '\n';
+    if (!config.cpus.empty() && (!config.isSingleCortexM() || config.cpus.front().name != "cpu")) {
+        output << "cores:";
+        for (const auto& core : config.cpus) {
+            output << ' ' << core.name << '=' << cpu::coreProfileName(core);
+        }
+        output << '\n';
+    }
     return output.str();
 }
  std::string normalize(const BoardConfig& config) {

@@ -52,7 +52,6 @@ ExitCode runBoardCommand(
         err << "fil: " << formatError(board.error()) << '\n';
         return board.error().category == ErrorCategory::config ? ExitCode::config_error : ExitCode::runtime_error;
     }
-    board.value()->cpu().setProfile(board.value()->mcuConfig().cpu);
     const bool diagnostics_enabled = run.trace_path.has_value();
     board.value()->trace().setEnabled(diagnostics_enabled);
     board.value()->peripherals().setAdcDiagnosticsEnabled(diagnostics_enabled);
