@@ -3,6 +3,7 @@
 #include "fil/common/format.hpp"
 #include "fil/config/config.hpp"
 #include "fil/cpu/cortex_m4.hpp"
+#include "fil/cpu/cpu_state.hpp"
 #include "net/tcp_listener.hpp"
 #include "fil/mem/memory_bus.hpp"
 #include "fil/sim/board.hpp"
@@ -42,6 +43,7 @@ constexpr std::string_view help_text =
     "  help                 Show this help.\n"
     "  info                 Board name, run state, PC, simulated time, and clock.\n"
     "  regs                 Dump core and system registers.\n"
+    "  state                Human-readable CPU state snapshot (grouped registers).\n"
     "  reg NAME             Read one register (r0-r15, sp, lr, pc, xpsr, msp, psp,\n"
     "                       control, primask, basepri, faultmask, fpscr, s0-s31, d0-d15).\n"
     "  mdw ADDR [COUNT]     Read COUNT 32-bit words (default 16, max 1024).\n"
@@ -416,6 +418,7 @@ MonitorReply executeMonitorCommand(
     if (command == "quit" || command == "exit") return {"", true};
     if (command == "info") return {infoText(board, running)};
     if (command == "regs") return {registerText(board)};
+    if (command == "state") return {cpu::formatCpuState(cpu::snapshotCortexM(board.cpu()))};
     if (command == "reg") {
         if (tokens.size() < 2U) return {"error: reg requires a register name\n"};
         const auto value = registerByName(board.cpu().state(), tokens[1]);

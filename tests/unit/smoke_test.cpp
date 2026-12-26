@@ -200,6 +200,40 @@ TEST(SmokeTest, HonorsRunStopControls) {
 }
 
 /// @brief Verifies MCU config cpu selection on board runs and rejection of invalid profiles.
+TEST(SmokeTest, InspectCpuExposesHumanAndJsonState) {
+    const std::string config = (std::filesystem::path(FIL_SOURCE_DIR) / "configs/boards/sensor_node.json").string();
+    {
+        std::ostringstream out, err;
+        const std::string_view args[]{"inspect-cpu", config};
+        EXPECT_EQ(fil::cli::run(args, out, err), fil::cli::ExitCode::success) << err.str();
+        EXPECT_TRUE(err.str().empty());
+        EXPECT_NE(out.str().find("board: sensor_node"), std::string::npos);
+        EXPECT_NE(out.str().find("profile: cortex-m4 (armv7e-m)"), std::string::npos);
+        EXPECT_NE(out.str().find("[general]"), std::string::npos);
+        EXPECT_NE(out.str().find("r0"), std::string::npos);
+    }
+    {
+        std::ostringstream out, err;
+        const std::string_view args[]{"inspect-cpu", config, "--register", "pc", "--json"};
+        EXPECT_EQ(fil::cli::run(args, out, err), fil::cli::ExitCode::success) << err.str();
+        EXPECT_NE(out.str().find("\"name\":\"sensor_node\""), std::string::npos);
+        EXPECT_NE(out.str().find("\"register\":\"pc\""), std::string::npos);
+        EXPECT_NE(out.str().find("\"value\":\"0x0800"), std::string::npos);
+    }
+    {
+        std::ostringstream out, err;
+        const std::string_view args[]{"inspect-cpu", config, "--register", "nope"};
+        EXPECT_EQ(fil::cli::run(args, out, err), fil::cli::ExitCode::usage_error);
+        EXPECT_NE(err.str().find("register not found"), std::string::npos);
+    }
+    {
+        std::ostringstream out, err;
+        const std::string_view args[]{"run", config, "--duration", "1ms", "--cpu-state"};
+        EXPECT_EQ(fil::cli::run(args, out, err), fil::cli::ExitCode::success) << err.str();
+        EXPECT_NE(out.str().find("profile: cortex-m4"), std::string::npos);
+    }
+}
+
 TEST(SmokeTest, BoardCpuProfileComesFromMcuConfig) {
     fil::test::TemporaryDirectory directory{"fil-cli-cpu-test"};
     const auto elf = (std::filesystem::path(FIL_SOURCE_DIR) / "tests/fixtures/elf/split_image.elf").string();

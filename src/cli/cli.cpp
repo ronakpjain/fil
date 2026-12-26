@@ -31,6 +31,7 @@ ExitCode runCommand(
 void printHelp(std::ostream& out) {
     out << "fil - deterministic STM32G4 firmware emulator\n\n" << "Usage:\n" << "  fil --help\n" << "  fil --version\n\n" << "Commands:\n"
         << "  inspect-config <config.json>  Validate and normalize an MCU, board, network, or stimulus input\n"
+        << "  inspect-cpu <config.json> [--board NAME] [--core NAME] [--register NAME] [--json]\n"
         << "  inspect-elf <firmware.elf>     Inspect an ELF32 ARM firmware image\n"
         << "  disasm-window <firmware.elf>   Decode a bounded Thumb instruction window\n"
         << "  run <config.json> [options]    Execute a board or network deterministically\n"
@@ -44,7 +45,7 @@ void printHelp(std::ostream& out) {
         << "ADC decimation above 1 trades fidelity for speed; diagnostics retain safe fallbacks.\n\n"
         << "Run options:\n" << "  --duration D --instruction-budget N --trace FILE --trace-instr\n"
         << "  --strict-mmio --stop-address ADDR --stop-at-symbol NAME --allow-breakpoint\n"
-        << "  --detect-spin --adc-decimation N --jit-stats\n\n" << "ST-Link comparison options:\n"
+        << "  --detect-spin --adc-decimation N --jit-stats --cpu-state\n\n" << "ST-Link comparison options:\n"
         << "  --flash --memory ADDR:LENGTH --register NAME --ignore-register NAME\n" << "  --stop-address ADDR --stop-at-symbol NAME --max-instructions N\n"
         << "  --serial ID --openocd PATH --timeout-ms N --artifacts DIRECTORY\n\n" << "Network options:\n"
         << "  --duration D --instruction-budget N --quantum N --trace FILE\n" << "  --cross-board-window-ns N (network commands: default 100000; 0 = exact)\n"
@@ -82,6 +83,8 @@ ExitCode run(
     if (args.front() == "disasm-window") { return detail::disassembleWindowCommand(args, out, err); }
 
     if (args.front() == "inspect-config") { return detail::inspectConfigCommand(args, out, err); }
+
+    if (args.front() == "inspect-cpu") { return detail::inspectCpuCommand(args, out, err); }
 
     if (args.front() == "run") { return runCommand(args, out, err); }
     if (args.front() == "linux") { return detail::linuxCommand(args, out, err); }

@@ -42,6 +42,7 @@ struct RunArguments {
     std::optional<std::filesystem::path> trace_path;
     bool strict_mmio{};
     bool show_jit_stats{};
+    bool show_cpu_state{};
     bool allow_breakpoint{};
 
     // False means the caller should try its command-specific options.

@@ -6,6 +6,7 @@
 
 #include "fil/common/error.hpp"
 #include "fil/config/config.hpp"
+#include "fil/cpu/cpu_state.hpp"
 #include "fil/devices/can_bus.hpp"
 #include "fil/mem/mmio_router.hpp"
 #include "fil/sim/board.hpp"
@@ -271,6 +272,7 @@ std::vector<ExpectationRow> buildExpectationRows(
                 out << "    " << style.dim() << "jit: no recorded counters" << style.reset() << '\n';
             } else { out << "    " << style.dim() << "jit:" << style.reset() << '\n'; printReportLines(out, 6U, jit_groups, style); }
         }
+        if (run.show_cpu_state && instance != nullptr) out << cpu::formatCpuState(cpu::snapshotCortexM(instance->cpu()));
     }
  if (run.trace_path && !writeRunTrace(*run.trace_path, world->trace(), err)) {
         return ExitCode::runtime_error;

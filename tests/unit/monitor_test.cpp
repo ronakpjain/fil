@@ -57,6 +57,11 @@ TEST_F(MonitorTest, DumpsRegistersAndInformation) {
     EXPECT_NE(registers.output.find("0x00001234"), std::string::npos);
     EXPECT_NE(registers.output.find("fpscr"), std::string::npos);
 
+    const auto state = run(*board, "state");
+    EXPECT_NE(state.output.find("core: cpu"), std::string::npos);
+    EXPECT_NE(state.output.find("profile: cortex-m4"), std::string::npos);
+    EXPECT_NE(state.output.find("r3"), std::string::npos);
+
     const auto stopped = run(*board, "info");
     EXPECT_NE(stopped.output.find("board = fixture"), std::string::npos);
     EXPECT_NE(stopped.output.find("state = stopped"), std::string::npos);

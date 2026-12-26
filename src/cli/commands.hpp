@@ -16,6 +16,9 @@ ExitCode inspectElfCommand(
 ExitCode inspectConfigCommand(
     std::span<const std::string_view> args, std::ostream& out, std::ostream& err );
 
+ExitCode inspectCpuCommand(
+    std::span<const std::string_view> args, std::ostream& out, std::ostream& err );
+
 ExitCode disassembleWindowCommand(
     const std::span<const std::string_view> args, std::ostream& out, std::ostream& err );
 

@@ -4,6 +4,7 @@
 #include "fil/cortexa/image.hpp"
 #include "fil/cortexa/virtio_block.hpp"
 #include "fil/cpu/cpu_profiles.hpp"
+#include "fil/cpu/cpu_state.hpp"
 #include "fil/sim/cortex_a53_board.hpp"
 #include "run_report.hpp"
 
@@ -232,6 +233,9 @@ ExitCode linuxCommand(std::span<const std::string_view> args, std::ostream& out,
     if (run.show_jit_stats) {
         const auto style = detectReportStyle(err);
         printReportLines(err, 2U, jitReportLines(machine.jitStats(), style), style);
+    }
+    if (run.show_cpu_state) {
+        err << cpu::formatCpuState(cpu::snapshotCortexA(machine, "cpu", state != cpu::A64Stop::running));
     }
     if (state == cpu::A64Stop::unsupported || state == cpu::A64Stop::unhandled_fault) {
         err << "fil: " << (state == cpu::A64Stop::unsupported ? "unsupported instruction" : "unhandled abort")

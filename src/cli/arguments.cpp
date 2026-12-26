@@ -49,7 +49,8 @@ Result<bool> RunArguments::consume(const std::span<const std::string_view> args,
     const bool live = mode == RunMode::live;
     const bool network = mode == RunMode::network || live;
     if (mode == RunMode::aarch64 && option != "--duration" && option != "--instruction-budget" &&
-        option != "--trace" && option != "--trace-instr" && option != "--jit-stats") return false;
+        option != "--trace" && option != "--trace-instr" && option != "--jit-stats" &&
+        option != "--cpu-state") return false;
     if (option == "--duration") {
         const auto value = requireOptionValue(args, index);
         if (!value) return value.error();
@@ -80,6 +81,7 @@ Result<bool> RunArguments::consume(const std::span<const std::string_view> args,
     else if (option == "--detect-spin") world.detect_spin = true;
     else if (!live && option == "--no-detect-spin") world.detect_spin = false;
     else if (!live && option == "--jit-stats") show_jit_stats = true;
+    else if (!live && option == "--cpu-state") show_cpu_state = true;
     else if (!live && option == "--allow-breakpoint") allow_breakpoint = true;
     else if (network && option == "--parallel-lanes") world.enable_parallel_lanes = true;
     else if (network && option == "--no-parallel-lanes") world.enable_parallel_lanes = false;
