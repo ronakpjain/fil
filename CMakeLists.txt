@@ -328,6 +328,7 @@ add_library(fil_core STATIC
     src/sim/event_loop.cpp
     src/sim/cortex_a53_board.cpp
     src/sim/board.cpp
+    src/soc/heterogeneous_machine.cpp
     src/sim/trace.cpp
     src/sim/stimulus.cpp
     src/sim/world.cpp
