@@ -132,6 +132,14 @@ TEST(ArmDevicesTest, GicSpiLevelReraisesAfterEoiUntilDeasserted) {
     EXPECT_FALSE(devices.irq());
 }
 
+TEST(ArmDevicesTest, PrivateTargetRegistersIdentifyTheCurrentCpu) {
+    fil::arm::Devices devices;
+    std::uint64_t value = 0;
+    ASSERT_TRUE(devices.access(0x08000800, 4, value, true));
+    ASSERT_TRUE(devices.access(0x08000800, 4, value, false));
+    EXPECT_EQ(value, 0x01010101U);
+}
+
 TEST(ArmDevicesTest, PhysicalAndVirtualTimersUseRawSystemRegisterInstructions) {
     fil::arm::Devices devices;
     std::uint64_t value = 0;

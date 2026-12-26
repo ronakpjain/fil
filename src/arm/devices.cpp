@@ -233,8 +233,10 @@ bool Devices::access(const std::uint64_t pa, const unsigned bytes, std::uint64_t
             std::uint32_t result = 0;
             for (unsigned lane = 0; lane < bytes; ++lane) {
                 const unsigned id = offset - 0x800 + lane;
-                if (id >= 32 && id < 64) {
-                    if (write)
+                if (id < 64) {
+                    // Private targets are read-only. Linux uses these lanes to
+                    // discover the CPU mask before routing shared interrupts.
+                    if (write && id >= 32)
                         targets_[id] = static_cast<std::uint8_t>(value >> (lane * 8U));
                     else
                         result |= static_cast<std::uint32_t>(targets_[id]) << (lane * 8U);
