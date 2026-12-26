@@ -50,7 +50,8 @@ Result<bool> RunArguments::consume(const std::span<const std::string_view> args,
     const bool network = mode == RunMode::network || live;
     if (mode == RunMode::aarch64 && option != "--duration" && option != "--instruction-budget" &&
         option != "--trace" && option != "--trace-instr" && option != "--jit-stats" &&
-        option != "--cpu-state" && option != "--profile" && option != "--profile-top") return false;
+        option != "--cpu-state" && option != "--profile" && option != "--profile-top" &&
+        option != "--jit-spans") return false;
     if (option == "--duration") {
         const auto value = requireOptionValue(args, index);
         if (!value) return value.error();
@@ -83,6 +84,17 @@ Result<bool> RunArguments::consume(const std::span<const std::string_view> args,
     else if (!live && option == "--jit-stats") show_jit_stats = true;
     else if (!live && option == "--cpu-state") show_cpu_state = true;
     else if (!live && option == "--profile") profile = true;
+    else if (!live && option == "--jit-spans") {
+        const auto value = requireOptionValue(args, index);
+        if (!value) return value.error();
+        const auto parsed = parseUnsignedOption(option, value.value());
+        if (!parsed) return parsed.error();
+        if (parsed.value() == 0U || parsed.value() > 64U) {
+            return argumentError("--jit-spans requires a count in [1, 64]");
+        }
+        show_jit_spans = true;
+        jit_span_limit = static_cast<std::size_t>(parsed.value());
+    }
     else if (!live && option == "--profile-top") {
         const auto value = requireOptionValue(args, index);
         if (!value) return value.error();

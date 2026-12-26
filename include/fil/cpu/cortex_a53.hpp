@@ -12,7 +12,9 @@
 #include "fil/cpu/jit_stats.hpp"
 #include "fil/mem/memory_bus.hpp"
 
+#include <array>
 #include <span>
+#include <vector>
 
 namespace fil::cpu {
 enum class A64Stop {
@@ -40,6 +42,7 @@ public:
         stats.single_generic = instructions - stats.native_instructions;
         return stats;
     }
+    [[nodiscard]] std::vector<JitSpan> recentJitSpans() const;
 
 private:
     class DeviceBus final : public mem::MmioDevice {
@@ -66,6 +69,9 @@ private:
     mem::MemoryBus::DirectReadWindow window{};
     cortexa::Exclusive exclusive{};
     cortexa::Jit jit;
+    std::array<JitSpan, 64> jit_spans_{};
+    std::size_t jit_span_head_{0};
+    std::size_t jit_span_count_{0};
     bool aborted{};
     cortexa::Translation translate(std::uint64_t va, cortexa::Access kind);
     bool access(std::uint64_t va, unsigned bytes, std::uint64_t& value, bool write);

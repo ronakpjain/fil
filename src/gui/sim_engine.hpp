@@ -96,10 +96,11 @@ struct FullCpuSnapshot {
     // Number of core/special register changes compared to the previous sample.
     unsigned changes{0};
 
-    // Uniform CPU state snapshot and weighted PC profile.
+    // Uniform CPU state snapshot, weighted PC profile and recent native spans.
     cpu::CpuStateSnapshot state;
     sim::ProfileSummary profile;
     std::vector<CpuHotspot> hotspots;
+    std::vector<cpu::JitSpan> jit_spans;
 };
 
 /** @brief Direct read-only snapshot of one GPIO port. */

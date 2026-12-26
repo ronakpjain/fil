@@ -6,6 +6,7 @@
 #include "fil/common/format.hpp"
 #include "fil/config/config.hpp"
 #include "fil/cpu/cpu_state.hpp"
+#include "fil/cpu/jit_stats.hpp"
 #include "fil/elf/elf_loader.hpp"
 #include "fil/sim/board.hpp"
 #include "fil/sim/profile.hpp"
@@ -93,6 +94,18 @@ void renderTui(std::ostream& out, const sim::Board& board, const std::uint64_t n
             << "  instructions=" << bucket.instructions << '\n';
     }
     if (profile.top.empty()) out << "  (no samples yet)\n";
+    const auto spans = board.recentJitSpans();
+    out << "recent jit spans:\n";
+    const auto start = spans.size() > 5U ? spans.size() - 5U : 0U;
+    for (std::size_t i = start; i < spans.size(); ++i) {
+        const auto& span = spans[i];
+        out << "  " << hexValue(span.entry_pc, 8U) << " -> " << hexValue(span.exit_pc, 8U)
+            << "  instructions=" << span.instructions << " cycles=" << span.cycles
+            << " reason=" << cpu::jitSpanReasonName(span.reason);
+        if (span.folded_idle) out << " folded_idle";
+        out << '\n';
+    }
+    if (spans.empty()) out << "  (no native spans yet)\n";
     out << "keys: q quit, space pause\n";
     out.flush();
 }

@@ -67,8 +67,11 @@ struct NativeRunResult {
     NativeExitReason reason{NativeExitReason::invalid};
     std::uint64_t instructions{0U};
     std::uint64_t cycles{0U};
+    std::uint32_t entry_pc{0U};
+    std::uint32_t next_pc{0U};
     std::uint32_t last_instr_addr{0U};
     std::uint32_t last_fetch_end{0U};
+    bool folded_idle{false};
     bool retired_any{false};
 };
 

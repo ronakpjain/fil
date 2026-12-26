@@ -242,6 +242,11 @@ ExitCode linuxCommand(std::span<const std::string_view> args, std::ostream& out,
         const auto style = detectReportStyle(err);
         printReportLines(err, 2U, profileReportLines(board.profileSummary(run.profile_top), nullptr, 16U, style), style);
     }
+    if (run.show_jit_spans) {
+        const auto style = detectReportStyle(err);
+        const auto spans = machine.recentJitSpans();
+        printReportLines(err, 2U, jitSpanReportLines(spans, run.jit_span_limit, 16U, style), style);
+    }
     if (state == cpu::A64Stop::unsupported || state == cpu::A64Stop::unhandled_fault) {
         err << "fil: " << (state == cpu::A64Stop::unsupported ? "unsupported instruction" : "unhandled abort")
             << " at pc=0x" << std::hex

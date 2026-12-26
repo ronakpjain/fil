@@ -145,6 +145,10 @@ ExitCode runBoardCommand(const std::span<const std::string_view> args, std::ostr
                                               &board.value()->image(), 8U, style);
         printReportLines(out, 4U, lines, style);
     }
+    if (run.show_jit_spans) {
+        const auto spans = board.value()->recentJitSpans();
+        printReportLines(out, 4U, jitSpanReportLines(spans, run.jit_span_limit, 8U, style), style);
+    }
     for (const auto& access : unknown) {
         out << "    " << style.red() << formatHexWord(access.address) << "  reads=" << access.reads
             << " writes=" << access.writes << style.reset() << '\n';

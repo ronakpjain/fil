@@ -1052,8 +1052,7 @@ inline CpuRailActions drawCpuFleetRail(int x, int y, int width, int height, cons
     return actions;
 }
 
-inline void drawProfilingSubView(int x, int y, int width, int height, const FullCpuSnapshot& snap,
-                                 const std::deque<FullCpuSnapshot>& history) {
+inline void drawProfilingSubView(int x, int y, int width, int height, const FullCpuSnapshot& snap) {
     using namespace cpu_viz_detail;
     if (width < 420 || height < 120) return;
     const int gap = 8;
@@ -1105,10 +1104,34 @@ inline void drawProfilingSubView(int x, int y, int width, int height, const Full
                                      cpu_detail::grouped(snap.jit.single_generic);
         clippedText(jit_line, bar_x, row, bar_w, 12, muted);
         row += 22;
-        if (row + 60 < y + height) {
-            caption("Throughput history", bar_x, row, 13, teal);
-            drawSparkline(bar_x, row + 20, bar_w, std::max(24, y + height - 12 - (row + 20)), history, 128U, teal,
-                          true);
+        if (row + 38 < y + height) {
+            DrawLine(bar_x, row, bar_x + bar_w, row, Fade(surface, 0.55F));
+            row += 8;
+            caption("Recent JIT spans", bar_x, row, 13, green);
+            row += 20;
+            if (snap.jit_spans.empty()) {
+                clippedText("No native spans yet — run or step the target.", bar_x, row, bar_w, 12, overlay);
+            } else {
+                const int row_h = 19;
+                const int fit = std::max(0, (y + height - 10 - row) / row_h);
+                const auto start = snap.jit_spans.size() > static_cast<std::size_t>(fit)
+                    ? snap.jit_spans.size() - static_cast<std::size_t>(fit) : 0U;
+                for (std::size_t i = start; i < snap.jit_spans.size(); ++i) {
+                    const auto& span = snap.jit_spans[i];
+                    const std::string entry = cpu_detail::wordHex(static_cast<std::uint32_t>(span.entry_pc));
+                    const std::string exit = cpu_detail::wordHex(static_cast<std::uint32_t>(span.exit_pc));
+                    const std::string instr = cpu_detail::grouped(span.instructions) + "i";
+                    const std::string reason = cpu::jitSpanReasonName(span.reason) == "budget" ? "budget"
+                        : cpu::jitSpanReasonName(span.reason) == "fallback" ? "fallback"
+                        : cpu::jitSpanReasonName(span.reason) == "uncompiled" ? "uncompiled" : "invalid";
+                    const int ry = row;
+                    clippedText(entry + " -> " + exit, bar_x, ry + 1, std::max(40, bar_w - 110), 11,
+                                span.folded_idle ? lavender : foreground);
+                    text(instr + " " + reason, bar_x + bar_w - textWidth(instr + " " + reason, 10), ry + 2, 10,
+                         span.folded_idle ? lavender : muted);
+                    row += row_h;
+                }
+            }
         }
     }
 
@@ -1247,7 +1270,7 @@ inline bool drawCpuVizWorkspace(int x, int width, int height, const SimEngine& e
         drawExceptionsFpuSubView(x, body_y, width, body_h, snap, prev, state.nvic_scroll);
         break;
     case CpuSubView::profiling:
-        drawProfilingSubView(x, body_y, width, body_h, snap, history);
+        drawProfilingSubView(x, body_y, width, body_h, snap);
         break;
     }
     return false;

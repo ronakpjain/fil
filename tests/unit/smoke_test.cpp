@@ -245,6 +245,21 @@ TEST(SmokeTest, RunProfilePrintsWeightedHotspots) {
     EXPECT_NE(out.str().find("hotspot: 0x0800"), std::string::npos);
 }
 
+TEST(SmokeTest, JitSpansAreObservableFromCli) {
+    const std::string config = (std::filesystem::path(FIL_SOURCE_DIR) / "configs/boards/sensor_node.json").string();
+    std::ostringstream out, err;
+    const std::string_view args[]{"run", config, "--duration", "1ms", "--jit-spans", "3"};
+    EXPECT_EQ(fil::cli::run(args, out, err), fil::cli::ExitCode::success) << err.str();
+    EXPECT_TRUE(err.str().empty());
+    EXPECT_NE(out.str().find("jit_spans: recent="), std::string::npos);
+    EXPECT_NE(out.str().find("span:      0x0800"), std::string::npos);
+    EXPECT_NE(out.str().find(" -> 0x0800"), std::string::npos);
+    EXPECT_NE(out.str().find("reason="), std::string::npos);
+    std::ostringstream bad_out, bad_err;
+    const std::string_view bad_args[]{"run", config, "--jit-spans", "0"};
+    EXPECT_EQ(fil::cli::run(bad_args, bad_out, bad_err), fil::cli::ExitCode::usage_error);
+}
+
 TEST(SmokeTest, TuiRendersCpuStateAndHotspots) {
     const std::string config = (std::filesystem::path(FIL_SOURCE_DIR) / "configs/boards/sensor_node.json").string();
     std::ostringstream out, err;
@@ -255,6 +270,8 @@ TEST(SmokeTest, TuiRendersCpuStateAndHotspots) {
     EXPECT_NE(out.str().find("profile: cortex-m4"), std::string::npos);
     EXPECT_NE(out.str().find("hotspots ("), std::string::npos);
     EXPECT_NE(out.str().find("jit: compilations="), std::string::npos);
+    EXPECT_NE(out.str().find("recent jit spans:"), std::string::npos);
+    EXPECT_NE(out.str().find(" -> 0x0800"), std::string::npos);
 }
 
 TEST(SmokeTest, BoardCpuProfileComesFromMcuConfig) {

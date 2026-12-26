@@ -127,4 +127,23 @@ std::vector<ReportLine> profileReportLines(
     }
     return lines;
 }
+
+std::vector<ReportLine> jitSpanReportLines(
+    const std::span<const cpu::JitSpan> spans, const std::size_t max_count, const unsigned address_digits,
+    const ReportStyle& style) {
+    std::vector<ReportLine> lines;
+    lines.push_back(ReportLine{"jit_spans", "recent=" + std::to_string(std::min(spans.size(), max_count)),
+        style.dim(), style.dim()});
+    if (spans.empty()) return lines;
+    const auto start = spans.size() > max_count ? spans.size() - max_count : 0U;
+    for (std::size_t i = start; i < spans.size(); ++i) {
+        const auto& span = spans[i];
+        std::string value = hexValue(span.entry_pc, address_digits) + " -> " + hexValue(span.exit_pc, address_digits) +
+            "  instructions=" + std::to_string(span.instructions) + " cycles=" + std::to_string(span.cycles) +
+            " reason=" + std::string(cpu::jitSpanReasonName(span.reason));
+        if (span.folded_idle) value += " folded_idle";
+        lines.push_back(ReportLine{"span", std::move(value), {}, {}});
+    }
+    return lines;
+}
 } // namespace fil::cli::detail

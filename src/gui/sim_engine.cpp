@@ -325,6 +325,7 @@ FullCpuSnapshot SimEngine::buildBoardSnapshot(const std::size_t board_index, Boa
     snap.initial_msp = image.initialMsp();
     snap.state = cpu::snapshotCortexM(cpu);
     snap.profile = board->profileSummary(8U);
+    snap.jit_spans = board->recentJitSpans();
     snap.hotspots.clear();
     snap.hotspots.reserve(snap.profile.top.size());
     for (const auto& bucket : snap.profile.top) {

@@ -146,6 +146,8 @@ public:
     }
     [[nodiscard]] const ProfileSampler& profile() const noexcept { return profile_; }
     [[nodiscard]] ProfileSummary profileSummary(std::size_t top = 8U) const { return profile_.summary(top); }
+    /** @brief Recent native JIT spans, oldest to newest. */
+    [[nodiscard]] std::vector<cpu::JitSpan> recentJitSpans() const;
 
 private:
     friend class World;
@@ -246,6 +248,9 @@ private:
     std::unique_ptr<cpu::CortexM4> cpu_;
     ProfileSampler profile_;
     bool profiling_enabled_{false};
+    std::array<cpu::JitSpan, 64> jit_spans_{};
+    std::size_t jit_span_head_{0};
+    std::size_t jit_span_count_{0};
     std::unique_ptr<cortexm::ExceptionController> exceptions_;
     CycleClock clock_;
     std::uint64_t retired_instructions_{0};

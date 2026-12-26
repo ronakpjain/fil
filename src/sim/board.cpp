@@ -83,9 +83,20 @@ Result<void> Board::initialize(const bool strict_mmio) {
     return reset();
 }
 
+std::vector<cpu::JitSpan> Board::recentJitSpans() const {
+    std::vector<cpu::JitSpan> spans;
+    spans.reserve(jit_span_count_);
+    const auto start = (jit_span_head_ + jit_spans_.size() - jit_span_count_) % jit_spans_.size();
+    for (std::size_t i = 0; i < jit_span_count_; ++i) {
+        spans.push_back(jit_spans_[(start + i) % jit_spans_.size()]);
+    }
+    return spans;
+}
+
 Result<void> Board::reset() {
     if (!system_ || !peripherals_) return runtimeError("board reset before peripheral initialization");
     profile_.clear();
+    jit_span_head_ = jit_span_count_ = 0U;
     if (owned_event_loop_) event_loop_->clear();
     itm_->clear();
     system_->reset(image_.vectorBase());
@@ -213,6 +224,15 @@ std::optional<cpu::NativeRunResult> Board::runNativeSpan(
         cpu_->state(), memory_, max_instructions, cycle_credit, flash.acrGeneration(),
         flash.fetchStallCycles(pc, true), flash.fetchStallCycles(pc, false), have_last_fetch_, last_fetch_end_);
     if (!res.retired_any) return std::nullopt;
+    const auto reason = res.reason == cpu::NativeExitReason::fallback
+        ? cpu::JitSpanReason::fallback
+        : res.reason == cpu::NativeExitReason::uncompiled
+            ? cpu::JitSpanReason::uncompiled
+            : res.reason == cpu::NativeExitReason::budget ? cpu::JitSpanReason::budget : cpu::JitSpanReason::invalid;
+    jit_spans_[jit_span_head_] = cpu::JitSpan{res.entry_pc, res.next_pc, res.last_instr_addr, res.instructions,
+                                              res.cycles, reason, res.folded_idle};
+    jit_span_head_ = (jit_span_head_ + 1U) % jit_spans_.size();
+    jit_span_count_ = std::min(jit_span_count_ + 1U, jit_spans_.size());
     have_last_fetch_ = true;
     last_fetch_end_ = res.last_fetch_end;
     return res;

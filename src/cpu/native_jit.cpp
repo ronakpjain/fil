@@ -533,8 +533,11 @@ NativeRunResult NativeJit::execute(
     result.reason = static_cast<NativeExitReason>(ctx.exit_reason);
     result.instructions = ctx.retired_instructions;
     result.cycles = ctx.retired_cycles;
+    result.entry_pc = entry_pc;
+    result.next_pc = ctx.next_pc;
     result.last_instr_addr = ctx.last_instr_addr;
     result.last_fetch_end = ctx.last_fetch_end;
+    result.folded_idle = entered_idle && ctx.retired_instructions > 0U && ctx.next_pc == entry_pc;
     result.retired_any = ctx.retired_instructions > 0U;
     return result;
 }

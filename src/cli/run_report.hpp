@@ -9,6 +9,7 @@
 #include <vector>
 
 namespace fil::cpu {
+struct JitSpan;
 struct JitStats;
 }
 
@@ -97,5 +98,9 @@ std::vector<ReportLine> jitReportLines(const cpu::JitStats& stats, const ReportS
  * @param style ANSI policy for the report.
  */
 std::vector<ReportLine> profileReportLines(const sim::ProfileSummary& summary, const elf::ElfImage* image,
+                                           unsigned address_digits, const ReportStyle& style);
+
+/** @brief Formats the most recent native JIT spans (entry/exit, counts, exit reason). */
+std::vector<ReportLine> jitSpanReportLines(std::span<const cpu::JitSpan> spans, std::size_t max_count,
                                            unsigned address_digits, const ReportStyle& style);
 } // namespace fil::cli::detail

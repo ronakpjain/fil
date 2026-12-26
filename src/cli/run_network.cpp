@@ -277,6 +277,10 @@ std::vector<ExpectationRow> buildExpectationRows(
             const auto lines = profileReportLines(instance->profileSummary(run.profile_top), &instance->image(), 8U, style);
             printReportLines(out, 4U, lines, style);
         }
+        if (run.show_jit_spans && instance != nullptr) {
+            const auto spans = instance->recentJitSpans();
+            printReportLines(out, 4U, jitSpanReportLines(spans, run.jit_span_limit, 8U, style), style);
+        }
     }
  if (run.trace_path && !writeRunTrace(*run.trace_path, world->trace(), err)) {
         return ExitCode::runtime_error;
