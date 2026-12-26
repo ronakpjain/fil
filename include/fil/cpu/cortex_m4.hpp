@@ -4,6 +4,7 @@
  *  @brief Cortex-M4 architectural state and Thumb execution API.
  */
 
+#include "fil/cpu/cpu_profiles.hpp"
 #include "fil/cpu/instruction.hpp"
 #include "fil/cpu/jit_stats.hpp"
 #include "fil/cpu/native_jit.hpp"
@@ -176,7 +177,10 @@ public:
     void captureDiagnostic(DiagnosticSnapshot& diagnostic) const;
 
     /** @brief Provides FPCCR (ASPEN) reads and fault-status writes. */
-    void setSystemControl(cortexm::SystemControl* system) noexcept { system_ = system; }
+    void setSystemControl(cortexm::SystemControl* system) noexcept;
+    /** @brief Selects the Cortex-M profile reported to firmware (default Cortex-M4). */
+    void setProfile(cpu::MProfile profile) noexcept;
+    [[nodiscard]] cpu::MProfile profile() const noexcept { return profile_; }
 
     /** @brief Accesses the unified native JIT compiler owned by this core. */
     [[nodiscard]] NativeJit& nativeJit() noexcept { return native_jit_; }
@@ -197,6 +201,7 @@ private:
 
     mem::MemoryBus& memory_;
     cortexm::SystemControl* system_{nullptr};
+    cpu::MProfile profile_{cpu::MProfile::m4};
     CpuState state_{};
     DiagnosticSnapshot last_diagnostic_{};
     NativeJit native_jit_;

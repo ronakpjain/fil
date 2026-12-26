@@ -4,6 +4,7 @@
  *  @brief Cortex-M4 SysTick, NVIC, SCB, DWT, and CoreDebug MMIO model.
  */
 
+#include "fil/cpu/cpu_profiles.hpp"
 #include "fil/mem/memory_bus.hpp"
 
 #include <array>
@@ -43,6 +44,9 @@ public:
 
     /** @brief Restores all registers and pending/active state to reset values. */
     void reset(std::uint32_t vector_base);
+    /** @brief Selects the Cortex-M profile used for CPUID and profile-specific registers. */
+    void setProfile(cpu::MProfile profile) noexcept { profile_ = profile; }
+    [[nodiscard]] cpu::MProfile profile() const noexcept { return profile_; }
     void attachItm(debug::ItmStimulusPorts& ports) noexcept { itm_ports_ = &ports; }
 
     /** @brief Advances SysTick and DWT by a deterministic number of CPU cycles. */
@@ -310,5 +314,19 @@ private:
     bool systick_pending_{false};
     bool external_pending_enabled_{false};
     bool reset_requested_{false};
+    cpu::MProfile profile_{cpu::MProfile::m4};
+    std::uint32_t csselr_{0};
+    std::array<std::uint32_t, 3> m33_rbar_{};
+    std::array<std::uint32_t, 3> m33_rlar_{};
+    std::uint32_t m33_mpu_ctrl_{0};
+    std::uint32_t m33_mpu_rnr_{0};
+    std::uint32_t m33_mpu_rbar_{0};
+    std::uint32_t m33_mpu_rlar_{0};
+    std::uint32_t m33_mair0_{0};
+    std::uint32_t m33_mair1_{0};
+    std::uint32_t m33_sau_ctrl_{0};
+    std::uint32_t m33_sau_rnr_{0};
+    std::uint32_t m33_sau_rbar_{0};
+    std::uint32_t m33_sau_rlar_{0};
 };
 } // namespace fil::cortexm

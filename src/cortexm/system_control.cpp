@@ -8,7 +8,6 @@
 namespace fil::cortexm {
 namespace {
 constexpr std::uint32_t system_base = 0xe0000000U;
-constexpr std::uint32_t cpuid_value = 0x410fc241U;
 
 template <std::size_t N>
 std::uint32_t readPriorityWord(const std::array<std::uint8_t, N>& arr, const std::size_t off) noexcept {
@@ -47,6 +46,10 @@ void SystemControl::reset(const std::uint32_t vector_base) {
     dwt_cyccnt_ = 0U;
     active_exception_ = 0U;
     nmi_pending_ = pendsv_pending_ = systick_pending_ = external_pending_enabled_ = reset_requested_ = false;
+    csselr_ = m33_mpu_ctrl_ = m33_mpu_rnr_ = m33_mpu_rbar_ = m33_mpu_rlar_ = 0U;
+    m33_rbar_.fill(0); m33_rlar_.fill(0);
+    m33_mair0_ = m33_mair1_ = 0U;
+    m33_sau_ctrl_ = m33_sau_rnr_ = m33_sau_rbar_ = m33_sau_rlar_ = 0U;
 }
 
 void SystemControl::advanceCycles(const std::uint64_t cycles) {
@@ -238,7 +241,7 @@ std::uint32_t SystemControl::readWord(const std::uint32_t off) {
     case 0xe014U: return systick_load_;
     case 0xe018U: return systick_value_;
     case 0xe01cU: return 0x3e8U;
-    case 0xed00U: return cpuid_value;
+    case 0xed00U: return cpu::mcuProfile(profile_).cpuid;
     case 0xed04U: {
         std::uint32_t v = active_exception_;
         if (nmi_pending_) v |= 1U << 31U;
@@ -271,6 +274,34 @@ std::uint32_t SystemControl::readWord(const std::uint32_t off) {
     case 0xef34U: return fpccr_;
     case 0xef38U: return fpcar_;
     case 0xef3cU: return fpdcsr_;
+    case 0xed78U: // CLIDR: Cortex-M7 has separate L1 instruction and data caches.
+        return profile_ == cpu::MProfile::m7 ? 0x00000003U : 0U;
+    case 0xed7cU: // CTR: 64-byte instruction and data cache lines.
+        return profile_ == cpu::MProfile::m7 ? 0x80004004U : 0U;
+    case 0xed80U: { // CCSIDR: 32 KiB, 4-way, 64-byte-line L1 cache selected by CSSELR.
+        if (profile_ != cpu::MProfile::m7 || (csselr_ & ~1U) != 0U) return 0U;
+        return (127U << 13U) | (3U << 3U) | 3U;
+    }
+    case 0xed84U: return profile_ == cpu::MProfile::m7 ? csselr_ : 0U;
+    // ARMv8-M Mainline MPU and SAU register blocks (Cortex-M33).
+    case 0xed90U: return profile_ == cpu::MProfile::m33 ? 0x00001000U : 0U; // 16 unified regions.
+    case 0xed94U: return profile_ == cpu::MProfile::m33 ? m33_mpu_ctrl_ : 0U;
+    case 0xed98U: return profile_ == cpu::MProfile::m33 ? m33_mpu_rnr_ : 0U;
+    case 0xed9cU: return profile_ == cpu::MProfile::m33 ? m33_mpu_rbar_ : 0U;
+    case 0xeda0U: return profile_ == cpu::MProfile::m33 ? m33_mpu_rlar_ : 0U;
+    case 0xeda4U: return profile_ == cpu::MProfile::m33 ? m33_rbar_[0] : 0U;
+    case 0xeda8U: return profile_ == cpu::MProfile::m33 ? m33_rlar_[0] : 0U;
+    case 0xedacU: return profile_ == cpu::MProfile::m33 ? m33_rbar_[1] : 0U;
+    case 0xedb0U: return profile_ == cpu::MProfile::m33 ? m33_rlar_[1] : 0U;
+    case 0xedb4U: return profile_ == cpu::MProfile::m33 ? m33_rbar_[2] : 0U;
+    case 0xedb8U: return profile_ == cpu::MProfile::m33 ? m33_rlar_[2] : 0U;
+    case 0xedc0U: return profile_ == cpu::MProfile::m33 ? m33_mair0_ : 0U;
+    case 0xedc4U: return profile_ == cpu::MProfile::m33 ? m33_mair1_ : 0U;
+    case 0xedd0U: return profile_ == cpu::MProfile::m33 ? 0x00000008U : 0U; // 8 SAU regions.
+    case 0xedd4U: return profile_ == cpu::MProfile::m33 ? m33_sau_ctrl_ : 0U;
+    case 0xedd8U: return profile_ == cpu::MProfile::m33 ? m33_sau_rnr_ : 0U;
+    case 0xeddcU: return profile_ == cpu::MProfile::m33 ? m33_sau_rbar_ : 0U;
+    case 0xede0U: return profile_ == cpu::MProfile::m33 ? m33_sau_rlar_ : 0U;
     default: return 0U;
     }
 }
@@ -325,6 +356,57 @@ void SystemControl::writeWord(const std::uint32_t off, const std::uint32_t val, 
     case 0xef34U: fpccr_ = (merge(fpccr_) & fpccr_writable_mask) | (fpccr_ & (fpccr_lspact | fpccr_thread)); break;
     case 0xef38U: fpcar_ = merge(fpcar_) & ~7U; break;
     case 0xef3cU: fpdcsr_ = merge(fpdcsr_); break;
+    case 0xed84U:
+        if (profile_ == cpu::MProfile::m7) csselr_ = merge(csselr_) & 0xfU;
+        break;
+    case 0xed94U:
+        if (profile_ == cpu::MProfile::m33) m33_mpu_ctrl_ = merge(m33_mpu_ctrl_) & 7U;
+        break;
+    case 0xed98U:
+        if (profile_ == cpu::MProfile::m33) m33_mpu_rnr_ = merge(m33_mpu_rnr_) & 0xffU;
+        break;
+    case 0xed9cU:
+        if (profile_ == cpu::MProfile::m33) m33_mpu_rbar_ = merge(m33_mpu_rbar_);
+        break;
+    case 0xeda0U:
+        if (profile_ == cpu::MProfile::m33) m33_mpu_rlar_ = merge(m33_mpu_rlar_) & ~3U;
+        break;
+    case 0xeda4U:
+        if (profile_ == cpu::MProfile::m33) m33_rbar_[0] = merge(m33_rbar_[0]);
+        break;
+    case 0xeda8U:
+        if (profile_ == cpu::MProfile::m33) m33_rlar_[0] = merge(m33_rlar_[0]) & ~3U;
+        break;
+    case 0xedacU:
+        if (profile_ == cpu::MProfile::m33) m33_rbar_[1] = merge(m33_rbar_[1]);
+        break;
+    case 0xedb0U:
+        if (profile_ == cpu::MProfile::m33) m33_rlar_[1] = merge(m33_rlar_[1]) & ~3U;
+        break;
+    case 0xedb4U:
+        if (profile_ == cpu::MProfile::m33) m33_rbar_[2] = merge(m33_rbar_[2]);
+        break;
+    case 0xedb8U:
+        if (profile_ == cpu::MProfile::m33) m33_rlar_[2] = merge(m33_rlar_[2]) & ~3U;
+        break;
+    case 0xedc0U:
+        if (profile_ == cpu::MProfile::m33) m33_mair0_ = merge(m33_mair0_);
+        break;
+    case 0xedc4U:
+        if (profile_ == cpu::MProfile::m33) m33_mair1_ = merge(m33_mair1_);
+        break;
+    case 0xedd4U:
+        if (profile_ == cpu::MProfile::m33) m33_sau_ctrl_ = merge(m33_sau_ctrl_) & 3U;
+        break;
+    case 0xedd8U:
+        if (profile_ == cpu::MProfile::m33) m33_sau_rnr_ = merge(m33_sau_rnr_) & 0xffU;
+        break;
+    case 0xeddcU:
+        if (profile_ == cpu::MProfile::m33) m33_sau_rbar_ = merge(m33_sau_rbar_);
+        break;
+    case 0xede0U:
+        if (profile_ == cpu::MProfile::m33) m33_sau_rlar_ = merge(m33_sau_rlar_) & ~3U;
+        break;
     default: break;
     }
 }

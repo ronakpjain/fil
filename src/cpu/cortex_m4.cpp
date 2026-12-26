@@ -106,6 +106,16 @@ bool RunResult::succeeded() const noexcept {
 CortexM4::CortexM4(mem::MemoryBus& memory) : memory_(memory) {}
 CortexM4::~CortexM4() = default;
 
+void CortexM4::setSystemControl(cortexm::SystemControl* system) noexcept {
+    system_ = system;
+    if (system_) system_->setProfile(profile_);
+}
+
+void CortexM4::setProfile(const cpu::MProfile profile) noexcept {
+    profile_ = profile;
+    if (system_) system_->setProfile(profile);
+}
+
 bool CortexM4::reset(const elf::ElfImage& image) noexcept { native_jit_.invalidate(); return state_.reset(image); }
 
 JitStats CortexM4::jitStats() const noexcept {
