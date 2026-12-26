@@ -6,20 +6,82 @@
 #include "run_report.hpp"
 
 #include <algorithm>
+#include <cerrno>
 #include <fstream>
 #include <iomanip>
+#include <poll.h>
+#include <unistd.h>
 
 namespace fil::cli::detail {
+namespace {
+// Sample host input at 1 ms guest-time boundaries. Wait for the Linux tty
+// driver to open the port, so early console setup cannot discard piped input.
+class SerialInput {
+public:
+    explicit SerialInput(sim::Aarch64Board& board)
+        : board_(board) {}
+    bool open(std::string_view path) {
+        if (path != "-") {
+            file_.open(std::string(path), std::ios::binary);
+            if (!file_) return false;
+        }
+        schedule();
+        return true;
+    }
+    bool failed() const { return failed_; }
+
+private:
+    void schedule() {
+        static_cast<void>(board_.events.scheduleAfter(1'000'000, [this] { pump(); }));
+    }
+
+    void pump() {
+        auto& uart = board_.cpu.devices;
+        while (uart.listening() && uart.canReceive()) {
+            std::uint8_t byte{};
+            if (file_.is_open()) {
+                const int ch = file_.get();
+                if (ch == EOF) {
+                    failed_ = file_.bad();
+                    return;
+                }
+                byte = static_cast<std::uint8_t>(ch);
+            } else {
+                pollfd input{STDIN_FILENO, POLLIN, 0};
+                const int ready = ::poll(&input, 1, 0);
+                if (!ready || (ready < 0 && errno == EINTR)) break;
+                if (ready < 0 || (input.revents & (POLLERR | POLLNVAL))) {
+                    failed_ = true;
+                    return;
+                }
+                const auto count = ::read(STDIN_FILENO, &byte, 1);
+                if (count < 0 && (errno == EINTR || errno == EAGAIN)) break;
+                if (count <= 0) {
+                    failed_ = count < 0;
+                    return;
+                }
+            }
+            uart.receive(byte);
+        }
+        schedule();
+    }
+
+    sim::Aarch64Board& board_;
+    std::ifstream file_;
+    bool failed_{};
+};
+} // namespace
+
 ExitCode linuxCommand(std::span<const std::string_view> args, std::ostream& out, std::ostream& err) {
     if (args.size() == 1 || args[1] == "--help" || args[1] == "-h") {
         (args.size() == 1 ? err : out)
             << "Usage: fil linux <Image> [--cpu cortex-a53|cortex-a57|cortex-a72] [--memory MiB]\n"
             << "  [--initrd FILE] [--append CMDLINE] [--instruction-budget N] [--stop-address PC]\n"
-            << "  [--duration D] [--no-jit] [--jit-stats] [--trace FILE] [--trace-instr]\n"
+            << "  [--serial-in FILE|-] [--duration D] [--no-jit] [--jit-stats] [--trace FILE] [--trace-instr]\n"
             << "Defaults: Cortex-A53, 512 MiB, unlimited instructions. Serial output goes to stdout.\n";
         return args.size() == 1 ? ExitCode::usage_error : ExitCode::success;
     }
-    std::string_view cpu = "cortex-a53", initrd;
+    std::string_view cpu = "cortex-a53", initrd, serial;
     std::string_view bootargs = "earlycon=pl011,0x9000000 console=ttyAMA0 nokaslr";
     std::uint64_t mib = 512;
     RunArguments run;
@@ -45,6 +107,8 @@ ExitCode linuxCommand(std::span<const std::string_view> args, std::ostream& out,
             cpu = value.value();
         } else if (opt == "--initrd") {
             initrd = value.value();
+        } else if (opt == "--serial-in") {
+            serial = value.value();
         } else if (opt == "--append") {
             bootargs = value.value();
         } else if (opt == "--memory" || opt == "--stop-address") {
@@ -89,13 +153,18 @@ ExitCode linuxCommand(std::span<const std::string_view> args, std::ostream& out,
     }
     std::copy(dt.begin(), dt.end(), ram.data() + (layout.dtb - arm::ram_base));
     sim::Aarch64Board board(ram);
+    SerialInput input(board);
+    if (!serial.empty() && !input.open(serial)) {
+        err << "fil: cannot open serial input " << serial << '\n';
+        return ExitCode::runtime_error;
+    }
     auto& machine = board.cpu;
     machine.regs.pc = layout.entry;
     machine.regs.x[0] = layout.dtb;
     machine.system.part = part;
     machine.devices.output = [&](char ch) {
         out.put(ch);
-        if (ch == '\n') { out.flush(); }
+        if (ch == '\n' || serial == "-") { out.flush(); }
     };
     options.max_instructions = run.instruction_budget.value_or(0);
     if (!options.max_instructions) { options.max_instructions = std::numeric_limits<std::uint64_t>::max(); }
@@ -113,6 +182,10 @@ ExitCode linuxCommand(std::span<const std::string_view> args, std::ostream& out,
     board.trace.setObserver(
         [&](const sim::TraceRecord& rec) { sim::TraceRecorder::writeJsonLine(run.trace_path ? log : err, rec); });
     const auto state = board.run(options);
+    if (input.failed()) {
+        err << "fil: serial input failed\n";
+        return ExitCode::runtime_error;
+    }
     if (run.trace_path && !log.flush()) {
         err << "fil: cannot write trace file\n";
         return ExitCode::runtime_error;

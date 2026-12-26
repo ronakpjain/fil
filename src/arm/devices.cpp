@@ -11,6 +11,9 @@ constexpr unsigned uart_irq_id = 33;
 constexpr std::uint32_t uart_rx_empty = 1U << 4U;
 constexpr std::uint32_t uart_tx_empty = 1U << 7U;
 constexpr std::uint32_t uart_tx_interrupt = 1U << 5U;
+constexpr std::uint32_t uart_rx_interrupt = 1U << 4U;
+constexpr std::uint32_t uart_timeout_interrupt = 1U << 6U;
+constexpr unsigned uart_timeout_ticks = 32;
 
 constexpr std::uint32_t interrupt_bit(const unsigned id) { return 1U << (id & 31U); }
 
@@ -18,7 +21,39 @@ constexpr std::uint32_t interrupt_bit(const unsigned id) { return 1U << (id & 31
 
 Devices::Devices() { std::fill_n(targets_, 64, std::uint8_t{1}); }
 
-bool Devices::uart_irq() const { return (uart_interrupt_mask_ & uart_tx_interrupt) != 0; }
+bool Devices::canReceive() const { return uart_rx_size_ < 16; }
+
+bool Devices::listening() const {
+    return (uart_control_ & 0x201U) == 0x201U && (uart_interrupt_mask_ & (uart_rx_interrupt | uart_timeout_interrupt));
+}
+
+bool Devices::receive(const std::uint8_t byte) {
+    if (!canReceive()) return false;
+    uart_rx_fifo_[(uart_rx_head_ + uart_rx_size_) % 16] = byte;
+    ++uart_rx_size_;
+    uart_timeout_ = counter_ + uart_timeout_ticks;
+    return true;
+}
+
+void Devices::setSpi(const unsigned spi, const bool asserted) {
+    if (spi >= 32) return;
+    const auto bit = interrupt_bit(spi);
+    if (asserted)
+        spi_levels_ |= bit;
+    else
+        spi_levels_ &= ~bit;
+}
+
+std::uint32_t Devices::uart_raw_interrupts() const {
+    std::uint32_t raw = uart_tx_interrupt;
+    const unsigned thresholds[]{2, 4, 8, 12, 14, 14, 14, 14};
+    const auto level = (uart_fifo_level_ >> 3U) & 7U;
+    if (uart_rx_size_ >= thresholds[level]) raw |= uart_rx_interrupt;
+    if (uart_timeout_ && counter_ >= uart_timeout_) raw |= uart_timeout_interrupt;
+    return raw;
+}
+
+bool Devices::uart_irq() const { return (uart_raw_interrupts() & uart_interrupt_mask_) != 0; }
 
 bool Devices::level_irq(const unsigned id) const {
     if (id == physical_timer_irq)
@@ -27,28 +62,38 @@ bool Devices::level_irq(const unsigned id) const {
         const auto virtual_counter = static_cast<std::uint64_t>(static_cast<std::int64_t>(counter_) + virtual_offset_);
         return (virtual_control_ & 1U) && !(virtual_control_ & 2U) && virtual_counter >= virtual_compare_;
     }
-    return id == uart_irq_id && uart_irq();
+    if (id == uart_irq_id) return uart_irq();
+    if (id >= 32 && id < 64) return (spi_levels_ & interrupt_bit(id - 32)) != 0;
+    return false;
 }
 
-bool Devices::irq() const {
-    if (!(dist_control_ & 1U) || !(cpu_control_ & 1U)) return false;
-    if (!(pending_[0] & enabled_[0]) && !(pending_[1] & enabled_[1]) && !level_irq(27) && !level_irq(30) && !uart_irq())
-        return false;
+unsigned Devices::highest_pending() const {
+    if (!(dist_control_ & 1U) || !(cpu_control_ & 1U)) return 1023;
+    if (!(pending_[0] & enabled_[0]) && !((pending_[1] | spi_levels_) & enabled_[1]) &&
+        !level_irq(physical_timer_irq) && !level_irq(virtual_timer_irq) && !uart_irq())
+        return 1023;
+    unsigned chosen = 1023;
+    auto best = std::min(priority_mask_, running_priority_);
     for (unsigned id = 0; id < 64; ++id) {
         const unsigned bank = id / 32;
         const bool pending = (pending_[bank] & interrupt_bit(id)) || level_irq(id);
         if (pending && (enabled_[bank] & interrupt_bit(id)) && priorities_[id] < priority_mask_ &&
-            priorities_[id] < running_priority_ && (targets_[id] & 1U))
-            return true;
+            (targets_[id] & 1U) && priorities_[id] < best) {
+            chosen = id;
+            best = priorities_[id];
+        }
     }
-    return false;
+    return chosen;
 }
+
+bool Devices::irq() const { return highest_pending() != 1023; }
 
 void Devices::tick() { ++counter_; }
 
 void Devices::wait() {
     if (irq()) return;
     auto next = std::numeric_limits<std::uint64_t>::max();
+    if ((uart_interrupt_mask_ & uart_timeout_interrupt) && uart_timeout_ > counter_) next = uart_timeout_;
     if ((physical_control_ & 1U) && !(physical_control_ & 2U)) next = std::min(next, physical_compare_);
     if ((virtual_control_ & 1U) && !(virtual_control_ & 2U)) {
         const auto compare = static_cast<std::int64_t>(virtual_compare_) - virtual_offset_;
@@ -220,17 +265,7 @@ bool Devices::access(const std::uint64_t pa, const unsigned bytes, std::uint64_t
         case 0x00c: {
             if (write) return false;
             if (!(dist_control_ & 1U) || !(cpu_control_ & 1U)) return read(1023U);
-            unsigned chosen = 1023;
-            auto best = std::min(priority_mask_, running_priority_);
-            for (unsigned id = 0; id < 64; ++id) {
-                const auto bank = id / 32;
-                if (((pending_[bank] & interrupt_bit(id)) || level_irq(id)) && (enabled_[bank] & interrupt_bit(id)) &&
-                    (targets_[id] & 1U) && priorities_[id] < priority_mask_ && priorities_[id] < running_priority_ &&
-                    (chosen == 1023 || priorities_[id] < best)) {
-                    chosen = id;
-                    best = priorities_[id];
-                }
-            }
+            const auto chosen = highest_pending();
             if (offset == 0x00c && chosen < 64) {
                 const auto bank = chosen / 32;
                 pending_[bank] &= ~interrupt_bit(chosen);
@@ -267,17 +302,28 @@ bool Devices::access(const std::uint64_t pa, const unsigned bytes, std::uint64_t
             if (output) output(static_cast<char>(value));
             return true;
         }
-        return read(0);
-    case 0x018: return write ? false : read(uart_rx_empty | uart_tx_empty);
+        if (uart_rx_size_ == 0) return read(0);
+        value = uart_rx_fifo_[uart_rx_head_];
+        uart_rx_head_ = (uart_rx_head_ + 1) % 16;
+        --uart_rx_size_;
+        uart_timeout_ = uart_rx_size_ == 0 ? 0 : counter_ + uart_timeout_ticks;
+        return true;
+    case 0x018:
+        return !write && read((uart_rx_size_ == 0 ? uart_rx_empty : 0U) | uart_tx_empty | (canReceive() ? 0U : 0x40U));
     case 0x024: return write ? regwrite(uart_integer_baud_) : read(uart_integer_baud_);
     case 0x028: return write ? regwrite(uart_fractional_baud_) : read(uart_fractional_baud_);
     case 0x02c: return write ? regwrite(uart_line_control_) : read(uart_line_control_);
     case 0x030: return write ? regwrite(uart_control_) : read(uart_control_);
     case 0x034: return write ? regwrite(uart_fifo_level_) : read(uart_fifo_level_);
     case 0x038: return write ? regwrite(uart_interrupt_mask_) : read(uart_interrupt_mask_);
-    case 0x03c: return write ? false : read(uart_irq() ? uart_tx_interrupt : 0U);
-    case 0x040: return write ? false : read(uart_irq() ? uart_tx_interrupt : 0U);
-    case 0x044: return true;
+    case 0x03c: return write ? false : read(uart_raw_interrupts());
+    case 0x040: return write ? false : read(uart_raw_interrupts() & uart_interrupt_mask_);
+    case 0x044:
+        if (write) {
+            if (value & uart_timeout_interrupt) uart_timeout_ = 0;
+            return true;
+        }
+        return read(0);
     default: return write ? true : read(0);
     }
 }

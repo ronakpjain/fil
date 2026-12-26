@@ -76,6 +76,62 @@ TEST(ArmDevicesTest, Pl011TransmitInterruptRoutesThroughSpiOne) {
     EXPECT_EQ(value, 33U);
 }
 
+TEST(ArmDevicesTest, Pl011ReceiveFifoAndInterruptStatus) {
+    fil::arm::Devices devices;
+    EXPECT_TRUE(devices.canReceive());
+    for (std::uint8_t byte = 0; byte < 16; ++byte) EXPECT_TRUE(devices.receive(byte));
+    EXPECT_FALSE(devices.canReceive());
+    EXPECT_FALSE(devices.receive(16));
+    std::uint64_t value = 0;
+    ASSERT_TRUE(devices.access(0x09000018, 4, value, false));
+    EXPECT_EQ(value, 0xc0U); // RXFF and TXFE
+    ASSERT_TRUE(devices.access(0x0900003c, 4, value, false));
+    EXPECT_EQ(value, 0x30U); // RX threshold and always-ready TX.
+    value = 1U << 4U;
+    ASSERT_TRUE(devices.access(0x09000038, 4, value, true));
+    ASSERT_TRUE(devices.access(0x09000040, 4, value, false));
+    EXPECT_EQ(value, 1U << 4U);
+    value = 0;
+    ASSERT_TRUE(devices.access(0x09000000, 4, value, false));
+    EXPECT_EQ(value, 0U);
+    EXPECT_TRUE(devices.canReceive());
+    ASSERT_TRUE(devices.access(0x09000018, 4, value, false));
+    EXPECT_EQ(value, 0x80U);
+}
+
+TEST(ArmDevicesTest, Pl011ReceiveTimeoutAndClear) {
+    fil::arm::Devices devices;
+    ASSERT_TRUE(devices.receive(0x5a));
+    std::uint64_t value = 1U << 6U;
+    ASSERT_TRUE(devices.access(0x09000038, 4, value, true));
+    for (unsigned tick = 0; tick < 32; ++tick) devices.tick();
+    ASSERT_TRUE(devices.access(0x09000040, 4, value, false));
+    EXPECT_EQ(value, 1U << 6U);
+    value = 1U << 6U;
+    ASSERT_TRUE(devices.access(0x09000044, 4, value, true));
+    ASSERT_TRUE(devices.access(0x09000040, 4, value, false));
+    EXPECT_EQ(value, 0U);
+}
+
+TEST(ArmDevicesTest, GicSpiLevelReraisesAfterEoiUntilDeasserted) {
+    fil::arm::Devices devices;
+    std::uint64_t value = 1;
+    ASSERT_TRUE(devices.access(0x08000000, 4, value, true));
+    ASSERT_TRUE(devices.access(0x08010000, 4, value, true));
+    value = 1U << 16U;
+    ASSERT_TRUE(devices.access(0x08000104, 4, value, true)); // SPI 16 is ID 48.
+    devices.setSpi(16, true);
+    EXPECT_TRUE(devices.irq());
+    value = 0;
+    ASSERT_TRUE(devices.access(0x0801000c, 4, value, false));
+    EXPECT_EQ(value, 48U);
+    value = 48;
+    ASSERT_TRUE(devices.access(0x08010010, 4, value, true));
+    EXPECT_TRUE(devices.irq());
+    devices.setSpi(16, false);
+    EXPECT_FALSE(devices.irq());
+}
+
 TEST(ArmDevicesTest, PhysicalAndVirtualTimersUseRawSystemRegisterInstructions) {
     fil::arm::Devices devices;
     std::uint64_t value = 0;

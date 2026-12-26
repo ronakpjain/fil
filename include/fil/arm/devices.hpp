@@ -19,12 +19,18 @@ struct Devices {
     bool irq() const;
     void tick();
     void wait();
+    bool receive(std::uint8_t byte);
+    bool canReceive() const;
+    bool listening() const;
+    void setSpi(unsigned spi, bool asserted);
     std::uint64_t ticks() const { return counter_; }
     std::uint64_t wait_limit{~std::uint64_t{0}};
 
 private:
     bool uart_irq() const;
     bool level_irq(unsigned id) const;
+    unsigned highest_pending() const;
+    std::uint32_t uart_raw_interrupts() const;
 
     std::uint64_t counter_{};
     std::uint64_t physical_compare_{};
@@ -49,6 +55,11 @@ private:
     std::uint32_t uart_fifo_level_{};
     std::uint32_t uart_integer_baud_{};
     std::uint32_t uart_fractional_baud_{};
+    std::uint8_t uart_rx_fifo_[16]{};
+    unsigned uart_rx_head_{};
+    unsigned uart_rx_size_{};
+    std::uint64_t uart_timeout_{};
+    std::uint32_t spi_levels_{};
 };
 
 } // namespace fil::arm
