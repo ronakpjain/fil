@@ -198,22 +198,26 @@ MachineStop HeterogeneousMachine::step() {
 
 MachineRunResult HeterogeneousMachine::run(const std::uint64_t instruction_budget) {
     MachineRunResult result;
-    result.core_instructions.resize(impl_->slots.size(), 0U);
-    std::uint64_t total = 0;
-    const auto collect = [&] { result.instructions = instructions(); };
-    while (total < instruction_budget) {
+    const auto refresh = [&] {
+        result.instructions = 0;
+        result.core_instructions.resize(impl_->slots.size());
+        for (std::size_t i = 0; i < impl_->slots.size(); ++i) {
+            result.core_instructions[i] = impl_->slots[i].instructions;
+            result.instructions += impl_->slots[i].instructions;
+        }
+    };
+    std::uint64_t retired = 0;
+    while (retired < instruction_budget) {
         bool ran = false;
-        for (std::size_t i = 0; i < impl_->slots.size() && total < instruction_budget; ++i) {
+        for (std::size_t i = 0; i < impl_->slots.size() && retired < instruction_budget; ++i) {
             auto& slot = impl_->slots[i];
             if (slot.state != CoreSlot::State::running) continue;
             ran = true;
+            const auto before = slot.instructions;
             const auto state = slot.step();
-            total = instructions();
+            retired += slot.instructions - before;
             if (state == CoreSlot::State::fault) {
-                result.instructions = total;
-                for (std::size_t j = 0; j < impl_->slots.size(); ++j) {
-                    result.core_instructions[j] = impl_->slots[j].instructions;
-                }
+                refresh();
                 result.reason = MachineStop::fault;
                 result.faulting_core = i;
                 result.fault_message = slot.fault_message;
@@ -221,18 +225,12 @@ MachineRunResult HeterogeneousMachine::run(const std::uint64_t instruction_budge
             }
         }
         if (!ran) {
-            collect();
+            refresh();
             result.reason = MachineStop::all_cores_stopped;
-            for (std::size_t j = 0; j < impl_->slots.size(); ++j) {
-                result.core_instructions[j] = impl_->slots[j].instructions;
-            }
             return result;
         }
     }
-    result.instructions = total;
-    for (std::size_t j = 0; j < impl_->slots.size(); ++j) {
-        result.core_instructions[j] = impl_->slots[j].instructions;
-    }
+    refresh();
     result.reason = MachineStop::instruction_budget;
     return result;
 }

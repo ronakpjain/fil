@@ -1,10 +1,12 @@
 #include "fil/common/little_endian.hpp"
+#include "fil/config/config.hpp"
 #include "fil/soc/heterogeneous_machine.hpp"
 
 #include <gtest/gtest.h>
 
 #include <array>
 #include <cstdint>
+#include <filesystem>
 #include <stdexcept>
 #include <vector>
 
@@ -96,6 +98,21 @@ TEST(HeterogeneousMachineTest, StopsWhenEveryCoreStops) {
     EXPECT_EQ(result.reason, MachineStop::all_cores_stopped);
     EXPECT_TRUE(machine.coreStopped(0U));
     EXPECT_TRUE(machine.coreStopped(1U));
+}
+
+TEST(HeterogeneousMachineTest, BuildsImx93MachineFromCommittedConfigTopology) {
+    const auto mcu = config::loadMcuConfig(std::filesystem::path(FIL_SOURCE_DIR) / "configs/mcus/nxp_imx93.json");
+    ASSERT_TRUE(mcu) << (mcu ? "" : mcu.error().message);
+    std::vector<std::uint8_t> ram(8192U, 0U);
+    HeterogeneousMachine machine(ram, mcu.value().cpus);
+    ASSERT_EQ(machine.coreCount(), 3U);
+    EXPECT_EQ(machine.topology(0).name, "a55_0");
+    EXPECT_EQ(machine.topology(1).name, "a55_1");
+    EXPECT_EQ(machine.topology(2).name, "m33");
+    ASSERT_NE(machine.cortexM(2), nullptr);
+    EXPECT_EQ(machine.cortexM(2)->profile(), cpu::MProfile::m33);
+    EXPECT_EQ(machine.systemControl(2)->profile(), cpu::MProfile::m33);
+    EXPECT_EQ(machine.memory().data(), ram.data());
 }
 
 TEST(HeterogeneousMachineTest, RejectsInvalidTopologies) {
