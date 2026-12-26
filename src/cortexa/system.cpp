@@ -35,7 +35,7 @@ bool System::reg(Registers& r, uint32_t insn) {
     };
     // Keys are the architectural op0:op1:CRn:CRm:op2 fields in bits 20:5.
     switch (key) {
-    case 0xc000: return constant(0x410f0004 | (part << 4));
+    case 0xc000: return constant(cpu::aProfile(profile).midr);
     case 0xc005: return constant(0x80000000);
     case 0xc020: return constant(0x11); // AArch64 EL0 and EL1
     case 0xc028: return constant(6); // Debug architecture v8
@@ -44,12 +44,13 @@ bool System::reg(Registers& r, uint32_t insn) {
     case 0xd807: return constant(4); // DC ZVA: 64 bytes
     case 0xc801: return constant(0x02000023);
     case 0xc800: {
+        const auto& info = cpu::aProfile(profile);
         const unsigned level = csselr >> 1;
         if (level > 1) { return constant(0); }
         const bool icache = csselr & 1;
-        const unsigned ways = level ? (part == 0xd03 ? 8U : 16U) : icache ? (part == 0xd03 ? 2U : 3U) : 4U;
-        const unsigned sets = level ? (part == 0xd07 ? 2048U : 1024U) : icache ? 256U : 128U;
-        return constant(((ways - 1) << 3) | ((sets - 1) << 13) | 2);
+        const unsigned ways = level ? info.l2_ways : icache ? info.l1_icache_ways : info.l1_dcache_ways;
+        const unsigned sets = level ? info.l2_sets : icache ? info.l1_icache_sets : info.l1_dcache_sets;
+        return constant(((ways - 1U) << 3U) | ((sets - 1U) << 13U) | 2U);
     }
     case 0xd000:
         if (!read) {

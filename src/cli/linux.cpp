@@ -3,6 +3,7 @@
 #include "fil/cortexa/fdt.hpp"
 #include "fil/cortexa/image.hpp"
 #include "fil/cortexa/virtio_block.hpp"
+#include "fil/cpu/cpu_profiles.hpp"
 #include "fil/sim/cortex_a53_board.hpp"
 #include "run_report.hpp"
 
@@ -76,7 +77,8 @@ private:
 ExitCode linuxCommand(std::span<const std::string_view> args, std::ostream& out, std::ostream& err) {
     if (args.size() == 1 || args[1] == "--help" || args[1] == "-h") {
         (args.size() == 1 ? err : out)
-            << "Usage: fil linux <Image> [--cpu cortex-a53|cortex-a57|cortex-a72] [--memory MiB]\n"
+            << "Usage: fil linux <Image> [--cpu cortex-a35|cortex-a53|cortex-a55|cortex-a57|cortex-a72|cortex-a76]"
+               " [--memory MiB]\n"
             << "  [--initrd FILE] [--disk RAW] [--append CMDLINE] [--instruction-budget N] [--stop-address PC]\n"
             << "  [--serial-in FILE|-] [--duration D] [--no-jit] [--jit-stats] [--trace FILE] [--trace-instr]\n"
             << "Defaults: Cortex-A53, 512 MiB, unlimited instructions. Serial output goes to stdout.\n";
@@ -130,11 +132,12 @@ ExitCode linuxCommand(std::span<const std::string_view> args, std::ostream& out,
             return ExitCode::usage_error;
         }
     }
-    const unsigned part = cpu == "cortex-a53" ? 0xd03 : cpu == "cortex-a57" ? 0xd07 : cpu == "cortex-a72" ? 0xd08 : 0;
-    if (!part || mib < 64 || mib > 2048 || bootargs.size() >= 2048) {
-        err << "fil: expected cortex-a53/a57/a72, 64..2048 MiB and at most 2047 command line bytes\n";
+    const auto profile = cpu::parseAProfile(cpu);
+    if (!profile || mib < 64 || mib > 2048 || bootargs.size() >= 2048) {
+        err << "fil: expected cortex-a35/a53/a55/a57/a72/a76, 64..2048 MiB and at most 2047 command line bytes\n";
         return ExitCode::usage_error;
     }
+    const auto& info = cpu::aProfile(*profile);
     std::ifstream kernel{std::string(args[1]), std::ios::binary};
     std::ifstream archive;
     if (!initrd.empty()) { archive.open(std::string(initrd), std::ios::binary); }
@@ -168,7 +171,7 @@ ExitCode linuxCommand(std::span<const std::string_view> args, std::ostream& out,
         return ExitCode::runtime_error;
     }
     const auto dt = cortexa::deviceTree(ram.size(), bootargs, layout.initrd_start, layout.initrd_end,
-                                        "arm," + std::string(cpu), disk.is_open());
+                                        info.fdt_compatible, disk.is_open());
     if (dt.empty() || dt.size() > (2U << 20)) {
         err << "fil: invalid device tree\n";
         return ExitCode::runtime_error;
@@ -193,7 +196,7 @@ ExitCode linuxCommand(std::span<const std::string_view> args, std::ostream& out,
     }
     machine.regs.pc = layout.entry;
     machine.regs.x[0] = layout.dtb;
-    machine.system.part = part;
+    machine.system.profile = *profile;
     machine.devices.output = [&](char ch) {
         out.put(ch);
         if (ch == '\n' || serial == "-") { out.flush(); }

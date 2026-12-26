@@ -1,14 +1,19 @@
 #include "fil/cortexa/image.hpp"
 #include "fil/cortexa/registers.hpp"
-#include "fil/cpu/cortex_a53.hpp"
 #include "fil/cli/cli.hpp"
 #include "fil/common/little_endian.hpp"
+#include "fil/cpu/cortex_a53.hpp"
+#include "fil/cpu/cpu_profiles.hpp"
 #include "fil/sim/cortex_a53_board.hpp"
 
 #include <gtest/gtest.h>
 
 #include <array>
+#include <filesystem>
+#include <fstream>
 #include <sstream>
+#include <string>
+#include <unistd.h>
 
 namespace fil::cpu {
 namespace {
@@ -132,6 +137,53 @@ TEST(CortexA53LinuxCommand, RejectsInvalidProfileAndMemoryBeforeOpeningImage) {
     EXPECT_EQ(cli::run(std::array{"linux"sv, "Image"sv, "--cpu"sv, "cortex-m4"sv}, out, err),
               cli::ExitCode::usage_error);
     EXPECT_EQ(cli::run(std::array{"linux"sv, "Image"sv, "--memory"sv, "0"sv}, out, err), cli::ExitCode::usage_error);
+}
+
+TEST(CortexA53LinuxCommand, HelpListsEveryAProfile) {
+    using namespace std::literals;
+    std::ostringstream out, err;
+    EXPECT_EQ(cli::run(std::array{"linux"sv, "--help"sv}, out, err), cli::ExitCode::success);
+    for (const std::string_view name :
+         {"cortex-a35"sv, "cortex-a53"sv, "cortex-a55"sv, "cortex-a57"sv, "cortex-a72"sv, "cortex-a76"sv}) {
+        EXPECT_NE(out.str().find(name), std::string::npos) << name;
+    }
+}
+
+TEST(CortexA53LinuxCommand, RunsAllProfilesAndLabelsTraceWithSelectedName) {
+    using namespace std::literals;
+    const std::filesystem::path path =
+        std::filesystem::temp_directory_path() / ("fil-linux-test-" + std::to_string(::getpid()) + ".img");
+    struct Cleanup {
+        const std::filesystem::path& path;
+        ~Cleanup() {
+            std::error_code ec;
+            std::filesystem::remove(path, ec);
+        }
+    } cleanup{path};
+    std::string image(64, '\0');
+    image[0] = '\x1f'; // nop at kernel entry
+    image[1] = '\x20';
+    image[2] = '\x03';
+    image[3] = '\xd5';
+    image.replace(56, 4, "ARMd");
+    image[18] = 16; // 4 KiB reserved image size
+    {
+        std::ofstream file(path, std::ios::binary | std::ios::trunc);
+        ASSERT_TRUE(file.good());
+        file.write(image.data(), static_cast<std::streamsize>(image.size()));
+    }
+    const std::string path_str = path.string();
+    for (const auto profile : {cpu::AProfile::a35, cpu::AProfile::a53, cpu::AProfile::a55, cpu::AProfile::a57,
+                               cpu::AProfile::a72, cpu::AProfile::a76}) {
+        const auto& info = cpu::aProfile(profile);
+        std::ostringstream out, err;
+        SCOPED_TRACE(info.name);
+        EXPECT_EQ(cli::run(std::array{"linux"sv, std::string_view(path_str), "--cpu"sv, info.name, "--memory"sv, "64"sv,
+                                      "--instruction-budget"sv, "1"sv, "--trace-instr"sv},
+                           out, err),
+                  cli::ExitCode::success);
+        EXPECT_NE(err.str().find("\"source\":\"" + std::string(info.name) + "\""), std::string::npos);
+    }
 }
 
 TEST(CortexA53Board, SharesEventBoundariesFractionalTimeAndTraceFormat) {

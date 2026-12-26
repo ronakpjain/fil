@@ -4,12 +4,13 @@
 
 #include "fil/cortexa/mmu.hpp"
 #include "fil/cortexa/registers.hpp"
+#include "fil/cpu/cpu_profiles.hpp"
 
 namespace fil::cortexa {
 
 struct System {
     Mmu mmu;
-    unsigned part{0xd03};
+    cpu::AProfile profile{cpu::AProfile::a53};
     unsigned csselr{};
     std::array<uint64_t, 4> debug{}; // One breakpoint and one watchpoint register pair.
     uint64_t vbar{}, elr{}, spsr{}, esr{}, far{}, sp0{}, sp1{};

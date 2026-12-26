@@ -1,8 +1,10 @@
 #include "fil/cortexa/fdt.hpp"
+#include "fil/cpu/cpu_profiles.hpp"
 
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <array>
 #include <cstdint>
 #include <string_view>
 #include <vector>
@@ -47,6 +49,21 @@ TEST(CortexAFdtTest, UsesRequestedCpuAndIncludesOptionalInitrdBounds) {
     EXPECT_TRUE(contains(dtb, "linux,initrd-start"));
     EXPECT_TRUE(contains(dtb, "linux,initrd-end"));
     EXPECT_TRUE(contains(dtb, "root=/dev/ram"));
+}
+
+TEST(CortexAFdtTest, ExposesEveryAProfileCompatibleString) {
+    constexpr std::array<fil::cpu::AProfile, 6> profiles{
+        fil::cpu::AProfile::a35, fil::cpu::AProfile::a53, fil::cpu::AProfile::a55,
+        fil::cpu::AProfile::a57, fil::cpu::AProfile::a72, fil::cpu::AProfile::a76,
+    };
+    for (const auto profile : profiles) {
+        const auto& info = fil::cpu::aProfile(profile);
+        const auto dtb = fil::cortexa::deviceTree(0x20000000U, "", 0U, 0U, info.fdt_compatible);
+        SCOPED_TRACE(info.name);
+        ASSERT_FALSE(dtb.empty());
+        EXPECT_TRUE(contains(dtb, info.fdt_compatible));
+        EXPECT_TRUE(contains(dtb, "arm,armv8"));
+    }
 }
 
 TEST(CortexAFdtTest, RejectsInvalidMemoryAndInitrdRanges) {

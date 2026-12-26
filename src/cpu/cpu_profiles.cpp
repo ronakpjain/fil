@@ -14,8 +14,8 @@ constexpr std::array<AProfileInfo, 6> a_profiles{{
     {AProfile::a35, "cortex-a35", "armv8-a", "arm,cortex-a35", 0xd04U, 0x410fd041U, 2, 256, 2, 256, 4, 512},
     {AProfile::a53, "cortex-a53", "armv8-a", "arm,cortex-a53", 0xd03U, 0x410fd034U, 2, 256, 4, 128, 8, 1024},
     {AProfile::a55, "cortex-a55", "armv8.2-a", "arm,cortex-a55", 0xd05U, 0x410fd052U, 2, 256, 2, 256, 4, 512},
-    {AProfile::a57, "cortex-a57", "armv8-a", "arm,cortex-a57", 0xd07U, 0x410fd074U, 3, 256, 2, 256, 16, 2048},
-    {AProfile::a72, "cortex-a72", "armv8-a", "arm,cortex-a72", 0xd08U, 0x410fd084U, 3, 256, 2, 256, 16, 1024},
+    {AProfile::a57, "cortex-a57", "armv8-a", "arm,cortex-a57", 0xd07U, 0x410fd074U, 3, 256, 4, 128, 16, 2048},
+    {AProfile::a72, "cortex-a72", "armv8-a", "arm,cortex-a72", 0xd08U, 0x410fd084U, 3, 256, 4, 128, 16, 1024},
     {AProfile::a76, "cortex-a76", "armv8.2-a", "arm,cortex-a76", 0xd0bU, 0x410fd0b2U, 4, 256, 4, 256, 8, 512},
 }};
 } // namespace
