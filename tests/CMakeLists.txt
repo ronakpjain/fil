@@ -12,7 +12,7 @@ add_executable(fil_tests
     unit/aarch64_system_test.cpp
     unit/aarch64_transfer_test.cpp
     unit/aarch64_virtio_block_test.cpp
-    unit/cortex_a53_core_test.cpp
+    unit/cortex_a53_test.cpp
     unit/alu_test.cpp
     unit/inline_buffer_test.cpp
     unit/adc_clock_test.cpp

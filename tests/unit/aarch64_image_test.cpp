@@ -6,7 +6,7 @@
 
 namespace fil::aarch64 {
 namespace {
-TEST(Aarch64Image, ReservesBssBeforeInitrdAndSeparatesDeviceTree) {
+TEST(Aarch64ImageTest, ReservesBssBeforeInitrdAndSeparatesDeviceTree) {
     std::string image(64, '\0');
     image.replace(56, 4, "ARMd");
     image[10] = 8;
@@ -23,7 +23,7 @@ TEST(Aarch64Image, ReservesBssBeforeInitrdAndSeparatesDeviceTree) {
     EXPECT_EQ(ram[0x180002], 'c');
 }
 
-TEST(Aarch64Image, RejectsBadMagicAndOverflowingReservation) {
+TEST(Aarch64ImageTest, RejectsBadMagicAndOverflowingReservation) {
     std::string image(64, '\0');
     image[18] = 1;
     std::vector<std::uint8_t> ram(4U << 20);

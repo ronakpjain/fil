@@ -1,6 +1,6 @@
 #pragma once
 
-/** @file cortex_a53_core.hpp
+/** @file cortex_a53.hpp
  *  @brief Cortex-A53/A57/A72 architectural state and A64 execution API.
  */
 
@@ -22,9 +22,9 @@ enum class A64Stop {
     unhandled_fault
 };
 
-class CortexA53Core {
+class CortexA53 {
 public:
-    explicit CortexA53Core(std::span<std::uint8_t> memory);
+    explicit CortexA53(std::span<std::uint8_t> memory);
     [[nodiscard]] Result<void> mapPeripheral(std::uint32_t base, mem::MmioDevice& device) {
         return bus.mapMmio(base, 4096, device, std::string(device.name()));
     }

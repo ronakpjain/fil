@@ -286,7 +286,6 @@ add_library(fil_core STATIC
     src/aarch64/system.cpp
     src/aarch64/transfer.cpp
     src/aarch64/virtio_block.cpp
-    src/cpu/cortex_a53_core.cpp
     src/cli/linux.cpp
     src/cli/arguments.cpp
     src/cli/cli.cpp
@@ -303,6 +302,7 @@ add_library(fil_core STATIC
     src/common/error.cpp
     src/common/format.cpp
     src/config/config.cpp
+    src/cpu/cortex_a53.cpp
     src/cpu/cortex_m4.cpp
     src/cpu/decoder.cpp
     src/cpu/execute.cpp

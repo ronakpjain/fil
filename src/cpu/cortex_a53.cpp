@@ -1,4 +1,4 @@
-#include "fil/cpu/cortex_a53_core.hpp"
+#include "fil/cpu/cortex_a53.hpp"
 #include "fil/aarch64/image.hpp"
 #include "fil/common/little_endian.hpp"
 
@@ -68,7 +68,7 @@ bool branch(aarch64::Registers& r, std::uint32_t op) {
 }
 } // namespace
 
-CortexA53Core::CortexA53Core(const std::span<std::uint8_t> memory)
+CortexA53::CortexA53(const std::span<std::uint8_t> memory)
     : gic_dist_bus(devices, Devices::gic_dist_base),
       gic_cpu_bus(devices, Devices::gic_cpu_base),
       uart_bus(devices, Devices::uart_base) {
@@ -81,22 +81,22 @@ CortexA53Core::CortexA53Core(const std::span<std::uint8_t> memory)
     }
 }
 
-mem::MemoryResult<std::uint64_t> CortexA53Core::DeviceBus::read(const std::uint32_t offset, const mem::AccessSize size,
-                                                                const mem::AccessContext& context) {
+mem::MemoryResult<std::uint64_t> CortexA53::DeviceBus::read(const std::uint32_t offset, const mem::AccessSize size,
+                                                            const mem::AccessContext& context) {
     std::uint64_t value = 0;
     if (devices_.access(base_ + offset, mem::byteCount(size), value, false)) return value;
     return deviceFailure(offset, size, context);
 }
 
-mem::MemoryResult<std::uint64_t> CortexA53Core::DeviceBus::write(const std::uint32_t offset, const mem::AccessSize size,
-                                                                 const std::uint64_t value,
-                                                                 const mem::AccessContext& context) {
+mem::MemoryResult<std::uint64_t> CortexA53::DeviceBus::write(const std::uint32_t offset, const mem::AccessSize size,
+                                                             const std::uint64_t value,
+                                                             const mem::AccessContext& context) {
     std::uint64_t written = value;
     if (devices_.access(base_ + offset, mem::byteCount(size), written, true)) return std::uint64_t{0};
     return deviceFailure(offset, size, context);
 }
 
-Translation CortexA53Core::translate(std::uint64_t va, Access kind) {
+Translation CortexA53::translate(std::uint64_t va, Access kind) {
     return system.mmu.translate(va, kind, (regs.pstate & 15) == 0, [this](auto pa, std::uint64_t& value) {
         if (window.size < 8 || pa - window.begin > window.size - 8) return false;
         value = readLittle<std::uint64_t>({window.bytes, window.size}, pa - window.begin);
@@ -104,7 +104,7 @@ Translation CortexA53Core::translate(std::uint64_t va, Access kind) {
     });
 }
 
-void CortexA53Core::abort(std::uint64_t va, Access kind, std::uint32_t fault) {
+void CortexA53::abort(std::uint64_t va, Access kind, std::uint32_t fault) {
     unsigned ec = kind == Access::fetch ? 0x20 : 0x24;
     if (regs.pstate & 15) { ++ec; }
     system.exception(regs, (ec << 26) | (1U << 25) | (kind == Access::write ? 64U : 0U) | fault, va, false);
@@ -112,7 +112,7 @@ void CortexA53Core::abort(std::uint64_t va, Access kind, std::uint32_t fault) {
     aborted = true;
 }
 
-bool CortexA53Core::access(std::uint64_t va, unsigned bytes, std::uint64_t& value, bool write) {
+bool CortexA53::access(std::uint64_t va, unsigned bytes, std::uint64_t& value, bool write) {
     if (aborted) { return false; }
     const auto kind = write ? Access::write : Access::read;
     const auto [pa, fault] = translate(va, kind);
@@ -148,7 +148,7 @@ bool CortexA53Core::access(std::uint64_t va, unsigned bytes, std::uint64_t& valu
     return true;
 }
 
-A64Stop CortexA53Core::step(unsigned limit) {
+A64Stop CortexA53::step(unsigned limit) {
     aborted = false;
     if (!(regs.pstate & 0x80) && devices.irq()) {
         system.exception(regs, 0, 0, true);
@@ -184,7 +184,7 @@ A64Stop CortexA53Core::step(unsigned limit) {
     return status;
 }
 
-A64Stop CortexA53Core::execute() {
+A64Stop CortexA53::execute() {
     const auto op = opcode;
     const auto next = regs.pc + 4;
     if (branch(regs, op)) { return A64Stop::running; }

@@ -1,5 +1,5 @@
 #include "fil/aarch64/image.hpp"
-#include "fil/cpu/cortex_a53_core.hpp"
+#include "fil/cpu/cortex_a53.hpp"
 #include "fil/common/little_endian.hpp"
 
 #include <gtest/gtest.h>
@@ -13,7 +13,7 @@ using aarch64::ram_base;
 
 TEST(Aarch64BusTest, MachineUsesExternalRamForWideTransfers) {
     std::array<std::uint8_t, 4096> ram{};
-    CortexA53Core machine(ram);
+    CortexA53 machine(ram);
     writeLittle(ram, 0, 0xf9000020U); // str x0, [x1]
     writeLittle(ram, 4, 0xf9400022U); // ldr x2, [x1]
     machine.regs.pc = ram_base;
@@ -28,7 +28,7 @@ TEST(Aarch64BusTest, MachineUsesExternalRamForWideTransfers) {
 
 TEST(Aarch64BusTest, MachineRoutesMmioAndRejectsPhysicalAddressesAbove32Bits) {
     std::array<std::uint8_t, 4096> ram{};
-    CortexA53Core machine(ram);
+    CortexA53 machine(ram);
     writeLittle(ram, 0, 0xb9400022U); // ldr w2, [x1]
     machine.regs.pc = ram_base;
     machine.regs.x[1] = Devices::uart_base + 0x18;
