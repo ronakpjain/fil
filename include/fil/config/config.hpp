@@ -5,6 +5,7 @@
  */
 
 #include "fil/common/result.hpp"
+#include "fil/cpu/cpu_profiles.hpp"
 
 #include <cstdint>
 #include <filesystem>
@@ -34,6 +35,7 @@ struct McuConfig {
     std::uint32_t ccm_sram_base{0};                       ///< First core-coupled SRAM address.
     std::uint32_t ccm_sram_size{0};                       ///< Core-coupled SRAM capacity in bytes.
     std::uint32_t hse_hz{8'000'000};                      ///< External high-speed oscillator frequency.
+    cpu::MProfile cpu{cpu::MProfile::m4};                 ///< Selected Cortex-M CPU profile.
 };
 
 /** @brief Default stopping limits for a single emulator run. */

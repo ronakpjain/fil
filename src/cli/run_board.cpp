@@ -23,6 +23,7 @@ ExitCode runBoardCommand(
     const std::span<const std::string_view> args, std::ostream& out, std::ostream& err ) {
     if (args.size() < 2) { err << "fil: run requires a config path\n"; return ExitCode::usage_error; }
     RunArguments run;
+    std::optional<cpu::MProfile> cpu_profile;
     std::optional<std::uint32_t> stop_address;
     std::optional<std::string> stop_symbol;
 
@@ -31,7 +32,13 @@ ExitCode runBoardCommand(
         const auto consumed = run.consume(args, index, RunMode::board);
         if (!consumed) { err << "fil: " << consumed.error().message << '\n'; return ExitCode::usage_error; }
         if (consumed.value()) continue;
-        if (option == "--stop-address" || option == "--stop-at-symbol") {
+        if (option == "--cpu") {
+            const auto value = requireOptionValue(args, index);
+            if (!value) { err << "fil: " << value.error().message << '\n'; return ExitCode::usage_error; }
+            const auto parsed = parseCpuProfile(value.value());
+            if (!parsed) { err << "fil: " << parsed.error().message << '\n'; return ExitCode::usage_error; }
+            cpu_profile = parsed.value();
+        } else if (option == "--stop-address" || option == "--stop-at-symbol") {
             const auto value = requireOptionValue(args, index);
             if (!value) { err << "fil: " << value.error().message << '\n'; return ExitCode::usage_error; }
             if (option == "--stop-at-symbol") { stop_symbol.emplace(value.value()); continue; }
@@ -52,6 +59,7 @@ ExitCode runBoardCommand(
         err << "fil: " << formatError(board.error()) << '\n';
         return board.error().category == ErrorCategory::config ? ExitCode::config_error : ExitCode::runtime_error;
     }
+    board.value()->cpu().setProfile(cpu_profile.value_or(board.value()->mcuConfig().cpu));
     const bool diagnostics_enabled = run.trace_path.has_value();
     board.value()->trace().setEnabled(diagnostics_enabled);
     board.value()->peripherals().setAdcDiagnosticsEnabled(diagnostics_enabled);

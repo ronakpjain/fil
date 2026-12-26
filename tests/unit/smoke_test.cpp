@@ -28,6 +28,7 @@ TEST(SmokeTest, HelpIsSuccessful) {
     EXPECT_NE(out.str().find("trades fidelity for speed"), std::string::npos);
     EXPECT_EQ(out.str().find("--no-jit"), std::string::npos);
     EXPECT_NE(out.str().find("--jit-stats"), std::string::npos);
+    EXPECT_NE(out.str().find("--cpu cortex-m4|cortex-m7|cortex-m33"), std::string::npos);
     EXPECT_NE(out.str().find("debug <config.json>"), std::string::npos);
     EXPECT_NE(out.str().find("--telnet-port"), std::string::npos);
 }
@@ -197,5 +198,99 @@ TEST(SmokeTest, HonorsRunStopControls) {
     EXPECT_EQ(
         fil::cli::run(missing_symbol_args, missing_out, missing_err), fil::cli::ExitCode::usage_error );
     EXPECT_NE(missing_err.str().find("symbol not found: NoSuchSymbol"), std::string::npos);
+}
+
+/// @brief Verifies board --cpu validation, error categories, and option precedence.
+TEST(SmokeTest, BoardCpuOptionValidatesInput) {
+    const std::pair<std::string, std::string> cases[]{
+        {"cortex-a53", "Cortex-A profile"},
+        {"cortex-a72", "Cortex-A profile"},
+        {"cortex-m0", "--cpu expects cortex-m4, cortex-m7, or cortex-m33"},
+        {"Cortex-M7", "--cpu expects cortex-m4, cortex-m7, or cortex-m33"},
+    };
+    for (const auto& [value, diagnostic] : cases) {
+        std::ostringstream out;
+        std::ostringstream err;
+        const std::string_view args[]{"run", "missing-board.json", "--cpu", value};
+        EXPECT_EQ(fil::cli::run(args, out, err), fil::cli::ExitCode::usage_error) << value;
+        EXPECT_NE(err.str().find(diagnostic), std::string::npos) << err.str();
+    }
+    {
+        std::ostringstream out;
+        std::ostringstream err;
+        const std::string_view args[]{"run", "missing-board.json", "--cpu"};
+        EXPECT_EQ(fil::cli::run(args, out, err), fil::cli::ExitCode::usage_error);
+        EXPECT_NE(err.str().find("--cpu requires a value"), std::string::npos);
+    }
+    {
+        std::ostringstream out;
+        std::ostringstream err;
+        const std::string_view args[]{"run", "missing-board.json", "--cpu", "cortex-m7"};
+        EXPECT_EQ(fil::cli::run(args, out, err), fil::cli::ExitCode::config_error);
+        EXPECT_EQ(err.str().find("unknown"), std::string::npos) << err.str();
+    }
+}
+
+/// @brief Verifies MCU config cpu selection and explicit --cpu override on board runs.
+TEST(SmokeTest, BoardCpuProfileFromMcuAndOverride) {
+    fil::test::TemporaryDirectory directory{"fil-cli-cpu-test"};
+    const auto elf = (std::filesystem::path(FIL_SOURCE_DIR) / "tests/fixtures/elf/split_image.elf").string();
+    const auto write_mcu = [&](const std::string_view name, const std::string_view cpu) {
+        return directory.write(name, std::string(R"({
+  "schema_version": 1,
+  "name": "g4",
+  "flash_base": "0x08000000",
+  "flash_size": "512K",
+  "sram_base": "0x20000000",
+  "sram_size": "128K",
+  "ccm_sram_base": "0x10000000",
+  "ccm_sram_size": "32K",
+  "hse_hz": 16000000,
+  "cpu": ")") + std::string(cpu) + "\"\n}\n");
+    };
+    const auto write_board = [&](const std::string_view name, const std::filesystem::path& mcu) {
+        return directory.write(name, "{\n  \"schema_version\": 1,\n  \"name\": \"cli-cpu\",\n  \"mcu\": \""
+            + mcu.filename().string() + "\",\n  \"elf\": \"" + elf + "\"\n}\n");
+    };
+    const auto board = write_board("config.json", write_mcu("mcu-m7.json", "cortex-m7"));
+    const std::string board_path = board.string();
+    {
+        std::ostringstream out;
+        std::ostringstream err;
+        const std::string_view args[]{"run", board_path, "--stop-at-symbol", "Reset_Handler"};
+        EXPECT_EQ(fil::cli::run(args, out, err), fil::cli::ExitCode::success) << err.str();
+        EXPECT_TRUE(err.str().empty());
+    }
+    {
+        std::ostringstream out;
+        std::ostringstream err;
+        const std::string_view args[]{"run", board_path, "--cpu", "cortex-m33",
+            "--stop-at-symbol", "Reset_Handler"};
+        EXPECT_EQ(fil::cli::run(args, out, err), fil::cli::ExitCode::success) << err.str();
+        EXPECT_TRUE(err.str().empty());
+    }
+    {
+        std::ostringstream out;
+        std::ostringstream err;
+        const std::string_view args[]{"run", board_path, "--cpu", "cortex-a53"};
+        EXPECT_EQ(fil::cli::run(args, out, err), fil::cli::ExitCode::usage_error);
+        EXPECT_NE(err.str().find("Cortex-A profile"), std::string::npos);
+    }
+    const auto bad_board = write_board("bad-cpu.json", write_mcu("mcu-a53.json", "cortex-a53"));
+    const std::string bad_board_path = bad_board.string();
+    {
+        std::ostringstream out;
+        std::ostringstream err;
+        const std::string_view args[]{"run", bad_board_path, "--stop-at-symbol", "Reset_Handler"};
+        EXPECT_EQ(fil::cli::run(args, out, err), fil::cli::ExitCode::config_error);
+        EXPECT_NE(err.str().find("Cortex-A profiles are not supported"), std::string::npos) << err.str();
+    }
+    {
+        std::ostringstream out;
+        std::ostringstream err;
+        const std::string_view args[]{"run", bad_board_path, "--cpu", "cortex-m4"};
+        EXPECT_EQ(fil::cli::run(args, out, err), fil::cli::ExitCode::config_error);
+        EXPECT_NE(err.str().find("Cortex-A profiles are not supported"), std::string::npos) << err.str();
+    }
 }
 } // namespace

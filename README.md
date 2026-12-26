@@ -108,8 +108,14 @@ build/fil run Image --initrd initramfs.cpio --serial-in - --disk root.img
 build/fil linux --help
 ```
 
-The `cortex-a53`, `cortex-a57`, and `cortex-a72` profiles share an Armv8-A
-instruction engine and expose different CPU IDs and cache geometry. The
+The `cortex-a35`, `cortex-a53`, `cortex-a55`, `cortex-a57`, `cortex-a72`, and
+`cortex-a76` profiles share an A64 instruction engine and expose different CPU
+IDs, device-tree compatibility strings and cache geometry. The Cortex-M profiles
+`cortex-m4` (default), `cortex-m7`, and `cortex-m33` are selectable with
+`--cpu` on board runs or an MCU config `"cpu"` field. They keep the Thumb-2
+interpreter shared and model profile CPUID, M7 cache identification registers,
+and the M33 ARMv8-M MPU/SAU register interface; MPU/SAU access enforcement and
+TrustZone secure-state banking are not modeled. The
 machine has 512 MiB of RAM by default (`--memory` takes 64–2048 MiB), a
 GICv2, architectural timers, PSCI over HVC, PL011 serial console and input,
 and an optional read-only virtio-mmio block device. `--serial-in FILE` or

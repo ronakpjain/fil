@@ -1,6 +1,7 @@
 #include "fil/common/error.hpp"
 #include "fil/common/numeric.hpp"
 #include "fil/config/config.hpp"
+#include "fil/cpu/cpu_profiles.hpp"
 #include "../fixture_support.hpp"
 
 #include <cstdint>
@@ -85,6 +86,7 @@ TEST(ConfigTest, LoadsMcuAndBoardConfig) {
     EXPECT_TRUE(mcu && mcu.value().flash_size == 512U * 1024U) << "loads MCU sizes";
     EXPECT_TRUE(mcu && mcu.value().ccm_sram_base == 0x10000000U) << "loads CCM SRAM address";
     EXPECT_TRUE(mcu && mcu.value().hse_hz == 16'000'000U) << "loads HSE frequency";
+    EXPECT_TRUE(mcu && mcu.value().cpu == fil::cpu::MProfile::m4) << "defaults to Cortex-M4 when cpu is absent";
     EXPECT_TRUE(board && board.value().name == "test-board") << "loads board name";
     EXPECT_TRUE(board && board.value().mcu_path == mcu_path.lexically_normal()) << "resolves MCU path against config directory";
     EXPECT_TRUE(
@@ -96,6 +98,55 @@ TEST(ConfigTest, LoadsMcuAndBoardConfig) {
         board && board.value().usart.size() == 1 && board.value().usart[0].scripted_rx.size() == 3) << "loads USART script";
     EXPECT_TRUE(board && board.value().adc[0].channels.at(3).period_ms == 50) << "loads ADC waveform";
     EXPECT_TRUE(board && board.value().spi[0].device == "echo") << "loads SPI attachment";
+}
+
+/// @brief Verifies MCU config CPU profile selection and rejection of Cortex-A names.
+TEST(ConfigTest, LoadsAndValidatesMcuCpuProfile) {
+    TempConfigs files;
+    const std::string base = R"({
+  "schema_version": 1,
+  "name": "g4",
+  "flash_base": "0x08000000",
+  "flash_size": "512K",
+  "sram_base": "0x20000000",
+  "sram_size": "128K",
+  "ccm_sram_base": "0x10000000",
+  "ccm_sram_size": "32K",
+  "hse_hz": 16000000
+)";
+    const std::pair<std::string, fil::cpu::MProfile> valid[]{
+        {"cortex-m4", fil::cpu::MProfile::m4},
+        {"cortex-m7", fil::cpu::MProfile::m7},
+        {"cortex-m33", fil::cpu::MProfile::m33},
+    };
+    for (const auto& [name, profile] : valid) {
+        const auto path = files.write("mcu-" + name + ".json", base + ",\n  \"cpu\": \"" + name + "\"\n}\n");
+        const auto mcu = fil::config::loadMcuConfig(path);
+        ASSERT_TRUE(mcu) << "accepts MCU cpu profile " << name << ": " << (mcu ? "" : mcu.error().message);
+        EXPECT_EQ(mcu.value().cpu, profile) << name;
+    }
+    const auto absent = fil::config::loadMcuConfig(files.write("mcu-default.json", base + "}\n"));
+    ASSERT_TRUE(absent);
+    EXPECT_EQ(absent.value().cpu, fil::cpu::MProfile::m4);
+
+    const std::pair<std::string, std::string> invalid[]{
+        {"cortex-a53", "Cortex-A profiles are not supported"},
+        {"cortex-a72", "Cortex-A profiles are not supported"},
+        {"cortex-m0", "expected cortex-m4, cortex-m7, or cortex-m33"},
+        {"Cortex-M7", "expected cortex-m4, cortex-m7, or cortex-m33"},
+    };
+    for (const auto& [name, diagnostic] : invalid) {
+        const auto path = files.write("bad-" + name + ".json", base + ",\n  \"cpu\": \"" + name + "\"\n}\n");
+        const auto mcu = fil::config::loadMcuConfig(path);
+        ASSERT_FALSE(mcu) << "rejects MCU cpu profile " << name;
+        EXPECT_EQ(mcu.error().category, fil::ErrorCategory::config) << name;
+        EXPECT_NE(mcu.error().message.find(diagnostic), std::string::npos) << mcu.error().message;
+    }
+    const auto non_string = fil::config::loadMcuConfig(
+        files.write("bad-type.json", base + ",\n  \"cpu\": 7\n}\n"));
+    ASSERT_FALSE(non_string);
+    EXPECT_EQ(non_string.error().category, fil::ErrorCategory::config);
+    EXPECT_NE(non_string.error().message.find("must be a string"), std::string::npos) << non_string.error().message;
 }
 
 /// @brief Verifies network bus parsing and relative board path resolution.

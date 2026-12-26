@@ -1,6 +1,7 @@
 #include "fil/config/config.hpp"
 
 #include "fil/common/format.hpp"
+#include "fil/cpu/cpu_profiles.hpp"
 #include "json_internal.hpp"
 
 #include <algorithm>
@@ -332,6 +333,16 @@ Result<std::uint32_t> requireUint32( const JsonValue::Object& object, const std:
     return static_cast<std::uint32_t>(value.value());
 }
 
+/// @brief Validates an MCU config `cpu` profile name.
+Result<void> checkMcuCpu(const std::filesystem::path& source, const std::string& name) {
+    if (cpu::parseMProfile(name)) return {};
+    if (cpu::parseAProfile(name)) {
+        return configError( source, "unsupported cpu '" + name
+            + "': Cortex-A profiles are not supported in MCU configs; expected cortex-m4, cortex-m7, or cortex-m33" );
+    }
+    return configError(source, "unsupported cpu '" + name + "'; expected cortex-m4, cortex-m7, or cortex-m33");
+}
+
 /// @brief Validates the required config schema version.
 static Result<void> validateSchema(const JsonValue::Object& object, const std::filesystem::path& path) {
     auto version = requireUint32(object, path, "schema_version");
@@ -634,18 +645,24 @@ Result<std::uint64_t> parseUnsigned(const std::string_view text) {
 }
  Result<McuConfig> loadMcuConfig(const std::filesystem::path& path) {
     const auto document = loadConfigDocument(path, "MCU config root",
-        {"schema_version", "name", "flash_base", "flash_size", "sram_base", "sram_size", "ccm_sram_base", "ccm_sram_size", "hse_hz"});
+        {"schema_version", "name", "flash_base", "flash_size", "sram_base", "sram_size",
+         "ccm_sram_base", "ccm_sram_size", "hse_hz", "cpu"});
     if (!document) return document.error();
     const auto& [source, object] = document.value();
  McuConfig config;
+    std::string cpu_name{cpu::mcuProfile(config.cpu).name};
     auto fields = parseFields(object, source, std::nullopt, {
         {.key = "hse_hz", .dest = &config.hse_hz, .rejection = "hse_hz must be a nonzero 32-bit frequency",
          .allow_zero = false, .optional_u32 = true}, {.key = "name", .dest = &config.name, .required = true},
         {.key = "flash_base", .dest = &config.flash_base, .required = true}, {.key = "flash_size", .dest = &config.flash_size, .required = true},
         {.key = "sram_base", .dest = &config.sram_base, .required = true}, {.key = "sram_size", .dest = &config.sram_size, .required = true},
         {.key = "ccm_sram_base", .dest = &config.ccm_sram_base, .required = true}, {.key = "ccm_sram_size", .dest = &config.ccm_sram_size, .required = true},
+        {.key = "cpu", .dest = &cpu_name, .check = [&](const std::string& name) -> Result<void> {
+            return checkMcuCpu(source, name);
+        }},
     });
     if (!fields) return fields.error();
+    config.cpu = *cpu::parseMProfile(cpu_name);
     return config;
 }
  Result<BoardConfig> loadBoardConfig(const std::filesystem::path& path) {
