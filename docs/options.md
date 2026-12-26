@@ -91,6 +91,7 @@ fil run network.json --duration 1s --strict-mmio
 | `--cpu-state` | Print the final grouped CPU register snapshot after the report; off by default. |
 | `--profile` | Print weighted PC hotspots (instructions attributed per boundary PC); off by default. |
 | `--profile-top N` | Number of hotspot rows to print (1–128); implies `--profile`, default 8. |
+| `--jit-spans N` | Print the N most recent native JIT spans (1–64): entry/exit PC, instructions, cycles, exit reason, idle-fold flag. |
 
 Board-only stop controls: `--stop-address ADDR` or `--stop-at-symbol NAME`.
 If both are supplied, the symbol takes precedence.

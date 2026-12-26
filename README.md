@@ -225,6 +225,73 @@ After building the console, run `ronq gui` to launch it with the bundled
 
 ![Peripheral console showing the live GPIO pin grid, ADC waveform, and DBC-decoded CAN traffic from the bundled sensor node](docs/images/peripheral-console.webp)
 
+## Screenshots and terminal renders
+
+Headless renders of the console on the bundled sensor network:
+
+| CPU overview | Pipeline & Code | Exceptions & FPU |
+| --- | --- | --- |
+| ![CPU overview](docs/images/cpu-overview.webp) | ![CPU pipeline and code](docs/images/cpu-pipeline.webp) | ![CPU exceptions and FPU](docs/images/cpu-exceptions.webp) |
+| **Profiling: hotspots and JIT spans** | **Dashboard** | **Protocol trace** |
+| ![CPU profiling](docs/images/cpu-profiling.webp) | ![Dashboard](docs/images/dashboard.webp) | ![Trace](docs/images/trace.webp) |
+| **CAN** | **Signals** | **Inspect** |
+| ![CAN](docs/images/can.webp) | ![Signals](docs/images/signals.webp) | ![Inspect](docs/images/inspect.webp) |
+
+Automated CPU-state inspection (`fil inspect-cpu configs/boards/sensor_node.json`):
+
+```text
+board: sensor_node
+core: cpu
+profile: cortex-m4 (armv7e-m)
+state: running
+pc: 0x0800011c
+[general]
+  r0     = 0x00000000  r1     = 0x00000000  r2     = 0x00000000  r3     = 0x00000000
+  r4     = 0x00000000  r5     = 0x00000000  r6     = 0x00000000  r7     = 0x00000000
+  r8     = 0x00000000  r9     = 0x00000000  r10    = 0x00000000  r11    = 0x00000000
+  r12    = 0x00000000
+[stack]
+  sp     = 0x20004000  lr     = 0x00000000  msp    = 0x20004000  psp    = 0x00000000
+[control]
+  pc         = 0x0800011c  control    = 0x00000000
+[status]
+  xpsr         = 0x01000000  primask      = 0x00000000  basepri      = 0x00000000  faultmask    = 0x00000000
+```
+
+Run report with profile and observed JIT spans
+(`fil run configs/boards/sensor_node.json --duration 10ms --profile --profile-top 3 --jit-spans 3`):
+
+```text
+    profile: instructions=53351 pcs=26 hotspots=3
+    hotspot: 0x08000180 Reset_Handler+0x64  instructions=53316 (99.9%)
+    hotspot: 0x0800012a Reset_Handler+0xe  instructions=6 (0.0%)
+    hotspot: 0x08000150 Reset_Handler+0x34  instructions=3 (0.0%)
+    jit_spans: recent=3
+    span:      0x08000172 -> 0x08000176  instructions=1 cycles=1 reason=fallback
+    span:      0x0800017a -> 0x0800017c  instructions=1 cycles=1 reason=fallback
+    span:      0x0800017e -> 0x0800017e  instructions=53316 cycles=159947 reason=budget folded_idle
+```
+
+Live TUI dashboard (`fil tui configs/boards/sensor_node.json`), showing CPU state,
+weighted hotspots, and recent JIT spans:
+
+```text
+FIL TUI  board: sensor_node  frame 2/2  time: 5000000 ns  [running]  rate: 5.34 MIPS
+symbol: Reset_Handler
+jit: compilations=14 executions=17 native=26667 folded_idle=26114 generic=17
+hotspots (26 PCs, 26684 instr):
+  97.9%  0x08000180 Reset_Handler+0x64  instructions=26116
+  2.0%  0x0800017e Reset_Handler+0x62  instructions=534
+  0.0%  0x0800012a Reset_Handler+0xe  instructions=6
+recent jit spans:
+  0x08000172 -> 0x08000176  instructions=1 cycles=1 reason=fallback
+  0x0800017a -> 0x0800017c  instructions=1 cycles=1 reason=fallback
+  0x0800017e -> 0x0800017e  instructions=516 cycles=1547 reason=budget folded_idle
+  0x08000180 -> 0x08000180  instructions=532 cycles=1596 reason=budget
+  0x0800017e -> 0x0800017e  instructions=25598 cycles=76794 reason=budget folded_idle
+keys: q quit, space pause
+```
+
 ## Performance
 
 Plain `run` enables JIT where supported. The default network scheduler advances

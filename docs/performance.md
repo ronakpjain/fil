@@ -37,6 +37,13 @@ the run report (default 8). ELF-backed Cortex-M boards resolve symbols and
 offsets; AArch64 Linux runs print raw PCs. TUI and GUI samples use the same
 `fil::sim::ProfileSampler` and `ProfileSummary` data.
 
+Native JIT runs are also observable as bounded spans. Each span records entry
+and exit PC, last instruction PC, instructions, cycles, exit reason
+(`budget`/`fallback`/`uncompiled`/`invalid`), and whether it folded an idle
+loop. Board and AArch64 core keep the last 64 spans; `fil run --jit-spans N`
+prints the newest N, the TUI and GUI Profiling view show recent spans live, and
+`Board::recentJitSpans()` / `CortexA53::recentJitSpans()` expose them to code.
+
 Use `fil inspect-cpu config.json --json` for machine-readable state, or
 `fil tui config.json` for a live terminal view of both state and hotspots. The
 GUI exposes the same data in its **Profiling** CPU sub-view and copies state in
