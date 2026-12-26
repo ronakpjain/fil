@@ -286,6 +286,7 @@ add_library(fil_core STATIC
     src/cortexa/system.cpp
     src/cortexa/transfer.cpp
     src/cortexa/virtio_block.cpp
+    src/cortexa/virtio_rpmsg.cpp
     src/cli/linux.cpp
     src/cli/arguments.cpp
     src/cli/cli.cpp
