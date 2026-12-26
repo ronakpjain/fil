@@ -38,7 +38,8 @@ code to return.
 | `include/fil/` | Library interfaces; directory names mirror implementation areas in `src/`. |
 | `src/config/`, `src/elf/` | Validate configuration and load ELF segments, symbols, and metadata. |
 | `src/sim/` | `Board` wires a CPU, memory, and devices. `World` owns shared time, inter-board buses, and network scheduling. `EventLoop`, stimuli, and traces live here. |
-| `src/cpu/`, `src/cortexm/` | Thumb decode and execution, JIT backends, Cortex-M system registers, and exception entry/return. |
+| `src/cpu/`, `src/cortexm/` | Thumb decode and execution, JIT backends, Cortex-M system registers, and exception entry/return. `src/cpu/cortex_a53.cpp` and `src/cortexa/` implement AArch64 cores, MMU, GICv2/PL011, device tree, and Linux boot. |
+| `src/soc/` | Multi-core SoC runtime (`HeterogeneousMachine`) and shared-memory RPMsg transport (`SharedMemoryRpmsg`, `RpmsgBus`). |
 | `src/mem/`, `src/stm32g4/`, `src/devices/` | Address resolution and MMIO routing, STM32G4 register models, and external devices such as the virtual CAN bus. |
 | `src/debug/`, `src/hardware/` | Emulated GDB/telnet targets and physical ST-Link comparisons, respectively. |
 | `tests/`, `tools/` | Host tests and synthetic firmware fixtures; tooling for fixture generation, benchmarks, and firmware audits. |

@@ -130,7 +130,9 @@ MCU configs can describe a CPU topology with a `cpus` array instead of the
 single `cpu` field. `configs/mcus/nxp_imx93.json` models a heterogeneous
 2× Cortex-A55 + Cortex-M33 SoC. `fil::soc::HeterogeneousMachine` runs any such
 mix in deterministic lockstep over shared RAM; each core keeps its own CPU,
-MMU, and bus state. The existing STM32G4 board remains single-core.
+MMU, and bus state. `fil::soc::SharedMemoryRpmsg` and `RpmsgBus` add
+RPMsg-compatible endpoint messaging and name service over that shared memory
+(see [RPMsg](docs/rpmsg.md)). The existing STM32G4 board remains single-core.
 
 The M4 and AArch64 boards share FIL's memory bus, event loop, cycle-to-time
 conversion, execution limits, breakpoint checks, JSONL tracing, JIT code
