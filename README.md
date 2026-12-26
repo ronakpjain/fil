@@ -1,43 +1,46 @@
 # fil
 
-`fil` is a deterministic STM32G4 firmware emulator. It runs unmodified
-Cortex-M4F ELF images on a modeled STM32G474, either as one board or as a
-deterministic multi-board CAN network. Instruction execution and peripheral
-timing are modeled explicitly; `fil` is not cycle-accurate hardware.
+`fil` is a deterministic ARM emulator and simulation toolkit. It runs firmware
+and operating-system images on modeled targets with explicit instruction and
+peripheral timing, repeatable scheduling, tracing, and host-side tooling.
 
-Use it to test firmware logic, peripheral drivers, and inter-board CAN behavior
-on a host without a physical target, or to reproduce a failure with a known
-simulated-time trace.
+| Target | What it runs |
+| --- | --- |
+| **STM32G4 / Cortex-M4F** | ELF firmware on a modeled STM32G474, single board or deterministic CAN network. |
+| **Cortex-M profiles** | MCU configs selecting `cortex-m4`, `cortex-m7`, or `cortex-m33` on the shared Thumb-2 core. |
+| **AArch64 Linux** | Uncompressed arm64 `Image` + initramfs/disk on a single-core Cortex-A35/53/55/57/72/76 machine. |
+| **Heterogeneous SoCs** | Configurable Cortex-A + Cortex-M topologies over shared RAM, including i.MX 93 and i.MX 8M family profiles. |
+
+FIL is not cycle-accurate hardware. Simulated time is intended for deterministic
+regression tests, debugging, and exploration, not hardware performance prediction.
 
 ## Highlights
 
-- **Cortex-M4F execution.** Thumb-16/32 decode and execution, FPU state,
-  SysTick, NVIC, DWT, and exception entry/return.
+- **Multiple ARM cores.** Cortex-M4F/M7/M33 Thumb-2 execution with FPU and
+  exception support; AArch64 execution with MMU, GICv2, timers, PL011, and PSCI.
+- **Heterogeneous multicore.** `fil::soc::HeterogeneousMachine` schedules mixed
+  Cortex-A and Cortex-M cores in deterministic lockstep over shared memory.
+- **RPMsg.** Shared-memory RPMsg transport/endpoint bus plus a native virtio-mmio
+  RPMsg device model for guest messaging.
 - **STM32G474 peripherals.** RCC, flash interface, GPIO, EXTI/SYSCFG, ADC,
   timers, watchdogs, USART, SPI, DMA/DMAMUX, and three FDCAN controllers.
-- **Deterministic networks.** Exact and bounded-skew multi-board scheduling over
-  named virtual CAN buses, with classic CAN and CAN-FD validation.
-- **Repeatable observation.** Human-readable run reports and optional JSONL
-  traces carrying simulated timestamps and monotonic sequence numbers.
-- **Live and remote interfaces.** `watch` for terminal control, `serve` for a
-  versioned binary protocol over stdio/TCP, and `debug` for GDB and an
-  OpenOCD-style telnet monitor.
-- **Fast host execution.** Automatic native JIT and optional PGO, with
-  checked execution for unsupported operations and diagnostic modes.
-- **Optional desktop console.** A raylib client for live GPIO, ADC, CAN, DBC
-  decoding, signal plots, and trace inspection.
+- **Deterministic networks.** Exact and bounded-skew scheduling over named virtual
+  CAN buses with classic CAN and CAN-FD validation.
+- **Observation and profiling.** CPU state snapshots, weighted PC hotspots, JIT
+  span history, JSONL traces, TUI, and a desktop console.
+- **Host execution.** Native JIT with interpreter fallback and optional PGO.
 
 ## Requirements
 
-- CMake 3.20 or newer and a C++20 compiler (GCC, Clang, or AppleClang).
+- CMake 3.20+ and a C++20 compiler (GCC, Clang, or AppleClang).
 - GoogleTest with its CMake package for the test suite.
-- Optional: Ninja and ccache/sccache for faster builds, Doxygen for `make docs`,
-  raylib 5.5+ for the desktop console, and `arm-none-eabi-gcc` only when
-  regenerating committed firmware fixtures.
+- Optional: Ninja and ccache/sccache, Doxygen for `make docs`, raylib 5.5+ for
+  the desktop console, and `arm-none-eabi-gcc` only to regenerate STM32 fixtures.
+- The Linux boot smoke test also needs `llvm-mc` and `llvm-objcopy`; ext4 image
+  tests need `mke2fs` (on macOS: `e2fsprogs`).
 
-CI builds and tests Linux x86-64 and aarch64. Releases also provide a macOS
-arm64 binary; other host platforms may build from source but are not covered by
-CI.
+CI builds and tests Linux x86-64 and aarch64. Releases also provide a macOS arm64
+binary; other host platforms may build from source but are not covered by CI.
 
 ## Build and test
 
@@ -52,9 +55,7 @@ make release         # fully optimized Release build with IPO (build-release/)
 
 `make` uses Ninja when installed, reuses ccache when available, and enables host
 CPU tuning by default. Use `NATIVE=OFF` for a portable binary. Run `make help`
-for sanitizer, PGO, documentation, benchmark, and CLI shortcuts.
-
-To build and test directly with CMake:
+for sanitizer, PGO, documentation, benchmark, and CLI shortcuts. Direct CMake:
 
 ```bash
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DFIL_BUILD_TESTS=ON
@@ -62,172 +63,157 @@ cmake --build build --parallel
 ctest --test-dir build --output-on-failure
 ```
 
-Prebuilt Linux and macOS binaries, with `SHA256SUMS`, are available on the
+Prebuilt Linux and macOS binaries with `SHA256SUMS` are on the
 [GitHub Releases page](https://github.com/ronakpjain/fil/releases).
 
 ## Quick start
 
-Run the committed hardware-comparison fixture; it needs no external firmware:
+### STM32G4 board and network
+
+Run the committed hardware-comparison fixture (no external firmware needed):
 
 ```bash
 ./build/fil run tests/fixtures/config/hardware_compare_board.json --duration 1us
 ```
 
-Run the bundled sensor firmware as a standalone board or as two nodes on a CAN
-network:
+Run the bundled sensor firmware as one board or two CAN nodes:
 
 ```bash
 ./build/fil run configs/boards/sensor_node.json --duration 100ms --strict-mmio
 ./build/fil run configs/networks/sensor_network.json --duration 1s \
   --quantum 1024 --strict-mmio
-```
-
-Both examples use the committed sensor ELF. `make benchmark` runs the synthetic
-timing workload. See [CLI options](docs/options.md) for commands, controls, and
-defaults.
-
-Watch a live network, serve it over TCP, or attach a debugger:
-
-```bash
-./build/fil inspect-cpu configs/boards/sensor_node.json
-./build/fil run configs/boards/sensor_node.json --duration 10ms --profile
-./build/fil tui configs/boards/sensor_node.json
 ./build/fil watch configs/boards/sensor_node.json
 ./build/fil serve configs/boards/sensor_node.json --transport tcp --port 5555
 ./build/fil debug configs/boards/sensor_node.json
 ```
 
-## Experimental AArch64 Linux runtime
+`make benchmark` runs the synthetic timing workload. See [CLI options](docs/options.md)
+for controls and defaults.
 
-`fil run` recognizes an uncompressed, little-endian arm64 `Image` and uses FIL's
-single-core machine. It starts at EL1 with the MMU off and a generated device
-tree in `x0`. Supply an initramfs containing `/init` to run userspace.
+### AArch64 Linux
 
-```sh
-build/fil run Image --cpu cortex-a53 --initrd initramfs.cpio --jit-stats
-build/fil run Image --no-jit --instruction-budget 1000000
-build/fil run Image --duration 1ms --trace-instr --trace boot.jsonl
-build/fil run Image --initrd initramfs.cpio --serial-in - --disk root.img
-build/fil linux --help
+`fil run` recognizes an uncompressed, little-endian arm64 `Image`. It starts at
+EL1 with the MMU off and a generated device tree in `x0`; supply an initramfs
+containing `/init` to run userspace.
+
+```bash
+./build/fil run Image --cpu cortex-a53 --initrd initramfs.cpio --jit-stats
+./build/fil run Image --no-jit --instruction-budget 1000000
+./build/fil run Image --duration 1ms --trace-instr --trace boot.jsonl
+./build/fil run Image --initrd initramfs.cpio --serial-in - --disk root.img
+./build/fil linux --help
 ```
 
 The `cortex-a35`, `cortex-a53`, `cortex-a55`, `cortex-a57`, `cortex-a72`, and
-`cortex-a76` profiles share an A64 instruction engine and expose different CPU
-IDs, device-tree compatibility strings and cache geometry. The Cortex-M profiles
-`cortex-m4` (default), `cortex-m7`, and `cortex-m33` are selected by the `"cpu"`
-field in the MCU config file. They keep the Thumb-2
-interpreter shared and model profile CPUID, M7 cache identification registers,
-and the M33 ARMv8-M MPU/SAU register interface; MPU/SAU access enforcement and
-TrustZone secure-state banking are not modeled. The
-machine has 512 MiB of RAM by default (`--memory` takes 64–2048 MiB), a
-GICv2, architectural timers, PSCI over HVC, PL011 serial console and input,
-and an optional read-only virtio-mmio block device. `--serial-in FILE` or
-`-` feeds host bytes into the PL011 RX FIFO; `-` polls stdin at 1 ms guest
-time intervals. `--disk RAW` exposes a sector-multiple raw image as `/dev/vda`.
-Use a kernel built with 4 KiB pages and built-in device tree, GIC, PL011
-console, virtio_blk, ext4, and initramfs support. `--append` replaces the
-entire command line:
-`earlycon=pl011,0x9000000 console=ttyAMA0 nokaslr`.
+`cortex-a76` profiles share the A64 engine and expose different CPU IDs,
+device-tree strings, and cache geometry. The machine has 512 MiB RAM by default
+(`--memory` 64–2048 MiB), GICv2, architectural timers, PSCI over HVC, PL011
+serial output and input, and an optional read-only virtio-mmio block device.
+`--serial-in FILE` or `-` feeds the PL011 RX FIFO (`-` polls stdin at 1 ms guest
+intervals); `--disk RAW` exposes a sector-multiple raw image as `/dev/vda`.
 
-MCU configs can describe a CPU topology with a `cpus` array instead of the
-single `cpu` field. `configs/mcus/nxp_imx93.json` models a heterogeneous
-2× Cortex-A55 + Cortex-M33 SoC. `fil::soc::HeterogeneousMachine` runs any such
-mix in deterministic lockstep over shared RAM; each core keeps its own CPU,
-MMU, and bus state. `fil::soc::SharedMemoryRpmsg` and `RpmsgBus` add
-RPMsg-compatible endpoint messaging and name service over that shared memory
-(see [RPMsg](docs/rpmsg.md)). The existing STM32G4 board remains single-core.
+Use a kernel built with 4 KiB pages and built-in device tree, GIC, PL011 console,
+virtio_blk, ext4, and initramfs support. `--append` replaces the entire command
+line (`earlycon=pl011,0x9000000 console=ttyAMA0 nokaslr` by default). Serial
+output goes to stdout; `--trace` cannot overwrite an input. `--trace-instr` emits
+JSONL to stderr or `--trace`; `--stop-address` selects single stepping.
 
-The M4 and AArch64 boards share FIL's memory bus, event loop, cycle-to-time
-conversion, execution limits, breakpoint checks, JSONL tracing, JIT code
-storage and statistics. AArch64 virtual addresses translate to a physical
-map below 4 GiB. The native A64 backend handles hot sequences of immediate
-adds, subtracts and wide moves on arm64 and x86-64 hosts. Other instructions
-use the interpreter. The AArch64
-model charges one 24 MHz tick per instruction and can advance to the next timer
-on WFI. Serial output goes to stdout, and `--trace` cannot overwrite an input
-file. `--trace-instr` streams JSONL to stderr or the `--trace` file.
-`--stop-address` and instruction tracing select single stepping. A budget or
-address stop prints the instruction count and PC; it does not imply Linux
-finished booting. `--jit-stats` includes the number of instructions executed
-by native blocks.
+To test boot through userspace and shutdown:
 
-To test boot through userspace and shutdown, supply a kernel and install
-`llvm-mc` and `llvm-objcopy`. The test builds a temporary static `/init`
-and initramfs, then checks the serial output for the PID 1 and poweroff messages.
-
-```sh
+```bash
 python3 tests/linux/boot.py Image --cpu cortex-a72
 python3 tests/linux/boot.py Image --compare
 python3 tests/linux/boot.py Image --serial --disk-modules DIR
 ```
 
-On macOS, `mke2fs` comes from `e2fsprogs` (`/opt/homebrew/opt/e2fsprogs/sbin`).
-`--disk-modules DIR` points to matching loadable kernel modules (`virtio_mmio`,
-`virtio_blk`, `ext4`, `jbd2`, `mbcache`, `crc16`, `crc32c_generic`) for testing
-ext4 root mounts; the ext4 tools are only needed for that test.
+`--disk-modules DIR` points to matching loadable modules (`virtio_mmio`,
+`virtio_blk`, `ext4`, `jbd2`, `mbcache`, `crc16`, `crc32c_generic`) for ext4 root
+mount tests. Current limits: A64/SIMD/system-register subsets, no AArch32, SMP,
+disk writes, network, or STM32 peripheral integration; use trusted guest images.
 
-This runtime is experimental. It implements a subset of A64, SIMD, floating
-point and system registers. It has no AArch32 mode, SMP, disk writes, network,
-or STM32 peripheral integration. It does not model
-pipeline timing or cache latency. Use trusted guest images only.
+### Heterogeneous multicore, RPMsg, and MCU profiles
 
-## What it models
+MCU configs select cores with `"cpu": "cortex-m4|cortex-m7|cortex-m33"` for a
+single Cortex-M, or a `"cpus"` array for multi-core/heterogeneous topologies:
 
-Each board loads an ELF image into a configured STM32G474 memory map, executes
-Thumb instructions with Cortex-M4F exceptions, and advances clocked peripheral
-events. A network schedules boards in deterministic order and connects their
-FDCAN controllers. Unsupported instructions fail explicitly; not all hardware
-and timing effects are modeled.
+```json
+"cpus": [
+  {"name": "a55_0", "profile": "cortex-a55"},
+  {"name": "a55_1", "profile": "cortex-a55"},
+  {"name": "m33", "profile": "cortex-m33"}
+]
+```
 
-The fidelity boundary is deliberate: instruction-level pipeline-per-class and
-flash wait-state timing are modeled, but bus-cycle timing, AHB/APB prescalers,
-analog behavior, and many register corners are simplified. Simulated time is
-intended for deterministic regression tests, not hardware performance
-prediction. See [Architecture](docs/architecture.md),
-[instruction coverage](docs/thumb_instruction_coverage.md), and
-[peripheral coverage](docs/stm32g4_peripheral_coverage.md). The
-[peripheral reference](docs/peripheral/index.md) describes each modeled
-device's behavior, usage, and limitations.
+Committed profiles include `configs/mcus/nxp_imx93.json` (2×A55 + M33),
+`nxp_imx8mm.json` (4×A53 + M4), and `nxp_imx8mp.json` (4×A53 + M7).
+`fil::soc::HeterogeneousMachine` runs any configured mix in deterministic
+lockstep over one shared RAM span; each core keeps its own CPU, MMU, and bus
+state. The STM32G4 board runtime remains single-core; heterogeneous configs use
+the SoC runtime APIs.
+
+`fil::soc::SharedMemoryRpmsg` and `RpmsgBus` provide RPMsg-compatible shared
+memory rings, endpoints, and name service (endpoint 53); `fil::cortexa::VirtioRpmsg`
+models the virtio-mmio RPMsg device (id 7). See [RPMsg](docs/rpmsg.md) and
+[Configuration](docs/configuration.md).
+
+Cortex-M profiles share the Thumb-2 interpreter and model profile CPUID, M7
+cache identification registers, and the M33 ARMv8-M MPU/SAU register interface.
+MPU/SAU access enforcement and TrustZone secure-state banking are not modeled.
+
+## Observation, state, and profiling
+
+Run reports, traces, TUI, and GUI share the same CPU-state and profile models.
+
+- **CPU state.** `fil inspect-cpu <config.json> [--board NAME] [--register NAME] [--json]`
+  prints grouped registers without executing; `fil run ... --cpu-state` prints
+  final state; the debug telnet monitor has `state`; the TUI and GUI use the
+  shared formatter and clipboard export.
+- **Weighted profiling.** `--profile [--profile-top N]` reports instructions
+  attributed to boundary PCs with ELF symbols on Cortex-M (raw PCs on AArch64).
+- **JIT spans.** `--jit-spans N` reports the latest native spans (entry/exit PC,
+  instructions, cycles, exit reason, idle-fold flag). Boards and AArch64 cores
+  retain the last 64 spans; the GUI Profiling view shows them live.
+- **JIT counters.** `--jit-stats` prints native/interpreter/folded-idle counters.
+- **Live TUI.** `fil tui <config.json>` shows CPU state, throughput, JIT counters,
+  hotspots, and recent spans for one board (`--board`, `--frames`, `--refresh-ms`;
+  `q` quits, space pauses).
+- **Traces.** `--trace FILE` writes JSONL events; `--trace-instr` adds per-instruction
+  records. The GUI Profiling sub-view combines state, execution mix, hotspots,
+  and JIT spans.
+
+```bash
+./build/fil inspect-cpu configs/boards/sensor_node.json
+./build/fil run configs/boards/sensor_node.json --duration 10ms --profile --jit-spans 3
+./build/fil tui configs/boards/sensor_node.json
+```
 
 ## Interfaces
 
-`run` executes a board or network config as a human-readable batch job. `watch`
-is the human-facing live monitor with text traces and CAN/ADC/GPIO stdin
-controls. `serve` is the interprocess counterpart: it carries a documented,
-versioned binary protocol over stdio or TCP. `debug` serves the GDB remote
-serial protocol over TCP for one board (including `debug NETWORK --board NAME`),
-so `arm-none-eabi-gdb` can attach with `target remote`, set breakpoints, step,
-and inspect registers and memory. It also serves an OpenOCD-style telnet monitor
-(`mdw`/`mdh`/`mdb`, `regs`, `info`) that reads memory without halting a running
-target.
+| Interface | Purpose |
+| --- | --- |
+| `run` | Human-readable batch run of a board/network config or AArch64 Image. |
+| `watch` | Live terminal monitor with text traces and CAN/ADC/GPIO stdin controls. |
+| `serve` | Versioned binary protocol over stdio/TCP (see [Serve protocol](docs/serve_network.md)). |
+| `debug` | GDB remote server plus OpenOCD-style telnet monitor for one board. |
+| `tui` | Live terminal CPU-state/profiling dashboard. |
+| `inspect-config`, `inspect-elf`, `inspect-cpu`, `disasm-window` | Input and state inspection without execution. |
+| `compare-stlink` | Physical ST-Link comparison; requires explicit `--flash` to program. |
+| `fil-gui` | Optional desktop console (GPIO, ADC, CAN, traces, CPU state, profiling). |
 
 `--trace FILE` writes JSONL events for `run`; `--trace-instr` records individual
-instructions. `inspect-config`, `inspect-elf`, and `disasm-window` inspect
-inputs. `compare-stlink` requires an attached ST-Link and controls/resets the
-physical target; flashing requires explicit `--flash`. See
-[Configuration](docs/configuration.md), [Live monitoring](docs/watch_network.md),
-[the binary network protocol](docs/serve_network.md), [Tracing](docs/tracing.md),
-and [Hardware comparison](docs/hardware_comparison.md) for contracts and safety.
+instructions. See [Configuration](docs/configuration.md),
+[Live monitoring](docs/watch_network.md), [Tracing](docs/tracing.md), and
+[Hardware comparison](docs/hardware_comparison.md).
 
-## Peripheral console
+## Desktop console and renders
 
-The optional [raylib console](docs/gui.md) connects to `fil serve` over TCP.
-Arrange the live GPIO pin grid, ADC plot, and CAN traffic panes from the Layout
-tab. Change inputs, inject CAN frames, or inspect the full event trace. Load a
-DBC per bus to see decoded CAN signals in the console or in `fil watch`. In the
-console, filter and hold CAN traffic, copy it as CSV, or plot decoded signals
-together on a shared simulated-time cursor. Press **6** to inspect a board's
-CPU registers or search peripheral registers. Press **Space** to pause the
-network at a simulation boundary and compare values across boards.
-
-After building the console, run `ronq gui` to launch it with the bundled
-[STM32G4 sensor firmware](examples/sensor_node/README.md).
+The optional [raylib console](docs/gui.md) visualizes live GPIO, ADC, CAN, DBC
+signals, traces, CPU internals, profiling, and JIT spans. Run `ronq gui` after
+building the console with the bundled [STM32G4 sensor firmware](examples/sensor_node/README.md).
 
 ![Peripheral console showing the live GPIO pin grid, ADC waveform, and DBC-decoded CAN traffic from the bundled sensor node](docs/images/peripheral-console.png)
 
-## Screenshots and terminal renders
-
-Headless renders of the console on the bundled sensor network:
+Headless renders on the bundled sensor network:
 
 | CPU overview | Pipeline & Code | Exceptions & FPU |
 | --- | --- | --- |
@@ -237,7 +223,10 @@ Headless renders of the console on the bundled sensor network:
 | **CAN** | **Signals** | **Inspect** |
 | ![CAN](docs/images/can.png) | ![Signals](docs/images/signals.png) | ![Inspect](docs/images/inspect.png) |
 
-Automated CPU-state inspection (`fil inspect-cpu configs/boards/sensor_node.json`):
+<details>
+<summary>ASCII renders: inspect-cpu, run profile, and TUI</summary>
+
+`fil inspect-cpu configs/boards/sensor_node.json`:
 
 ```text
 board: sensor_node
@@ -258,8 +247,7 @@ pc: 0x0800011c
   xpsr         = 0x01000000  primask      = 0x00000000  basepri      = 0x00000000  faultmask    = 0x00000000
 ```
 
-Run report with profile and observed JIT spans
-(`fil run configs/boards/sensor_node.json --duration 10ms --profile --profile-top 3 --jit-spans 3`):
+`fil run configs/boards/sensor_node.json --duration 10ms --profile --profile-top 3 --jit-spans 3`:
 
 ```text
     profile: instructions=53351 pcs=26 hotspots=3
@@ -272,8 +260,7 @@ Run report with profile and observed JIT spans
     span:      0x0800017e -> 0x0800017e  instructions=53316 cycles=159947 reason=budget folded_idle
 ```
 
-Live TUI dashboard (`fil tui configs/boards/sensor_node.json`), showing CPU state,
-weighted hotspots, and recent JIT spans:
+`fil tui configs/boards/sensor_node.json`:
 
 ```text
 FIL TUI  board: sensor_node  frame 2/2  time: 5000000 ns  [running]  rate: 5.34 MIPS
@@ -292,57 +279,72 @@ recent jit spans:
 keys: q quit, space pause
 ```
 
+</details>
+
+## What it models
+
+For STM32G4, each board loads an ELF into a configured STM32G474 memory map,
+executes Thumb instructions with Cortex-M4F exceptions, and advances clocked
+peripheral events. Networks schedule boards deterministically and connect FDCAN
+controllers. Instruction-level pipeline-per-class and flash wait-state timing are
+modeled; bus-cycle timing, AHB/APB prescalers, analog behavior, and many register
+corners are simplified. See [Architecture](docs/architecture.md),
+[instruction coverage](docs/thumb_instruction_coverage.md),
+[peripheral coverage](docs/stm32g4_peripheral_coverage.md), and the
+[peripheral reference](docs/peripheral/index.md).
+
+Cross-target infrastructure is shared: the memory bus abstraction, event loop,
+cycle-to-time conversion, execution limits, JSONL tracing, JIT code storage and
+statistics, CPU state snapshots, and profile sampling.
+
 ## Performance
 
 Plain `run` enables JIT where supported. The default network scheduler advances
-boards in bounded windows, with shared effects synchronized at window
-boundaries. Use `--cross-board-window-ns 0` as the reference for cross-board
-timing comparisons and `--strict-mmio` to surface unmodeled register accesses.
-`make release` uses IPO when supported; the default `make` build skips it to
-keep incremental links fast.
+boards in bounded windows, synchronizing shared effects at window boundaries. Use
+`--cross-board-window-ns 0` as the exact cross-board reference and `--strict-mmio`
+to surface unmodeled register accesses. `make release` uses IPO; default `make`
+skips it for fast incremental links.
 
-ADC decimation 1 is the full-fidelity default. `--adc-decimation N` (1–1024) is
-an **opt-in fidelity tradeoff** for continuous ADC scans: only one scan in N
-produces samples, DMA, and interrupts. It can accelerate ADC-heavy workloads but
-changes firmware-visible behavior. Do not use it for fidelity comparisons.
+ADC decimation 1 is the full-fidelity default. `--adc-decimation N` (1–1024) is an
+opt-in fidelity tradeoff for continuous ADC scans: only one scan in N produces
+samples, DMA, and interrupts. Do not use it for fidelity comparisons.
 
 See [Performance](docs/performance.md) for mechanisms, correctness boundaries,
-and the reproducible benchmark procedure. Turn off `--trace-instr` for
-throughput measurements; instruction tracing intentionally disables native
-execution.
+and the reproducible benchmark procedure. Turn off `--trace-instr` for throughput
+measurements; instruction tracing disables native execution.
 
 ## Project layout
 
 | Path | Contents |
 | --- | --- |
-| `include/fil/` | Public library interfaces, mirroring the implementation areas in `src/`. |
-| `src/` | Config/ELF loading, CPU and exception models, memory, STM32G4 peripherals, simulation, debugging, and CLI. |
-| `tests/` | Hermetic unit and CLI tests, synthetic firmware sources, and committed ELF fixtures. |
+| `include/fil/` | Public interfaces, mirroring `src/` areas. |
+| `src/` | Config/ELF loading, Cortex-M/A cores, SoC/RPMsg, memory, STM32G4 peripherals, simulation, debugging, CLI, and GUI. |
+| `tests/` | Hermetic unit/CLI tests, synthetic firmware sources, and committed ELF fixtures. |
 | `configs/` | Checked-in MCU, board, network, and stimulus configurations. |
-| `examples/sensor_node/` | Self-contained STM32G4 sensor firmware and DBC used by the desktop console. |
-| `tools/` | Fixture generation, benchmarks, peripheral coverage checks, and the standalone instruction audit. |
-| `docs/` | Architecture, CLI, configuration, peripheral, verification, and performance references. |
+| `examples/sensor_node/` | Self-contained STM32G4 sensor firmware and DBC used by the console. |
+| `tools/` | Fixture generation, benchmarks, coverage checks, and instruction audit. |
+| `docs/` | Architecture, CLI, configuration, peripheral, RPMsg, verification, and performance references. |
 
 ## Documentation
 
 | Topic | Reference |
 | --- | --- |
-| Source layout, command flow, CPU and scheduler boundaries | [Architecture](docs/architecture.md) |
-| Commands, inputs, and output | [CLI options](docs/options.md), [Configuration](docs/configuration.md), [Traces](docs/tracing.md) |
-| Firmware loading and modeled hardware | [ELF loading](docs/elf_loading.md), [Memory system](docs/memory_system.md), [Thumb coverage](docs/thumb_instruction_coverage.md), [Peripheral reference](docs/peripheral/index.md) |
-| Live control and debugging | [Peripheral console](docs/gui.md), [Watch](docs/watch_network.md), [Serve protocol](docs/serve_network.md), [GDB options](docs/options.md), [VS Code](docs/vscode.md) |
-| Verification and performance | [Testing](docs/testing.md), [Hardware comparison](docs/hardware_comparison.md), [Timing model](docs/real_timing_audit.md), [Performance](docs/performance.md) |
+| Architecture and command flow | [Architecture](docs/architecture.md) |
+| Commands, config, traces | [CLI options](docs/options.md), [Configuration](docs/configuration.md), [Traces](docs/tracing.md) |
+| STM32 firmware and hardware | [ELF loading](docs/elf_loading.md), [Memory system](docs/memory_system.md), [Thumb coverage](docs/thumb_instruction_coverage.md), [Peripheral reference](docs/peripheral/index.md) |
+| AArch64, multicore, RPMsg | [RPMsg](docs/rpmsg.md), [Performance](docs/performance.md) |
+| Live control and debugging | [Peripheral console](docs/gui.md), [Watch](docs/watch_network.md), [Serve protocol](docs/serve_network.md), [VS Code](docs/vscode.md) |
+| Verification | [Testing](docs/testing.md), [Hardware comparison](docs/hardware_comparison.md), [Timing model](docs/real_timing_audit.md) |
 | Project status and automation | [Roadmap](docs/roadmap.md), [Benchmark CI](docs/benchmark-ci.md) |
 
-With Doxygen installed, `make docs` builds the HTML reference in `docs/html/`.
+With Doxygen installed, `make docs` builds HTML in `docs/html/`.
 
 ## Contributing
 
 Build and test changes locally, then open a pull request. See
 [CONTRIBUTING.md](CONTRIBUTING.md) for prerequisites, code conventions, test
 expectations, and commit guidance. The [testing guide](docs/testing.md) covers
-focused CTest runs, sanitizers, coverage, firmware instruction audits, and
-fixture regeneration.
+focused CTest runs, sanitizers, coverage, firmware audits, and fixture regeneration.
 
 ## License
 
