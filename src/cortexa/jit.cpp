@@ -23,6 +23,7 @@ constexpr std::size_t kCodeSlotBytes = 16U * 1024U;
 using NativeBlock = unsigned (*)(Registers*);
 
 enum class Kind : std::uint8_t {
+    shifted,
     add_sub_imm,
     move_wide
 };
@@ -39,6 +40,16 @@ struct Decoded {
 };
 
 bool decode(const std::uint32_t word, Decoded& out) noexcept {
+    const bool logical = (word & 0x1f000000U) == 0x0a000000U;
+    if (logical || (word & 0x3f200000U) == 0x0b000000U) {
+        const auto width = word >> 31 ? 64U : 32U;
+        const auto amount = (word >> 10) & 63U;
+        const auto type = (word >> 22) & 3U;
+        const auto opc = (word >> 29) & 3U;
+        if (amount >= width || (logical ? opc == 3U : type == 3U)) return false;
+        out = {Kind::shifted, word, width, word & 31U, (word >> 5) & 31U, amount, opc, (word >> 16) & 31U};
+        return true;
+    }
     if ((word & 0x1F800000U) == 0x11000000U) {
         const bool flags = (word & (1U << 29U)) != 0U;
         if (flags) { return false; }
@@ -131,6 +142,36 @@ bool emitInstruction(std::vector<std::uint8_t>& out, const Decoded& op) {
         return true; // MOV-wide to XZR is architecturally discarded.
     }
     const auto dst = fieldOffset(op.rd, false);
+    if (op.kind == Kind::shifted) {
+        // Shift Rm in RAX, then combine with Rn in RAX and the shifted operand in RCX.
+        const auto load = [&](unsigned reg) {
+            if (reg == 31U)
+                out.insert(out.end(), {0x31, 0xc0});
+            else
+                emitLoad(out, fieldOffset(reg, false), op.width);
+        };
+        const auto wide = [&] {
+            if (op.width == 64U) out.push_back(0x48);
+        };
+        load(op.immediate);
+        if (op.shift) {
+            constexpr std::uint8_t shifts[]{0xe0, 0xe8, 0xf8, 0xc8}; // SHL, SHR, SAR, ROR
+            wide();
+            out.insert(out.end(), {0xc1, shifts[(op.word >> 22) & 3], static_cast<std::uint8_t>(op.shift)});
+        }
+        if (op.word & (1U << 21)) {
+            wide();
+            out.insert(out.end(), {0xf7, 0xd0}); // NOT
+        }
+        out.insert(out.end(), {0x48, 0x89, 0xc1});
+        load(op.rn);
+        constexpr std::uint8_t logical[]{0x21, 0x09, 0x31}; // AND, OR, XOR
+        wide();
+        out.push_back((op.word & (1U << 24)) ? (op.op ? 0x29 : 0x01) : logical[op.op]);
+        out.push_back(0xc8);
+        emitStore(out, dst, op.width);
+        return true;
+    }
     const auto immediate = static_cast<std::uint64_t>(op.immediate) << op.shift;
     const auto mask = op.width == 64U ? ~0ULL : 0xFFFFFFFFULL;
     if (op.op == 0U) { // MOVN
@@ -198,6 +239,18 @@ bool emitInstruction(std::vector<std::uint8_t>& out, const Decoded& op) {
 
     if (op.rd == 31U) {
         return true; // MOV-wide to XZR is architecturally discarded.
+    }
+    if (op.kind == Kind::shifted) {
+        const auto source = [&](unsigned field, unsigned scratch) {
+            if (field == 31U) return 31U;
+            emitLdr(out, scratch, field, op.width);
+            return scratch;
+        };
+        const auto rn = source(op.rn, 9U);
+        const auto rm = source(op.immediate, 10U);
+        append32(out, (op.word & ~0x001f03ffU) | (rm << 16) | (rn << 5) | 9U);
+        emitStr(out, 9U, op.rd, op.width);
+        return true;
     }
     const auto hw = op.shift / 16U;
     const auto immediate = op.immediate << 5U;
@@ -291,6 +344,11 @@ struct Jit::Impl {
 #endif
     }
 };
+
+bool Jit::supports(std::uint32_t word) noexcept {
+    Decoded decoded{};
+    return decode(word, decoded);
+}
 
 Jit::Jit()
     : impl_(new Impl) {}

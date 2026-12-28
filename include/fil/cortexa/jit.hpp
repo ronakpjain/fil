@@ -21,6 +21,7 @@ public:
     Jit& operator=(const Jit&) = delete;
     Jit(Jit&&) noexcept;
     Jit& operator=(Jit&&) noexcept;
+    [[nodiscard]] static bool supports(std::uint32_t word) noexcept;
 
     /**
      * @brief Executes a supported block at r.pc without changing r.pc.

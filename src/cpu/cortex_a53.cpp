@@ -248,8 +248,7 @@ A64Stop CortexA53::step(unsigned limit) {
     const auto offset = static_cast<std::size_t>(pa - window.begin);
     opcode = readLittle<std::uint32_t>(std::span<const std::uint8_t>{window.bytes, window.size}, offset);
     // Never batch across a page, a budget boundary or a possible IRQ.
-    const auto group = opcode & 0x1f800000;
-    if (limit > 1 && (regs.pstate & 0x80) && (group == 0x11000000 || group == 0x12800000)) {
+    if (limit > 1 && (regs.pstate & 0x80) && a64::Jit::supports(opcode)) {
         const auto bytes =
             std::min<std::uint64_t>({window.size - (pa - window.begin), 4096 - (pa & 4095), std::uint64_t{limit} * 4});
         const auto executable = std::span<const std::uint8_t>{window.bytes, window.size}.subspan(offset, bytes);
@@ -258,8 +257,8 @@ A64Stop CortexA53::step(unsigned limit) {
         if (count) {
             regs.pc += 4U * count;
             instructions += count;
-            jit_spans_[jit_span_head_] = JitSpan{entry_pc, regs.pc, regs.pc - 4U, count, count,
-                                                 cpu::JitSpanReason::fallback, false};
+            jit_spans_[jit_span_head_] =
+                JitSpan{entry_pc, regs.pc, regs.pc - 4U, count, count, cpu::JitSpanReason::fallback, false};
             jit_span_head_ = (jit_span_head_ + 1U) % jit_spans_.size();
             jit_span_count_ = std::min(jit_span_count_ + 1U, jit_spans_.size());
             for (unsigned i = 0; i < count; ++i) { devices.tick(); }

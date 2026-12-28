@@ -50,6 +50,39 @@ TEST(CortexAJitTest, NativeBlockMatchesIntegerInterpreter) {
     EXPECT_EQ(actual.pstate, expected.pstate);
 }
 
+TEST(CortexAJitTest, ShiftedArithmeticAndLogicalBlockStopsBeforeFlags) {
+    constexpr std::array words{
+        0x8b010c02U, // add x2,x0,x1,lsl #3
+        0x4b810fe3U, // neg w3,w1,asr #3
+        0x8a421004U, // and x4,x0,x2,lsr #4
+        0x0a210005U, // bic w5,w0,w1
+        0xaa0203e6U, // mov x6,x2
+        0x2a6108c7U, // orn w7,w6,w1,lsr #2
+        0xcac1fcc8U, // eor x8,x6,x1,ror #63
+        0xca3f0108U, // eon x8,x8,xzr
+        0x8b02001fU, // discarded result
+        0xab010000U, // adds: interpreter
+    };
+    std::array<std::uint8_t, words.size() * 4> code{};
+    Registers actual;
+    actual.x[0] = 0x13572468abcdef01ULL;
+    actual.x[1] = 0xfedcba9887654321ULL;
+    actual.sp = 0xfeed;
+    actual.pstate = 0xa0000000;
+    auto expected = actual;
+    for (std::size_t i = 0; i < words.size(); ++i) {
+        putWord(code, i, words[i]);
+        if (i + 1 < words.size()) ASSERT_TRUE(integer(expected, words[i]));
+    }
+    Jit jit;
+    EXPECT_EQ(jit.run(actual, code), words.size() - 1);
+    EXPECT_EQ(actual.x, expected.x);
+    EXPECT_EQ(actual.sp, expected.sp);
+    EXPECT_EQ(actual.pstate, expected.pstate);
+    EXPECT_FALSE(Jit::supports(0x0ac18000)); // invalid 32-bit shift
+    EXPECT_FALSE(Jit::supports(0x8bc10000)); // ADD has no ROR
+}
+
 TEST(CortexAJitTest, CachedCodeIsRevalidatedBeforeExecution) {
     std::array<std::uint8_t, 16> code{};
     putWord(code, 0U, 0x91000400U); // add x0, x0, #1

@@ -100,6 +100,18 @@ TEST_F(CortexA53Test, UserSystemRegisterTrapsAndEnableBits) {
     EXPECT_EQ(user(0xd51be320), ram_base + 0x400); // CNTV_CTL
 }
 
+TEST_F(CortexA53Test, ShiftedRegisterStartsNativeBlockWithinBudget) {
+    program({0x8b010000, 0xaa0003e2, 0x91000463});
+    r.x[1] = 1;
+    for (unsigned i = 0; i < 8; ++i) {
+        r.pc = ram_base;
+        ASSERT_EQ(machine.step(2), A64Stop::running);
+    }
+    EXPECT_EQ(machine.jitStats().native_instructions, 2U);
+    EXPECT_EQ(r.x[2], 8U);
+    EXPECT_EQ(r.x[3], 0U);
+}
+
 TEST_F(CortexA53Test, BudgetBoundsNativeExecution) {
     program({0x91000400, 0x91000400, 0x91000400, 0x91000400});
     while (machine.instructions < 3) {
