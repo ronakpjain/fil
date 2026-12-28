@@ -50,7 +50,7 @@ TEST(CortexAJitTest, NativeBlockMatchesIntegerInterpreter) {
     EXPECT_EQ(actual.pstate, expected.pstate);
 }
 
-TEST(CortexAJitTest, ShiftedArithmeticAndLogicalBlockStopsBeforeFlags) {
+TEST(CortexAJitTest, ShiftedArithmeticAndLogicalBlockStopsBeforeBranch) {
     constexpr std::array words{
         0x8b010c02U, // add x2,x0,x1,lsl #3
         0x4b810fe3U, // neg w3,w1,asr #3
@@ -61,7 +61,8 @@ TEST(CortexAJitTest, ShiftedArithmeticAndLogicalBlockStopsBeforeFlags) {
         0xcac1fcc8U, // eor x8,x6,x1,ror #63
         0xca3f0108U, // eon x8,x8,xzr
         0x8b02001fU, // discarded result
-        0xab010000U, // adds: interpreter
+        0xab010000U, // adds x0,x0,x1
+        0x54000040U, // b.eq: interpreter
     };
     std::array<std::uint8_t, words.size() * 4> code{};
     Registers actual;
@@ -82,6 +83,34 @@ TEST(CortexAJitTest, ShiftedArithmeticAndLogicalBlockStopsBeforeFlags) {
     EXPECT_FALSE(Jit::supports(0x0ac18000)); // invalid 32-bit shift
     EXPECT_FALSE(Jit::supports(0x8bc10000)); // ADD has no ROR
 }
+
+class CortexAJitFlagsTest : public testing::TestWithParam<std::uint32_t> {};
+
+TEST_P(CortexAJitFlagsTest, PreservesNonFlagBitsAndMatchesInterpreter) {
+    Registers actual;
+    actual.pstate = 0xf00003c5;
+    actual.sp = 1;
+    actual.x[0] = 0x7fffffffffffffffULL;
+    actual.x[1] = 1;
+    auto expected = actual;
+    ASSERT_TRUE(integer(expected, GetParam()));
+    std::array<std::uint8_t, 4> code{};
+    putWord(code, 0, GetParam());
+    Jit jit;
+    ASSERT_EQ(jit.run(actual, code), 1U);
+    EXPECT_EQ(actual.pstate, expected.pstate);
+    EXPECT_EQ(actual.x, expected.x);
+    EXPECT_EQ(actual.sp, expected.sp);
+}
+
+INSTANTIATE_TEST_SUITE_P(Nzcv, CortexAJitFlagsTest,
+                         testing::Values(0xab010002U, // ADDS: signed overflow
+                                         0x2b01001fU, // CMN: zero and carry
+                                         0xeb000022U, // SUBS: borrow
+                                         0xf10007ffU, // CMP SP,#1
+                                         0x31000402U, // ADDS W2,W0,#1
+                                         0xea01001fU, // TST
+                                         0x6a210002U)); // BICS
 
 TEST(CortexAJitTest, CachedCodeIsRevalidatedBeforeExecution) {
     std::array<std::uint8_t, 16> code{};

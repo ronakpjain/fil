@@ -37,22 +37,25 @@ struct Decoded {
     unsigned shift{};
     unsigned op{};
     std::uint32_t immediate{};
+
+    bool setsFlags() const {
+        if (kind == Kind::move_wide) return false;
+        return (word & (1U << 24)) ? (word & (1U << 29)) != 0 : op == 3U;
+    }
 };
 
 bool decode(const std::uint32_t word, Decoded& out) noexcept {
     const bool logical = (word & 0x1f000000U) == 0x0a000000U;
-    if (logical || (word & 0x3f200000U) == 0x0b000000U) {
+    if (logical || (word & 0x1f200000U) == 0x0b000000U) {
         const auto width = word >> 31 ? 64U : 32U;
         const auto amount = (word >> 10) & 63U;
         const auto type = (word >> 22) & 3U;
         const auto opc = (word >> 29) & 3U;
-        if (amount >= width || (logical ? opc == 3U : type == 3U)) return false;
+        if (amount >= width || (!logical && type == 3U)) return false;
         out = {Kind::shifted, word, width, word & 31U, (word >> 5) & 31U, amount, opc, (word >> 16) & 31U};
         return true;
     }
     if ((word & 0x1F800000U) == 0x11000000U) {
-        const bool flags = (word & (1U << 29U)) != 0U;
-        if (flags) { return false; }
         out = {
             Kind::add_sub_imm,
             word,
@@ -122,6 +125,25 @@ void emitMovImm(std::vector<std::uint8_t>& out, const std::uint64_t value, const
     }
 }
 
+void emitFlags(std::vector<std::uint8_t>& out, const Decoded& op) {
+    // MOV stores preserve flags. SUB reports borrow on x86 and no-borrow on ARM.
+    const bool subtract = (op.word & 0x41000000U) == 0x41000000U;
+    out.insert(out.end(), {0x0f, 0x98, 0xc0, // sets al
+                           0x0f, 0x94, 0xc1, // setz cl
+                           0x0f, static_cast<std::uint8_t>(subtract ? 0x93 : 0x92), 0xc2, // setnc/setc dl
+                           0x40, 0x0f, 0x90, 0xc6}); // seto sil
+    // Accumulate NZCV in the low nibble. The final shift discards all higher bits.
+    out.insert(out.end(), {0x8d, 0x04, 0x41, // lea eax,[rcx+rax*2]
+                           0x8d, 0x04, 0x42, // lea eax,[rdx+rax*2]
+                           0x8d, 0x04, 0x46, // lea eax,[rsi+rax*2]
+                           0xc1, 0xe0, 28});
+    out.insert(out.end(), {0x81, 0xa7}); // and dword [rdi+pstate],0x0fffffff
+    append32(out, offsetof(Registers, pstate));
+    append32(out, 0x0fffffffU);
+    out.insert(out.end(), {0x09, 0x87}); // or [rdi+pstate],eax
+    append32(out, offsetof(Registers, pstate));
+}
+
 bool emitInstruction(std::vector<std::uint8_t>& out, const Decoded& op) {
     if (op.kind == Kind::add_sub_imm) {
         const auto src = fieldOffset(op.rn, true);
@@ -134,13 +156,12 @@ bool emitInstruction(std::vector<std::uint8_t>& out, const Decoded& op) {
             out.push_back(static_cast<std::uint8_t>(op.op == 0U ? 0x05U : 0x2DU));
         }
         append32(out, immediate);
-        emitStore(out, dst, op.width);
+        if (!op.setsFlags() || op.rd != 31U) emitStore(out, dst, op.width);
+        if (op.setsFlags()) emitFlags(out, op);
         return true;
     }
 
-    if (op.rd == 31U) {
-        return true; // MOV-wide to XZR is architecturally discarded.
-    }
+    if (op.rd == 31U && !op.setsFlags()) return true;
     const auto dst = fieldOffset(op.rd, false);
     if (op.kind == Kind::shifted) {
         // Shift Rm in RAX, then combine with Rn in RAX and the shifted operand in RCX.
@@ -165,11 +186,12 @@ bool emitInstruction(std::vector<std::uint8_t>& out, const Decoded& op) {
         }
         out.insert(out.end(), {0x48, 0x89, 0xc1});
         load(op.rn);
-        constexpr std::uint8_t logical[]{0x21, 0x09, 0x31}; // AND, OR, XOR
+        constexpr std::uint8_t logical[]{0x21, 0x09, 0x31, 0x21}; // AND, OR, XOR, ANDS
         wide();
-        out.push_back((op.word & (1U << 24)) ? (op.op ? 0x29 : 0x01) : logical[op.op]);
+        out.push_back((op.word & (1U << 24)) ? (op.op & 2U ? 0x29 : 0x01) : logical[op.op]);
         out.push_back(0xc8);
-        emitStore(out, dst, op.width);
+        if (op.rd != 31U) emitStore(out, dst, op.width);
+        if (op.setsFlags()) emitFlags(out, op);
         return true;
     }
     const auto immediate = static_cast<std::uint64_t>(op.immediate) << op.shift;
@@ -227,19 +249,24 @@ void emitStr(std::vector<std::uint8_t>& out, const unsigned reg, const unsigned 
     append32(out, base | (static_cast<unsigned>(offset / sizeof(std::uint64_t)) << 10U) | reg);
 }
 
+void emitFlags(std::vector<std::uint8_t>& out) {
+    constexpr auto offset = (offsetof(Registers, pstate) / 4U) << 10U;
+    append32(out, 0xd53b420aU); // mrs x10,nzcv
+    append32(out, 0xb940000bU | offset); // ldr w11,[x0,#pstate]
+    append32(out, 0x33006d6aU); // bfxil w10,w11,#0,#28
+    append32(out, 0xb900000aU | offset); // str w10,[x0,#pstate]
+}
+
 bool emitInstruction(std::vector<std::uint8_t>& out, const Decoded& op) {
     if (op.kind == Kind::add_sub_imm) {
         emitLdr(out, 9U, op.rn, op.width);
-        const auto base = op.width == 64U ? (op.op == 0U ? 0x91000000U : 0xD1000000U)
-                                          : (op.op == 0U ? 0x11000000U : 0x51000000U);
-        append32(out, base | ((op.shift == 12U ? 1U : 0U) << 22U) | (op.immediate << 10U) | (9U << 5U) | 9U);
-        emitStr(out, 9U, op.rd, op.width);
+        append32(out, (op.word & ~0x3ffU) | (9U << 5U) | 9U);
+        if (!op.setsFlags() || op.rd != 31U) emitStr(out, 9U, op.rd, op.width);
+        if (op.setsFlags()) emitFlags(out);
         return true;
     }
 
-    if (op.rd == 31U) {
-        return true; // MOV-wide to XZR is architecturally discarded.
-    }
+    if (op.rd == 31U && !op.setsFlags()) return true;
     if (op.kind == Kind::shifted) {
         const auto source = [&](unsigned field, unsigned scratch) {
             if (field == 31U) return 31U;
@@ -249,7 +276,8 @@ bool emitInstruction(std::vector<std::uint8_t>& out, const Decoded& op) {
         const auto rn = source(op.rn, 9U);
         const auto rm = source(op.immediate, 10U);
         append32(out, (op.word & ~0x001f03ffU) | (rm << 16) | (rn << 5) | 9U);
-        emitStr(out, 9U, op.rd, op.width);
+        if (op.rd != 31U) emitStr(out, 9U, op.rd, op.width);
+        if (op.setsFlags()) emitFlags(out);
         return true;
     }
     const auto hw = op.shift / 16U;
