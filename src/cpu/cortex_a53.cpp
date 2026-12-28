@@ -1,12 +1,11 @@
 #include "fil/cpu/cortex_a53.hpp"
 #include "fil/cortexa/image.hpp"
 #include "fil/common/little_endian.hpp"
+#include "fil/mem/reservation.hpp"
 
 #include <algorithm>
-#include <atomic>
 #include <bit>
 #include <limits>
-#include <mutex>
 #include <stdexcept>
 
 namespace fil::cpu {
@@ -16,16 +15,6 @@ using a64::Access;
 using a64::Devices;
 using a64::ram_base;
 using a64::Translation;
-
-// Cores sharing a RAM backing execute serially. Protect registration across
-// independent simulations; stores take no lock when no reservation is active.
-struct Reservation {
-    std::uintptr_t begin, end;
-    a64::Exclusive* monitor;
-};
-std::mutex reservation_mutex;
-std::vector<Reservation> reservations;
-std::atomic_size_t reservation_count{};
 
 mem::AccessSize accessSize(const unsigned bytes) {
     switch (bytes) {
@@ -122,9 +111,8 @@ CortexA53::~CortexA53() { updateReservation(false); }
 
 void CortexA53::updateReservation(bool load) {
     if (!load && !reserved_ram) return;
-    const std::lock_guard lock(reservation_mutex);
     if (reserved_ram) {
-        std::erase_if(reservations, [this](const Reservation& r) { return r.monitor == &exclusive; });
+        mem::unreserve(exclusive.valid);
         reserved_ram = nullptr;
     }
     if (load && exclusive.valid) {
@@ -133,21 +121,10 @@ void CortexA53::updateReservation(bool load) {
         if (!fault && offset < window.size && exclusive.bytes <= window.size - offset) {
             reserved_ram = window.bytes + offset;
             std::copy_n(reserved_ram, exclusive.bytes, reserved_value.begin());
-            const auto start = reinterpret_cast<std::uintptr_t>(reserved_ram);
-            reservations.push_back({start, start + exclusive.bytes, &exclusive});
+            mem::reserve({reserved_ram, exclusive.bytes}, exclusive.valid);
         } else {
             exclusive.clear();
         }
-    }
-    reservation_count = reservations.size();
-}
-
-void CortexA53::invalidateReservations(std::uint64_t pa, unsigned bytes) {
-    if (!reservation_count || pa - window.begin >= window.size) return;
-    const auto start = reinterpret_cast<std::uintptr_t>(window.bytes + (pa - window.begin));
-    const std::lock_guard lock(reservation_mutex);
-    for (const auto& r : reservations) {
-        if (r.begin < start + bytes && start < r.end) r.monitor->clear();
     }
 }
 
@@ -212,11 +189,7 @@ bool CortexA53::access(std::uint64_t va, unsigned bytes, std::uint64_t& value, b
             abort(va + i, kind, 0x10);
             return false;
         }
-        if (write) {
-            invalidateReservations(pa + i, width);
-        } else {
-            value |= result.value() << (8 * i);
-        }
+        if (!write) { value |= result.value() << (8 * i); }
         i += width;
     }
     return true;

@@ -2,6 +2,7 @@
 
 #include "fil/common/little_endian.hpp"
 #include "fil/cortexa/image.hpp"
+#include "fil/mem/reservation.hpp"
 
 #include <algorithm>
 #include <array>
@@ -33,6 +34,7 @@ void writeUsedEntry(std::span<std::uint8_t> used, const std::uint32_t slot, cons
     const auto offset = 4U + static_cast<std::size_t>(slot) * 8U;
     writeLittle(used, offset, static_cast<std::uint32_t>(head));
     writeLittle(used, offset + 4U, length);
+    mem::notifyWrite(used.subspan(offset, 8));
 }
 } // namespace
 
@@ -112,6 +114,7 @@ void VirtioRpmsg::completeUsed(Queue& queue, const std::uint16_t head, const std
     const auto slot = static_cast<std::uint32_t>(used_index % queue.num);
     writeUsedEntry(used, slot, head, length);
     writeLittle(used, 2U, static_cast<std::uint16_t>(used_index + 1U));
+    mem::notifyWrite(used.subspan(2, 2));
 }
 
 void VirtioRpmsg::raiseInterrupt(const bool asserted) {
@@ -187,6 +190,7 @@ bool VirtioRpmsg::receiveInto(Queue& q, const std::span<const std::uint8_t> pack
         const auto take = std::min<std::size_t>(piece.length, packet.size() - copied);
         if (take == 0U) break;
         std::memcpy(ram_.data() + piece.offset, packet.data() + copied, take);
+        mem::notifyWrite(ram_.subspan(piece.offset, take));
         copied += take;
     }
     completeUsed(q, head, static_cast<std::uint32_t>(packet.size()));

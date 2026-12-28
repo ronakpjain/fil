@@ -46,6 +46,25 @@ TEST(HeterogeneousMachineTest, SharedStoresInvalidateOverlappingExclusiveReserva
     EXPECT_EQ(attempt(8, 42), 0U);
 }
 
+TEST(HeterogeneousMachineTest, SameValueThumbStoreInvalidatesExclusiveLoad) {
+    std::array<std::uint8_t, 4096> ram{};
+    const std::array cores{cpu::cortexACore("a", cpu::AProfile::a55), cpu::cortexMCore("m", cpu::MProfile::m33)};
+    HeterogeneousMachine machine(ram, cores);
+    writeLittle(ram, 0, 0xc85f7c20U); // ldxr x0,[x1]
+    writeLittle(ram, 4, 0xc8027c20U); // stxr w2,x0,[x1]
+    writeLittle<std::uint16_t>(ram, 0x400, 0x6008); // str r0,[r1]
+    auto& a = *machine.cortexA(0);
+    a.regs.pc = a_code;
+    a.regs.x[1] = mailbox;
+    auto& m = machine.cortexM(1)->state();
+    m.r[15] = m_code;
+    m.r[1] = mailbox;
+    m.r[0] = 0;
+    ASSERT_EQ(machine.step(), MachineStop::running);
+    ASSERT_EQ(a.step(), cpu::A64Stop::running);
+    EXPECT_EQ(a.regs.x[2], 1U);
+}
+
 TEST(HeterogeneousMachineTest, A55AndM33ExchangeDataThroughSharedRam) {
     std::vector<std::uint8_t> ram(4096U, 0U);
     const std::array<cpu::CoreConfig, 2> cores{

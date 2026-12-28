@@ -1,6 +1,7 @@
 #include "fil/soc/rpmsg.hpp"
 
 #include "fil/common/little_endian.hpp"
+#include "fil/mem/reservation.hpp"
 
 #include <algorithm>
 #include <array>
@@ -18,6 +19,7 @@ constexpr std::uint32_t ns_flag_destroy = 1U;
 
 void write32(std::span<std::uint8_t> bytes, const std::size_t offset, const std::uint32_t value) {
     writeLittle(bytes, offset, value);
+    mem::notifyWrite(bytes.subspan(offset, 4));
 }
 
 std::uint32_t read32(const std::span<const std::uint8_t> bytes, const std::size_t offset) {
@@ -46,6 +48,7 @@ SharedMemoryRpmsg::SharedMemoryRpmsg(const std::span<std::uint8_t> carveout, con
             throw std::invalid_argument("RPMsg carveout has invalid magic in non-empty memory");
         }
         std::copy(carveout_magic.begin(), carveout_magic.end(), region_.begin());
+        mem::notifyWrite(region_.first(carveout_magic.size()));
         write32(region_, 8U, carveout_version);
         write32(region_, 12U, static_cast<std::uint32_t>(a_to_m_offset_));
         write32(region_, 16U, static_cast<std::uint32_t>(m_to_a_offset_));
@@ -99,6 +102,7 @@ bool SharedMemoryRpmsg::enqueue(const std::size_t ring, const RpmsgMessage& mess
         std::copy(message.payload.begin(), message.payload.end(),
                   region_.begin() + static_cast<std::ptrdiff_t>(base + 16U));
     }
+    mem::notifyWrite(region_.subspan(base + 12U, 4U + message.payload.size()));
     store32(ring, producer + 1U);
     return true;
 }

@@ -1,17 +1,29 @@
 #include "fil/mem/memory_bus.hpp"
+#include "fil/mem/reservation.hpp"
 
 #include "fil/elf/elf_loader.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <bit>
 #include <cstdint>
 #include <cstring>
 #include <iterator>
 #include <limits>
+#include <mutex>
 
 namespace fil::mem {
 namespace {
 constexpr std::uint32_t maximum_alias_depth = 8U;
+
+// Writers sharing RAM execute serially. Independent simulations can run concurrently.
+struct Reservation {
+    std::uintptr_t begin, end;
+    bool* valid;
+};
+std::mutex reservation_mutex;
+std::vector<Reservation> reservations;
+std::atomic_size_t reservation_count{};
 
 bool validRange(const std::uint32_t base, const std::uint32_t size) noexcept {
     return size != 0U && base <= std::numeric_limits<std::uint32_t>::max() - (size - 1U);
@@ -22,6 +34,28 @@ BusFault makeFault(
     return BusFault{reason, address, size, context, std::move(region), std::move(message)};
 }
 } // namespace
+
+void reserve(std::span<const std::uint8_t> bytes, bool& valid) {
+    const std::lock_guard lock(reservation_mutex);
+    const auto start = reinterpret_cast<std::uintptr_t>(bytes.data());
+    reservations.push_back({start, start + bytes.size(), &valid});
+    reservation_count = reservations.size();
+}
+
+void unreserve(bool& valid) {
+    const std::lock_guard lock(reservation_mutex);
+    std::erase_if(reservations, [&](const Reservation& r) { return r.valid == &valid; });
+    reservation_count = reservations.size();
+}
+
+void notifyWrite(std::span<const std::uint8_t> bytes) noexcept {
+    if (!reservation_count || bytes.empty()) return;
+    const auto start = reinterpret_cast<std::uintptr_t>(bytes.data());
+    const std::lock_guard lock(reservation_mutex);
+    for (const auto& r : reservations) {
+        if (r.begin < start + bytes.size() && start < r.end) *r.valid = false;
+    }
+}
 
 struct MemoryBus::Region {
     MemoryRegionInfo info;
@@ -62,6 +96,7 @@ void MemoryBus::setAccessWatchLog(const bool enabled) noexcept { access_watch_lo
 void MemoryBus::storeBackedBytes(
     Region& region, const std::uint32_t address, const std::uint32_t width, const std::uint64_t value ) noexcept {
     const std::size_t offset = address - region.info.base;
+    notifyWrite({region.data() + offset, width});
     bool changed = false;
     for (std::uint32_t i = 0U; i < width; ++i) {
         const auto byte = static_cast<std::uint8_t>((value >> (i * 8U)) & 0xffU);
@@ -178,6 +213,7 @@ Result<void> MemoryBus::loadBytes(
                              "'");
     }
     const std::size_t offset = address - region->info.base;
+    notifyWrite({region->data() + offset, bytes.size()});
     if (std::memcmp(region->data() + offset, bytes.data(), bytes.size()) != 0) {
         std::memcpy(region->data() + offset, bytes.data(), bytes.size());
         ++side_effect_generation_;

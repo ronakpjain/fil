@@ -1,6 +1,7 @@
 #include "fil/common/little_endian.hpp"
 #include "fil/cortexa/image.hpp"
 #include "fil/cortexa/virtio_rpmsg.hpp"
+#include "fil/cpu/cortex_a53.hpp"
 
 #include <gtest/gtest.h>
 
@@ -169,6 +170,22 @@ TEST_F(VirtioRpmsgTest, TransmitBoundsTheWholeChain) {
     EXPECT_EQ(usedIndex(used_ring), 2U);
     ASSERT_EQ(transmitted.size(), 1U);
     EXPECT_EQ(transmitted.front().size(), 512U);
+}
+
+TEST_F(VirtioRpmsgTest, SameValueDmaInvalidatesExclusiveLoad) {
+    negotiate();
+    configureQueue(VirtioRpmsg::rx_queue, 8U, desc_table, avail_ring, used_ring);
+    descriptor(desc_table, 0, buffer0, 512U, 2);
+    available(avail_ring, 1, 0);
+    cpu::CortexA53 core(ram);
+    core.regs.pc = ram_base;
+    core.regs.x[1] = ram_base + buffer0;
+    writeLittle(ram, 0, 0xc85f7c20U); // ldxr x0,[x1]
+    writeLittle(ram, 4, 0xc8027c20U); // stxr w2,x0,[x1]
+    ASSERT_EQ(core.step(), cpu::A64Stop::running);
+    ASSERT_TRUE(device.receive(std::array<std::uint8_t, 1>{0}));
+    ASSERT_EQ(core.step(), cpu::A64Stop::running);
+    EXPECT_EQ(core.regs.x[2], 1U);
 }
 
 TEST_F(VirtioRpmsgTest, ReceivesIntoPostedRxBuffersIncludingChains) {

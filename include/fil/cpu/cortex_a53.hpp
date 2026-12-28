@@ -72,7 +72,6 @@ private:
     const std::uint8_t* reserved_ram{};
     std::array<std::uint8_t, 16> reserved_value{};
     void updateReservation(bool load);
-    void invalidateReservations(std::uint64_t pa, unsigned bytes);
     cortexa::Jit jit;
     std::array<JitSpan, 64> jit_spans_{};
     std::size_t jit_span_head_{0};

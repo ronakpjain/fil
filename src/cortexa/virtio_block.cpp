@@ -2,6 +2,7 @@
 
 #include "fil/cortexa/image.hpp"
 #include "fil/common/little_endian.hpp"
+#include "fil/mem/reservation.hpp"
 
 #include <array>
 #include <bit>
@@ -137,14 +138,16 @@ std::uint32_t VirtioBlock::request(std::span<const std::uint8_t> table, std::uin
         } else {
             if (flags != writable || bytes != 1) return 0;
             buffer[0] = type > 1 ? 2 : 1; // UNSUPP or IOERR; writes are always rejected.
+            mem::notifyWrite(buffer);
             if (type || !total || total % sector_size || total > ram_.size() || sector > disk_bytes_ / sector_size ||
                 total > disk_bytes_ - sector * sector_size)
                 return 1;
             disk_.clear();
             disk_.seekg(static_cast<std::streamoff>(sector * sector_size));
             for (unsigned i = 0; i < count; ++i) {
-                if (!disk_.read(reinterpret_cast<char*>(data[i].data()),
-                                static_cast<std::streamsize>(data[i].size()))) {
+                disk_.read(reinterpret_cast<char*>(data[i].data()), static_cast<std::streamsize>(data[i].size()));
+                mem::notifyWrite(data[i].first(static_cast<std::size_t>(disk_.gcount())));
+                if (!disk_) {
                     buffer[0] = 1;
                     return 1;
                 }
@@ -175,6 +178,8 @@ void VirtioBlock::notify() {
         writeLittle<std::uint32_t>(used, slot, head);
         writeLittle(used, slot + 4, length);
         writeLittle(used, 2, ++last_avail_);
+        mem::notifyWrite(used.subspan(slot, 8));
+        mem::notifyWrite(used.subspan(2, 2));
         if (!(readLittle<std::uint16_t>(available) & 1)) interrupt_status_ |= 1;
     }
     if (irq_) irq_(interrupt_status_ != 0);
