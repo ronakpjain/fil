@@ -42,6 +42,10 @@ TEST(CortexAIntegerTest, AddImmediateReadsStackPointerWithAndWithoutFlags) {
     EXPECT_EQ(r.x[0], 42U);
     EXPECT_TRUE(fil::cortexa::integer(r, 0xb10007ffU)); // CMN SP, #1
     EXPECT_EQ(r.pstate & 0xf0000000U, 0U);
+    r.x[1] = 41;
+    EXPECT_TRUE(fil::cortexa::integer(r, 0xeb2143ffU)); // CMP SP, W1, UXTW
+    EXPECT_EQ(r.pstate & 0xf0000000U, 0x60000000U);
+    EXPECT_EQ(r.sp, 41U);
 }
 
 TEST(CortexAIntegerTest, AddSubtractWithCarrySetCorrectOverflowFlags) {

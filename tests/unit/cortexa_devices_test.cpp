@@ -150,6 +150,8 @@ TEST(CortexADevicesTest, PhysicalAndVirtualTimersUseRawSystemRegisterInstruction
     ASSERT_TRUE(devices.access(0x08000100, 4, value, true));
     ASSERT_TRUE(devices.timer(mrs(0xdf00), value, false));
     EXPECT_EQ(value, 24'000'000U);
+    EXPECT_FALSE(devices.timer(msr(0xdf20), value, true));
+    EXPECT_FALSE(devices.timer(0xd51ce060U, value, true)); // CNTVOFF_EL2
     value = 3;
     ASSERT_TRUE(devices.timer(msr(0xdf10), value, true)); // CNTP_TVAL
     value = 1;
@@ -173,6 +175,11 @@ TEST(CortexADevicesTest, PhysicalAndVirtualTimersUseRawSystemRegisterInstruction
     ASSERT_TRUE(devices.timer(msr(0xdf18), value, true)); // CNTV_TVAL
     value = 1;
     ASSERT_TRUE(devices.timer(msr(0xdf19), value, true));
+    devices.wait_limit = 1;
+    devices.wait();
+    ASSERT_TRUE(devices.timer(mrs(0xdf02), value, false));
+    EXPECT_EQ(value, 3U);
+    devices.wait_limit = 8;
     devices.wait();
     EXPECT_TRUE(devices.irq());
     ASSERT_TRUE(devices.timer(mrs(0xdf02), value, false));

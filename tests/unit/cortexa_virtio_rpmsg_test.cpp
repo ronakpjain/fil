@@ -157,6 +157,20 @@ TEST_F(VirtioRpmsgTest, TransmitSupportsDescriptorChainsAndRejectsMalformedBuffe
     EXPECT_EQ(usedIndex(used_ring), 3U);
 }
 
+TEST_F(VirtioRpmsgTest, TransmitBoundsTheWholeChain) {
+    negotiate();
+    configureQueue(VirtioRpmsg::tx_queue, 8U, desc_table, avail_ring, used_ring);
+    descriptor(desc_table, 0, buffer0, 257, 1, 1);
+    descriptor(desc_table, 1, buffer1, 256, 0);
+    descriptor(desc_table, 2, buffer0, 256, 1, 1);
+    available(avail_ring, 1, 0);
+    available(avail_ring, 2, 2);
+    writeReg(0x050, VirtioRpmsg::tx_queue);
+    EXPECT_EQ(usedIndex(used_ring), 2U);
+    ASSERT_EQ(transmitted.size(), 1U);
+    EXPECT_EQ(transmitted.front().size(), 512U);
+}
+
 TEST_F(VirtioRpmsgTest, ReceivesIntoPostedRxBuffersIncludingChains) {
     negotiate();
     configureQueue(VirtioRpmsg::rx_queue, 8U, desc_table, avail_ring, used_ring);

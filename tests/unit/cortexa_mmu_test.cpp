@@ -57,6 +57,18 @@ Translation walk(const Mmu& mmu, const Tables& tables, const std::uint64_t va, c
     });
 }
 
+TEST(CortexAMmuTest, WxnUsesEffectiveWritePermission) {
+    auto mmu = enabledMmu();
+    mmu.sctlr |= 1U << 19;
+    Tables tables;
+    mapPage(tables, mmu.ttbr0, 0, 0, 1U << 6);
+    EXPECT_EQ(walk(mmu, tables, 0, Access::fetch).fault, 0xfU);
+    EXPECT_EQ(walk(mmu, tables, 0, Access::fetch, true).fault, 0xfU);
+    EXPECT_EQ(walk(mmu, tables, 0, Access::write, true).fault, 0U);
+    tables.entries[mmu.ttbr0] |= 1ULL << 62;
+    EXPECT_EQ(walk(mmu, tables, 0, Access::fetch, true).fault, 0U);
+}
+
 TEST(CortexAMmuTest, DisabledMmuIsIdentityMapped) {
     Mmu mmu;
     const auto result = mmu.translate(0xffff'1234'5678'9abcULL, Access::fetch, false, {});

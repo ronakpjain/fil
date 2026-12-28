@@ -95,7 +95,7 @@ bool VirtioRpmsg::gatherBytes(const std::size_t queue_index, const std::uint16_t
         const auto flags = descriptorFlags(desc);
         if ((flags & descriptor_indirect) != 0U || (flags & descriptor_write) != 0U) return false;
         const auto length = descriptorLength(desc);
-        if (length == 0U || length > ram_.size()) return false;
+        if (length == 0U || length > rpmsg_buffer_limit - out.size()) return false;
         const auto data = dma(descriptorAddress(desc), length);
         if (data.empty()) return false;
         out.insert(out.end(), data.begin(), data.end());
@@ -131,7 +131,7 @@ bool VirtioRpmsg::processTransmit() {
         const auto head = readLittle<std::uint16_t>(avail, 4U + (q.last_avail % q.num) * 2U);
         std::vector<std::uint8_t> packet;
         const bool valid = gatherBytes(tx_queue, head, packet);
-        if (valid && !packet.empty() && packet.size() <= rpmsg_buffer_limit && transmit_) transmit_(packet);
+        if (valid && transmit_) transmit_(packet);
         completeUsed(q, head, 0U);
         ++q.last_avail;
         completed = true;

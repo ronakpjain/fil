@@ -59,8 +59,7 @@ bool Devices::level_irq(const unsigned id) const {
     if (id == physical_timer_irq)
         return (physical_control_ & 1U) && !(physical_control_ & 2U) && counter_ >= physical_compare_;
     if (id == virtual_timer_irq) {
-        const auto virtual_counter = static_cast<std::uint64_t>(static_cast<std::int64_t>(counter_) + virtual_offset_);
-        return (virtual_control_ & 1U) && !(virtual_control_ & 2U) && virtual_counter >= virtual_compare_;
+        return (virtual_control_ & 1U) && !(virtual_control_ & 2U) && counter_ >= virtual_compare_;
     }
     if (id == uart_irq_id) return uart_irq();
     if (id >= 32 && id < 64) return (spi_levels_ & interrupt_bit(id - 32)) != 0;
@@ -95,11 +94,10 @@ void Devices::wait() {
     auto next = std::numeric_limits<std::uint64_t>::max();
     if ((uart_interrupt_mask_ & uart_timeout_interrupt) && uart_timeout_ > counter_) next = uart_timeout_;
     if ((physical_control_ & 1U) && !(physical_control_ & 2U)) next = std::min(next, physical_compare_);
-    if ((virtual_control_ & 1U) && !(virtual_control_ & 2U)) {
-        const auto compare = static_cast<std::int64_t>(virtual_compare_) - virtual_offset_;
-        if (compare >= 0) next = std::min(next, static_cast<std::uint64_t>(compare));
+    if ((virtual_control_ & 1U) && !(virtual_control_ & 2U)) { next = std::min(next, virtual_compare_); }
+    if (next != std::numeric_limits<std::uint64_t>::max() && next > counter_ && wait_limit > counter_) {
+        counter_ = std::min(next, wait_limit);
     }
-    if (next != std::numeric_limits<std::uint64_t>::max() && next > counter_) counter_ = std::min(next, wait_limit);
 }
 
 bool Devices::timer(const std::uint32_t insn, std::uint64_t& value, const bool write) {
@@ -115,57 +113,30 @@ bool Devices::timer(const std::uint32_t insn, std::uint64_t& value, const bool w
         control = static_cast<std::uint32_t>(value) & 3U;
         return true;
     };
+    // No EL2: CNTVOFF_EL2 is unavailable and both timers use the same count.
+    auto& compare = (reg & 8U) ? virtual_compare_ : physical_compare_;
+    auto& control = (reg & 8U) ? virtual_control_ : physical_control_;
     switch (reg) {
     case 0xdf00: return write ? false : read32(timer_frequency);
-    case 0xdf01: return write ? false : (value = counter_, true);
-    case 0xdf02:
-        return write
-                   ? false
-                   : (value = static_cast<std::uint64_t>(static_cast<std::int64_t>(counter_) + virtual_offset_), true);
+    case 0xdf01:
+    case 0xdf02: return write ? false : (value = counter_, true);
     case 0xdf10:
+    case 0xdf18:
         if (write) {
-            physical_compare_ = counter_ + static_cast<std::uint64_t>(static_cast<std::int32_t>(value));
+            compare = counter_ + static_cast<std::uint64_t>(static_cast<std::int32_t>(value));
             return true;
         }
-        value = static_cast<std::uint32_t>(physical_compare_ - counter_);
+        value = static_cast<std::uint32_t>(compare - counter_);
         return true;
     case 0xdf11:
-        return write ? write_control(physical_control_)
-                     : read32(physical_control_ | (counter_ >= physical_compare_ ? 4U : 0U));
+    case 0xdf19: return write ? write_control(control) : read32(control | (counter_ >= compare ? 4U : 0U));
     case 0xdf12:
-        if (write) {
-            physical_compare_ = value;
-            return true;
-        }
-        value = physical_compare_;
-        return true;
-    case 0xdf18: {
-        const auto virtual_counter = static_cast<std::uint64_t>(static_cast<std::int64_t>(counter_) + virtual_offset_);
-        if (write) {
-            virtual_compare_ = virtual_counter + static_cast<std::uint64_t>(static_cast<std::int32_t>(value));
-            return true;
-        }
-        value = static_cast<std::uint32_t>(virtual_compare_ - virtual_counter);
-        return true;
-    }
-    case 0xdf19: {
-        const auto virtual_counter = static_cast<std::uint64_t>(static_cast<std::int64_t>(counter_) + virtual_offset_);
-        return write ? write_control(virtual_control_)
-                     : read32(virtual_control_ | (virtual_counter >= virtual_compare_ ? 4U : 0U));
-    }
     case 0xdf1a:
         if (write) {
-            virtual_compare_ = value;
+            compare = value;
             return true;
         }
-        value = virtual_compare_;
-        return true;
-    case 0xdf20:
-        if (write) {
-            virtual_offset_ = static_cast<std::int64_t>(value);
-            return true;
-        }
-        value = static_cast<std::uint64_t>(virtual_offset_);
+        value = compare;
         return true;
     default: return false;
     }

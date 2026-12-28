@@ -36,7 +36,7 @@ bool System::reg(Registers& r, uint32_t insn) {
     // Keys are the architectural op0:op1:CRn:CRm:op2 fields in bits 20:5.
     switch (key) {
     case 0xc000: return constant(cpu::aProfile(profile).midr);
-    case 0xc005: return constant(0x80000000);
+    case 0xc005: return constant(0x80000000U | affinity);
     case 0xc020: return constant(0x11); // AArch64 EL0 and EL1
     case 0xc028: return constant(6); // Debug architecture v8
     case 0xc038: return constant(0x0ff00002); // 40-bit PA, 4 KiB granule

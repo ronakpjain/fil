@@ -3,6 +3,7 @@
 namespace fil::cortexa {
 namespace {
 constexpr std::uint64_t sctlr_m = 1ULL;
+constexpr std::uint64_t sctlr_wxn = 1ULL << 19U;
 constexpr std::uint64_t descriptor_valid = 1ULL;
 constexpr std::uint64_t descriptor_table_or_page = 2ULL;
 constexpr std::uint64_t descriptor_af = 1ULL << 10U;
@@ -82,7 +83,7 @@ Translation Mmu::translate(const std::uint64_t va, const Access access, const bo
         if (access == Access::fetch) {
             const bool execute_never = user ? ((descriptor & descriptor_uxn) != 0U || table_uxn)
                                             : ((descriptor & descriptor_pxn) != 0U || table_pxn);
-            if (execute_never) return failed(permissionFault(level));
+            if (execute_never || (!read_only && (sctlr & sctlr_wxn))) return failed(permissionFault(level));
         }
 
         const std::uint64_t block_size = 1ULL << shift;

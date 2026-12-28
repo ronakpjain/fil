@@ -16,6 +16,36 @@ constexpr std::uint64_t a_code = shared_ram_base;
 constexpr std::uint64_t m_code = shared_ram_base + 0x400;
 constexpr std::uint64_t mailbox = shared_ram_base + 0x800;
 
+TEST(HeterogeneousMachineTest, SharedStoresInvalidateOverlappingExclusiveReservations) {
+    std::array<std::uint8_t, 4096> ram{};
+    const std::array cores{cpu::cortexACore("a0", cpu::AProfile::a55), cpu::cortexACore("a1", cpu::AProfile::a55)};
+    HeterogeneousMachine machine(ram, cores);
+    auto& a = *machine.cortexA(0);
+    auto& b = *machine.cortexA(1);
+    writeLittle(ram, 0, 0xd53800a3U); // mrs x3, MPIDR_EL1
+    writeLittle(ram, 4, 0xc85f7c20U); // ldxr x0,[x1]
+    writeLittle(ram, 8, 0xc8027c20U); // stxr w2,x0,[x1]
+    writeLittle(ram, 12, 0xb9000020U); // str w0,[x1]
+    a.regs.pc = b.regs.pc = a_code;
+    ASSERT_EQ(machine.step(), MachineStop::running);
+    EXPECT_EQ(a.regs.x[3], 0x80000000U);
+    EXPECT_EQ(b.regs.x[3], 0x80000001U);
+    a.regs.x[1] = mailbox;
+    const auto attempt = [&](unsigned offset, unsigned value) {
+        a.regs.pc = a_code + 4;
+        b.regs.pc = a_code + 12;
+        b.regs.x[0] = value;
+        b.regs.x[1] = mailbox + offset;
+        EXPECT_EQ(machine.step(), MachineStop::running);
+        EXPECT_EQ(a.step(), cpu::A64Stop::running);
+        return a.regs.x[2];
+    };
+    EXPECT_EQ(attempt(4, 42), 1U);
+    EXPECT_EQ(readLittle<std::uint32_t>(ram, 0x804), 42U);
+    EXPECT_EQ(attempt(4, 42), 1U); // Same-value writes still invalidate.
+    EXPECT_EQ(attempt(8, 42), 0U);
+}
+
 TEST(HeterogeneousMachineTest, A55AndM33ExchangeDataThroughSharedRam) {
     std::vector<std::uint8_t> ram(4096U, 0U);
     const std::array<cpu::CoreConfig, 2> cores{

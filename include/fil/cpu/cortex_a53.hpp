@@ -27,6 +27,7 @@ enum class A64Stop {
 class CortexA53 {
 public:
     explicit CortexA53(std::span<std::uint8_t> memory);
+    ~CortexA53();
     [[nodiscard]] Result<void> mapPeripheral(std::uint32_t base, mem::MmioDevice& device) {
         return bus.mapMmio(base, 4096, device, std::string(device.name()));
     }
@@ -68,6 +69,10 @@ private:
     mem::MemoryBus bus;
     mem::MemoryBus::DirectReadWindow window{};
     cortexa::Exclusive exclusive{};
+    const std::uint8_t* reserved_ram{};
+    std::array<std::uint8_t, 16> reserved_value{};
+    void updateReservation(bool load);
+    void invalidateReservations(std::uint64_t pa, unsigned bytes);
     cortexa::Jit jit;
     std::array<JitSpan, 64> jit_spans_{};
     std::size_t jit_span_head_{0};

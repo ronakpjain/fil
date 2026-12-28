@@ -3,8 +3,10 @@
 #include "fil/common/little_endian.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <bit>
 #include <limits>
+#include <mutex>
 #include <stdexcept>
 
 namespace fil::cpu {
@@ -14,6 +16,16 @@ using a64::Access;
 using a64::Devices;
 using a64::ram_base;
 using a64::Translation;
+
+// Cores sharing a RAM backing execute serially. Protect registration across
+// independent simulations; stores take no lock when no reservation is active.
+struct Reservation {
+    std::uintptr_t begin, end;
+    a64::Exclusive* monitor;
+};
+std::mutex reservation_mutex;
+std::vector<Reservation> reservations;
+std::atomic_size_t reservation_count{};
 
 mem::AccessSize accessSize(const unsigned bytes) {
     switch (bytes) {
@@ -33,6 +45,31 @@ mem::MemoryResult<std::uint64_t> deviceFailure(const std::uint32_t offset, const
 std::uint64_t relative(std::uint32_t word, unsigned width) {
     const auto sign = 1U << (width - 1);
     return (std::uint64_t{(word & (2 * sign - 1)) ^ sign} - sign) * 4;
+}
+
+bool trapsAtEl0(const cortexa::System& system, std::uint32_t op) {
+    const auto key = (op >> 5) & 0xffff;
+    const bool read = op & (1U << 21);
+    const auto control = system.cntkctl;
+    if ((op & 0xfffff0df) == 0xd50340df || key == 0xda11) return !(system.mmu.sctlr & (1U << 9)); // UMA
+    switch (key) {
+    case 0xdf00: return read && !(control & 3U); // CNTFRQ
+    case 0xdf01: return read && !(control & 1U);
+    case 0xdf02: return read && !(control & 2U);
+    case 0xdf10:
+    case 0xdf11:
+    case 0xdf12: return !(control & (1U << 9)); // EL0PTEN
+    case 0xdf18:
+    case 0xdf19:
+    case 0xdf1a: return !(control & (1U << 8)); // EL0VTEN
+    default: return false;
+    }
+}
+
+std::uint32_t systemTrap(std::uint32_t op) {
+    // ESR_EL1.EC=0x18, IL=1; ISS fields are ordered differently from the instruction.
+    return 0x62000000U | (((op >> 19) & 3) << 20) | (((op >> 5) & 7) << 17) | (((op >> 16) & 7) << 14) |
+           (((op >> 12) & 15) << 10) | ((op & 31) << 5) | (((op >> 8) & 15) << 1) | ((op >> 21) & 1);
 }
 
 bool branch(cortexa::Registers& r, std::uint32_t op) {
@@ -78,6 +115,39 @@ CortexA53::CortexA53(const std::span<std::uint8_t> memory)
         !bus.mapMmio(Devices::gic_cpu_base, 0x1000U, gic_cpu_bus, "gic-cpu") ||
         !bus.mapMmio(Devices::uart_base, 0x1000U, uart_bus, "pl011") || !bus.directFetchWindow(ram_base, window)) {
         throw std::invalid_argument("invalid AArch64 memory map");
+    }
+}
+
+CortexA53::~CortexA53() { updateReservation(false); }
+
+void CortexA53::updateReservation(bool load) {
+    if (!load && !reserved_ram) return;
+    const std::lock_guard lock(reservation_mutex);
+    if (reserved_ram) {
+        std::erase_if(reservations, [this](const Reservation& r) { return r.monitor == &exclusive; });
+        reserved_ram = nullptr;
+    }
+    if (load && exclusive.valid) {
+        const auto [pa, fault] = translate(exclusive.address, Access::read);
+        const auto offset = pa - window.begin;
+        if (!fault && offset < window.size && exclusive.bytes <= window.size - offset) {
+            reserved_ram = window.bytes + offset;
+            std::copy_n(reserved_ram, exclusive.bytes, reserved_value.begin());
+            const auto start = reinterpret_cast<std::uintptr_t>(reserved_ram);
+            reservations.push_back({start, start + exclusive.bytes, &exclusive});
+        } else {
+            exclusive.clear();
+        }
+    }
+    reservation_count = reservations.size();
+}
+
+void CortexA53::invalidateReservations(std::uint64_t pa, unsigned bytes) {
+    if (!reservation_count || pa - window.begin >= window.size) return;
+    const auto start = reinterpret_cast<std::uintptr_t>(window.bytes + (pa - window.begin));
+    const std::lock_guard lock(reservation_mutex);
+    for (const auto& r : reservations) {
+        if (r.begin < start + bytes && start < r.end) r.monitor->clear();
     }
 }
 
@@ -142,7 +212,11 @@ bool CortexA53::access(std::uint64_t va, unsigned bytes, std::uint64_t& value, b
             abort(va + i, kind, 0x10);
             return false;
         }
-        if (!write) { value |= result.value() << (8 * i); }
+        if (write) {
+            invalidateReservations(pa + i, width);
+        } else {
+            value |= result.value() << (8 * i);
+        }
         i += width;
     }
     return true;
@@ -152,9 +226,7 @@ std::vector<JitSpan> CortexA53::recentJitSpans() const {
     std::vector<JitSpan> spans;
     spans.reserve(jit_span_count_);
     const auto start = (jit_span_head_ + jit_spans_.size() - jit_span_count_) % jit_spans_.size();
-    for (std::size_t i = 0; i < jit_span_count_; ++i) {
-        spans.push_back(jit_spans_[(start + i) % jit_spans_.size()]);
-    }
+    for (std::size_t i = 0; i < jit_span_count_; ++i) { spans.push_back(jit_spans_[(start + i) % jit_spans_.size()]); }
     return spans;
 }
 
@@ -164,9 +236,11 @@ A64Stop CortexA53::step(unsigned limit) {
         system.exception(regs, 0, 0, true);
         exclusive.clear();
     }
+    if (reserved_ram && !exclusive.valid) updateReservation(false);
     const auto [pa, fault] = translate(regs.pc, Access::fetch);
     if (fault || (pa & 3) || window.size < 4 || pa - window.begin > window.size - 4) {
         abort(regs.pc, Access::fetch, fault ? fault : 0x10);
+        updateReservation(false);
         ++instructions;
         devices.tick();
         return system.vbar ? A64Stop::running : A64Stop::unhandled_fault;
@@ -194,7 +268,18 @@ A64Stop CortexA53::step(unsigned limit) {
     }
     ++instructions;
     devices.tick();
+    const bool exclusive_op = (opcode & 0x3f800000U) == 0x08000000U;
+    const bool load = opcode & (1U << 22);
+    if (exclusive_op && !load && exclusive.valid && reserved_ram) {
+        // Also catch changes from memory writers outside the A-core bus.
+        const auto [target, error] = translate(exclusive.address, Access::write);
+        if ((!error && target - window.begin != static_cast<std::uint64_t>(reserved_ram - window.bytes)) ||
+            !std::equal(reserved_ram, reserved_ram + exclusive.bytes, reserved_value.begin())) {
+            exclusive.clear();
+        }
+    }
     const auto status = execute();
+    if (exclusive_op || (reserved_ram && !exclusive.valid)) updateReservation(exclusive_op && load);
     if (aborted) { return system.vbar ? A64Stop::running : A64Stop::unhandled_fault; }
     return status;
 }
@@ -205,9 +290,11 @@ A64Stop CortexA53::execute() {
     if (branch(regs, op)) { return A64Stop::running; }
     if (!(regs.pstate & 15)) {
         // Privileged instructions at EL0 trap to the kernel with EC=Unknown.
-        const bool privileged = (op & 0xffc00000) == 0xd5000000 && ((op >> 16) & 7) != 3;
-        if (privileged || op == 0xd69f03e0 || op == 0xd4000002 || (op & 0xfffff0df) == 0xd50340df) {
-            system.exception(regs, 1U << 25, 0, false);
+        const bool sys = (op & 0xffc00000) == 0xd5000000;
+        const bool privileged = sys && (((op >> 16) & 7) != 3 || (op & 0xffffffe0) == 0xd51bd060);
+        const bool trap = sys && trapsAtEl0(system, op);
+        if (privileged || op == 0xd69f03e0 || op == 0xd4000002 || trap) {
+            system.exception(regs, trap ? systemTrap(op) : 1U << 25, 0, false);
             exclusive.clear();
             return A64Stop::running;
         }

@@ -130,6 +130,7 @@ HeterogeneousMachine::HeterogeneousMachine(const std::span<std::uint8_t> shared_
         return std::any_of(impl_->slots.begin(), impl_->slots.end(),
                            [&](const CoreSlot& slot) { return slot.config.name == name; });
     };
+    std::uint8_t affinity = 0;
     for (const auto& config : cores) {
         if (config.name.empty() || duplicate(config.name)) {
             throw std::invalid_argument("core names must be non-empty and unique");
@@ -140,6 +141,7 @@ HeterogeneousMachine::HeterogeneousMachine(const std::span<std::uint8_t> shared_
             slot.bindCortexM(shared_memory);
         } else {
             slot.bindAArch64(shared_memory);
+            slot.a_core->system.affinity = affinity++;
         }
     }
 }

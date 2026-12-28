@@ -12,6 +12,7 @@ struct System {
     Mmu mmu;
     cpu::AProfile profile{cpu::AProfile::a53};
     unsigned csselr{};
+    std::uint8_t affinity{};
     std::array<uint64_t, 4> debug{}; // One breakpoint and one watchpoint register pair.
     uint64_t vbar{}, elr{}, spsr{}, esr{}, far{}, sp0{}, sp1{};
     uint64_t cpacr{}, tpidr{}, tpidrro{}, tpidr1{}, context{}, cntkctl{}, par{}, mdscr{}, amair{};

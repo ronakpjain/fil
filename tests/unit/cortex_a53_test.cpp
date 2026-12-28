@@ -73,6 +73,33 @@ TEST_F(CortexA53Test, SupervisorCallReturnsToUserspaceOnSeparateStack) {
     EXPECT_EQ(r.pstate, 0U);
 }
 
+TEST_F(CortexA53Test, UserSystemRegisterTrapsAndEnableBits) {
+    machine.system.vbar = ram_base;
+    const auto user = [&](std::uint32_t op) {
+        program({op});
+        r.pstate = 0;
+        r.x[0] = 0x3c0;
+        EXPECT_EQ(machine.step(), A64Stop::running);
+        return r.pc;
+    };
+    EXPECT_EQ(user(0xd51bd060), ram_base + 0x400); // MSR TPIDRRO_EL0
+    EXPECT_EQ(machine.system.tpidrro, 0U);
+    EXPECT_EQ(machine.system.esr, 1U << 25);
+    EXPECT_EQ(user(0xd51b4220), ram_base + 0x400); // MSR DAIF
+    EXPECT_EQ(machine.system.spsr, 0U);
+    EXPECT_EQ(machine.system.esr >> 26, 0x18U);
+    machine.system.mmu.sctlr |= 1U << 9;
+    EXPECT_EQ(user(0xd51b4220), ram_base + 4);
+    EXPECT_EQ(r.pstate, 0x3c0U);
+    EXPECT_EQ(user(0xd53be040), ram_base + 0x400); // CNTVCT
+    EXPECT_EQ(user(0xd51be220), ram_base + 0x400); // CNTP_CTL
+    machine.system.cntkctl = 2U | (1U << 9);
+    EXPECT_EQ(user(0xd53be040), ram_base + 4);
+    EXPECT_EQ(user(0xd51be220), ram_base + 4);
+    EXPECT_EQ(user(0xd53be020), ram_base + 0x400); // CNTPCT
+    EXPECT_EQ(user(0xd51be320), ram_base + 0x400); // CNTV_CTL
+}
+
 TEST_F(CortexA53Test, BudgetBoundsNativeExecution) {
     program({0x91000400, 0x91000400, 0x91000400, 0x91000400});
     while (machine.instructions < 3) {

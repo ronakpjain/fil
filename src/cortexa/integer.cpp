@@ -208,7 +208,7 @@ bool integer(Registers& r, std::uint32_t insn) {
         const bool subop = (insn & (1U << 30U)) != 0U;
         const bool flags = (insn & (1U << 29U)) != 0U;
         const bool use_sp = !flags;
-        const auto lhs = r.get(rn, use_sp);
+        const auto lhs = r.get(rn, true);
         const auto out = subop ? sub(lhs, operand, false, width, r, flags) : add(lhs, operand, false, width, r, flags);
         r.set(rd, out, use_sp);
         return true;

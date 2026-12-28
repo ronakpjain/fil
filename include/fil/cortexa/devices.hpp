@@ -35,7 +35,6 @@ private:
     std::uint64_t counter_{};
     std::uint64_t physical_compare_{};
     std::uint64_t virtual_compare_{};
-    std::int64_t virtual_offset_{};
     std::uint32_t physical_control_{};
     std::uint32_t virtual_control_{};
     std::uint32_t dist_control_{};
