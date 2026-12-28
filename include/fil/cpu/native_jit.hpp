@@ -11,6 +11,7 @@
  */
 
 #include "fil/cpu/instruction.hpp"
+#include "fil/cpu/jit_stats.hpp"
 
 #include <cstddef>
 #include <cstdint>
@@ -27,12 +28,7 @@ namespace fil::cpu {
 struct CpuState;
 
 /** @brief Reason a native JIT invocation returned control to the caller. */
-enum class NativeExitReason : std::uint8_t {
-    budget = 0U,      ///< Instruction or cycle budget exhausted before the next block.
-    fallback = 1U,    ///< Unsupported instruction, MMIO, IT block, fault, or EXC_RETURN.
-    uncompiled = 2U,  ///< Branched to a valid code address not yet compiled.
-    invalid = 3U,     ///< Entry CPU state cannot run natively (halted, IT, pending, odd PC).
-};
+using NativeExitReason = JitSpanReason;
 
 /** @brief Runtime context shared between C++ and generated native code. */
 struct NativeRunContext {
@@ -73,15 +69,6 @@ struct NativeRunResult {
     std::uint32_t last_fetch_end{0U};
     bool folded_idle{false};
     bool retired_any{false};
-};
-
-/** @brief Basic JIT diagnostic counters. */
-struct NativeJitStats {
-    std::uint64_t compilations{0U};
-    std::uint64_t executions{0U};
-    std::uint64_t instructions{0U};
-    std::uint64_t folded_idle_instructions{0U};
-    std::uint64_t bytes_emitted{0U};
 };
 
 /** @brief One decoded Thumb instruction inside a compiled basic block. */
@@ -156,12 +143,11 @@ public:
     [[nodiscard]] bool isPureIdleLoop(
         std::uint32_t pc, const mem::MemoryBus& memory, std::uint64_t flash_generation, std::uint32_t seq_stall, std::uint32_t nonseq_stall ) const noexcept;
 
-    [[nodiscard]] const NativeJitStats& stats() const noexcept { return stats_; }
-    void resetStats() noexcept { stats_ = {}; }
+    [[nodiscard]] const NativeJitStats& stats() const noexcept;
+    void resetStats() noexcept;
 
 private:
     struct Impl;
     std::unique_ptr<Impl> impl_;
-    NativeJitStats stats_{};
 };
 } // namespace fil::cpu

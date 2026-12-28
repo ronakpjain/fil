@@ -4,7 +4,7 @@
 #include "emit_x86_64.hpp"
 #include "fil/common/little_endian.hpp"
 #include "fil/cpu/cortex_m4.hpp"
-#include "cpu/code_arena.hpp"
+#include "cpu/jit_engine.hpp"
 #include "fil/cpu/decoder.hpp"
 #include "fil/mem/memory_bus.hpp"
 
@@ -18,14 +18,7 @@
 
 namespace fil::cpu {
 namespace {
-#if (defined(__aarch64__) || defined(_M_ARM64)) && (defined(__unix__) || defined(__APPLE__))
-#define FIL_NATIVE_JIT_AARCH64 1
-#elif (defined(__x86_64__) || defined(_M_X64)) && (defined(__unix__) || defined(__APPLE__))
-#define FIL_NATIVE_JIT_X86_64 1
-#endif
-
 constexpr std::size_t kMaxBlocksPerRegion = 1024U;
-constexpr std::size_t kMaxOpsPerBlock = 64U;
 constexpr std::size_t kArenaBytes = 2U * 1024U * 1024U;
 constexpr std::uint32_t kMaxDispatchCodeSize = 1024U * 1024U; // 1 MB max Flash dispatch table
 
@@ -112,7 +105,7 @@ std::vector<JitBasicBlock> buildBlocks(
     while (!worklist.empty()) {
         std::uint32_t pc = worklist.front();
         worklist.pop_front();
-        for (std::size_t step = 0U; step < kMaxOpsPerBlock; ++step) {
+        for (std::size_t step = 0U; step < maxJitBlockOps; ++step) {
             if (!visited.insert(pc).second) break;
             JitBlockOp op;
             const auto d = window.decode(pc, op.size);
@@ -132,7 +125,7 @@ std::vector<JitBasicBlock> buildBlocks(
                 break;
             }
             pc = next;
-            if (step + 1U == kMaxOpsPerBlock) enqueue(pc);
+            if (step + 1U == maxJitBlockOps) enqueue(pc);
         }
     }
 
@@ -149,7 +142,7 @@ std::vector<JitBasicBlock> buildBlocks(
         blk.start_pc = sorted_leaders[i];
         std::uint32_t pc = blk.start_pc;
         blk.end = JitBlockEnd::fallthrough;
-        while (blk.ops.size() < kMaxOpsPerBlock) {
+        while (blk.ops.size() < maxJitBlockOps) {
             if (!blk.ops.empty() && pc_to_block.contains(pc)) { blk.end = JitBlockEnd::fallthrough; break; }
             JitBlockOp op;
             const auto d = window.decode(pc, op.size);
@@ -208,9 +201,9 @@ std::vector<JitBasicBlock> buildBlocks(
 } // namespace
 
 struct NativeJit::Impl {
-    using EntryFn = void (*)(NativeRunContext*);
-
-    CodeArena arena{kArenaBytes};
+    using Engine = JitEngine<void (*)(NativeRunContext*)>;
+    Engine engine;
+    Engine::Image image{kArenaBytes};
 
     // Active cache state (invalidated when code/flash generation or stall config changes).
     std::uint64_t exec_gen{0U};
@@ -221,27 +214,21 @@ struct NativeJit::Impl {
     std::uint32_t code_size{0U};
     bool valid{false};
 
-    EntryFn entry_fn{nullptr};
     std::vector<void*> dispatch_table;
     std::unordered_set<std::uint32_t> pure_idle_pcs;
     std::unordered_set<std::uint32_t> compiled_pcs;
 
     void resetCache() noexcept {
         valid = false;
-        entry_fn = nullptr;
         dispatch_table.clear();
         pure_idle_pcs.clear();
         compiled_pcs.clear();
-        arena.reset();
-    }
-
-    std::uint8_t* installCode(const void* data, const std::size_t byte_count) noexcept {
-        return arena.install(data, byte_count, 16U, 16U);
+        image.reset();
     }
 
     bool compileFor(
         const std::span<const std::uint8_t> code, const std::uint32_t base, const std::uint32_t entry_pc, const std::uint64_t cur_exec_gen,
-        const std::uint64_t cur_flash_gen, const std::uint32_t cur_seq_stall, const std::uint32_t cur_nonseq_stall, NativeJitStats& stats ) {
+        const std::uint64_t cur_flash_gen, const std::uint32_t cur_seq_stall, const std::uint32_t cur_nonseq_stall ) {
         const std::uint32_t cur_code_size = static_cast<std::uint32_t>(
             std::min<std::size_t>(code.size(), kMaxDispatchCodeSize));
         if (entry_pc < base || entry_pc - base >= cur_code_size || (entry_pc & 1U) != 0U) { return false; }
@@ -271,24 +258,21 @@ struct NativeJit::Impl {
                                 words, word_offsets)) {
             return false;
         }
-        installed = installCode(words.data(), words.size() * sizeof(std::uint32_t));
+        installed = engine.publish(image, words, 16U, 16U);
         if (installed == nullptr) return false;
         block_byte_offsets.resize(word_offsets.size());
         for (std::size_t i = 0U; i < word_offsets.size(); ++i) { block_byte_offsets[i] = word_offsets[i] * sizeof(std::uint32_t); }
-        stats.bytes_emitted += words.size() * sizeof(std::uint32_t);
 #elif defined(FIL_NATIVE_JIT_X86_64)
         std::vector<std::uint8_t> code_bytes;
         if (!x86_64::emitRegion(blocks, base, cur_code_size, cur_seq_stall, delta,
                                code_bytes, block_byte_offsets)) {
             return false;
         }
-        installed = installCode(code_bytes.data(), code_bytes.size());
+        installed = engine.publish(image, code_bytes, 16U, 16U);
         if (installed == nullptr) return false;
-        stats.bytes_emitted += code_bytes.size();
 #else
         return false;
 #endif
-        if (entry_fn == nullptr) { entry_fn = std::bit_cast<EntryFn>(installed); }
         for (std::size_t i = 0U; i < blocks.size(); ++i) {
             const std::uint32_t pc = blocks[i].start_pc;
             const std::size_t idx = static_cast<std::size_t>((pc - base) >> 1U);
@@ -298,7 +282,6 @@ struct NativeJit::Impl {
                 if (blocks[i].pure_idle_loop) pure_idle_pcs.insert(pc);
             }
         }
-        ++stats.compilations;
         return dispatch_table[(entry_pc - base) >> 1U] != nullptr;
     }
 };
@@ -306,13 +289,9 @@ struct NativeJit::Impl {
 NativeJit::NativeJit() : impl_(std::make_unique<Impl>()) {}
 NativeJit::~NativeJit() = default;
 
-bool NativeJit::hostSupported() noexcept {
-#if defined(FIL_NATIVE_JIT_AARCH64) || defined(FIL_NATIVE_JIT_X86_64)
-    return std::endian::native == std::endian::little;
-#else
-    return false;
-#endif
-}
+bool NativeJit::hostSupported() noexcept { return nativeHostSupported(); }
+const NativeJitStats& NativeJit::stats() const noexcept { return impl_->engine.stats; }
+void NativeJit::resetStats() noexcept { impl_->engine.stats = {}; }
 
 void NativeJit::invalidate() noexcept { if (impl_) impl_->resetCache(); }
 
@@ -487,7 +466,7 @@ NativeRunResult NativeJit::execute(
     if (!cache_match || impl_->dispatch_table[(entry_pc - impl_->code_base) >> 1U] == nullptr) {
         if (!impl_->compileFor(
                 std::span<const std::uint8_t>(code_window.bytes, code_window.size),
-                code_window.begin, entry_pc, cur_exec_gen, flash_generation, seq_stall, nonseq_stall, stats_)) {
+                code_window.begin, entry_pc, cur_exec_gen, flash_generation, seq_stall, nonseq_stall)) {
             result.reason = NativeExitReason::fallback;
             return result;
         }
@@ -522,13 +501,7 @@ NativeRunResult NativeJit::execute(
     ctx.entry_sequential = (have_last_fetch && last_fetch_end == entry_pc) ? 1U : 0U;
 
     const bool entered_idle = impl_->pure_idle_pcs.contains(entry_pc);
-    impl_->entry_fn(&ctx);
-
-    ++stats_.executions;
-    stats_.instructions += ctx.retired_instructions;
-    if (entered_idle && ctx.retired_instructions > 0U && ctx.next_pc == entry_pc) {
-        stats_.folded_idle_instructions += ctx.retired_instructions;
-    }
+    impl_->engine.dispatch(impl_->image, ctx);
 
     result.reason = static_cast<NativeExitReason>(ctx.exit_reason);
     result.instructions = ctx.retired_instructions;
@@ -539,6 +512,7 @@ NativeRunResult NativeJit::execute(
     result.last_fetch_end = ctx.last_fetch_end;
     result.folded_idle = entered_idle && ctx.retired_instructions > 0U && ctx.next_pc == entry_pc;
     result.retired_any = ctx.retired_instructions > 0U;
+    impl_->engine.retire(result.instructions, result.folded_idle);
     return result;
 }
 } // namespace fil::cpu

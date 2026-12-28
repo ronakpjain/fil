@@ -1,7 +1,7 @@
 #include "fil/cortexa/jit.hpp"
 
 #include "fil/cortexa/registers.hpp"
-#include "cpu/code_arena.hpp"
+#include "cpu/jit_engine.hpp"
 
 #include <algorithm>
 #include <array>
@@ -16,16 +16,15 @@ namespace fil::cortexa {
 namespace {
 
 constexpr std::size_t kCacheEntries = 1024U;
-constexpr std::size_t kMaxInstructions = 64U;
-constexpr std::size_t kMaxSourceBytes = kMaxInstructions * 4U;
+constexpr std::size_t kMaxSourceBytes = cpu::maxJitBlockOps * 4U;
 constexpr std::size_t kCodeSlotBytes = 16U * 1024U;
 
-using NativeBlock = unsigned (*)(Registers*);
+using Engine = cpu::JitEngine<unsigned (*)(Registers*)>;
 
 // Branches only select between two local return paths. Guest addresses never
 // become host jump targets. Bit 8 of the return value denotes a taken branch.
 constexpr unsigned taken = 1U << 8;
-static_assert(kMaxInstructions < taken);
+static_assert(cpu::maxJitBlockOps < taken);
 
 unsigned branchWidth(std::uint32_t word) {
     if ((word & 0xff000010U) == 0x54000000U || (word & 0x7e000000U) == 0x34000000U) return 19;
@@ -127,7 +126,7 @@ void append32(std::vector<std::uint8_t>& bytes, const std::uint32_t word) {
     bytes.push_back(static_cast<std::uint8_t>(word >> 24U));
 }
 
-#if defined(__x86_64__) || defined(_M_X64)
+#if defined(FIL_NATIVE_JIT_X86_64)
 
 std::uint32_t fieldOffset(const unsigned reg, const bool sp) noexcept {
     if (reg == 31U) { return sp ? static_cast<std::uint32_t>(offsetof(Registers, sp)) : 0U; }
@@ -323,7 +322,7 @@ void emitBranch(std::vector<std::uint8_t>& out, std::uint32_t word, unsigned cou
     emitReturn(out, count | taken);
 }
 
-#elif defined(__aarch64__) || defined(_M_ARM64)
+#elif defined(FIL_NATIVE_JIT_AARCH64)
 
 void emitLdr(std::vector<std::uint8_t>& out, const unsigned reg, const unsigned field, const unsigned width) {
     const auto offset = field == 31U ? static_cast<unsigned>(offsetof(Registers, sp))
@@ -432,26 +431,18 @@ struct CacheEntry {
     std::size_t source_size{};
     bool valid{};
     std::array<std::uint8_t, kMaxSourceBytes> source{};
-    cpu::CodeArena executable{kCodeSlotBytes};
-    void* entrypoint{};
+    Engine::Image image{kCodeSlotBytes};
 };
 
 } // namespace
 
 struct Jit::Impl {
-    cpu::JitStats stats{};
+    Engine engine;
     std::array<CacheEntry, kCacheEntries> entries{};
 
     CacheEntry* lookup(const std::uint64_t pc, const std::span<const std::uint8_t> code, unsigned threshold,
                        bool branches) {
-#if !defined(__unix__) && !defined(__APPLE__)
-        (void)pc;
-        (void)code;
-        (void)threshold;
-        (void)branches;
-        return nullptr;
-#else
-        if (std::endian::native != std::endian::little || code.size() < 4U) { return nullptr; }
+        if (!cpu::nativeHostSupported() || code.size() < 4U) return nullptr;
         const auto slot = static_cast<std::size_t>((pc >> 2U) % kCacheEntries);
         auto& entry = entries[slot];
         if (entry.valid && entry.pc == pc && entry.branches == branches) {
@@ -471,7 +462,7 @@ struct Jit::Impl {
         unsigned count = 0U;
         std::uint64_t target{};
         bool terminated = false;
-        const auto available = std::min(code.size() / 4U, kMaxInstructions);
+        const auto available = std::min(code.size() / 4U, cpu::maxJitBlockOps);
         for (std::size_t i = 0U; i < available; ++i) {
             Decoded decoded{};
             const auto word = readWord(code.data() + i * 4U);
@@ -498,9 +489,8 @@ struct Jit::Impl {
         }
         if (!count || (!terminated && !emitReturn(machine, count)) || machine.size() > kCodeSlotBytes) return nullptr;
 
-        entry.executable.reset();
-        entry.entrypoint = entry.executable.install(machine.data(), machine.size());
-        if (entry.entrypoint == nullptr) {
+        entry.image.reset();
+        if (!engine.publish(entry.image, machine)) {
             entry.valid = false;
             return nullptr;
         }
@@ -510,9 +500,7 @@ struct Jit::Impl {
         entry.source_size = static_cast<std::size_t>(count) * 4U;
         std::copy_n(code.begin(), entry.source_size, entry.source.begin());
         entry.valid = true;
-        ++stats.native_compilations;
         return &entry;
-#endif
     }
 };
 
@@ -538,14 +526,13 @@ unsigned Jit::run(Registers& registers, const std::span<const std::uint8_t> code
                   std::uint64_t* next_pc) {
     if (impl_ == nullptr) { return 0U; }
     auto* entry = impl_->lookup(registers.pc, code, threshold, next_pc != nullptr);
-    if (entry == nullptr || !entry->entrypoint) { return 0U; }
-    const auto result = reinterpret_cast<NativeBlock>(entry->entrypoint)(&registers);
+    if (!entry) return 0U;
+    const auto result = impl_->engine.dispatch(entry->image, registers);
     const auto count = result & (taken - 1U);
     if (next_pc) *next_pc = result & taken ? entry->target : registers.pc + 4U * count;
-    ++impl_->stats.native_executions;
-    impl_->stats.native_instructions += count;
+    impl_->engine.retire(count);
     return count;
 }
 
-cpu::JitStats Jit::stats() const noexcept { return impl_ ? impl_->stats : cpu::JitStats{}; }
+cpu::JitStats Jit::stats() const noexcept { return impl_ ? impl_->engine.stats.snapshot() : cpu::JitStats{}; }
 } // namespace fil::cortexa

@@ -46,6 +46,20 @@ code to return.
 | `src/debug/`, `src/hardware/` | Emulated GDB/telnet targets and physical ST-Link comparisons, respectively. |
 | `tests/`, `tools/` | Host tests and synthetic firmware fixtures; tooling for fixture generation, benchmarks, and firmware audits. |
 
+### Native execution
+
+`src/cpu/jit_engine.hpp` publishes generated code through `CodeArena`, calls
+the host entry point with the guest's context, and counts compilations,
+executions, emitted bytes and retired instructions. Cortex-M and Cortex-A use
+the same exit reasons and retain their last 64 native spans in execution order.
+
+- Thumb appends linked regions behind a dispatcher. Changes to the executable
+  memory generation or flash timing invalidate the image.
+- A64 replaces individual blocks and compares the cached source bytes on each
+  hit. A block can end in a conditional branch. The caller bounds execution by
+  the current page, instruction budget, scheduled events and timer or UART deadlines
+  when IRQs are unmasked. The next step checks pending interrupts before fetching.
+
 ### Command flow
 
 `src/main.cpp` passes arguments and output streams to `fil::cli::run` in

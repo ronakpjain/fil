@@ -72,6 +72,37 @@ struct Machine {
     }
 };
 
+TEST(JitEngineTest, ResettingCountersPreservesCodeAndInvalidatingCodePreservesCounters) {
+    if (!NativeJit::hostSupported()) GTEST_SKIP();
+    Machine machine({0x3001, 0xe7fd}); // adds r0,#1; b back to adds
+    NativeJit jit;
+    const auto run = [&] { return jit.execute(machine.cpu->state(), machine.bus, 2, 100, 1, 0, 0, false, 0); };
+    ASSERT_EQ(run().instructions, 2U);
+    EXPECT_EQ(jit.stats().compilations, 1U);
+    EXPECT_GT(jit.stats().bytes_emitted, 0U);
+    jit.resetStats();
+    ASSERT_EQ(run().instructions, 2U);
+    EXPECT_EQ(jit.stats().compilations, 0U);
+    EXPECT_EQ(jit.stats().bytes_emitted, 0U);
+    jit.invalidate();
+    ASSERT_EQ(run().instructions, 2U);
+    EXPECT_EQ(jit.stats().compilations, 1U);
+    EXPECT_EQ(jit.stats().executions, 2U);
+    EXPECT_EQ(jit.stats().instructions, 4U);
+    EXPECT_EQ(machine.cpu->state().r[0], 3U);
+}
+
+TEST(JitEngineTest, HistoryKeepsNewestSpansInExecutionOrder) {
+    JitSpanHistory history;
+    for (unsigned i = 0; i < 70; ++i) history.record({i, i + 4U, i, 1, 1});
+    const auto spans = history.recent();
+    ASSERT_EQ(spans.size(), 64U);
+    EXPECT_EQ(spans.front().entry_pc, 6U);
+    EXPECT_EQ(spans.back().entry_pc, 69U);
+    history.clear();
+    EXPECT_TRUE(history.recent().empty());
+}
+
 struct RunTotals {
     std::uint64_t instructions{0U};
     std::uint64_t cycles{0U};

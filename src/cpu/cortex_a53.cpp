@@ -195,14 +195,6 @@ bool CortexA53::access(std::uint64_t va, unsigned bytes, std::uint64_t& value, b
     return true;
 }
 
-std::vector<JitSpan> CortexA53::recentJitSpans() const {
-    std::vector<JitSpan> spans;
-    spans.reserve(jit_span_count_);
-    const auto start = (jit_span_head_ + jit_spans_.size() - jit_span_count_) % jit_spans_.size();
-    for (std::size_t i = 0; i < jit_span_count_; ++i) { spans.push_back(jit_spans_[(start + i) % jit_spans_.size()]); }
-    return spans;
-}
-
 A64Stop CortexA53::step(unsigned limit) {
     aborted = false;
     if (!(regs.pstate & 0x80) && devices.irq()) {
@@ -232,10 +224,7 @@ A64Stop CortexA53::step(unsigned limit) {
         if (count) {
             regs.pc = next_pc;
             instructions += count;
-            jit_spans_[jit_span_head_] = JitSpan{
-                entry_pc, regs.pc, entry_pc + 4U * (count - 1), count, count, cpu::JitSpanReason::fallback, false};
-            jit_span_head_ = (jit_span_head_ + 1U) % jit_spans_.size();
-            jit_span_count_ = std::min(jit_span_count_ + 1U, jit_spans_.size());
+            jit_spans_.record({entry_pc, regs.pc, entry_pc + 4U * (count - 1), count, count, JitSpanReason::fallback});
             devices.tick(count);
             return A64Stop::running;
         }

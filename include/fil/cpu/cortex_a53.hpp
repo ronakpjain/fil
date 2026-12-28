@@ -43,7 +43,7 @@ public:
         stats.single_generic = instructions - stats.native_instructions;
         return stats;
     }
-    [[nodiscard]] std::vector<JitSpan> recentJitSpans() const;
+    [[nodiscard]] std::vector<JitSpan> recentJitSpans() const { return jit_spans_.recent(); }
 
 private:
     class DeviceBus final : public mem::MmioDevice {
@@ -73,9 +73,7 @@ private:
     std::array<std::uint8_t, 16> reserved_value{};
     void updateReservation(bool load);
     cortexa::Jit jit;
-    std::array<JitSpan, 64> jit_spans_{};
-    std::size_t jit_span_head_{0};
-    std::size_t jit_span_count_{0};
+    JitSpanHistory jit_spans_;
     bool aborted{};
     cortexa::Translation translate(std::uint64_t va, cortexa::Access kind);
     bool access(std::uint64_t va, unsigned bytes, std::uint64_t& value, bool write);

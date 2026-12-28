@@ -119,8 +119,7 @@ void CortexM4::setProfile(const cpu::MProfile profile) noexcept {
 bool CortexM4::reset(const elf::ElfImage& image) noexcept { native_jit_.invalidate(); return state_.reset(image); }
 
 JitStats CortexM4::jitStats() const noexcept {
-    const auto& s = native_jit_.stats();
-    return {s.compilations, s.executions, s.instructions, s.folded_idle_instructions, single_generic_};
+    return native_jit_.stats().snapshot(single_generic_);
 }
 
 void CortexM4::capture(DiagnosticSnapshot& d) const {
