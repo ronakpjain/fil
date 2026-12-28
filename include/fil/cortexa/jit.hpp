@@ -30,9 +30,11 @@ public:
      * unsupported, code cannot be safely compiled, or the first instruction
      * is not supported. Otherwise returns the executed instruction count; the
      * caller is responsible for advancing `r.pc`.
-     * The caller bounds `code` to the available page and instruction budget.
+     * Supplying next_pc allows a final conditional branch and reports the next
+     * guest PC on success. The caller bounds `code` to the page and budget.
      */
-    [[nodiscard]] unsigned run(Registers& r, std::span<const std::uint8_t> code, unsigned threshold = 1);
+    [[nodiscard]] unsigned run(Registers& r, std::span<const std::uint8_t> code, unsigned threshold = 1,
+                               std::uint64_t* next_pc = nullptr);
     [[nodiscard]] cpu::JitStats stats() const noexcept;
 
 private:

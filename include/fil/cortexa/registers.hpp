@@ -52,5 +52,6 @@ struct Registers {
 };
 
 [[nodiscard]] bool integer(Registers& r, std::uint32_t insn);
+[[nodiscard]] std::uint64_t logicalMask(std::uint32_t insn);
 
 } // namespace fil::cortexa

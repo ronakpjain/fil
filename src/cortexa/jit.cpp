@@ -15,14 +15,28 @@
 namespace fil::cortexa {
 namespace {
 
-constexpr std::size_t kCacheEntries = 256U;
+constexpr std::size_t kCacheEntries = 1024U;
 constexpr std::size_t kMaxInstructions = 64U;
 constexpr std::size_t kMaxSourceBytes = kMaxInstructions * 4U;
 constexpr std::size_t kCodeSlotBytes = 16U * 1024U;
 
 using NativeBlock = unsigned (*)(Registers*);
 
+// Branches only select between two local return paths. Guest addresses never
+// become host jump targets. Bit 8 of the return value denotes a taken branch.
+constexpr unsigned taken = 1U << 8;
+static_assert(kMaxInstructions < taken);
+
+unsigned branchWidth(std::uint32_t word) {
+    if ((word & 0xff000010U) == 0x54000000U || (word & 0x7e000000U) == 0x34000000U) return 19;
+    if ((word & 0x7e000000U) == 0x36000000U) return 14;
+    return 0;
+}
+
 enum class Kind : std::uint8_t {
+    logical_imm,
+    bitfield,
+    address,
     shifted,
     add_sub_imm,
     move_wide
@@ -37,20 +51,41 @@ struct Decoded {
     unsigned shift{};
     unsigned op{};
     std::uint32_t immediate{};
+    std::uint64_t address{};
 
     bool setsFlags() const {
-        if (kind == Kind::move_wide) return false;
+        if (kind == Kind::move_wide || kind == Kind::bitfield || kind == Kind::address) return false;
         return (word & (1U << 24)) ? (word & (1U << 29)) != 0 : op == 3U;
     }
 };
 
 bool decode(const std::uint32_t word, Decoded& out) noexcept {
+    const auto group = word & 0x1f800000U;
+    const auto width = word >> 31 ? 64U : 32U;
+    const auto opc = (word >> 29) & 3U;
+    if ((word & 0x1f000000U) == 0x10000000U) {
+        out = {Kind::address, word, 64U, word & 31U};
+        return true;
+    }
+    if (group == 0x12000000U || group == 0x13000000U) {
+        const auto n = (word >> 22) & 1U;
+        const auto r = (word >> 16) & 63U;
+        const auto s = (word >> 10) & 63U;
+        if (group == 0x12000000U) {
+            // Reject reserved all-ones elements before emitting a host instruction.
+            const auto levels = (n << 6) | (63U - s);
+            if ((width == 32 && n) || !levels || std::has_single_bit(levels)) return false;
+            out = {Kind::logical_imm, word, width, word & 31U, (word >> 5) & 31U, 0, opc};
+        } else {
+            if (opc == 1 || opc == 3 || n != word >> 31 || r >= width || s >= width) return false;
+            out = {Kind::bitfield, word, width, word & 31U, (word >> 5) & 31U, r, opc, s};
+        }
+        return true;
+    }
     const bool logical = (word & 0x1f000000U) == 0x0a000000U;
     if (logical || (word & 0x1f200000U) == 0x0b000000U) {
-        const auto width = word >> 31 ? 64U : 32U;
         const auto amount = (word >> 10) & 63U;
         const auto type = (word >> 22) & 3U;
-        const auto opc = (word >> 29) & 3U;
         if (amount >= width || (!logical && type == 3U)) return false;
         out = {Kind::shifted, word, width, word & 31U, (word >> 5) & 31U, amount, opc, (word >> 16) & 31U};
         return true;
@@ -69,7 +104,6 @@ bool decode(const std::uint32_t word, Decoded& out) noexcept {
         return true;
     }
     if ((word & 0x1F800000U) == 0x12800000U) {
-        const auto width = (word >> 31U) != 0U ? 64U : 32U;
         const auto op = (word >> 29U) & 3U;
         const auto shift = ((word >> 21U) & 3U) * 16U;
         if (op == 1U || shift >= width) { return false; }
@@ -161,9 +195,15 @@ bool emitInstruction(std::vector<std::uint8_t>& out, const Decoded& op) {
         return true;
     }
 
-    if (op.rd == 31U && !op.setsFlags()) return true;
-    const auto dst = fieldOffset(op.rd, false);
-    if (op.kind == Kind::shifted) {
+    const bool stack = op.kind == Kind::logical_imm && !op.setsFlags();
+    if (op.rd == 31U && !op.setsFlags() && !stack) return true;
+    const auto dst = fieldOffset(op.rd, stack);
+    if (op.kind == Kind::address) {
+        emitMovImm(out, op.address, 64);
+        emitStore(out, dst, 64);
+        return true;
+    }
+    if (op.kind == Kind::shifted || op.kind == Kind::logical_imm || op.kind == Kind::bitfield) {
         // Shift Rm in RAX, then combine with Rn in RAX and the shifted operand in RCX.
         const auto load = [&](unsigned reg) {
             if (reg == 31U)
@@ -174,15 +214,29 @@ bool emitInstruction(std::vector<std::uint8_t>& out, const Decoded& op) {
         const auto wide = [&] {
             if (op.width == 64U) out.push_back(0x48);
         };
-        load(op.immediate);
-        if (op.shift) {
-            constexpr std::uint8_t shifts[]{0xe0, 0xe8, 0xf8, 0xc8}; // SHL, SHR, SAR, ROR
+        const auto shift = [&](std::uint8_t opcode, unsigned count) {
+            if (!count) return;
             wide();
-            out.insert(out.end(), {0xc1, shifts[(op.word >> 22) & 3], static_cast<std::uint8_t>(op.shift)});
+            out.insert(out.end(), {0xc1, opcode, static_cast<std::uint8_t>(count)});
+        };
+        if (op.kind == Kind::bitfield) {
+            // Align the field's top bit to the sign bit, then shift to its destination.
+            load(op.rn);
+            shift(0xe0, op.width - 1 - op.immediate);
+            shift(op.op == 0 ? 0xf8 : 0xe8, op.width - 1 - ((op.immediate - op.shift) & (op.width - 1)));
+            emitStore(out, dst, op.width);
+            return true;
         }
-        if (op.word & (1U << 21)) {
-            wide();
-            out.insert(out.end(), {0xf7, 0xd0}); // NOT
+        if (op.kind == Kind::logical_imm) {
+            emitMovImm(out, logicalMask(op.word), op.width);
+        } else {
+            load(op.immediate);
+            constexpr std::uint8_t shifts[]{0xe0, 0xe8, 0xf8, 0xc8}; // SHL, SHR, SAR, ROR
+            shift(shifts[(op.word >> 22) & 3], op.shift);
+            if (op.word & (1U << 21)) {
+                wide();
+                out.insert(out.end(), {0xf7, 0xd0}); // NOT
+            }
         }
         out.insert(out.end(), {0x48, 0x89, 0xc1});
         load(op.rn);
@@ -190,7 +244,7 @@ bool emitInstruction(std::vector<std::uint8_t>& out, const Decoded& op) {
         wide();
         out.push_back((op.word & (1U << 24)) ? (op.op & 2U ? 0x29 : 0x01) : logical[op.op]);
         out.push_back(0xc8);
-        if (op.rd != 31U) emitStore(out, dst, op.width);
+        if (op.rd != 31U || stack) emitStore(out, dst, op.width);
         if (op.setsFlags()) emitFlags(out, op);
         return true;
     }
@@ -232,6 +286,43 @@ bool emitReturn(std::vector<std::uint8_t>& out, const unsigned count) {
     return true;
 }
 
+void emitBranch(std::vector<std::uint8_t>& out, std::uint32_t word, unsigned count) {
+    std::uint8_t jump{};
+    if ((word >> 24) == 0x54) {
+        // Index the condition's truth table with the guest NZCV nibble.
+        unsigned table = 0;
+        Registers r{};
+        for (unsigned i = 0; i < 16; ++i) {
+            r.pstate = i << 28;
+            if (r.condition(word & 15)) table |= 1U << i;
+        }
+        emitLoad(out, offsetof(Registers, pstate), 32);
+        out.insert(out.end(), {0xc1, 0xe8, 28, 0xb9}); // shr eax,28; mov ecx,table
+        append32(out, table);
+        out.insert(out.end(), {0x0f, 0xa3, 0xc1}); // bt ecx,eax
+        jump = 0x72; // jc
+    } else {
+        const auto rt = word & 31;
+        const bool nonzero = word & (1U << 24);
+        if (rt == 31) {
+            out.insert(out.end(), {0x31, 0xc0});
+        } else {
+            emitLoad(out, fieldOffset(rt, false), word >> 31 ? 64 : 32);
+        }
+        if (word & (1U << 25)) {
+            const auto bit = ((word >> 26) & 32) | ((word >> 19) & 31);
+            out.insert(out.end(), {0x48, 0x0f, 0xba, 0xe0, static_cast<std::uint8_t>(bit)}); // bt rax,bit
+            jump = nonzero ? 0x72 : 0x73;
+        } else {
+            out.insert(out.end(), {0x48, 0x85, 0xc0}); // test rax,rax
+            jump = nonzero ? 0x75 : 0x74;
+        }
+    }
+    out.insert(out.end(), {jump, 6}); // skip mov eax,count; ret
+    emitReturn(out, count);
+    emitReturn(out, count | taken);
+}
+
 #elif defined(__aarch64__) || defined(_M_ARM64)
 
 void emitLdr(std::vector<std::uint8_t>& out, const unsigned reg, const unsigned field, const unsigned width) {
@@ -258,15 +349,25 @@ void emitFlags(std::vector<std::uint8_t>& out) {
 }
 
 bool emitInstruction(std::vector<std::uint8_t>& out, const Decoded& op) {
-    if (op.kind == Kind::add_sub_imm) {
-        emitLdr(out, 9U, op.rn, op.width);
-        append32(out, (op.word & ~0x3ffU) | (9U << 5U) | 9U);
-        if (!op.setsFlags() || op.rd != 31U) emitStr(out, 9U, op.rd, op.width);
+    if (op.kind == Kind::add_sub_imm || op.kind == Kind::logical_imm || op.kind == Kind::bitfield) {
+        const bool zero = op.rn == 31U && op.kind != Kind::add_sub_imm;
+        if (!zero) emitLdr(out, 9U, op.rn, op.width);
+        append32(out, (op.word & ~0x3ffU) | ((zero ? 31U : 9U) << 5U) | 9U);
+        if (op.rd != 31U || (!op.setsFlags() && op.kind != Kind::bitfield)) emitStr(out, 9U, op.rd, op.width);
         if (op.setsFlags()) emitFlags(out);
         return true;
     }
 
     if (op.rd == 31U && !op.setsFlags()) return true;
+    if (op.kind == Kind::address) {
+        for (unsigned i = 0; i < 4; ++i) {
+            const auto part = static_cast<unsigned>((op.address >> (i * 16)) & 0xffff);
+            if (i && !part) continue;
+            append32(out, (i ? 0xf2800000U : 0xd2800000U) | (i << 21) | (part << 5) | 9U);
+        }
+        emitStr(out, 9U, op.rd, 64);
+        return true;
+    }
     if (op.kind == Kind::shifted) {
         const auto source = [&](unsigned field, unsigned scratch) {
             if (field == 31U) return 31U;
@@ -301,13 +402,31 @@ bool emitReturn(std::vector<std::uint8_t>& out, const unsigned count) {
     return true;
 }
 
+void emitBranch(std::vector<std::uint8_t>& out, std::uint32_t word, unsigned count) {
+    if ((word >> 24) == 0x54) {
+        append32(out, 0xb9400009U | ((offsetof(Registers, pstate) / 4U) << 10U));
+        append32(out, 0xd51b4209U); // msr nzcv,x9
+        append32(out, 0x54000000U | (3U << 5) | (word & 15));
+    } else {
+        const auto rt = word & 31;
+        if (rt != 31) emitLdr(out, 9, rt, word >> 31 ? 64 : 32);
+        const auto mask = (word & (1U << 25)) ? 0xfff80000U : 0xff000000U;
+        append32(out, (word & mask) | (3U << 5) | (rt == 31 ? 31U : 9U));
+    }
+    emitReturn(out, count);
+    emitReturn(out, count | taken);
+}
+
 #else
+void emitBranch(std::vector<std::uint8_t>&, std::uint32_t, unsigned) {}
 bool emitInstruction(std::vector<std::uint8_t>&, const Decoded&) { return false; }
 bool emitReturn(std::vector<std::uint8_t>&, unsigned) { return false; }
 #endif
 
 struct CacheEntry {
     std::uint64_t pc{};
+    std::uint64_t target{};
+    bool branches{};
     std::uint64_t candidate{};
     unsigned visits{};
     std::size_t source_size{};
@@ -323,17 +442,19 @@ struct Jit::Impl {
     cpu::JitStats stats{};
     std::array<CacheEntry, kCacheEntries> entries{};
 
-    CacheEntry* lookup(const std::uint64_t pc, const std::span<const std::uint8_t> code, unsigned threshold) {
+    CacheEntry* lookup(const std::uint64_t pc, const std::span<const std::uint8_t> code, unsigned threshold,
+                       bool branches) {
 #if !defined(__unix__) && !defined(__APPLE__)
         (void)pc;
         (void)code;
         (void)threshold;
+        (void)branches;
         return nullptr;
 #else
         if (std::endian::native != std::endian::little || code.size() < 4U) { return nullptr; }
         const auto slot = static_cast<std::size_t>((pc >> 2U) % kCacheEntries);
         auto& entry = entries[slot];
-        if (entry.valid && entry.pc == pc) {
+        if (entry.valid && entry.pc == pc && entry.branches == branches) {
             if (entry.source_size > code.size()) { return nullptr; }
             if (std::memcmp(entry.source.data(), code.data(), entry.source_size) == 0) { return &entry; }
             entry.valid = false;
@@ -348,14 +469,34 @@ struct Jit::Impl {
         entry.visits = 0;
         std::vector<std::uint8_t> machine;
         unsigned count = 0U;
+        std::uint64_t target{};
+        bool terminated = false;
         const auto available = std::min(code.size() / 4U, kMaxInstructions);
         for (std::size_t i = 0U; i < available; ++i) {
             Decoded decoded{};
-            if (!decode(readWord(code.data() + i * 4U), decoded)) { break; }
+            const auto word = readWord(code.data() + i * 4U);
+            if (!decode(word, decoded)) {
+                const auto width = branches ? branchWidth(word) : 0U;
+                if (width) {
+                    const auto sign = 1U << (width - 1);
+                    const auto offset = std::uint64_t{((word >> 5) & (2 * sign - 1)) ^ sign} - sign;
+                    target = pc + i * 4U + offset * 4U;
+                    emitBranch(machine, word, ++count);
+                    terminated = true;
+                }
+                break;
+            }
+            if (decoded.kind == Kind::address) {
+                // ADR and ADRP depend only on the instruction's virtual PC, part of the cache key.
+                Registers constant{};
+                constant.pc = pc + i * 4U;
+                if (!integer(constant, decoded.word)) break;
+                decoded.address = constant.get(decoded.rd);
+            }
             if (!emitInstruction(machine, decoded) || machine.size() + 16U > kCodeSlotBytes) { return nullptr; }
             ++count;
         }
-        if (count == 0U || !emitReturn(machine, count) || machine.size() > kCodeSlotBytes) { return nullptr; }
+        if (!count || (!terminated && !emitReturn(machine, count)) || machine.size() > kCodeSlotBytes) return nullptr;
 
         entry.executable.reset();
         entry.entrypoint = entry.executable.install(machine.data(), machine.size());
@@ -364,6 +505,8 @@ struct Jit::Impl {
             return nullptr;
         }
         entry.pc = pc;
+        entry.branches = branches;
+        entry.target = target;
         entry.source_size = static_cast<std::size_t>(count) * 4U;
         std::copy_n(code.begin(), entry.source_size, entry.source.begin());
         entry.valid = true;
@@ -391,11 +534,14 @@ Jit& Jit::operator=(Jit&& other) noexcept {
     return *this;
 }
 
-unsigned Jit::run(Registers& registers, const std::span<const std::uint8_t> code, unsigned threshold) {
+unsigned Jit::run(Registers& registers, const std::span<const std::uint8_t> code, unsigned threshold,
+                  std::uint64_t* next_pc) {
     if (impl_ == nullptr) { return 0U; }
-    auto* entry = impl_->lookup(registers.pc, code, threshold);
+    auto* entry = impl_->lookup(registers.pc, code, threshold, next_pc != nullptr);
     if (entry == nullptr || !entry->entrypoint) { return 0U; }
-    const auto count = reinterpret_cast<NativeBlock>(entry->entrypoint)(&registers);
+    const auto result = reinterpret_cast<NativeBlock>(entry->entrypoint)(&registers);
+    const auto count = result & (taken - 1U);
+    if (next_pc) *next_pc = result & taken ? entry->target : registers.pc + 4U * count;
     ++impl_->stats.native_executions;
     impl_->stats.native_instructions += count;
     return count;

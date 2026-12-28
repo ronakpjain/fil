@@ -112,6 +112,64 @@ INSTANTIATE_TEST_SUITE_P(Nzcv, CortexAJitFlagsTest,
                                          0xea01001fU, // TST
                                          0x6a210002U)); // BICS
 
+TEST(CortexAJitTest, PcRelativeAddressAndMaskOperationsMatchInterpreter) {
+    constexpr std::array words{
+        0x10ffffc2U, // adr x2,.-8
+        0xb0000003U, // adrp x3,+4096
+        0xb2089fe4U, // orr x4,xzr,#0xff00ff00ff00ff00
+        0x92781c9fU, // and sp,x4,#0xff00
+        0xd3444c85U, // ubfx x5,x4,#4,#16
+        0x13183c86U, // sbfiz w6,w4,#8,#16
+        0x937ffc87U, // asr x7,x4,#63
+        0xf2781c9fU, // tst x4,#0xff00
+    };
+    std::array<std::uint8_t, words.size() * 4> code{};
+    Registers actual;
+    actual.pc = 0xffff800000001ffcULL;
+    actual.pstate = 0x3c5;
+    auto expected = actual;
+    for (std::size_t i = 0; i < words.size(); ++i) {
+        putWord(code, i, words[i]);
+        ASSERT_TRUE(integer(expected, words[i]));
+        expected.pc += 4;
+    }
+    Jit jit;
+    ASSERT_EQ(jit.run(actual, code), words.size());
+    EXPECT_EQ(actual.x, expected.x);
+    EXPECT_EQ(actual.pstate, expected.pstate);
+    EXPECT_EQ(actual.sp, expected.sp);
+    EXPECT_FALSE(Jit::supports(0x9240fc00)); // reserved all-ones logical mask
+    EXPECT_FALSE(Jit::supports(0x1200fc00)); // no element size
+    EXPECT_FALSE(Jit::supports(0x13400000)); // N != sf
+}
+
+TEST(CortexAJitTest, TerminalBranchesUseLiveInputsAndRespectWindow) {
+    Jit jit;
+    std::array<std::uint8_t, 12> code{};
+    putWord(code, 0, 0xf100041f); // cmp x0,#1
+    putWord(code, 2, 0x91000421); // never included past a branch
+    Registers r;
+    r.pc = 0x1000;
+    std::uint64_t next{};
+    const auto run = [&](std::uint32_t branch, std::uint64_t value) {
+        putWord(code, 1, branch);
+        r.x[0] = value;
+        EXPECT_EQ(jit.run(r, code, 1, &next), 2U);
+        EXPECT_EQ(r.pc, 0x1000U);
+        EXPECT_EQ(r.x[1], 0U);
+        return next;
+    };
+    EXPECT_EQ(run(0x54ffffe0, 1), 0x1000U); // b.eq -4
+    EXPECT_EQ(run(0x54ffffe0, 2), 0x1008U);
+    EXPECT_EQ(run(0x34ffffe0, 1ULL << 32), 0x1000U); // cbz w0,-4
+    EXPECT_EQ(run(0xb5000060, 1ULL << 32), 0x1010U); // cbnz x0,+12
+    EXPECT_EQ(run(0xb7f80060, 1ULL << 63), 0x1010U); // tbnz x0,#63,+12
+    EXPECT_EQ(run(0xb7f80060, 0), 0x1008U);
+    EXPECT_EQ(run(0x3600007f, 0), 0x1010U); // tbz wzr,#0,+12
+    EXPECT_EQ(jit.run(r, std::span(code).first(4), 1, &next), 0U);
+    EXPECT_EQ(jit.run(r, code), 1U); // Straight-line callers cannot reuse a branch exit.
+}
+
 TEST(CortexAJitTest, CachedCodeIsRevalidatedBeforeExecution) {
     std::array<std::uint8_t, 16> code{};
     putWord(code, 0U, 0x91000400U); // add x0, x0, #1

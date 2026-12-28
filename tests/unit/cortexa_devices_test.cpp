@@ -140,6 +140,27 @@ TEST(CortexADevicesTest, PrivateTargetRegistersIdentifyTheCurrentCpu) {
     EXPECT_EQ(value, 0x01010101U);
 }
 
+TEST(CortexADevicesTest, InterruptWindowTracksUartTimeoutAndUnmaskedTimers) {
+    fil::cortexa::Devices devices;
+    std::uint64_t value = 1;
+    ASSERT_TRUE(devices.access(0x08000000, 4, value, true));
+    ASSERT_TRUE(devices.access(0x08010000, 4, value, true));
+    value = 1U << 6;
+    ASSERT_TRUE(devices.access(0x09000038, 4, value, true));
+    ASSERT_TRUE(devices.receive('A'));
+    EXPECT_EQ(devices.interruptWindow(64), 32U);
+    value = 11;
+    ASSERT_TRUE(devices.timer(msr(0xdf18), value, true));
+    value = 1;
+    ASSERT_TRUE(devices.timer(msr(0xdf19), value, true));
+    devices.tick(5);
+    EXPECT_EQ(devices.interruptWindow(64), 6U);
+    EXPECT_EQ(devices.interruptWindow(3), 3U);
+    value = 3;
+    ASSERT_TRUE(devices.timer(msr(0xdf19), value, true));
+    EXPECT_EQ(devices.interruptWindow(64), 27U);
+}
+
 TEST(CortexADevicesTest, PhysicalAndVirtualTimersUseRawSystemRegisterInstructions) {
     fil::cortexa::Devices devices;
     std::uint64_t value = 0;

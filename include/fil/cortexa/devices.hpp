@@ -17,7 +17,9 @@ struct Devices {
     bool access(std::uint64_t pa, unsigned bytes, std::uint64_t& value, bool write);
     bool timer(std::uint32_t insn, std::uint64_t& value, bool write);
     bool irq() const;
-    void tick();
+    void tick(unsigned count = 1) { counter_ += count; }
+    // After checking pending IRQs, bound a block that cannot change device state.
+    unsigned interruptWindow(unsigned limit) const;
     void wait();
     bool receive(std::uint8_t byte);
     bool canReceive() const;

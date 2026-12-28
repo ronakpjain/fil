@@ -112,6 +112,34 @@ TEST_F(CortexA53Test, ShiftedRegisterStartsNativeBlockWithinBudget) {
     EXPECT_EQ(r.x[3], 0U);
 }
 
+TEST_F(CortexA53Test, UnmaskedNativeBlockStopsAtTimerInterrupt) {
+    program({0x91000400, 0x91000400, 0x91000400, 0x91000400});
+    r.pstate = 5;
+    machine.system.vbar = ram_base;
+    writeLittle(ram, 0x280, 0xd503201fU); // NOP at EL1h IRQ vector
+    std::uint64_t value = 1;
+    ASSERT_TRUE(machine.devices.access(0x08000000, 4, value, true));
+    ASSERT_TRUE(machine.devices.access(0x08010000, 4, value, true));
+    value = 1U << 30;
+    ASSERT_TRUE(machine.devices.access(0x08000100, 4, value, true));
+    for (unsigned i = 0; i < 7; ++i) {
+        ASSERT_EQ(machine.step(4), A64Stop::running);
+        r.pc = ram_base;
+    }
+    value = 2;
+    ASSERT_TRUE(machine.devices.timer(0xd51be200, value, true)); // CNTP_TVAL
+    value = 1;
+    ASSERT_TRUE(machine.devices.timer(0xd51be220, value, true)); // CNTP_CTL
+    ASSERT_EQ(machine.step(4), A64Stop::running);
+    EXPECT_EQ(machine.jitStats().native_instructions, 2U);
+    EXPECT_EQ(machine.devices.ticks(), 9U);
+    EXPECT_EQ(r.pc, ram_base + 8);
+    ASSERT_EQ(machine.step(4), A64Stop::running);
+    EXPECT_EQ(machine.system.elr, ram_base + 8);
+    EXPECT_EQ(r.pc, ram_base + 0x284);
+    EXPECT_EQ(r.x[0], 9U);
+}
+
 TEST_F(CortexA53Test, BudgetBoundsNativeExecution) {
     program({0x91000400, 0x91000400, 0x91000400, 0x91000400});
     while (machine.instructions < 3) {

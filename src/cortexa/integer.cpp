@@ -99,6 +99,10 @@ std::uint64_t bitmask(unsigned width, unsigned n, unsigned immr, unsigned imms) 
 }
 } // namespace
 
+std::uint64_t logicalMask(std::uint32_t insn) {
+    return bitmask(insn >> 31 ? 64U : 32U, (insn >> 22) & 1U, (insn >> 16) & 63U, (insn >> 10) & 63U);
+}
+
 bool integer(Registers& r, std::uint32_t insn) {
     const unsigned sf = insn >> 31U;
     const unsigned width = sf != 0U ? 64U : 32U;
@@ -133,12 +137,11 @@ bool integer(Registers& r, std::uint32_t insn) {
     // Logical immediate.
     if ((insn & 0x1f800000U) == 0x12000000U) {
         const unsigned n = (insn >> 22U) & 1U;
-        const unsigned immr = (insn >> 16U) & 63U;
         const unsigned imms = (insn >> 10U) & 63U;
         const unsigned levels = (n << 6U) | ((~imms) & 63U);
         const unsigned len = 31U - static_cast<unsigned>(std::countl_zero(levels));
         if (levels == 0U || len < 1U || (1U << len) > width) { return false; }
-        const auto bits = bitmask(width, n, immr, imms);
+        const auto bits = logicalMask(insn);
         const auto a = r.get(rn) & wm;
         std::uint64_t out{};
         switch ((insn >> 29U) & 3U) {

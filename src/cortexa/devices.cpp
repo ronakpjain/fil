@@ -87,7 +87,16 @@ unsigned Devices::highest_pending() const {
 
 bool Devices::irq() const { return highest_pending() != 1023; }
 
-void Devices::tick() { ++counter_; }
+unsigned Devices::interruptWindow(unsigned limit) const {
+    if (!(dist_control_ & cpu_control_ & 1U)) return limit;
+    const auto bound = [&](std::uint64_t deadline) {
+        if (deadline > counter_ && deadline - counter_ < limit) limit = static_cast<unsigned>(deadline - counter_);
+    };
+    if ((physical_control_ & 3U) == 1U) bound(physical_compare_);
+    if ((virtual_control_ & 3U) == 1U) bound(virtual_compare_);
+    if (uart_interrupt_mask_ & uart_timeout_interrupt) bound(uart_timeout_);
+    return limit;
+}
 
 void Devices::wait() {
     if (irq()) return;
